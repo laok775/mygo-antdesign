@@ -636,7 +636,8 @@ func SwiperDemo() {
 					ui.Text("第 "+strconv.Itoa(i+1)+" / 3 页").Style(s.FontSize(12), s.TextColor(s.Palette.AccentText))
 				})
 			})
-		}, antmobile.SwiperAutoplay(true), antmobile.SwiperLoop(true),
+		}, antmobile.SwiperAutoplay(true), antmobile.SwiperAutoplayInterval(3*time.Second),
+			antmobile.SwiperLoop(true),
 			antmobile.SwiperHeightDIP(160), antmobile.SwiperIndicator(true))
 		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 			antmobile.Button("上一页", antmobile.ButtonSize(antmobile.SizeSmall), antmobile.ButtonFill(antmobile.FillOutline),

@@ -98,15 +98,23 @@ func PageIndicator(page *ui.Signal[int], count int, opts ...PageIndicatorOption)
 type SwiperOption func(*swiperConfig)
 
 type swiperConfig struct {
-	autoplay  bool
-	loop      bool
-	indicator bool
-	heightDIP float32
-	onChange  func(index int)
+	autoplay         bool
+	autoplayInterval time.Duration
+	loop             bool
+	indicator        bool
+	heightDIP        float32
+	onChange         func(index int)
 }
 
-// SwiperAutoplay 自动播放（间隔由 MyGo 动画帧驱动；Reduce Motion 停止）。
+// SwiperAutoplay 自动播放（向前；间隔默认3s，可用
+// SwiperAutoplayInterval 调整；Reduce Motion 停止）。
 func SwiperAutoplay(b bool) SwiperOption { return func(c *swiperConfig) { c.autoplay = b } }
+
+// SwiperAutoplayInterval 自动播放间隔（对应 antd-mobile
+// autoplayInterval，默认3s；非正值回退默认3s）。
+func SwiperAutoplayInterval(d time.Duration) SwiperOption {
+	return func(c *swiperConfig) { c.autoplayInterval = d }
+}
 
 // SwiperLoop 循环播放。
 func SwiperLoop(b bool) SwiperOption { return func(c *swiperConfig) { c.loop = b } }
@@ -138,11 +146,14 @@ func Swiper(page *ui.Signal[int], count int, build func(i int), opts ...SwiperOp
 	if page == nil {
 		panic("antmobile.Swiper: page signal must not be nil")
 	}
-	cfg := swiperConfig{indicator: true, heightDIP: swiperHeight}
+	cfg := swiperConfig{indicator: true, heightDIP: swiperHeight, autoplayInterval: swiperAutoplayInterval}
 	for _, o := range opts {
 		if o != nil {
 			o(&cfg)
 		}
+	}
+	if cfg.autoplayInterval <= 0 {
+		cfg.autoplayInterval = swiperAutoplayInterval
 	}
 	c := ui.Current()
 	tok := tokenOf(c)
@@ -190,20 +201,23 @@ func Swiper(page *ui.Signal[int], count int, build func(i int), opts ...SwiperOp
 			}
 		}
 		schedule = func() {
-			cancel = c.After(swiperAutoplayInterval, func() {
+			cancel = c.After(cfg.autoplayInterval, func() {
 				cancel = nil
 				if ui.Untrack(c.Preferences).ReduceMotion {
 					return // 减弱动态：不自动翻页
 				}
 				cur := page.Peek()
 				next := cur + 1
-				if next >= count {
-					if !cfg.loop {
-						return
-					}
-					next = 0
+				if cfg.loop {
+					next = ((next % count) + count) % count
+				} else if next < 0 || next >= count {
+					// 上游 swipeTo 在非 loop 边界 clamped 到当前索引；但
+					// runTimeSwiper 仍无条件续排，手动换页后自动播放继续。
+					next = cur
 				}
-				page.Set(next)
+				if next != cur {
+					page.Set(next)
+				}
 				schedule()
 			})
 		}

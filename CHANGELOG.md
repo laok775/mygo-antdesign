@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Round 179：ant-mobile Swiper 自动播放补齐 autoplayInterval 并修复非loop末页永久停表（对齐 swiper.js runTimeSwiper；reverse评估后未发布）（2026-12-27，goal round 179）
+
+- **对照/发现**：上游`swiper.js:22-26,188-215,231-239`公开autoplayInterval默认3000ms；每timeout后无条件续排，非loop swipeTo边界夹住仅页不变、timer不死。旧本地swiper.go间隔写死3s；非loop越界直接return停表。旧探针page1→2→末页2后next0/okfalse/timers0，手动Set0后仍无timer，再等3s不前进。
+- **实现**：`ant-mobile/swipe.go:102,115,149,155,204,210-221`：配置新增autoplayInterval(time.Duration)；新公开Option `SwiperAutoplayInterval(d time.Duration)`默认3s、非正回退3s；timer用cfg间隔；loop按mod回绕，非loop越界停当前页但续排schedule，next!=cur才Set。默认行为/现有API/RM不自动/loop语义不变。示例demos_extra.go:639加默认间隔选项供docs覆盖、基线不变。reverse试做后撤回（PageView有限track 0→2会正向滑两页，不能向后回绕，未发布半成品API）。
+- **验证**：新`uiux_swiper_autoplay_test.go:23`正向1.2s循环page/OnChange序列1→2→0→1且每tick续timer、interval0回退3s；`:89`非loop500ms 1→2→2后timer仍存，手动Set0后下一tick自动到1；既有Swiper三测PASS `.audit/r189-swiper-autoplay-formal.log`。完整ant-mobile PASS28.062s、samples/mobile PASS2.343s；apidiff0仅新增Compatible `SwiperAutoplayInterval`，docs覆盖4.450s。
+- **门禁/边界**：gofmt/vet/internal check/lint0全过；golden1556+16不变；第一次最终全仓全绿（ant25.820s、ant-mobile41.479s、samples53.442s、docs/tutorial61.694s、habit-mobile16.131s、gallery12.288s等），第二次最终全仓全绿（ant31.686s、ant-mobile46.529s、samples67.995s、docs/tutorial83.604s、habit-mobile14.464s等）。只加interval+非loop续排；reverse未发布、拖动暂停/重置timer未接；实证仅Light390×200默认字体3页、page/OnChange/timer未逐帧位移；Dark/Compact/RM/RTL/拖动等未测，旧backlog保留，goal active，审计§187。
+
 ### Round 178：ant-mobile NoticeBar 补齐 delay/speed 上游 props（NoticeBarDelay / NoticeBarSpeedDIP；默认2s/50不变；0延迟与非法速度回退回归）（2026-12-27，goal round 178）
 
 - **对照/发现**：上游`notice-bar.js:13-14,24-31,53-55`公开delay(ms,默认2000)、speed(px/s,默认50)，用于首个timeout与Math.round(distance/speed)s。本地Round176/177已对齐默认值/整秒/Resize状态机，但delay写死2s、speed写死50，缺自定义配置面。

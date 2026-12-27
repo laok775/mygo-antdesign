@@ -4537,3 +4537,26 @@
 
 - 本轮只新增 NoticeBar delay/speed两个动画配置选项并让计时/时长使用它们；默认2s/50结果逐字节不变，未改文本测量/Resize状态机/整秒round/linear/关闭清理/wrap/颜色图标。delay用time.Duration（不是上游毫秒原始数）、speed用裸DIP/秒float32（不是React number）；非法负delay与非法speed按本地文档回退。极快speed导致round≤0时1s下限是本地安全偏差，高速度极端用例未另做像素/定时器正式测试。
 - 实证仅Light390×120默认字体两条长公告的定时器/文本X读数，speed只测100及回退50，delay测500ms/300ms/0；未测Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、非默认主题字号下width换算、自定义极大speed像素行程、运行中Option动态变化（选项本来就构建期静态）。独立DOM MutationObserver仍未实现；旧backlog保留，整体goal active。
+
+## 187. Round 179：ant-mobile Swiper 自动播放补齐 autoplayInterval 并修复非loop末页永久停表（对齐 swiper.js runTimeSwiper；reverse评估后未发布）（2026-12-27，goal round 179）
+
+### 187.1 对照、真实发现
+
+- antd-mobile 5.43.0 `swiper.js:22-26` defaultProps `autoplay:false, autoplayInterval:3000`；`swiper.d.ts:20-22` 的公开 props 为 `autoplay?: boolean | 'reverse'`、`autoplayInterval?: number`、`loop?: boolean`。`runTimeSwiper`（`:231-239`）每 `setTimeout(autoplayInterval)` 后按 autoplay 调用 `swipePrev('auto')` 或 `swipeNext('auto')`，随后**无条件** `runTimeSwiper()` 续排；`swipeNext/swipePrev`（`:210-215`）把当前索引±1交给 `swipeTo`，loop用modulus回绕、非loop用bound夹到 `[0,total-1]`（`:188-197`），因此非loop到边界只是页不变，timer仍存活，手动改页后下一轮仍自动播放。
+- 本地旧 `swiper.go` 只有 `autoplay bool`，间隔写死 `swiperAutoplayInterval=3s`；且 tick 到 `next>=count && !loop` 时直接 `return` 不再 `schedule()`，到末页 timer 消失且之后手动回页也不会恢复。旧探针 Light390×200 page初值1/count3/`SwiperAutoplay(true)`默认间隔：初始 `next=2.936s`；第一tick page2 `next=2.968s ok=true timers1 anim=true`；再推进到末页边界后 `page=2 next=0s ok=false timers=0`；`page.Set(0)`后仍 `next=0s ok=false timers=0`；再等旧interval仍 `page=0 timers=0`（上游应继续自动前进）。旧log `.audit/r189-swiper-autoplay-before.log`，r189探针已删。
+
+### 187.2 实现
+
+- `ant-mobile/swipe.go:102` `swiperConfig` 增 `autoplayInterval time.Duration`；`:115 SwiperAutoplayInterval(d time.Duration)` 新公开Option，默认仍 `swiperAutoplayInterval=3s`，`:149` 构造默认、`:155` 非正值回退默认3s。`:204` timer用 `cfg.autoplayInterval`；`:210-221` tick：`next=cur+1`，loop时 `((next%count)+count)%count` 回绕；非loop越界则 `next=cur` 停在边界但**继续** `schedule()`；`next!=cur` 才 `page.Set`。仍保留 ReduceMotion 不自动翻页、loop=false语义、PageView手滑/PageIndicator/OnChange与默认3s属性，不改既有公开API。
+- 示例 [samples/mobile/demos_extra.go:639](<E:/Project2026/mygo-antdesign/samples/mobile/demos_extra.go#L639>) 添加 `SwiperAutoplayInterval(3*time.Second)`（默认值、基线不变，docs覆盖新导出）。apidiff0，唯一本轮新增导出 `SwiperAutoplayInterval: added`（Compatible）。
+- 审慎未发布 reverse：上游 `autoplay='reverse'` 在 loop=true 的0页用 `swipePrev` 经 `getSwipeToPosition` 向后回绕到末页；本地 `mobile.PageView`（MyGo `ui/mobile/pager.go:34-39`）只有 `count` 页的有限线性track，`X`按`at/count`百分比移动，0→2会沿正向滑过两页且仅建相邻页，不能表达向后一页的回绕。试做期间若以`page.Set(2)`实现reverse会在0→2产生错误方向可见动画，故在提交前撤回所有reverse字段/Option/示例/测试，未发布半成品API；该能力留为边界。
+
+### 187.3 正式回归与验证
+
+- 新增 `ant-mobile/uiux_swiper_autoplay_test.go`：`:10 uiuxSwiperTimerNear` ±100ms Tester余量；`:23 TestUIUXMobileSwiperAutoplayInterval` 以 Light390×200 `SwiperAutoplay(true), SwiperAutoplayInterval(1.2s), SwiperLoop(true)` 验证初始NextTimer约1.2s，三次tick真实page信号/`OnChange`依次 `1→2→0→1`，每tick后仍排下一轮；子测 interval=0 回退默认3s。`:89 TestUIUXMobileSwiperAutoplayNonLoopKeepsTimer` 用500ms/loop=false从page1验证600ms后变2且timer存在，再600ms仍停2且timer仍在，手动`page.Set(0)`后NextTimer仍存在，再600ms自动到1。既有 `TestSwiper`、`TestSwiperNilSignal`、`TestSwiperAutoplay`全PASS；目标log `.audit/r189-swiper-autoplay-formal.log`（包1.148s）。
+- 完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS28.062s、`go test ./samples/mobile -count=1 -timeout 300s` PASS2.343s。gofmt clean、git diff --check、go vet、go run ./internal/check、golangci-lint 0 issues、ant/ant-mobile apidiff0、docsite覆盖PASS4.450s。未改静态示例截图，golden桌面1556/移动16不变；第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant25.820s、ant-mobile41.479s、samples53.442s、samples/mobile4.411s、docs/tutorial61.694s、habit-mobile16.131s、gallery12.288s、gallery-mobile10.450s，其它包均ok）；第二次最终全仓全绿（ant31.686s、ant-mobile46.529s、samples67.995s、samples/mobile3.415s、docs/tutorial83.604s、habit-mobile14.464s、gallery9.226s、gallery-mobile3.193s，其它包均ok）。
+
+### 187.4 边界
+
+- 本轮只新增 autoplayInterval（time.Duration）并修非loop边界续排；autoplay='reverse'未发布，reverse loop视觉回绕不自称完成。上游autoplay还依赖dragging状态暂停timer并在松手重启（swiper.js:242-247）；本地未接PageView拖动状态，手动滑动的暂停/重置节奏未做。未改loop有限页PageView架构/动画库、页指示器、手动翻页、SwiperOnChange初值语义或其它Swiper选项。
+- 实证仅Light390×200默认字体3页、正向loop自定义1.2s与默认回退3s、非loop500ms边界；未逐帧测页面实际位移曲线/速度，仅page/OnChange与timer；未测Dark/Compact/HighContrast/RTL/ReduceMotion、count0/1/大数量、动态interval/autoplay选项（构建期静态）、拖动中暂停与重启。旧backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体goal active。
