@@ -354,6 +354,7 @@ type searchBarConfig struct {
 	onBlur           func()
 	autoFocus        bool
 	showCancel       bool
+	showCancelWhen   func(focus bool, value string) bool
 	clearable        bool
 	showClearOnFocus bool
 	searchIcon       string
@@ -428,9 +429,19 @@ func SearchBarOnCancel(fn func()) SearchBarOption {
 	return func(c *searchBarConfig) { c.onCancel = fn }
 }
 
-// SearchBarShowCancel 显示取消按钮。
+// SearchBarShowCancel 显示取消按钮（本地原 bool 入口；聚焦时显示）。
+// 与 SearchBarShowCancelWhen 同槽，后传者生效。
 func SearchBarShowCancel(b bool) SearchBarOption {
-	return func(c *searchBarConfig) { c.showCancel = b }
+	return func(c *searchBarConfig) { c.showCancel, c.showCancelWhen = b, nil }
+}
+
+// SearchBarShowCancelWhen 按当前焦点与 query 决定是否显示取消按钮（对应
+// antd-mobile showCancelButton 的函数重载 (focus, value) => boolean）。返回
+// true 即显示（即使未聚焦也可显示），false 不显示。与 SearchBarShowCancel
+// 同槽，后传者生效；后传 nil 关闭显示并回到默认隐藏。只决定按钮显隐，不改
+// 取消按钮样式、文案、点击后的清空/失焦/回调或其它选项。
+func SearchBarShowCancelWhen(fn func(focus bool, value string) bool) SearchBarOption {
+	return func(c *searchBarConfig) { c.showCancel, c.showCancelWhen = false, fn }
 }
 
 // SearchBarCancelText 自定义取消按钮文案（antd-mobile cancelText）。空串回落
@@ -649,7 +660,11 @@ func SearchBar(query *ui.Signal[string], opts ...SearchBarOption) ui.Element {
 			})
 		})
 		ui.Dynamic(func() {
-			if !cfg.showCancel || !focus.Get() {
+			showCancel := cfg.showCancel && focus.Get()
+			if cfg.showCancelWhen != nil {
+				showCancel = cfg.showCancelWhen(focus.Get(), query.Get())
+			}
+			if !showCancel {
 				return
 			}
 			suffix := ui.Row().Style(s.Shrink(0), s.MarginStart(dip4), s.Align(s.Center))
