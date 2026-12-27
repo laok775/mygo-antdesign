@@ -217,7 +217,9 @@ func JumboTabs(selected *ui.Signal[int], items []JumboTab, opts ...JumboTabsOpti
 		tok = fallbackToken
 	}
 	scrollState := ui.NewScrollState()
-	scrollSpring := ui.Animation{Spring: ui.SpringOptions{Mass: 1, Stiffness: 300, Damping: 26}}
+	// antd-mobile JumboTabs 经 useTabListScroll 使用 tension300/clamp:true；
+	// 与 Tabs/CapsuleTabs 共用同一clamp采样避免横向滚过居中目标回弹。
+	scrollSpring := clampedSpringAnimation(ui.SpringOptions{Mass: 1, Stiffness: 300, Damping: 26})
 	maskSpring := ui.Animation{Spring: ui.SpringOptions{Mass: 1, Stiffness: 170, Damping: 26}}
 	disabledAt := func(i int) bool { return i >= 0 && i < len(cfg.disabled) && cfg.disabled[i] }
 	nextEnabled := func(from, dir int) int {

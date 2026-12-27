@@ -3145,6 +3145,7 @@
 > **后续（Round167 §175）：** FloatingBubble 拖动 opacity 不由本轮覆盖的边界已关闭：Round167 新增正式回归验证3px阈值内不变、越过阈值后多帧过渡到80%叠白终态、松手回1；Toast/Popup/Tabs等其它动画与Dropdown简化形态仍留原范围。
 > **后续（Round170 §178）：** Popup/CenterPopup 的 react-spring 入场/退场两拍生命周期已补齐正式动效回归（Bottom滑动、Center缩放/opacity且无回弹、退场ghost与焦点归还）；Tabs、Dropdown等其它动画仍留原范围。
 > **后续（Round171 §179）：** Tabs 的墨条x/width及Tabs/CapsuleTabs自动滚动spring也已套用同一clamp语义并固化无过冲回归；Tabs遮罩及其它未列动效仍留原范围。
+> **后续（Round172 §180）：** JumboTabs经同一 `use-tab-list-scroll` 的自动滚动也已套clamp并纳入无过冲正式回归；其Mask与其它未列动效仍留原范围。
 - 无生产源码/API/几何/文案改动；旧 backlog（Notification 600ms/200ms 容器高度、Menu 几何、ghost 退场内容子树、ReduceMotion 等）不变；整体 goal 保持 active。
 
 ## 131. Round 123：复核并固化桌面 Button 的 antd 3px 焦点环几何（2026-12-27，goal round 123）
@@ -4367,3 +4368,30 @@
 
 - 本轮仅改 Tabs/CapsuleTabs 的墨条x/width与自动横向滚动动效；不改选中/禁用/键盘焦点/滚轮用户拖动/内容面板/遮罩渐变绘制、Capsule布局、JumboTabs/TabBar，无API变化。Mask仍是原spring（antd mask也clamp:true，本轮未改未逐帧验证；其原参数近临界，未声称与react-spring数值逐帧相等）。
 - 复用Duration+Easing clamp采样，不是react-spring内部Clamp实现；动画中途再次切换选中/再次滚动会按MyGo Duration过渡从当前值改道，不保留原弹簧速度。实证仅Light standard390宽默认字体的Tabs/Capsule；Dark/Compact/HighContrast、自定义主题/字体尺寸、ReduceMotion、RTL/自动滚动关闭等未另逐帧。旧backlog（Notification容器、Menu固定inline、ghost退场内容子树、Tooltip离开延迟、TextInput长值滚动、其他未移植API等）保留，整体goal active。
+
+> **后续（Round172 §180）：** §179.4中“JumboTabs未改”的边界已关闭：JumboTabs经 `use-tab-list-scroll.js` 的自动滚动同样改为clamped并加入`TestUIUXMobileTabScrollClamped`表驱动。其Mask与其它未列范围仍保留。
+
+## 180. Round 172：ant-mobile JumboTabs 自动横向滚动补齐 use-tab-list-scroll 的 clamp（无过冲）（2026-12-27，goal round 172）
+
+### 180.1 对照、真实发现
+
+- antd-mobile 5.43.0 `jumbo-tabs/jumbo-tabs.js:41-47`与`capsule-tabs/capsule-tabs.js:40-42`都调用 `utils/use-tab-list-scroll.js`；该工具`:7-15`的 scrollLeft `useSpring`为 `config:{tension:300, clamp:true}`（默认 mass1/friction26），`:28-35`仅在`maxScrollDistance>0`且activeIndex有效时滚到居中并夹取[0,max]。JumboTabs没有墨条，仅header的ScrollMask与自动scroll。
+- Round171曾把Tabs墨条/滚动与Capsule滚动套用clamped，但明确保留JumboTabs未改。Round172探针（Light390×180十项`JumboTab{Title,Description:"说明"}`，初始选项一选中，`cur.Set(6)`切第7项，跟踪“选项九”的屏幕X）确认旧 `misc.go:220` raw spring同样过冲：初始x9=548，终态x9=307.5；旧帧6最低300.882（滚动比目标多走约6.618px）→302.935→307.676回摆→307.500停稳（frame21）。即缺口真实，不只是“未验证”。
+
+### 180.2 实现
+
+- `ant-mobile/misc.go:220-223`：JumboTabs的两个spring仍是原参数；只将 `scrollSpring`（`misc.go:222`）从raw `{Mass1,Stiffness300,Damping26}` 改为复用 `clampedSpringAnimation(ui.SpringOptions{Mass:1,Stiffness300,Damping26})`（helper在popup.go:78-101，Round170/171同源）。`misc.go:420 scrollState.ScrollTo(target,0,scrollSpring)`自动改为无过冲曲线。
+- 未改 `maskSpring`（`misc.go:223`仍是raw near-critical spring）、`JumboTab`外观/布局/文案/禁用/键盘/内容面板/API；无新符号。与Tabs/Capsule的clamp语义一致，不新增第三套算法。
+
+### 180.3 验证
+
+- 复用并把既有正式 `ant-mobile/uiux_tabs_motion_test.go:125 TestUIUXMobileTabScrollClamped` 扩展为三入口表驱动：`:137`新增`{"jumbo", JumboTabs(...)}`（十项Title+Description"说明"，视口统一390×180）；原断言完全沿用：逐帧记录“选项九”X，至少3帧、有中间位置、单调不向回走、全程`>=finalX-0.02`、终帧稳定且再推一帧无滞后回弹。既有Tabs/Capsule两子测仍PASS。
+- clamp后Jumbo探针：frame0=548 → frame1=493.821 → frame2=408.737 → frame3=346.532 → frame4=314.109 → frame5=307.500，之后恒307.500直至anim=false；不再低于307.5/无回摆。旧/新日志 `.audit/r181-jumbo-scroll-before.log`（旧最低300.882/回弹307.676）、`.audit/r181-jumbo-scroll-after.log`（clamp后到307.5即平）。临时`r181_jumbo_scroll_probe_test.go`已删。
+- 新表驱动与既有Jumbo测试日志`.audit/r181-tabs-jumbo-formal.log`：TestUIUXMobileTabScrollClamped含tabs/capsule/jumbo三子测PASS，JumboTabs/Arrow/DisabledContentKeyboard全PASS；完整`go test ./ant-mobile -count=1 -timeout 300s` PASS21.283s。
+- 静态门禁全过：gofmt clean、git diff --check、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues、ant/ant-mobile apidiff无本轮变化、docsite `TestSamplesCoverExportedAPI`。无示例/API/静态画面变化，桌面1556张与移动16张golden预期不变。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant30.845s、ant-mobile49.409s、samples71.550s、samples/mobile6.652s、docs/tutorial87.406s、habit-mobile11.566s、gallery12.112s、gallery-mobile4.357s，其它包均ok）；第二次最终全仓全绿（ant28.580s、ant-mobile46.339s、samples51.729s、samples/mobile5.484s、docs/tutorial60.795s、habit-mobile16.839s、gallery10.613s、gallery-mobile4.065s，其它包均ok）。
+
+### 180.4 边界
+
+- 本轮只改JumboTabs自动横向滚动spring（同一clamp采样）；不改Tabs/Capsule墨条与scroll（沿用Round171）、不改任何Mask、JumboTab静态外观/内容/交互、滚动用户拖动/边界目标夹取、TabBar或其它控件。无新API。
+- 仍为Duration+Easing clamp采样，不是react-spring内部Clamp；中途再次选中/滚动会从当前值按Duration过渡，不保留原弹簧速度；停稳后再推进一帧不再移动的既有正式断言保留。实证仅Light390×180默认字体JumboTabs（Tabs/Capsule同表）；Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/自动滚动关闭等未另逐帧。
+- 旧backlog（Notification容器、Menu固定inline、ghost退场内容子树、Tooltip离开延迟、TextInput长值滚动、其它未移植API等）保留，整体goal active。

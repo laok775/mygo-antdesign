@@ -117,18 +117,24 @@ func TestUIUXMobileTabsInkClamped(t *testing.T) {
 	}
 }
 
-// TestUIUXMobileTabScrollClamped 验证 Tabs 与 CapsuleTabs 的自动横向
-// 滚动（tabs.js scrollApi: tension300, clamp:true）不再越过居中目标回弹。
+// TestUIUXMobileTabScrollClamped 验证 Tabs、CapsuleTabs 与 JumboTabs 的
+// 自动横向滚动（tabs.js scrollApi / use-tab-list-scroll.js: tension300,
+// clamp:true）不再越过居中目标回弹。
 // 以未选中但可见的“选项九”屏幕X为标尺：滚动时它单调减小，clamp后不得
 // 低于终态X（旧spring实测可多滚约8px再回弹），且最终停稳。
 func TestUIUXMobileTabScrollClamped(t *testing.T) {
 	items := []string{"选项一", "选项二", "选项三", "选项四", "选项五", "选项六", "选项七", "选项八", "选项九", "选项十"}
+	jumboItems := make([]JumboTab, len(items))
+	for i, title := range items {
+		jumboItems[i] = JumboTab{Title: title, Description: "说明"}
+	}
 	for _, tc := range []struct {
 		name string
 		view func(cur *ui.Signal[int]) ui.Element
 	}{
 		{"tabs", func(cur *ui.Signal[int]) ui.Element { return Tabs(cur, items) }},
 		{"capsule", func(cur *ui.Signal[int]) ui.Element { return CapsuleTabs(cur, items) }},
+		{"jumbo", func(cur *ui.Signal[int]) ui.Element { return JumboTabs(cur, jumboItems) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cur := ui.NewSignal(0)
@@ -137,7 +143,7 @@ func TestUIUXMobileTabScrollClamped(t *testing.T) {
 				ui.Column().Style(s.Width(s.Fill)).Children(func() {
 					tc.view(cur)
 				})
-			}, 390, 120)
+			}, 390, 180)
 			defer tt.Close()
 			tt.Frame()
 			tt.Frame()

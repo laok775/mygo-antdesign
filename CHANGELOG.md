@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Round 172：ant-mobile JumboTabs 自动横向滚动补齐 use-tab-list-scroll 的 clamp（无过冲）（2026-12-27，goal round 172）
+
+- **对照/发现**：antd `jumbo-tabs.js:41-47`调用`utils/use-tab-list-scroll.js:7-15`（scrollLeft useSpring `{tension:300,clamp:true}`，默认mass1/friction26），与Capsule共用；Jumbo无墨条，仅ScrollMask+自动滚动。Round171留下Jumbo未改；Round172探针Light390×180十项Title+Desc“说明”，切第7项：初始选项九X548，终态307.5；旧raw spring最低300.882（多滚约6.618px）→302.935→307.676回弹→307.5（frame21）。
+- **实现**：`misc.go:220-223`仅将Jumbo `scrollSpring`（`:222`）改为复用`clampedSpringAnimation(SpringOptions{Mass1,Stiffness300,Damping26})`（popup.go:78-101）；`:420 ScrollTo`自动无过冲。Mask仍原spring（`:223`），不改布局/外观/键盘/API，无新符号。
+- **验证**：扩展正式`uiux_tabs_motion_test.go:125 TestUIUXMobileTabScrollClamped`表驱动新增`:137 jumbo`（十项Title+Desc，390×180；沿用逐帧X单调、>=final-.02、有中间帧、稳定后再帧不动断言）。clamp后探针548→493.821→408.737→346.532→314.109→307.5后恒307.5至停稳；旧/新log`.audit/r181-jumbo-scroll-{before,after}.log`；r181探针已删。三入口表/new+Jumbo既有测试PASS，完整ant-mobile PASS21.283s。
+- **门禁/边界**：gofmt/diff-check/vet/internal check/lint0/apidiff无变化/docsite覆盖均过；golden预期1556+16不变；第一次最终全仓全绿（ant30.845s、ant-mobile49.409s、samples71.550s、docs/tutorial87.406s、habit-mobile11.566s等），第二次最终全仓全绿（ant28.580s、ant-mobile46.339s、samples51.729s、docs/tutorial60.795s、habit-mobile16.839s等）。只Light390×180默认字体Jumbo（Tabs/Capsule同表）；Mask未改、Dark/Compact/RM/RTL等未测；Duration+Easing采样中断时不保留原spring速度；旧backlog保留，goal active，审计§180。
+
 ### Round 171：ant-mobile Tabs/CapsuleTabs 墨条与自动滚动补齐 react-spring clamp（无过冲）（2026-12-27，goal round 171）
 
 - **对照/发现**：antd-mobile `tabs.js:57-64`墨条x/width、`:67-73`scrollLeft均`{tension300,clamp:true}`（默认mass1/friction26）；`:77-83`mask也clamp。本地`tabs.go:77`墨条与`:287`滚动用`{Mass1,Stiffness300,Damping26}`ζ≈.75无clamp，Capsule`:361`同参。Tabs探针：终态墨条x129..160,w32，旧spring中途maxX163/w35回弹；自动滚动选第7项终态x9=307.5，旧spring先到299.451（多滚约8px）→307.714回摆→307.5。末项目标在MaxX会遮内部过冲，故必须测中部目标。
