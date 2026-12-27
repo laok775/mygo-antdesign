@@ -38,6 +38,7 @@ type popupConfig struct {
 	topRadius     float32 // Picker / Cascader 弹层顶部 8px 圆角
 	closeOnMaskFn func()
 	closeOnSwipe  bool
+	showMask      bool
 }
 
 // PopupPositionOf 设置弹出方向（默认 bottom；center 即 CenterPopup）。
@@ -45,6 +46,10 @@ func PopupPositionOf(p PopupPosition) PopupOption { return func(c *popupConfig) 
 
 // PopupCloseOnMaskClick 点击遮罩关闭（antd-mobile Popup 默认关；false 关闭该行为）。
 func PopupCloseOnMaskClick(b bool) PopupOption { return func(c *popupConfig) { c.closeOnMask = b } }
+
+// PopupShowMask 是否渲染遮罩（antd-mobile Popup mask，默认 true）。false 时
+// 不渲染 Mask/其淡入与点击；浮层本体/位置/圆角/关闭图标/其它关闭路径不变。
+func PopupShowMask(b bool) PopupOption { return func(c *popupConfig) { c.showMask = b } }
 
 // PopupCloseOnSwipe 向屏幕外侧快速轻扫关闭浮层（antd-mobile Popup closeOnSwipe，
 // 默认 false）。仅 PopupBottom 向下、PopupTop 向上生效：在 250ms 内纵向移动
@@ -109,7 +114,7 @@ func Popup(open *ui.Signal[bool], content func(), opts ...PopupOption) ui.Elemen
 	if open == nil {
 		panic("antmobile.Popup: open signal must not be nil")
 	}
-	cfg := popupConfig{position: PopupBottom}
+	cfg := popupConfig{position: PopupBottom, showMask: true}
 	for _, o := range opts {
 		if o != nil {
 			o(&cfg)
@@ -168,24 +173,26 @@ func Popup(open *ui.Signal[bool], content func(), opts ...PopupOption) ui.Elemen
 							alive.Set(false)
 						}
 					})
-					mask := Mask()
-					mask.Style(
-						// 淡入淡出只做视觉：不给 mask 挂 Enter(Opacity 0)——进入态
-						// 未被推进到终值时，元素整体不可交互（点遮罩 / 点关闭全部
-						// 失效，CenterPopup 的回归测试曾因此挂掉）；Exit 淡出保留。
-						ui.Animate(&ui.Transition{Animation: maskSpring, Opacity: true}),
-						s.Exit(s.Opacity(0)),
-					)
-					if cfg.closeOnMask {
-						mask.OnClick(func() {
-							if cfg.closeOnMaskFn != nil {
-								cfg.closeOnMaskFn()
-							}
-							if cfg.onClose != nil {
-								cfg.onClose()
-							}
-							open.Set(false)
-						})
+					if cfg.showMask {
+						mask := Mask()
+						mask.Style(
+							// 淡入淡出只做视觉：不给 mask 挂 Enter(Opacity 0)——进入态
+							// 未被推进到终值时，元素整体不可交互（点遮罩 / 点关闭全部
+							// 失效，CenterPopup 的回归测试曾因此挂掉）；Exit 淡出保留。
+							ui.Animate(&ui.Transition{Animation: maskSpring, Opacity: true}),
+							s.Exit(s.Opacity(0)),
+						)
+						if cfg.closeOnMask {
+							mask.OnClick(func() {
+								if cfg.closeOnMaskFn != nil {
+									cfg.closeOnMaskFn()
+								}
+								if cfg.onClose != nil {
+									cfg.onClose()
+								}
+								open.Set(false)
+							})
+						}
 					}
 					if cfg.position == PopupCenter {
 						buildCenterPopup(cfg, content, tok, open)

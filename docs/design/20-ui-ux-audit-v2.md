@@ -5529,3 +5529,30 @@
 
 - 只新增 `CardOnHeaderClick(func())`/`CardOnBodyClick(func())` 两个指针点击回调，回调不带 React 事件对象；不新增 headerStyle/bodyStyle/className 等其它 Card props；不改变根 CardOnClick 的键盘/role/按压态，也未给区域回调新增焦点/Role/按压态。MyGo OnClick 命中最近 handler 且不冒泡，区域 handler 内手动调用根一次仅为模拟上游 root 冒泡；body 内若含自有 OnClick 的按钮等子节点，其点击仍只命中最内层 handler，不会调用 onBodyClick 或根（本模型限制）；footer 不触发区域回调。
 - 未测 Dark/Compact/HighContrast/自定义主题 token 变化、RTL/RM/DPR、键盘/读屏对区域回调的支持、subtitle-only/extra-only/无 body/空 body/flush/自定义背景/圆角/描边组合、长标题/多行换行、连续多次点击、嵌套交互子控件、事件阻止/多次回调、pointer 按下/抬起状态。测试仅 Light 300×180、标准 Card（title/footer/body/aria），三组回调场景与标题/正文/页脚各一次点击。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 227. Round 219：ant-mobile Popup 补齐 mask/showMask（新 Option PopupShowMask(bool)，默认 true；false 不渲染 Mask/遮罩淡入与遮罩点击；本体/位置/圆角/关闭图标/焦点链路不变）（2026-12-28，goal round 219）
+
+### 227.1 对照、真实发现
+
+- antd-mobile 5.43.0 `popup/popup-base-props.d.ts` 的 `PopupBaseProps` 有 `mask?: boolean`；`popup-base-props.js:3` 的 `defaultPopupBaseProps` 在 `:10` 定义 `mask: true`。`popup.js:78` 用 `props.mask && React.createElement(Mask, {...})` 条件渲染遮罩。本轮前本地 `ant-mobile/popup.go` 在 `ui.For` 的每行无条件 `mask := Mask()`，只在其内部按 `cfg.closeOnMask` 决定是否挂点击；没有配置字段/选项关闭遮罩或其淡入淡出。
+- `CenterPopup` 经 `Popup(..., PopupPositionOf(PopupCenter))` 共用同一 Mask 分支，所以本轮一个 `PopupShowMask` 同时覆盖普通位置与居中入口；不新增 CenterPopup 专属选项。上游尚有 afterClose/afterShow/bodyStyle/bodyClassName/destroyOnClose/disableBodyScroll/forceRender/getContainer/maskStyle/maskClassName/onMaskClick/stopPropagation/closeIcon/onClick 等其它 PopupBase props，本轮不补。
+
+### 227.2 实现
+
+- `ant-mobile/popup.go:41` `popupConfig` 增 `showMask bool`；`:50-52` 在 `PopupCloseOnMaskClick` 后新增 `PopupShowMask(b bool) PopupOption { return func(c *popupConfig) { c.showMask = b } }`（默认开的开关型 bool 选项，对应上游 mask）。`:117` 初始化为 `popupConfig{position: PopupBottom, showMask: true}`；`:176-196` 把既有 `mask := Mask()`、`mask.Style(Animate(maskSpring, Opacity)/Exit(Opacity 0))` 与 `cfg.closeOnMask` 的 OnClick 整块包入 `if cfg.showMask {}`。false 时不创建 Mask（无遮罩绘制、无遮罩淡入/淡出、无遮罩点击命中）。
+- 不改 body 的位置/滑入滑出/圆角、关闭图标（PopupShowCloseIcon 与 CenterPopup 右上角）、OnClose/closeOnMaskFn/CloseOnSwipe、hover/按压等其它逻辑；不改共享 Mask/MaskColor/MaskOpacity API。`samples/mobile/demos.go:333-335` PopupDemo 的底部 Popup 在既有 ShowCloseIcon/CloseOnMaskClick 后显式加 `antmobile.PopupShowMask(true)`，默认画面/交互不变，并覆盖新导出。
+
+### 227.3 实测与验证
+
+- `ant-mobile/uiux_popup_show_mask_test.go:11 TestUIUXMobilePopupShowMask`（Light、390×240、PopupBottom；正文为宽 Fill/高80、居中的 `ui.Text("弹层内容")`；三组均带 `PopupCloseOnMaskClick(true)` 与 OnClose 计数）：
+  - 未传（默认）、`PopupShowMask(true)`、`PopupShowMask(false)` 图像均为 390×240；默认与显式 true 整图 `bytes.Equal`，默认与 false 不同。三者 `Find("弹层内容")` 的 Rect 全等（probe 日志 `{X:169 Y:191.42114 W:52 H:17.157715}`），正文位置不变。
+  - 默认 vs false 逐像素差异恰为 `n=62400`、bbox `(0,0)–(389,159)`，即正文上方 390×160 的遮罩区；正文 y160..239 的采样 `(10,160)/(195,160)/(195,200)/(389,239)` 均相等。遮罩点 `(10,10)` 默认 `{115,115,115,255}`（55% 黑叠白底），false 为 `{255,255,255,255}`（露白底）。
+  - closeOnMask=true 时默认与显式 true 点 `(20,20)` 后 open=false、OnClose=1；false 点同一原遮罩区后 open=true、OnClose=0（不关闭、不触发回调）。
+  - false 且 `PopupShowCloseIcon(true)`：`AccessByRole(ui.RoleButton, loc().Close)` 仍找到关闭按钮；点击后 open=false、OnClose=1。false 下正文放 `ButtonBase`（Label/Text "弹层按钮"，宽 Fill 高80，OnClick 计数）：点击成功次数1、open 仍 true。
+  - CenterPopup 带 `PopupShowMask(false)`、closeOnMask=true、OnClose：正文 "居中弹层内容" 仍显示；`(10,10)` 为白底；点 `(20,20)` 后 open=true、closed=0，确认共用路径的 false 同样无遮罩/无遮罩点击。
+- 新测 PASS `0.05s`，新测加既有 Popup 相关测试 PASS `5.917s`（`.audit/r219-popup-show-mask-formal.log`；含 TestPopup/TestPopupMaskClose/TestCenterPopup/TestCenterPopupCloseIcon/TestPopupCloseIconAboveContent/TestPopupModalFocusTrapAndRestore/TestUIUXMobilePopupSpringMotion/ReopenDuringExit/测试 CloseOnSwipe 等，均无回归）。完整 ant-mobile `21.873s` PASS、samples/mobile `2.198s` PASS；gofmt、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；apidiff 完整日志只有 Compatible changes（本轮 `PopupShowMask: added`，另含前轮未入基线项）、**无 Incompatible**；`TestSamplesCoverExportedAPI` PASS `5.440s`。golden 桌面1556/移动16不变，无 r219 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant24.477s、ant-mobile40.077s、samples53.142s、samples/mobile3.374s、docs/tutorial64.401s、habit-mobile13.199s、gallery11.363s、gallery-mobile5.387s、tools/docsite27.061s，其它包均ok）；第二次最终全仓全绿（ant23.986s、ant-mobile37.376s、samples45.587s、samples/mobile3.776s、docs/tutorial61.062s、habit-mobile14.199s、gallery6.414s、gallery-mobile7.038s、tools/docsite23.483s，其它包均ok）。
+
+### 227.4 边界
+
+- 只新增 `PopupShowMask(b bool)` 遮罩显隐开关（默认 true）；false 不创建 Mask，去掉遮罩绘制/淡入淡出/遮罩点击，保留弹层本体、位置、圆角、进场/退场、关闭图标、OnClose/closeOnMaskFn/CloseOnSwipe 与既有实现；不改共享 Mask/MaskColor/MaskOpacity。不新增 afterClose/afterShow/bodyStyle/bodyClassName/destroyOnClose/disableBodyScroll/forceRender/getContainer/maskStyle/maskClassName/onMaskClick/stopPropagation/closeIcon/onClick 等其它 PopupBase props。false 不是关闭弹层，也不是切换到非模态：Overlay/Modal/焦点管线未改，但本轮未复测 false 下的焦点陷阱、背景阻断或读屏顺序；只验证原遮罩区点击不关闭、关闭图标与正文按钮可用。
+- 未测 Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、Top/Left/Right 方向和不同窗口尺寸、不同内容高度/滚动/安全区；CenterPopup 仅验证 false 的内容/左上白底/点击不关闭，未测其默认与 true 的整图相等、关闭图标或 false+图标组合；未测遮罩/弹层动画中间帧、退场中重开/快速反复开关、closeOnSwipe 与 showMask 组合、多弹层、MaskColor/MaskOpacity 与 false 组合、键盘/Esc/读屏焦点、背景控件点击阻断、动态 Option 修改。测试仅 Light 390×240、底部80高文字正文与一次内容按钮点击、false 下关闭图标一次、CenterPopup false 一组。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。

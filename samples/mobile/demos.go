@@ -332,7 +332,7 @@ func PopupDemo() {
 			})
 		}, antmobile.PopupPositionOf(antmobile.PopupBottom),
 			antmobile.PopupShowCloseIcon(true), antmobile.PopupCloseOnMaskClick(true),
-			antmobile.PopupCloseOnSwipe(true))
+			antmobile.PopupShowMask(true), antmobile.PopupCloseOnSwipe(true))
 		antmobile.Button("居中弹出", antmobile.ButtonOnClick(func() { centerOpen.Set(true) }))
 		antmobile.CenterPopup(centerOpen, func() {
 			ui.Column().Style(s.Padding(16)).Children(func() {
