@@ -143,6 +143,7 @@ type CheckboxOption func(*checkConfig)
 type checkConfig struct {
 	disabled      bool
 	onChange      func()
+	onClick       func()
 	label         string
 	indeterminate bool
 	block         bool
@@ -154,6 +155,11 @@ func CheckboxDisabled(b bool) CheckboxOption { return func(c *checkConfig) { c.d
 
 // CheckboxOnChange 状态切换回调。
 func CheckboxOnChange(fn func()) CheckboxOption { return func(c *checkConfig) { c.onChange = fn } }
+
+// CheckboxOnClick 有效激活回调（对应 antd-mobile Checkbox 的 onClick；本地无
+// 事件对象/参数）。在未禁用的点击或键盘 Enter/Space 激活中最先调用，随后仍
+// 切换 checked 并触发既有 OnChange；禁用时不调用。nil 不改变原有行为。
+func CheckboxOnClick(fn func()) CheckboxOption { return func(c *checkConfig) { c.onClick = fn } }
 
 // CheckboxIndeterminate 半选态（部分子项选中的父项）。
 func CheckboxIndeterminate(b bool) CheckboxOption {
@@ -202,6 +208,9 @@ func Checkbox(checked *ui.Signal[bool], label string, opts ...CheckboxOption) ui
 				cfg.icon,
 			)
 		}, func() {
+			if cfg.onClick != nil {
+				cfg.onClick()
+			}
 			checked.Set(!checked.Get())
 			if cfg.onChange != nil {
 				cfg.onChange()

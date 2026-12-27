@@ -21,6 +21,11 @@ func RadioDisabled(b bool) RadioOption { return func(c *checkConfig) { c.disable
 // RadioOnChange 选中变化回调（切换后的选中项由信号持有）。
 func RadioOnChange(fn func()) RadioOption { return func(c *checkConfig) { c.onChange = fn } }
 
+// RadioOnClick 有效激活回调（对应 antd-mobile Radio 的 onClick；本地无事件
+// 对象/参数）。在未禁用的点击或键盘 Enter/Space 激活中最先调用；即使本项已
+// 选中也会调用，此时既有 OnChange 仍不触发。禁用时不调用；nil 不改变行为。
+func RadioOnClick(fn func()) RadioOption { return func(c *checkConfig) { c.onClick = fn } }
+
 // RadioAriaLabel 无障碍朗读名。
 func RadioAriaLabel(label string) RadioOption { return func(c *checkConfig) { c.label = label } }
 
@@ -73,6 +78,9 @@ func Radio(selected *ui.Signal[int], value int, label string, opts ...RadioOptio
 				cfg.icon,
 			)
 		}, func() {
+			if cfg.onClick != nil {
+				cfg.onClick()
+			}
 			if selected.Get() == value {
 				return
 			}
