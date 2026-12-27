@@ -676,6 +676,12 @@
 - **验证**：`go test ./ant -run Progress -count=1`、`go test ./ant-mobile -count=1`（含 Progress success/渐变与 16 张 mobile golden）通过；gofmt、git diff --check 干净。docs20 §117、CHANGELOG Round109。无 golden/API/行为变化。
 - **仍保留**：Notification 600ms/200ms 容器高度、Menu 几何（本地无独立 Menu 状态）、ghost 退场内容子树、ReduceMotion 等旧 backlog 不变；整体 goal active。
 
+### Round 182（goal round 182，2026-12-27）
+
+- **发现/实现**：上游`result-page.js/css/d.ts`为完整整页结果（主色大圆、状态图标、标题/描述、details超过3条折叠、主/次按钮），本地旧`ResultPage(content)`仅SafeArea+居中。保留旧入口不动，新增`ant-mobile/resultpage.go:100 ResultPageWith(content func(), opts ...ResultPageOption)`及ResultPageDetail/Option/Status/Title/Description/Icon/Details/PrimaryButton/SecondaryButton/BackgroundColor（:9-69）。根Draw按header实宽比例画440vw大圆下弧(:129-141)，白32px图标/FontSize10标题/60%白FontSize6描述，details前3条可展开/折起(:176-215)，正文上移100(:221-229)，底部次前主后Large solid Block按钮(:231-255)。全走MobileToken/既有Button，未改MyGo。非golden的samples/mobile ResultPageDemo升620px完整两态并覆盖全部新导出，末尾保留200px旧ResultPage示例供inventory。
+- **验证**：`ant-mobile/uiux_result_page_test.go:9 TestUIUXMobileResultPageFull` Light390×620等待态、前3条详情/展开折回、主次按钮各1、顶部主色像素；`:71 ...StatusIcon`5映射。两测PASS `.audit/r192-resultpage-formal.log`，既有Result三测同轮PASS；临时离屏PNG `.audit/r192-resultpage-light.png`目检后探针已删。完整ant-mobile27.233s PASS、samples/mobile3.013s PASS（先旧ResultPage覆盖失败，补旧版示例后过）、docs覆盖6.250s；gofmt/vet/internal check过，lint首报测试QF1001已改并复跑0，apidiff仅11个Compatible added无Incompatible；golden1556/16不变，无r192探针。第一次最终全仓全绿（ant30.812s、ant-mobile52.659s、samples75.036s、samples/mobile8.561s、docs/tutorial106.009s、habit-mobile36.474s、gallery12.214s等），第二次最终全仓全绿（ant33.474s、ant-mobile56.628s、samples79.186s、samples/mobile5.353s、docs/tutorial103.336s、habit-mobile22.901s、gallery10.574s、gallery-mobile5.287s等）。
+- **边界**：旧ResultPage不迁移样式；With只收字符串+同步func()（非ReactNode/非Promise错误流/非任意details节点），title空不校验、无默认正文，背景仅s.Color，圆底弧是比例近似非DOM层；仅Light390×620默认字体目检，Dark/Compact/HighContrast/RTL/RM/长文案/窄屏/DPR未测，未加golden；旧backlog保留，goal active，审计§190。
+
 ### Round 181（goal round 181，2026-12-27 17:xx）
 
 - **发现/实现**：上游PullToRefresh公开refreshingText/completeText；本地上轮默认Locale文案无按实例覆盖。`swipe.go:480-481,502-508,607-613` ptrConfig加refreshingText/completeText，新Option `PullToRefreshRefreshingText(string)`、`PullToRefreshCompleteText(string)`，空串回落Locale.PullLoading/PullDone。沿用shown/completed/completeDelay状态机与几何/默认/API不变。示例demos_extra.go:1119-1120传默认值供docs覆盖。

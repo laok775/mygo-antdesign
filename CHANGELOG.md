@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Round 182：ant-mobile ResultPage 新增完整形态 ResultPageWith（头部状态图标/标题/描述/详情折叠/主次按钮；保留旧简版）（2026-12-27，goal round 182）
+
+- **对照/发现**：上游`result-page.js/css/d.ts`是完整整页结果（主色大圆背景、状态图标、标题/描述、details超过3条折叠、底部主/次按钮），d.ts公开primaryButtonText/secondaryButtonText与on*Click、--background-color。本地旧`ResultPage(content)`仅SafeArea+居中包装，示例手工用Result/Button仿造局部，缺头部/详情折叠/内置按钮区。
+- **实现**：新 `ant-mobile/resultpage.go:100 ResultPageWith(content func(), opts ...ResultPageOption)`，旧ResultPage不动。导出ResultPageDetail/Option/Status/Title/Description/Icon/Details/PrimaryButton/SecondaryButton/BackgroundColor（:9-69）；状态映射图标(:73-86)，默认info/默认主色。根Draw按header实宽比例画440vw大圆下弧（:129-141）、32px白图标、FontSize10白标题、60%白FontSize6描述、details前3条可展开/收起(:176-215)、正文上移100(:221-229)、底部次前主后等高Large solid Block按钮(:231-255)。全走MobileToken/既有Button，无新依赖未改MyGo。samples/mobile ResultPageDemo改620px完整With（等待支付/成功两态覆盖所有新导出），末尾保留200px旧ResultPage兼容示例以过inventory；不在16张移动golden内。
+- **验证**：`ant-mobile/uiux_result_page_test.go:9 TestUIUXMobileResultPageFull` Light390×620等待态、标题/描述/正文/前3条details、第4条初始隐藏、点展开/折回、主次按钮各回调1、默认蓝色顶部像素；`:71 TestUIUXMobileResultPageStatusIcon` 5状态映射。目标两测PASS `.audit/r192-resultpage-formal.log`（包0.597s），既有Result/ResultPage/ResultStatusSemanticsAndDocs同轮PASS；离屏图`.audit/r192-resultpage-light.png`目检并通过，探针已删。完整ant-mobile PASS27.233s、samples/mobile PASS3.013s（先因旧ResultPage无直接调用失败，补旧版示例后过）；docs覆盖PASS6.250s；gofmt/diff-check/vet/internal check过；lint首报测试QF1001已修并复跑0 issues；apidiff仅11个Compatible added、无Incompatible；golden桌面1556/移动16不变。
+- **门禁/边界**：第一次最终全仓全绿（ant30.812s、ant-mobile52.659s、samples75.036s、samples/mobile8.561s、docs/tutorial106.009s、habit-mobile36.474s、gallery12.214s、gallery-mobile6.687s等），第二次最终全仓全绿（ant33.474s、ant-mobile56.628s、samples79.186s、samples/mobile5.353s、docs/tutorial103.336s、habit-mobile22.901s、gallery10.574s、gallery-mobile5.287s等）。只新增With完整形态，旧ResultPage(content)签名/样式/居中不动、需调用方迁移；只收字符串和同步func()回调（无ReactNode/details任意节点/Promise错误流/事件对象），title空不校验、没有默认正文或强制按钮；背景只收s.Color，弧线是按头部实宽440vw比例的Painter.Fill近似、不是DOM原生层，极端宽度/缩放/折行未验；仅Light390×620默认字体/一次静态目检，Dark/Compact/HighContrast/RTL/ReduceMotion/长文案/窄屏/DPR/焦点顺序未逐项测，未加独立golden；旧backlog保留，goal active，审计§190。
+
 ### Round 181：ant-mobile PullToRefresh 补齐 refreshingText / completeText 文本props（新 Option：默认回落 Locale；自定义加载中与刷新成功文案）（2026-12-27，goal round 181）
 
 - **对照/发现**：上游`pull-to-refresh.d.ts:5-8`公开pulling/canRelease/refreshing/completeText，js:13-31,145-153按status渲染；上轮本地完成态/延时已有但只能靠全局Locale改文案，无按实例覆盖refreshing/complete文案入口。

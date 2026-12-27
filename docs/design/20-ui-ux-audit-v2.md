@@ -4609,3 +4609,32 @@
 
 - 本轮仅新增两处字符串文案覆盖；不实现上游 `pullingText`/`canReleaseText`（MyGo原生手势未暴露pulling/canRelease阶段，PullDown/PullRelease仍预留），不实现ReactNode任意元素/自定义 `renderText(status)` 渲染回调；不新增 `headHeight`/`threshold` 等上游几何props。完成态期间原生spinner：本轮r191探针结果——直接信号进入completed态，比较相隔100ms的像素 `diffPixels=0, anim=false, frameReq=false, timers=1`（`.audit/r191-pull-refresh-spinner-before.log`），但该路径没有触发MyGo真实overscroll绘制；尝试本地直接Finger下拉因Tester没有公开overscroll设置而 `fired=0`（`.audit/r191-pull-refresh-gesture-probe.log`），故真实手势+原生spinner在完成态是否仍转仍未验证，MyGo源码未改；r191临时探针已删。
 - 本轮未重新测Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/长文案换行或截断、空串/空白串区别（仅空串回落）、不同DPR。Promise resolve/reject错误流、completeText等ReactNode和pulling/canRelease文案、原生手势spinner视觉边界继续保留；旧backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体goal active。
+
+## 190. Round 182：ant-mobile ResultPage 新增完整形态 ResultPageWith（状态图标/标题/描述/详情折叠/主次按钮；保留旧简版）（2026-12-27，goal round 182）
+
+### 190.1 对照、真实发现
+
+- antd-mobile 5.43.0 `components/result-page/result-page.js` 与 `result-page.css` 渲染的是完整整页结果：主色大圆背景、头部状态图标、标题、描述、最多3条默认可见的 `details`（更多可折叠）、白色内容区和底部主/次按钮；`result-page.d.ts:1-23` 提供 `status/title/description/icon/details/children/primaryButtonText/secondaryButtonText/onPrimaryButtonClick/onSecondaryButtonClick`，并有 `--background-color` 覆盖。
+- 本地旧 [ant-mobile/result.go:297](<E:/Project2026/mygo-antdesign/ant-mobile/result.go#L297>) `ResultPage(content func())` 只是 SafeArea + 居中内容包装。示例只能手工用 `Result`/`Button` 仿造局部；没有状态图标、主色圆背景、描述/详情折叠与内置底部按钮区，也没有对应 API。这是肉眼可见的整页控制项缺项，而非再调一条文案或间距。
+
+### 190.2 实现（兼容新增，不改旧入口）
+
+- 新文件 `ant-mobile/resultpage.go` 保留旧 `ResultPage` 原样，新增 `ResultPageWith(content func(), opts ...ResultPageOption) ui.Element`（:100）。导出：`ResultPageDetail{Label,Value,Bold}`（:9）、`ResultPageOption`（:16）、`ResultPageStatus(ErrorBlockStatus)`（:33）、`ResultPageTitle`（:38）、`ResultPageDescription`（:43）、`ResultPageIcon`（:48）、`ResultPageDetails`（:51）、`ResultPagePrimaryButton(text string, onClick func())`（:57）、`ResultPageSecondaryButton`（:63）、`ResultPageBackgroundColor(s.Color)`（:69）。nil Option 跳过；全部颜色/字号/间距取 `MobileToken`/既有 `dip` 基准，按钮复用既有 `Button`，无新依赖、未改 MyGo。
+- 状态图标默认 info；`ResultSuccess`/`ErrorBlockDefault`→CheckCircleFill，`ResultError`/`ErrorBlockDisconnected`→CloseCircleFill，`ResultWaiting`/`ErrorBlockBusy`→ClockCircleFill，`ErrorBlockStatus("warning")`→ExclamationCircleFill，其余→InformationCircleFill（`resultPageStatusIcon` :73-86）；`ResultPageIcon` 显式覆盖优先。
+- 根 `Column` Stretch/Grow/Shrink、Relative/OverflowClip、灰底 `tok.Box`（:121-125）。`root.Draw` 读取 header 实测 bounds（:129-141）：以头部实宽 440vw 比例画同比例下弧（直径=4.4×头部宽，半径 `hb.W*2.2`），圆心水平偏移 `-dip20`，底边落在 header 底；默认 `tok.Primary`，可由 `ResultPageBackgroundColor` 覆盖。只露圆底弧、不是独立 DOM 层。
+- Header `Padding(dip20)`/`PaddingBottom(dip100)`、居中（:145-148）；32px 白色状态图标（:150-156）；标题 `tok.FontSize10`/白/行高1.4/居中（:157-165）；描述 `tok.FontSize6`/白 `TextLightSolid.Alpha(0.6)`/行高1.4/上8下24（:166-175）；空 title/description 不渲染。正文 `Column` Stretch/Grow/Shrink Relative `MarginTop(-dip100)` `Padding(dip12)`（:221-229），`content` 非 nil 才调用，白色内容卡由调用方给出。
+- details 行 `Row` `Width Fill`/`Justify SpaceBetween`/下间距5，Label/Value `tok.FontSize6` 白色，`Bold` 时整行 `FontWeight(600)`（:176-200）。超过3条用内部 `ui.NewSignal(false)` 的 `expanded`：初始只渲染前3条；折叠按钮为 `ButtonBase`（RoleButton、`Label(loc().CollapseExpand)`），下/上箭头由 `ui.Dynamic` 切换、60% 白（:201-215），点击在展开全部/折回前3条之间切换（:214）。该入口按详情行结构收 `[]ResultPageDetail`，不是任意节点。
+- Footer 仅任一按钮文案非空才建（:231-255）：`Row` Stretch/AlignCenter/Gap12/Padding12/Bottom24；次按钮在前、主按钮在后，各外包 `Box` Grow1/Basis0，内部既有 `Button(..., ButtonFill(FillSolid), ButtonSize(SizeLarge), ButtonBlock(), ...)`；主按钮另带 `ButtonColor(ColorPrimary)`。回调闭包同步执行，文案空则对应按钮不建。
+- `samples/mobile/demos_extra.go` 的 `ResultPageDemo`（不在16张移动golden内）从280px旧 `Result` 仿造升级为620px 完整 `ResultPageWith`：等待支付（4条详情、强调色圆背景、`ResultPageIcon`）、模拟支付成功（成功状态、3条详情），底部次/主按钮更新信号文案；两态涵盖所有新导出、详情展开和按钮切换。末尾保留一个200px旧 `antmobile.ResultPage(` 简化示例并说明仅兼容，满足 inventory 对旧导出的直接调用且不丢失旧版回归展示。
+
+### 190.3 正式回归、目检与验证
+
+- 新 `ant-mobile/uiux_result_page_test.go:9 TestUIUXMobileResultPageFull`：Light390×620，`ResultWaiting`、标题、描述、4条 details（含 `Bold`）、正文 `ui.Text` 与两按钮；断言头部/详情/正文/按钮文案存在，超过3条时的第4条初始不出现；顶部像素 `B` 明显高于 `R/G`（默认主题蓝圆背景）；点 `loc().CollapseExpand` 展开第4条再点折回；点「稍后查看」「完成」后 secondary/primary 各1。`:71 TestUIUXMobileResultPageStatusIcon` 表测 5 种状态→图标。最后lint去Morgan修复后重跑两测 PASS `.audit/r192-resultpage-formal.log`（包0.597s）；此前既有 `TestResult`/`TestResultPage`/`TestResultStatusSemanticsAndDocs` 同轮 PASS（0.424s）。
+- 离屏临时探针渲染 Light390×620 PNG（`.audit/r192-resultpage-light.png`，gitignored、探针已删）：目检主色圆顶弧、白图标/标题/60%白描述、前3条详情与折叠箭头、白色 Card 内容上移覆盖弧底、底部次/主按钮与灰底均可见；随后删 `r192_resultpage_probe_test.go`，`ant-mobile` 无 r192 文件。未纳入 screenshot baseline，不替换 golden。
+- 完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS27.233s、`go test ./samples/mobile -count=1 -timeout 300s` PASS3.013s（后者先因旧 ResultPage 导出无直接调用失败，补旧版小示例后通过）；`go test ./tools/docsite -run '^TestSamplesCoverExportedAPI$' -count=1` PASS6.250s。`gofmt` clean、`git diff --check`、`go vet ./...`、`go run ./internal/check` 通过；golangci-lint 首次报测试条件 QF1001（De Morgan），改成等价条件后复跑 0 issues；`api/ant-mobile.txt` apidiff 仅列 11 个 Compatible added（ResultPageWith、ResultPageOption/Detail、9 个 Option/类型），无 Incompatible。golden 桌面1556/移动16不变。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant30.812s、ant-mobile52.659s、samples75.036s、samples/mobile8.561s、docs/tutorial106.009s、habit-mobile36.474s、gallery12.214s、gallery-mobile6.687s、tools/docsite29.046s，其它包均ok）；第二次最终全仓全绿（ant33.474s、ant-mobile56.628s、samples79.186s、samples/mobile5.353s、docs/tutorial103.336s、habit-mobile22.901s、gallery10.574s、gallery-mobile5.287s、tools/docsite40.850s，其它包均ok）。
+
+### 190.4 边界
+
+- 本轮只新增 `ResultPageWith` 完整形态，不改旧 `ResultPage(content)` 的签名/样式/居中行为；旧调用不会自动变成新布局，调用方需迁移到 With。没有强制校验 title，只按空字符串省略标题/描述/按钮；未加默认按钮或默认正文卡片，正文仍由调用方传入。
+- 只收字符串（title/description/details Label/Value/按钮文案）与同步 `func()` 回调；不收 ReactNode/自定义元素进入 details/标题、不接受 Promise/异步错误流或事件对象、不实现 `renderText` 等额外扩展。`--background-color` 在本实现为 `s.Color`，不支持图片等其他 CSS background；大圆底弧是按头部实宽与上游440vw比例近似并用 `Painter.Fill` 绘制，不是上游 CSS/DOM 原生层，极端宽度/缩放/折行未验证。
+- 仅回归/目检 Light390×620 默认字体（以及既有全包移动测试的 Light+Dark 16 golden，未动相关控件），未逐一看 Dark/Compact/HighContrast/自定义主色/`ResultPageBackgroundColor` 自定义图、RTL/ReduceMotion/长文案换行/截断/不同 DPR/窄屏；未验证滚动或键盘焦点顺序、动效/过渡（上游结果页本身以静态布局为主）。未新增独立 golden。旧backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体goal active。

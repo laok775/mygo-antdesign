@@ -942,8 +942,9 @@ Dialog 标题 25/正文 20/按钮 45、Modal 主按钮 49、NoticeBar 40 等）�
   `Avatar` 默认圆角 4px 不再被零值哨兵覆盖；`Button` 无边框高度按 border-width 0；
   示例弹层补关闭入口。- **已知边界**：`ResultPage` 仍为简单整页包装（保留既有 `func(func())` 签名），
   `TreeSelect` / `Dropdown` 维持本地简化交互形态；`Segmented` / `Tabs` 指示块在原记录
-  为静态重排，**已在 §12.7 补齐滑动动画**；`ResultPage` 完整 antd 头部布局待后续以
-  兼容新增选项补充。
+  为静态重排，**已在 §12.7 补齐滑动动画**；`ResultPage` 完整 antd 头部布局已在
+  Round182（docs20 §190）通过兼容新增 `ResultPageWith(content, opts...)` 补齐，旧
+  `ResultPage(content)` 仍保留为简单包装，调用方需迁到 With 才有完整形态。
 
 
 ### 12.7 交互状态与动效逐控件复核（2026-12-19 第四轮）

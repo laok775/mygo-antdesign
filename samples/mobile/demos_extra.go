@@ -1186,45 +1186,79 @@ func SwipeActionDemo() {
 // /sample
 
 // sample:resultPageDemo
-// ResultPageDemo 整页结果布局（限定 280px 宿主内展示，可切换支付状态）。
+// ResultPageDemo 完整结果页（620px 宿主内展示头部、详情折叠、内容卡与底部按钮）。
 func ResultPageDemo() {
 	paid := ui.NewSignal(false)
 	ui.Column().Style(s.Gap(8), s.AlignSelf(s.Stretch)).Children(func() {
 		host := ui.Box().Style(
-			s.Height(280), s.AlignSelf(s.Stretch), s.Overflow(s.Clip),
+			s.Height(620), s.AlignSelf(s.Stretch), s.Overflow(s.Clip),
 			s.Background(s.Palette.Background),
 			s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(8),
 		)
+		note := ui.NewSignal("")
 		host.Children(func() {
-			antmobile.ResultPage(func() {
-				ui.Dynamic(func() {
-					if paid.Get() {
-						antmobile.Result("支付成功",
-							antmobile.ResultDescription("订单已提交，预计明天送达"),
-							antmobile.ResultButtons(func() {
-								ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Justify(s.Center), s.MarginTop(16)).Children(func() {
-									antmobile.Button("再来一单", antmobile.ButtonColor(antmobile.ColorPrimary),
-										antmobile.ButtonSize(antmobile.SizeSmall),
-										antmobile.ButtonOnClick(func() { paid.Set(false) }))
-								})
-							}))
-						return
-					}
-					antmobile.Result("等待支付",
-						antmobile.ResultIcon(antmobile.IconClockCircleFill),
-						antmobile.ResultColor(s.Palette.Accent),
-						antmobile.ResultDescription("订单已创建，请在 30 分钟内完成支付"),
-						antmobile.ResultButtons(func() {
-							ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Justify(s.Center), s.MarginTop(16)).Children(func() {
-								antmobile.Button("模拟支付成功", antmobile.ButtonColor(antmobile.ColorPrimary),
-									antmobile.ButtonSize(antmobile.SizeSmall),
-									antmobile.ButtonOnClick(func() { paid.Set(true) }))
+			ui.Dynamic(func() {
+				note.Get()
+				if paid.Get() {
+					antmobile.ResultPageWith(func() {
+						antmobile.Card(func() {
+							ui.Text(func() string {
+								if v := note.Get(); v != "" {
+									return v
+								}
+								return "订单已生成，可在订单页查看配送进度"
 							})
-						}))
-				})
+						})
+					},
+						antmobile.ResultPageStatus(antmobile.ResultSuccess),
+						antmobile.ResultPageTitle("支付成功"),
+						antmobile.ResultPageDescription("预计明天送达，请留意配送通知"),
+						antmobile.ResultPageDetails([]antmobile.ResultPageDetail{
+							{Label: "订单号", Value: "A1024"},
+							{Label: "金额", Value: "¥128.00", Bold: true},
+							{Label: "支付方式", Value: "在线支付"},
+						}),
+						antmobile.ResultPageSecondaryButton("查看物流", func() { note.Set("已打开物流信息") }),
+						antmobile.ResultPagePrimaryButton("再来一单", func() { paid.Set(false); note.Set("") }),
+					)
+					return
+				}
+				antmobile.ResultPageWith(func() {
+					antmobile.Card(func() {
+						ui.Text(func() string {
+							if v := note.Get(); v != "" {
+								return v
+							}
+							return "订单已创建，请在 30 分钟内完成支付"
+						})
+					})
+				},
+					antmobile.ResultPageStatus(antmobile.ResultWaiting),
+					antmobile.ResultPageIcon(antmobile.IconClockCircleFill),
+					antmobile.ResultPageBackgroundColor(s.Palette.Accent),
+					antmobile.ResultPageTitle("等待支付"),
+					antmobile.ResultPageDescription("订单已创建，请在 30 分钟内完成支付"),
+					antmobile.ResultPageDetails([]antmobile.ResultPageDetail{
+						{Label: "订单号", Value: "A1024"},
+						{Label: "金额", Value: "¥128.00", Bold: true},
+						{Label: "支付方式", Value: "在线支付"},
+						{Label: "配送地址", Value: "示例路 1 号"},
+					}),
+					antmobile.ResultPageSecondaryButton("稍后支付", func() { note.Set("订单已保留，可稍后继续支付") }),
+					antmobile.ResultPagePrimaryButton("模拟支付成功", func() { paid.Set(true); note.Set("") }),
+				)
 			})
 		})
-		ui.Text("ResultPage 撑满宿主并居中内容；限定 280px 宿主，避免占满整页。").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+		ui.Box().Style(
+			s.Height(200), s.AlignSelf(s.Stretch), s.Overflow(s.Clip),
+			s.Background(s.Palette.Background),
+			s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(8),
+		).Children(func() {
+			antmobile.ResultPage(func() {
+				antmobile.Result("旧版简化包装", antmobile.ResultDescription("兼容旧调用：仅 SafeArea + 居中内容"))
+			})
+		})
+		ui.Text("ResultPage 旧版简化包装（仅兼容保留）；ResultPageWith 为完整形态（620px 宿主内展示）：状态图标/标题/描述、详情折叠、内容卡与底部主次按钮。").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 	})
 }
 
