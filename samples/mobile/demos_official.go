@@ -633,7 +633,7 @@ func EmptyOfficial() {
 	ui.Column().Style(s.Gap(6), s.AlignSelf(s.Stretch), s.Align(s.Center)).Children(func() {
 		antmobile.Empty(
 			antmobile.EmptyDescription("暂无收藏，点击空状态区域试试"),
-			antmobile.EmptyOnClick(func() { hits.Set(hits.Peek() + 1) }),
+			antmobile.EmptyOnClick(func() { hits.Set(hits.Peek() + 1) }), antmobile.EmptyImage(ui.Element{}),
 		)
 		ui.Text(func() string {
 			if hits.Get() == 0 {

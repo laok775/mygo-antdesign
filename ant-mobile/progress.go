@@ -16,11 +16,17 @@ type EmptyOption func(*emptyConfig)
 
 type emptyConfig struct {
 	description string
+	image       ui.Element
 	onClick     func()
 }
 
 // EmptyDescription 空状态描述（默认 Locale「暂无数据」）。
 func EmptyDescription(text string) EmptyOption { return func(c *emptyConfig) { c.description = text } }
+
+// EmptyImage 自定义空状态图像（对应 antd-mobile Empty 的 image 自定义节点形态；
+// 本地接受 ui.Element）。有效元素替换内置插图，尺寸/内容/样式由调用方配置；
+// 零值/无效元素回落内置 SVG 图。不改 description、OnClick 或默认插图。
+func EmptyImage(img ui.Element) EmptyOption { return func(c *emptyConfig) { c.image = img } }
 
 // EmptyOnClick 点击回调（整块可点击的场景）。
 func EmptyOnClick(fn func()) EmptyOption { return func(c *emptyConfig) { c.onClick = fn } }
@@ -50,6 +56,10 @@ func Empty(opts ...EmptyOption) ui.Element {
 	col.Children(func() {
 		imgRow := ui.Row().Style(s.AlignSelf(s.Stretch), s.Justify(s.Center))
 		imgRow.Children(func() {
+			if cfg.image.Valid() {
+				cfg.image.ReparentTo(imgRow)
+				return
+			}
 			if svg, ok := parseSVG(emptyIconSVG); ok {
 				ui.Image(svg).Style(s.Width(dip64), s.Height(dip41))
 			}

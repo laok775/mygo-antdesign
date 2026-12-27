@@ -5867,3 +5867,24 @@
 
 - 只新增 `InputAutoFocus(bool)` 与 `TextAreaAutoFocus(bool)`（均默认 false）；true 在构建时调用一次 MyGo AutoFocus，由 beforeLayout 在元素已显示/可聚焦/非禁用时请求初始焦点；不实现持续抢焦/每次更新重聚焦。与 Round227 `SearchBarAutoFocus` 的机制相同但互不影响；Input 聚焦后可驱动既有 OnlyShowClearWhenFocus/清除显隐与 KeepFocus，未改 OnChange/OnSubmit/OnClear/ReadOnly/MaxLength/Password/ShowCount/Disabled/Form/样式/颜色/边框/布局；TextArea 不改 rows/count/maxLength 等。未新增原生 Input 的 onFocus/onBlur/onCompositionStart/onCompositionEnd/min/max/enterKeyHint/onEnterPress 等其它属性，也不改 SearchBar 的其它 props。
 - 未测 Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、初始隐藏后条件显示/AutoFocus 重来、多个 Input/TextArea/SearchBar 同时 AutoFocus 竞争、ReadOnly+AutoFocus、Password+AutoFocus、MaxLength/ShowCount/rows 与 AutoFocus 组合、Form/Dialog/Overlay/真实窗口焦点、真实 IME、外部按钮失焦/再次聚焦、按住清除时的焦点/回调计数、动态 Option、disabled 下 Type 尝试、键盘读屏及动画中间帧。测试仅 Light300×100 Input 与 Light300×140 TextArea（空值初始、一次 Type/Frame，Input 预填 abc+AllowClear 的清除显隐，Input/TextArea Disabled 不聚焦）；无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 240. Round 232：ant-mobile Empty 补齐自定义 image（新 Option EmptyImage(ui.Element)；有效节点替换内置插图并居中保留描述布局，零值/无效回落默认；不改 description/OnClick）（2026-12-28，goal round 232）
+
+### 240.1 对照、真实发现
+
+- antd-mobile 5.43.0 的 `empty/empty.d.ts:3-6` 中 `EmptyProps` 有 `image?: ReactNode`、`imageStyle?: CSSProperties`、`description?: ReactNode`（虽标 deprecated，仍是公开导出）；`empty/empty.js:8-27` 的 renderImageNode：image 为 undefined 渲染内置 EmptyIcon（应用 imageStyle），为 string 渲染带 `adm-empty-image` class/alt="empty" 的 img，否则直接把任意 ReactNode 作为图像返回。`empty/empty.css:8-15` 的 image-container 为 flex 居中，默认图宽64/intrinsic高；description margin-top8、弱色/字号6。本地 Empty 此前只有 EmptyDescription/EmptyOnClick，imgRow 无条件绘制内置 `emptyIconSVG`（64×41），无自定义 image 入口。
+- probe（`.audit/r232-empty-image-probe.log`，Light300×160）实测默认 vs `EmptyImage(ui.Element{})` 整图相等；`EmptyImage(ui.Box().Style(s.Width(dip64), s.Height(dip41), s.Background(s.Hex("#ff0000"))))` 整图与默认不同；三者描述矩形同为 `{X:122,Y:73,W:56,H:18.47754}`；自定义红块在 x150 的 y24/44/64 为纯红，y65 与默认一致（白），即替换原64×41图且保持居中与描述布局。
+
+### 240.2 实现
+
+- `ant-mobile/progress.go:17-21` emptyConfig 增 `image ui.Element`；`:26-29` 新 `EmptyImage(img ui.Element) EmptyOption`（对应上游 Empty 的自定义节点形态；本地只收 MyGo 元素），保存 `cfg.image`。`:59-60` Empty 的 imgRow.Children 中若 `cfg.image.Valid()` 则 `cfg.image.ReparentTo(imgRow)` 后 return；零值/无效元素走原 parseSVG(emptyIconSVG) 回落和 `ui.Image(svg).Style(Width64,Height41)`。有效自定义图不强制宽高/样式（同上游 ReactNode 直接替换，由调用方构造 ui.Element 决定），description 的 margin-top8/颜色/字号及 EmptyOnClick/对齐/内边距路径均不改。示例 `samples/mobile/demos_official.go:636` EmptyOfficial 追加 `EmptyImage(ui.Element{})`，覆盖导出且默认空图/布局不变。
+
+### 240.3 实测与验证
+
+- `ant-mobile/uiux_empty_image_test.go:11 TestUIUXMobileEmptyImage`（Light300×160，EmptyDescription "没有数据"）：未传 vs `EmptyImage(ui.Element{})` 整图 `bytes.Equal`（零值回落内置空图）；`EmptyImage(自定义64×41红Box)` 整图与默认不同；三者描述矩形完全相同 `{X:122,Y:73,W:56,H:18.47754}`；自定义图上 x150 的 y=24/44/64 像素为纯红 `{255,0,0,255}`，默认同点非纯红，x150,y65 的自定义像素与默认相等（红块只占41高并以中心列居中）。自定义元素在 view 内构造并用 `ui.Box().Style(s.Width(dip64),s.Height(dip41),s.Background(s.Hex("#ff0000")))`，验证 ReparentTo 后正常显示。
+- 新测单独运行 PASS `0.23s`（包1.630s），组合回归中显示 PASS `0.01s`；新测加 `-run Empty` 命中的既有 TestEmpty/TestRadioGroupNilSignalEvenWhenEmpty/TestLineChartEmptyPoints PASS `0.354s`（`.audit/r232-empty-image-formal.log`）。完整 ant-mobile `17.139s` PASS、samples/mobile `2.060s` PASS；gofmt、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；apidiff 完整日志 93 行只有 Compatible changes（本轮 `EmptyImage: added`，另含前轮未入基线项）、**无 Incompatible**；`TestSamplesCoverExportedAPI` PASS `6.188s`。golden 桌面1556/移动16不变，无 r232 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant22.226s、ant-mobile39.865s、samples48.354s、samples/mobile8.913s、docs/tutorial66.953s、habit-mobile7.878s、gallery9.917s、gallery-mobile4.658s、tools/docsite28.302s，其它包均ok）；第二次最终全仓全绿（ant24.146s、ant-mobile48.298s、samples64.509s、samples/mobile7.231s、docs/tutorial90.575s、habit-mobile27.451s、gallery9.585s、gallery-mobile4.871s、tools/docsite30.338s，其它包均ok）。
+
+### 240.4 边界
+
+- 只新增 `EmptyImage(ui.Element)`，有效元素替换内置空图并居中占位；零值（`ui.Element{}`；值类型不能传 nil）/无效元素回落默认。自定义图由调用方决定尺寸/内容/样式，不强制64×41；同尺寸时 description 位置不变，尺寸不同则按列布局自然变化（与上游直接节点相同）。不改 EmptyDescription（空串仍不显示）/EmptyOnClick/默认对齐/内边距24/默认图/颜色字号；未新增 imageStyle、string URL img、alt/lazy/onError 等其它上游 image 形态；上游 Empty 的 deprecated 状态不作更改。示例用 `ui.Element{}` 而非 nil（nil 不能作为 ui.Element 实参；本轮早期示例误写已改为零值）。
+- 未测 Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、自定义图不同宽高比/大图/远程URL字符串/损坏图/emoji/任意复杂节点、长/空/无 description、Empty在窄宽/不同对齐容器、EmptyOnClick 点击自定义图、多次重建 ReparentTo、动态 Option、多个 Empty 并存、读屏语义/键盘/动画。测试仅 Light300×160 与64×41纯红Box、一次初始图比较和像素采样。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
