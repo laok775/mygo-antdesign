@@ -481,13 +481,14 @@ func Slider(value *ui.Signal[float64], opts ...SliderOption) ui.Element {
 type StepperOption func(*stepperConfig)
 
 type stepperConfig struct {
-	min      float64
-	max      float64
-	hasMax   bool
-	step     float64
-	disabled bool
-	onChange func()
-	label    string
+	min           float64
+	max           float64
+	hasMax        bool
+	step          float64
+	disabled      bool
+	inputReadOnly bool
+	onChange      func()
+	label         string
 }
 
 // StepperRange 取值区间（未设置时下界 0、无上界；max 仅在设置后生效）。
@@ -500,6 +501,13 @@ func StepperStep(step float64) StepperOption { return func(c *stepperConfig) { c
 
 // StepperDisabled 禁用。
 func StepperDisabled(b bool) StepperOption { return func(c *stepperConfig) { c.disabled = b } }
+
+// StepperInputReadOnly 输入框只读（对应 antd-mobile inputReadOnly，默认 false）。
+// true 时不接受输入框键入，也停用本地既有 OnKey 上下/Home/End 步进；+/- 按钮、
+// 范围/步长/OnChange、焦点/读屏与既有视觉保持，区别于 StepperDisabled 的整组禁用/淡化。
+func StepperInputReadOnly(b bool) StepperOption {
+	return func(c *stepperConfig) { c.inputReadOnly = b }
+}
 
 // StepperOnChange 值变化回调。
 func StepperOnChange(fn func()) StepperOption { return func(c *stepperConfig) { c.onChange = fn } }
@@ -661,7 +669,13 @@ func Stepper(value *ui.Signal[float64], opts ...StepperOption) ui.Element {
 			s.BorderColor(s.Transparent),
 		)
 		middle.Children(func() {
-			field := ui.TextInput(text).Style(
+			textInput := ui.TextInput(text)
+			if cfg.inputReadOnly {
+				// 必须在 .Style 之前对 *ui.TextInputElement 调用真正的 ReadOnly，
+				// 之后 field 是 ui.Element，其 ReadOnly 只是辅助技术状态、不拦截编辑。
+				textInput.ReadOnly(true)
+			}
+			field := textInput.Style(
 				s.Grow(1), s.Shrink(1),
 				s.MinWidth(0),
 				s.Height(stepperHeight),
@@ -701,7 +715,7 @@ func Stepper(value *ui.Signal[float64], opts ...StepperOption) ui.Element {
 			field.OnKey(func(k ui.KeyEvent) bool {
 				// 带修饰键的 Home/End/↑/↓ 是文本编辑快捷键（Shift 选择、
 				// Ctrl/Alt 移动光标等），不能被步进器劫持。
-				if cfg.disabled || k.Mods != 0 {
+				if cfg.disabled || cfg.inputReadOnly || k.Mods != 0 {
 					return false
 				}
 				apply := func(v float64) {

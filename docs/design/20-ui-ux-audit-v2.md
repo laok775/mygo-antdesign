@@ -5611,3 +5611,29 @@
 
 - 只新增 `SearchBarOnClear(func())` 无参点击回调（对应上游 onClear）；只在清除按钮的清除点击中且 OnChange 之后触发，此时 query 已空；不触发于程序 Set、取消按钮的 clearOnCancel 清空（上游 Input ref.clear 不调用 onClear）、clearable=false 或清除按钮不存在。既有 SearchBarOnChange/OnSubmit/OnCancel、clearOnCancel/clearable/onlyShowClearWhenFocus/搜索图标/取消文案/焦点延迟/视觉不变；不新增 onSearch/onFocus/onBlur/onCompositionStart/onCompositionEnd/autoFocus/maxLength/showCancelButton 函数/input-without-icon 分支等其它 SearchBar props，也不改 InputOnClear/Input 清除或 TextArea。
 - 未测 Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、未聚焦时清除按钮点击的 OnClear/焦点、onlyShowClearWhenFocus 两态/ShowCancel(false)/禁用/长文本/窄宽/输入法组合、按住清除时的 OnClear 时机、连续快速点击、OnClear 内修改 query/异常/重入、OnChange 为 nil 时单独的 OnClear、不同语言/图标与查询宽度或清除按钮动画。测试仅 Light 390×80、默认字体、query "abc"、Focus("搜") 后的清除/取消/无按钮/程序 Set 路径。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 230. Round 222：ant-mobile Stepper 补齐 inputReadOnly（新 Option StepperInputReadOnly(bool)；只读时阻止键入并停用本地键盘步进，+/- 按钮/范围/OnChange/禁用语义保持，静态图不变）（2026-12-28，goal round 222）
+
+### 230.1 对照、真实发现
+
+- antd-mobile 5.43.0 `stepper/stepper.d.ts` 的 `BaseStepperProps` 含 `inputReadOnly?: boolean`；`stepper.js:197` 把它作为 `readOnly: inputReadOnly` 传给内部输入框。上游 Stepper 未绑定方向键步进；本地额外提供 OnKey ↑/↓/Home/End 步进（且修饰键不步进），所以在 inputReadOnly=true 时既要真正只读输入框，也要停用这段本地键盘步进，否则键盘仍可改值。
+- 实现时实测到一个关键点：`ui.TextInput(text)` 返回 `*ui.TextInputElement`（其 `ReadOnly` 真正设编辑只读并同步辅助技术），但先 `.Style(...)` 后变量静态类型成为 `ui.Element`，此时 `ReadOnly` 只是辅助技术标注、不拦截 Type。初版在 field 上调用时 probe 显示 Access.ReadOnly=false 且 Type("9") 令文本 "3"→"39"、值→10；改为保留 TextInputElement 指针并在 `.Style` 前调用后，Access.ReadOnly=true、Type 无效（值仍3）。最终实现使用后者；不依赖只标无障碍的 Element.ReadOnly。
+
+### 230.2 实现
+
+- `ant-mobile/numeric.go:489` `stepperConfig` 增 `inputReadOnly bool`；`:505-510` 新 `StepperInputReadOnly(b bool) StepperOption`（对应 antd-mobile inputReadOnly，默认 false）。`:672-678` 先 `textInput := ui.TextInput(text)`，仅当 cfg.inputReadOnly 时调用 `textInput.ReadOnly(true)`（此时仍是 *ui.TextInputElement，真正阻止编辑且供读屏），随后 `field := textInput.Style(...)`；`:718` 的 OnKey 门禁增 `cfg.inputReadOnly`，true 时不再响应 ↑/↓/Home/End。
+- 只改输入编辑与本地键盘步进语义：`+/-` 按钮仍按既有范围/步长归一并 `commit` 值、触发 StepperOnChange、同步展示文本；边界按钮 Disabled、整组 StepperDisabled 的淡化/不可聚焦、焦点下拉格式化文本、既有 OnFocus/OnChange 读取逻辑均保持。静态画面/尺寸/颜色不因只读改变（默认/false/true 整图一致）；只读仍可聚焦、可读屏（ReadOnly=true），与 StepperDisabled 不同。示例 `samples/mobile/demos_official.go:537` StepperOfficial 在 StepperStep 后显式加 `StepperInputReadOnly(false)`，覆盖导出且默认画面/交互不变。
+
+### 230.3 实测与验证
+
+- `ant-mobile/uiux_stepper_input_readonly_test.go:10 TestUIUXMobileStepperInputReadOnly`（Light、320×120、StepperRange(0,10)、StepperStep(1)、StepperAriaLabel("数量")、初值3、StepperOnChange 计数）：
+  - 未传、`StepperInputReadOnly(false)`、`StepperInputReadOnly(true)` 三者 Image.Pix `bytes.Equal`（静态整图不变）。默认 AccessByRole(textfield,"数量").ReadOnly=false；true 时 ReadOnly=true、Focusable=true、Disabled=false、Value="3"。
+  - 只读下 Focus("数量") 仍成功；依次按 Up/Down/Home/End 各次后 value 仍3、changes=0、Access/fieldValue 仍 "3"。再 Type("9")：value 仍3、changes=0、fieldValue 仍 "3"，Access 仍 ReadOnly=true、Value="3"（真正拦截键入）。
+  - Click("增加")：3→4、changes=1、fieldValue "4"；Click("减少")：4→3、changes=2。`value.Set(10)` 后 Access 加/减按钮为 Disabled=true/false；再点击增加仍 value=10、changes=2（边界守卫保留）。
+  - StepperInputReadOnly(true) + StepperDisabled(true)：AccessByRole 仍找到，ReadOnly=true、Disabled=true、Focusable=false（两种状态并存）。
+- 新测 PASS `0.01s`，新测加既有 Stepper 相关测试 PASS `1.221s`（`.audit/r222-stepper-readonly-formal.log`；含 TestStepperA11yKeyboard/TestStepperStep/TestStepperRejectsNonFiniteInput/TestStepperLargeFiniteValueFormat/TestStepperNormalizeKeepsExtremeFiniteValue/TestSliderStepper/TestStepperNilSignal/TestStepperModifiedKeysDoNotStep，默认键盘步进/无边值/格式等均无回归）。完整 ant-mobile `22.427s` PASS、samples/mobile `2.169s` PASS；gofmt、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；apidiff 完整日志只有 Compatible changes（本轮 `StepperInputReadOnly: added`，另含前轮未入基线项）、**无 Incompatible**；`TestSamplesCoverExportedAPI` PASS `5.619s`。golden 桌面1556/移动16不变，无 r222 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant25.588s、ant-mobile38.869s、samples52.127s、samples/mobile10.686s、docs/tutorial73.978s、habit-mobile24.370s、gallery11.051s、gallery-mobile7.203s、tools/docsite29.655s，其它包均ok）；第二次最终全仓全绿（ant29.108s、ant-mobile42.307s、samples50.762s、samples/mobile4.855s、docs/tutorial69.443s、habit-mobile17.528s、gallery7.701s、gallery-mobile2.010s、tools/docsite24.825s，其它包均ok）。
+
+### 230.4 边界
+
+- 只新增 `StepperInputReadOnly(bool)` 编辑只读开关；true 真正阻止键入/粘贴类文本修改并停用本地 ↑/↓/Home/End 步进，但保留 `+/-` 按钮步进、OnChange、范围/步长归一、焦点、读屏 ReadOnly 语义与静态视觉；不是整组禁用（禁用仍用 StepperDisabled 的淡化/不可聚焦）。不新增 digits、formatter/parser、allowEmpty/stringMode、onFocus/onBlur、inputReadOnly 别名等其它 Stepper props；不改默认 false 的键盘步进、Slider/NumberInput/Rate 等其它数值控件。
+- 未测 Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、不同尺寸/宽度/小数/负数/极大值/非有限值/自定义 step 下的只读、Set 程序值后聚焦中显示、只读下粘贴/剪切/选择复制/输入法/长文本滚动、OnFocus/OnBlur 下多次切换焦点、readOnly+disabled 的按钮点击（仅验 Access 语义）、动态 Option 切换、连续快速点击、窄宽布局。测试仅 Light 320×120、整数范围0..10、step1、初值3、一次 Type、四个键、+/- 各一次、上限Disabled检查与一次 disabled 组合。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。

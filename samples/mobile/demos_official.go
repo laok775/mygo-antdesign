@@ -534,6 +534,7 @@ func StepperOfficial() {
 		antmobile.Stepper(qty,
 			antmobile.StepperRange(1, 5),
 			antmobile.StepperStep(1),
+			antmobile.StepperInputReadOnly(false),
 			antmobile.StepperAriaLabel("购买数量"),
 		)
 		ui.Text(func() string {
