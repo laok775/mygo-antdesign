@@ -5100,3 +5100,26 @@
 
 - 只新增 `EllipsisDefaultExpanded(bool)` 与 `EllipsisOnExpand(func(expanded bool))`；不收上游事件 info、不实现 stopPropagationForActionButtons、direction=start/middle、onContentClick 事件参数或上游 expandText/collapseText 独立显隐规则。保持本地单切换按钮+Locale 文案；onExpand 仅在用户点该按钮后同步调用一次，初始化、点正文或内部信号变化不触发。展开态仍是内部信号，不接受外部受控状态，只提供初始值与回调；运行时改默认值需重建。
 - `DefaultExpanded(true)` 且 `Expandable(false)` 会全文且无收起入口（对应上游 expanded 状态独立于按钮）；是否应提供限制由调用方决定。未测短文本无省略、Rows1/其它行数/0、其它长中英文/表情/空白/窄屏、按钮快速连点与回调内重入/panic、回调内改 UI 信号、Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、键盘/读屏或动态主题切换。无新截图/golden；像素/文案实证仅 Light390×160 默认字体长中文一项、Rows2+Expandable、Locales 默认中文。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 209. Round 201：ant-mobile Image 补齐 fit=none（新常量 ImageFitNone 映射 MyGo ui.NaturalSize；固有尺寸居中裁切；默认 Fill 与其它 fit 不改）（2026-12-27，goal round 201）
+
+### 209.1 对照、真实发现
+
+- antd-mobile 5.43.0 `image/image.d.ts` 的 `fit?: 'contain'|'cover'|'fill'|'none'|'scale-down'`；`image.js:12` 默认 `fit:'fill'`，`:66` 透传 `objectFit:props.fit`；`image.css:1-12` 外层 `.adm-image` overflow hidden，内层 img width/height 100%。CSS `object-fit:none` 即不缩放、按固有尺寸在内容盒居中并裁切超出部分。
+- 本轮前本地 `ant-mobile/image.go` 的 `ImageFitKind` 只有 contain/fill/cover/scale-down 四值，switch 没有 none 入口。MyGo beta.14 `ui/image.go:285-286` 已提供 `NaturalSize`（“shows the image at its own size, centered and cropped”），`fitIn` 对它保持 scale1 后居中；故可在本地直接映射，无需改 MyGo 或自绘/重算尺寸。
+
+### 209.2 实现
+
+- `ant-mobile/image.go:27-28` 新增导出常量 `ImageFitNone ImageFitKind = "none"`；`:93-94` 在 `Image` 的 fit switch 中新增 `case ImageFitNone: fit = ui.NaturalSize`。既有 Fill/Contain/Cover/ScaleDown 分支、默认空值回落 FillBox、宽/高/圆角/占位/点击/aria/内联 SVG 与 netimage 路径均不改；此常量只用于既有 `ImageFit(ImageFitNone)`，不新增独立 Option。
+- 示例 `samples/mobile/demos_more.go:340-341` ImageDemo 的240×120内联SVG/160×80容器在 Cover 前多传 `ImageFit(ImageFitNone)`，后传 Cover 生效，覆盖新常量且保留原示例像素。
+
+### 209.3 验证
+
+- 新增 `ant-mobile/uiux_image_fit_none_test.go:11 TestUIUXMobileImageFitNone`：Light、40×100盒、`ImageAriaLabel("裁切图")`、80×40四色带内联SVG（每条10px 红/绿/蓝/黄）。None 图 Rect 仍40×100；x20像素 y35 红、y45 绿、y55 蓝、y65 黄；横向 x0..39 同色铺满，固有80宽居中裁切；上下 y15/y85 与空背景逐点一致，固有40高居中（上下各30留白），未放大到100高。
+- None 整图与直接 `ui.ParseSVG` 后 `ui.Image(parsed).Fit(ui.NaturalSize).Style(Width40,Height100)` 期望逐字节相等；`string(ImageFitNone)="none"`。同盒对照 Fill/Contain/Cover/ScaleDown 四张图均与 None bytes 不等，确认不是沿用旧模式；先 ImageFitNone 后 ImageFitCover 的整图等于 Cover（示例后传路径）。
+- 新测与既有 `TestImage`、`TestImageInlineSVGOffline` PASS，formal `0.984s`（`.audit/r201-image-fit-none-formal.log`）；也跑既有 Image/ImageViewer/ImageUploader 全组 PASS1.053s（`.audit/r201-image-existing.log`）。完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS20.405s；`go test ./samples/mobile -count=1 -timeout 300s` PASS2.496s；gofmt、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；`ant-mobile` apidiff 完整日志只有 Compatible changes（本轮 `ImageFitNone: added`，另含前轮未入基线项）、无 Incompatible；`TestSamplesCoverExportedAPI` PASS5.736s。golden 桌面1556/移动16不变，无 r201 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant26.079s、ant-mobile41.307s、samples51.000s、samples/mobile5.354s、docs/tutorial72.821s、habit-mobile22.546s、gallery11.155s、gallery-mobile4.864s、tools/docsite24.394s，其它包均ok）；第二次最终全仓全绿（ant27.854s、ant-mobile48.382s、samples55.105s、samples/mobile4.110s、docs/tutorial77.734s、habit-mobile16.968s、gallery7.511s、gallery-mobile3.852s、tools/docsite25.167s，其它包均ok）。
+
+### 209.4 边界
+
+- 只补 `ImageFitNone` 枚举与到现有 `ui.NaturalSize` 的映射；不等同于实现任意 CSS object-position/object-fit 属性或新尺寸/裁剪选项，也不改 MyGo。未补 Image 的 lazy/draggable/onError/onLoad/onContainerClick、自行解析失败处理或 placeholder 节点定制。
+- 像素实证只覆盖 Light、默认主题字体的离线内联SVG 80×40→40×100盒、无圆角/无占位/无点击，一图四色带；未测固有尺寸小于盒（两侧留白）、两轴都超出、非整数/DPR、位图/PNG/远端 netimage 异步加载、placeholder/加载失败、动态改src/尺寸、ImageFit(未知值)、与 Radius/OnClick/Aria 组合、Dark/Compact/HighContrast/自定义主题/RTL/RM/DPR、动态重建。无新截图/golden；旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。

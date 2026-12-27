@@ -24,6 +24,8 @@ const (
 	ImageFitFill ImageFitKind = "fill"
 	// ImageFitCover 保持比例铺满（裁切超出部分）。
 	ImageFitCover ImageFitKind = "cover"
+	// ImageFitNone 保持固有尺寸、居中并裁切超出部分（antd-mobile fit='none'）。
+	ImageFitNone ImageFitKind = "none"
 	// ImageFitScaleDown 小图原尺寸、大图按 Contain 缩小。
 	ImageFitScaleDown ImageFitKind = "scale-down"
 )
@@ -88,6 +90,8 @@ func Image(src string, opts ...ImageOption) ui.Element {
 		fit = ui.Contain
 	case ImageFitCover:
 		fit = ui.Cover
+	case ImageFitNone:
+		fit = ui.NaturalSize
 	case ImageFitScaleDown:
 		fit = ui.ScaleDown
 	}
