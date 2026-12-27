@@ -97,7 +97,8 @@ func SearchBarDemo() {
 		antmobile.SearchBarCancelText(antmobile.DefaultLocale().CancelSearch),
 		antmobile.SearchBarSearchIcon(""), antmobile.SearchBarClearOnCancel(true),
 		antmobile.SearchBarOnClear(nil), antmobile.SearchBarMaxLength(0),
-		antmobile.SearchBarOnFocus(nil), antmobile.SearchBarOnBlur(nil))
+		antmobile.SearchBarOnFocus(nil), antmobile.SearchBarOnBlur(nil),
+		antmobile.SearchBarAutoFocus(false))
 }
 
 // /sample

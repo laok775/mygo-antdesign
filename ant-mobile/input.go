@@ -351,6 +351,7 @@ type searchBarConfig struct {
 	onClear          func()
 	onFocus          func()
 	onBlur           func()
+	autoFocus        bool
 	showCancel       bool
 	clearable        bool
 	showClearOnFocus bool
@@ -389,6 +390,13 @@ func SearchBarOnFocus(fn func()) SearchBarOption {
 // 仍延迟1ms隐藏以保留清除/取消按钮点击，不改该时序。
 func SearchBarOnBlur(fn func()) SearchBarOption {
 	return func(c *searchBarConfig) { c.onBlur = fn }
+}
+
+// SearchBarAutoFocus 显示时自动聚焦输入框（对应 antd-mobile SearchBar 继承
+// Input 的 autoFocus，默认 false）。通过 MyGo AutoFocus 于布局前请求焦点，
+// 沿用既有 FocusBind/focus 状态、取消按钮显隐与 OnFocus 回调。
+func SearchBarAutoFocus(b bool) SearchBarOption {
+	return func(c *searchBarConfig) { c.autoFocus = b }
 }
 
 // SearchBarOnClear 点击清除按钮清空查询后的回调（antd-mobile SearchBar 透传
@@ -510,6 +518,9 @@ func SearchBar(query *ui.Signal[string], opts ...SearchBarOption) ui.Element {
 			// 让内部 focus 信号与实际 field 焦点双向绑定：取消按钮的
 			// focus.Set(false) 因而真正失焦并触发 OnFocus(false)/OnBlur。
 			field.FocusBind(focus, true)
+			if cfg.autoFocus {
+				field.AutoFocus()
+			}
 			field.Placeholder(loc().Search)
 			if cfg.placeholder != "" {
 				field.Placeholder(cfg.placeholder)
