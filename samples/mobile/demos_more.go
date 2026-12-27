@@ -304,6 +304,7 @@ func CardDemo() {
 		antmobile.CardTitle("订单卡片"),
 		antmobile.CardSubtitle("副标题说明"),
 		antmobile.CardExtra("查看"),
+		antmobile.CardIcon(""),
 		antmobile.CardFooter("更新时间 12:00"),
 		antmobile.CardOnClick(func() { clicked.Set("点击了卡片") }),
 	)

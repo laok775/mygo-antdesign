@@ -20,6 +20,7 @@ type cardConfig struct {
 	subtitle string
 	extra    string
 	footer   string
+	icon     string
 	onClick  func()
 	label    string
 	hasBg    bool
@@ -40,6 +41,13 @@ func CardExtra(text string) CardOption { return func(c *cardConfig) { c.extra = 
 
 // CardFooter 页脚文案（分隔线下方 15px 弱色）。
 func CardFooter(text string) CardOption { return func(c *cardConfig) { c.footer = text } }
+
+// CardIcon 标题前图标（SVG 源码常量，如 IconHeartOutline；对应 antd-mobile
+// Card icon，但本地只收 SVG 字符串）。默认18 DIP、跟随主题文本色，图标与
+// 标题列间隔沿用 header 的8px gap。仅在标题行存在（CardTitle/CardSubtitle/
+// CardExtra 任一非空）时显示；空串不显示，单独 CardIcon 不会创建标题行。
+// 不改变点击/按压/分隔线/页脚。
+func CardIcon(svg string) CardOption { return func(c *cardConfig) { c.icon = svg } }
 
 // CardOnClick 点击回调（整卡可点；默认底色按压态变 Box，自定义 CardBackground
 // 时按压态按该底色压暗 8%）。
@@ -121,6 +129,9 @@ func Card(body func(), opts ...CardOption) ui.Element {
 				header.Style(s.BorderWidth(0, 0, 0.5, 0), s.BorderColor(tok.Border))
 			}
 			header.Children(func() {
+				if cfg.icon != "" {
+					Icon(cfg.icon, IconSizeDIP(18))
+				}
 				col := ui.Column().Style(s.Grow(1), s.Shrink(1), s.Gap(dip2))
 				col.Children(func() {
 					if cfg.title != "" {

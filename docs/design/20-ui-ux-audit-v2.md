@@ -4864,3 +4864,30 @@
 
 - 只新增 RadioIcon/CheckboxIcon 图标 builder Option，不改默认图标、构造签名/组布局/checked/indeterminate 信号契约/禁用/OnChange/AriaLabel/键盘；未加 RadioGroupIcon/CheckboxGroupIcon（组仍复用每个组件 Option）或 CheckMark/Selector icon；builder 只返回 `ui.Element`，不收 ReactNode/字符串；nil 仅回落默认图标。builder 在 `ui.Dynamic` 内被调用，状态变化时可多次重跑，调用方应保持纯构造/无一次性副作用；未测 builder 返回 nil、builder panic、返回与默认等大的图或文本字形（22px font-size 容器由代码与上游依据对齐但未单独像素测量文本继承）、带自身颜色/disabled 的自定义图、动态替换 icon Option、nil builder 后再传非 nil 的切换、Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、禁用+自定义图标、长文案/窄屏、键盘/读屏遍历自定义图标、CheckboxGroup 内每项不同自定义图（Option 组共享）与 Horizontal RadioGroup 自定义图外观。
 - 像素实证仅 Light320×80 默认字体、IconCheckCircleFill/IconCloseOutline 与默认对比及 nil 回落；无新截图/golden；自定义图不自动继承默认图标的选中主色/描边/禁用底色，builder 可按参数自行决定，文字禁用 40% 仍保留但未逐像素验证；旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 200. Round 192：ant-mobile Card 补齐标题前 icon（新 Option CardIcon(svg string)；默认18 DIP、主题文本色、沿用 header 8px gap；空串/无标题行不显示）（2026-12-27，goal round 192）
+
+### 200.1 对照、真实发现
+
+- antd-mobile 5.43.0 `card/card.d.ts` 的 `CardProps` 有 `icon?: ReactNode`；`card.js:7-20` renderHeader 只在 `title||extra` 时渲染，`:14-16` 在 `props.icon` 存在时于 `.adm-card-header-title` 之前插入 `div.adm-card-header-icon`，然后才是 title 和 extra；若仅传 icon 而无 title/extra，header 整个为 null。`card.css:6-13` header 是 `display:flex;justify-content:space-between;align-items:center;gap:8px`；主 `card.css` 对 `.adm-card-header-icon` 没有固定尺寸/颜色/外边距规则，`card.patch.css:15-17` 虽另有 `margin-right:8px`，但该 patch 文件在包内无任何 JS/package 引用且主 CSS 已用 gap8，不能叠加成16。上游 icon 尺寸/颜色由传入 ReactNode 自行决定。
+- 本地 Card 的标题行此前只有标题/副标题列 + extra 两段，没有图标槽，也没有 `CardIcon` 入口；上游 Card 的 icon 是可配置的标题前可见元素，属于明确缺项（CardOnClick/OnBodyClick/onHeaderClick 的独立点击语义更复杂，本轮不选）。
+
+### 200.2 实现
+
+- `ant-mobile/card.go:23` `cardConfig` 增 `icon string`；[card.go:50](<E:/Project2026/mygo-antdesign/ant-mobile/card.go#L50>) 新增 `CardIcon(svg string) CardOption`（对应 antd-mobile Card icon，但本地只收 SVG 源码常量，不收 ReactNode/Element）。`:133` 在既有 `header.Children` 最前、标题列 `col` 之前按 `cfg.icon != ""` 调 `Icon(cfg.icon, IconSizeDIP(18))`（既有 Icon 的默认 currentColor 跟随主题文本色；18 DIP 是本地 NoticeBarIcon/close 等图标基准）。header 原 Row 的 `Align(Center)`、`Gap(dip8)`、标题/副标题列 Grow/Shrink、extra 与边框/页脚/Flush/背景/圆角逻辑均不改。
+- 空串不显示图标；仅 `CardIcon` 不创建标题行（仍沿用本地 header 条件 `title/subtitle/extra 任一非空`，覆盖上游 `title||extra`；本地 subtitle 是既有扩展）。`CardIcon` 只插入标题前图标槽，不新增整卡点击/独立按压/键盘/分隔线逻辑，CardOnClick 仍在整卡。示例 [demos_more.go:307](<E:/Project2026/mygo-antdesign/samples/mobile/demos_more.go#L307>) `CardDemo` 显式传入 `CardIcon("")`，供 docs 覆盖且视觉不变（无新示例/golden）。
+
+### 200.3 正式回归与验证
+
+- [uiux_card_icon_test.go:11](<E:/Project2026/mygo-antdesign/ant-mobile/uiux_card_icon_test.go#L11>) `TestUIUXMobileCardIcon`（Light360×220默认字体，Card body“卡片正文”，标题/副标题/extra 完整态）：
+  - 不传图标与 `CardIcon("")` 整图 `bytes.Equal`；`CardIcon(IconHeartOutline)` 图像与默认不同（实际绘制标题前图标）。
+  - 标题 Rect：X 从12→38（+26=18px图标+8px gap）、W 从302→276（同列可用宽缩26）、Y=12/H=21不变；副标题 X 同样+26且 Y 不变；extra 的 X/Y/W/H 与正文 X/Y 不变。`CardOnClick` 存在时 `Find("订单卡片")` 会命中自动 Label 的整卡（这是既有可访问命名），因此几何对照卡不带 OnClick，另建带图标+OnClick 的卡点标题验证 clicks=1。
+  - 仅 extra 的标题行：加 `CardIcon(IconHeartOutline)` 后，扫描 extra 左侧且图标 y 带内（`x<extraRect.X-8`、`y<extraRect.Y+20`）有新增像素，bbox 实测 ≤19×19，证明图形在18px图标槽内；不把被图标抬高后下移的 extra/正文或分隔线算进槽断言。
+  - 仅 `CardIcon(IconHeartOutline)`、无 title/subtitle/extra 时（仅有正文）整图与不传一致：不创建 header、不绘图标。
+  - 新测与既有 `TestCard`/`TestCardExtensions`/`TestCardFlushKeepsHeaderFooterPadding`/`TestCardFlushClipsFullBleedChild`/`TestCardCustomBackgroundPressedDoesNotFlashGray` PASS，目标包 `1.277s` `.audit/r192-card-icon-formal.log`。
+- 完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS22.971s、`go test ./samples/mobile -count=1 -timeout 300s` PASS2.375s；gofmt clean、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；`ant-mobile` apidiff 0 本轮新增仅 `CardIcon: added`（Compatible，日志另含前轮未入基线项）、无 Incompatible；`TestSamplesCoverExportedAPI` PASS5.354s；golden 桌面1556/移动16不变、无 r192 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant30.703s、ant-mobile41.013s、samples49.909s、samples/mobile10.801s、docs/tutorial80.737s、habit-mobile15.311s、gallery14.125s、gallery-mobile7.371s、tools/docsite22.206s，其它包均ok）；第二次最终全仓全绿（ant23.853s、ant-mobile39.111s、samples50.127s、samples/mobile6.618s、docs/tutorial76.312s、habit-mobile18.223s、gallery10.763s、gallery-mobile5.116s、tools/docsite24.038s，其它包均ok）。
+
+### 200.4 边界
+
+- 只新增 `CardIcon(svg string)` 标题前图标槽，不改 Card 构造/标题/副标题/extra/footer/Flush/背景/圆角/描边/整卡点击按压/键盘/AriaLabel，也不加 `CardIconColor`/尺寸/独立 Card 自定义 builder，不改其他组件的图标。本地固定18 DIP、单一 currentColor SVG 字符串；上游是任意 ReactNode 且 header-icon 无固定尺寸，这里是有意简化：无法传自定义 Element、文字图标、颜色覆盖、动态 checked 图标、任意尺寸或图标前/后的点击回调；无效 SVG 沿用 Icon 的 fallback（未测）。
+- header 仍只在 title/subtitle/extra 任一非空时存在：仅 CardIcon 不创建 header；CardFlush/背景/圆角/描边与 CardIcon 组合、extra-only 时图标18px高于 extra文本（约17.16px）导致 header 增高约0.84px、extra 垂直居中下移约0.42px、正文下移约0.84px，属图标占高的预期布局（探针观察、日志留存，临时探针已删）；带 title+subtitle 的对照 header 高度不变。未测 Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、extra-only 整图与旧版对比、长标题/无 title 但有 subtitle、超长 extra/窄屏/换行、多图标/图标颜色随自定义 CardBackground、点击图标本体/键盘/读屏遍历、动态改 CardIcon、浅色/彩色 SVG 固定 fill。无新截图/golden；像素只 Light360×220 默认字体、IconHeartOutline 一项、空串与仅 icon 无 header 整图对比。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
