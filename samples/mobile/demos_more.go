@@ -94,7 +94,7 @@ func InputBasicDemo() {
 // SearchBarDemo 搜索栏：灰底圆角输入域与取消按钮。
 func SearchBarDemo() {
 	antmobile.SearchBar(ui.NewSignal(""), antmobile.SearchBarPlaceholder("搜索商品"), antmobile.SearchBarShowCancel(true),
-		antmobile.SearchBarSearchIcon(""))
+		antmobile.SearchBarSearchIcon(""), antmobile.SearchBarClearOnCancel(true))
 }
 
 // /sample

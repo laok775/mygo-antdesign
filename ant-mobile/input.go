@@ -352,6 +352,7 @@ type searchBarConfig struct {
 	clearable        bool
 	showClearOnFocus bool
 	searchIcon       string
+	clearOnCancel    bool
 }
 
 // SearchBarPlaceholder 占位文案。
@@ -369,7 +370,7 @@ func SearchBarOnSubmit(fn func()) SearchBarOption {
 	return func(c *searchBarConfig) { c.onSubmit = fn }
 }
 
-// SearchBarOnCancel 取消按钮回调（点击后由应用清空/退栈）。
+// SearchBarOnCancel 取消按钮回调（点击后先失焦并按 clearOnCancel 清空，随后调用）。
 func SearchBarOnCancel(fn func()) SearchBarOption {
 	return func(c *searchBarConfig) { c.onCancel = fn }
 }
@@ -377,6 +378,13 @@ func SearchBarOnCancel(fn func()) SearchBarOption {
 // SearchBarShowCancel 显示取消按钮。
 func SearchBarShowCancel(b bool) SearchBarOption {
 	return func(c *searchBarConfig) { c.showCancel = b }
+}
+
+// SearchBarClearOnCancel 点击取消时是否清空查询（antd-mobile clearOnCancel，
+// 默认 true）。false 时保留 query、不触发清空引发的 OnChange，仍失焦并调用
+// SearchBarOnCancel；清除按钮与其它路径不变。
+func SearchBarClearOnCancel(b bool) SearchBarOption {
+	return func(c *searchBarConfig) { c.clearOnCancel = b }
 }
 
 // SearchBarClearable 显示清除按钮（默认开，与 antd-mobile SearchBar 的
@@ -409,7 +417,7 @@ func SearchBar(query *ui.Signal[string], opts ...SearchBarOption) ui.Element {
 	if query == nil {
 		panic("antmobile.SearchBar: query signal must not be nil")
 	}
-	cfg := searchBarConfig{clearable: true}
+	cfg := searchBarConfig{clearable: true, clearOnCancel: true}
 	for _, o := range opts {
 		if o != nil {
 			o(&cfg)
@@ -574,10 +582,12 @@ func SearchBar(query *ui.Signal[string], opts ...SearchBarOption) ui.Element {
 					)
 				})
 				cancel.OnClick(func() {
-					cleared := query.Peek() != ""
-					query.Set("")
-					if cleared && cfg.onChange != nil {
-						cfg.onChange()
+					if cfg.clearOnCancel {
+						cleared := query.Peek() != ""
+						query.Set("")
+						if cleared && cfg.onChange != nil {
+							cfg.onChange()
+						}
 					}
 					focus.Set(false)
 					if cfg.onCancel != nil {
