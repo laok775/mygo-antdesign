@@ -676,6 +676,12 @@
 - **验证**：`go test ./ant -run Progress -count=1`、`go test ./ant-mobile -count=1`（含 Progress success/渐变与 16 张 mobile golden）通过；gofmt、git diff --check 干净。docs20 §117、CHANGELOG Round109。无 golden/API/行为变化。
 - **仍保留**：Notification 600ms/200ms 容器高度、Menu 几何（本地无独立 Menu 状态）、ghost 退场内容子树、ReduceMotion 等旧 backlog 不变；整体 goal active。
 
+### Round 178（goal round 178，2026-12-27 16:xx）
+
+- **发现/实现**：补齐上游NoticeBar公开props `delay`(默认2000ms)/`speed`(默认50px/s)的本地选项。`noticebar.go:74 NoticeBarDelay(time.Duration)`、`:81 NoticeBarSpeedDIP(float32)`；默认const2s/50；`marqueeDuration(distancePx,speedDIP)`用cfg speed整秒round并保1s下限；`:218/:227`用cfg值。负delay→0，speed非正/NaN/Inf→50。Round177状态机等不变；示例demos_more.go:276-277用默认两选项供docs覆盖且不改视觉。
+- **验证**：新增`uiux_noticebar_motion_test.go:216 Test...DelaySpeedOptions`：500ms/100px/s→首轮7s、1s左移>60px、次轮10s；Speed0→repeat12 32s回退；Delay0→首帧即Animating。既有默认时长/Resize/NoticeBar三测PASS `.audit/r188-noticebar-options-formal.log`。完整ant-mobile33.167s PASS、samples/mobile2.008s PASS；gofmt/vet/internal check/lint0/apidiff兼容added/docsite覆盖5.747s过；golden不变；第一次最终全仓全绿（ant29.031s、ant-mobile46.838s、samples53.897s、docs/tutorial69.688s、habit-mobile18.278s、gallery11.247s等），第二次最终全仓全绿（ant32.970s、ant-mobile57.990s、samples66.594s、docs/tutorial82.042s、habit-mobile18.928s等）。
+- **边界**：默认2s/50不改；delay用Duration、speed裸DIP/s float32，非法回退；极快speed round≤0时1s安全下限是本地偏差；只测Light390×120默认字体长公告/速度100(回退50)/延迟500ms,300ms,0；Dark/Compact/RM等未测；MutationObserver仍未做，旧backlog保留，goal active，审计§186。
+
 ### Round 177（goal round 177，2026-12-27 16:xx）
 
 - **发现**：上游`notice-bar.js:39-45,58-70` delayLock后start；先判container>=text立即停滚清transform（在running早退前），否则running早退；transitionend再start；ResizeEffect/MutationEffect call start。本地旧started+旧tw/bw不跟随Resize。探针Resize800：宽窗delay后旧仍13.968s/timers1/animtrue；动画中变宽旧13.404/timers1/animtrue。

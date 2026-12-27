@@ -199,3 +199,96 @@ func TestUIUXMobileNoticeBarResizeDuringAnimationStops(t *testing.T) {
 		t.Fatalf("停滚后不应残留帧/timer: timers=%d anim=%v", tt.Timers(), tt.Animating())
 	}
 }
+
+func uiuxNoticeBarTimerNear(got, want time.Duration) bool {
+	d := got - want
+	if d < 0 {
+		d = -d
+	}
+	return d <= 100*time.Millisecond
+}
+
+// TestUIUXMobileNoticeBarDelaySpeedOptions 对齐 antd-mobile NoticeBar 的
+// 两个动画 prop：delay（默认2000ms，毫秒等待后才解锁首个 start）与
+// speed（默认50px/s，影响距离/速度后仍按 Math.round(distance/speed)s）。
+// 500ms/100px/s 下这条690px左右文本首轮应约7s（690/100=6.9）、1s真实
+// 左移约99px，后续含容器宽的一轮约10s（总宽约1029/100）。
+func TestUIUXMobileNoticeBarDelaySpeedOptions(t *testing.T) {
+	const text = "超长公告内容测试：这是一条需要滚动展示的公告，用于核对跑马灯的每一轮时长是否按上游整秒取整。"
+	tt := ui.NewTester(func() {
+		Apply(Light())
+		NoticeBar(text,
+			NoticeBarDelay(500*time.Millisecond),
+			NoticeBarSpeedDIP(100))
+	}, 390, 120)
+	defer tt.Close()
+	tt.Frame()
+	tt.Frame()
+	tt.SetLocale("zh-Hans")
+	staticX := uiuxNoticeBarTextX(tt, text)
+	delay, ok := tt.NextTimer()
+	if !ok || delay <= 0 || delay >= 600*time.Millisecond {
+		t.Fatalf("NoticeBarDelay(500ms)应约0.5s后解锁: next=%v ok=%v", delay, ok)
+	}
+	if tt.Animating() {
+		t.Fatalf("delay尚未结束不应滚动: anim=%v", tt.Animating())
+	}
+	tt.Advance(delay)
+	tt.Frame()
+	first, ok := tt.NextTimer()
+	if !ok || !uiuxNoticeBarTimerNear(first, 7*time.Second) || !tt.Animating() {
+		t.Fatalf("speed100下首轮应约7s并开始滚动: next=%v ok=%v anim=%v", first, ok, tt.Animating())
+	}
+	tt.Advance(time.Second)
+	tt.Frame()
+	if x := uiuxNoticeBarTextX(tt, text); x >= staticX-60 {
+		t.Fatalf("speed100下1s应左移约99px: x=%.2f static=%.2f", x, staticX)
+	}
+	if rem, ok := tt.NextTimer(); !ok || rem <= 0 {
+		t.Fatalf("首轮未完应仍有定时器: %v ok=%v", rem, ok)
+	} else {
+		tt.Advance(rem)
+	}
+	second, ok := tt.NextTimer()
+	if !ok || !uiuxNoticeBarTimerNear(second, 10*time.Second) {
+		t.Fatalf("speed100下含容器宽后续轮应约10s: next=%v ok=%v", second, ok)
+	}
+
+	t.Run("invalid-speed-falls-back-50", func(t *testing.T) {
+		tt := ui.NewTester(func() {
+			Apply(Light())
+			NoticeBar(strings.Repeat("很长的活动公告内容", 12),
+				NoticeBarDelay(300*time.Millisecond),
+				NoticeBarSpeedDIP(0))
+		}, 390, 120)
+		defer tt.Close()
+		tt.Frame()
+		tt.Frame()
+		tt.SetLocale("zh-Hans")
+		delay, ok := tt.NextTimer()
+		if !ok || delay <= 0 || delay >= 400*time.Millisecond {
+			t.Fatalf("NoticeBarDelay(300ms)未生效: next=%v ok=%v", delay, ok)
+		}
+		tt.Advance(delay)
+		tt.Frame()
+		first, ok := tt.NextTimer()
+		if !ok || !uiuxNoticeBarTimerNear(first, 32*time.Second) {
+			t.Fatalf("Speed(0)应回退默认50px/s，首轮应约32s: next=%v ok=%v", first, ok)
+		}
+	})
+
+	t.Run("zero-delay-immediate", func(t *testing.T) {
+		tt := ui.NewTester(func() {
+			Apply(Light())
+			NoticeBar(text, NoticeBarDelay(0), NoticeBarSpeedDIP(100))
+		}, 390, 120)
+		defer tt.Close()
+		tt.Frame()
+		tt.Frame()
+		tt.SetLocale("zh-Hans")
+		rem, ok := tt.NextTimer()
+		if !ok || rem <= 6*time.Second || rem > 7*time.Second || !tt.Animating() {
+			t.Fatalf("Delay(0)应在首帧后立即进入约7s的首轮滚动: next=%v ok=%v anim=%v", rem, ok, tt.Animating())
+		}
+	})
+}

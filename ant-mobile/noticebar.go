@@ -17,17 +17,22 @@ import (
 // 图标。wrap 模式（NoticeBarScroll 以外的多行形态）按 8px 上下内边距 /
 // 22px 行高。点击关闭按钮隐藏整条并触发回调。
 
-// marqueeSpeedPxPerMs 跑马灯线速 50px/s（notice-bar.css 滚动动画的节拍，
-// antd-mobile 用 content 滚动速度折算），单位 px/ms。
-const marqueeSpeedPxPerMs = float64(0.05)
+const (
+	marqueeDefaultDelay    = 2 * time.Second
+	marqueeDefaultSpeedDIP = float32(50) // antd-mobile speed 默认50px/s
+)
 
 // marqueeDuration 对齐 notice-bar.js:55 的
-// `transitionDuration = Math.round(distance / speed) + 's'`（speed 默认
-// 50px/s）：每段时长四舍五入到整秒。首轮 distance=文本宽，后续为
-// 容器宽+文本宽（:46-56）；本地原先用精确线速得到带小数秒的时长。
-func marqueeDuration(distancePx float64) time.Duration {
-	speedPxPerSecond := marqueeSpeedPxPerMs * 1000
-	return time.Duration(math.Round(distancePx/speedPxPerSecond)) * time.Second
+// `transitionDuration = Math.round(distance / speed) + 's'`：每段时长按
+// 当前 speedDIP（px/s）四舍五入到整秒。首轮 distance=文本宽，后续为
+// 容器宽+文本宽（:46-56）。极小 distance/极快 speed 取整为0时用1s，
+// 避免本地 c.After(0) 循环空转（CSS 0s transition 也不触发 transitionend）。
+func marqueeDuration(distancePx, speedDIP float64) time.Duration {
+	secs := math.Round(distancePx / speedDIP)
+	if secs < 1 {
+		secs = 1
+	}
+	return time.Duration(secs) * time.Second
 }
 
 // NoticeBarOption 定制公告栏。
@@ -41,6 +46,8 @@ type noticeBarConfig struct {
 	onClose  func()
 	scroll   bool
 	wrap     bool
+	delay    time.Duration
+	speedDIP float32
 }
 
 // NoticeBarIcon 覆盖左侧图标（默认 SoundOutline）。
@@ -62,6 +69,19 @@ func NoticeBarOnClose(fn func()) NoticeBarOption { return func(c *noticeBarConfi
 // 速度 50px/s 循环；传 false 关闭，退化为单行裁切）。
 func NoticeBarScroll(b bool) NoticeBarOption { return func(c *noticeBarConfig) { c.scroll = b } }
 
+// NoticeBarDelay 设置首轮滚动前的等待时长（antd-mobile delay，默认2s；
+// <=0 表示立即开始；Resize 同时遵守这个 delay 锁，见 notice-bar.js）。
+func NoticeBarDelay(d time.Duration) NoticeBarOption {
+	return func(c *noticeBarConfig) { c.delay = d }
+}
+
+// NoticeBarSpeedDIP 设置跑马灯速度（裸 DIP/秒；antd-mobile speed，默认
+// 50）。每段时长仍按上游 Math.round(distance/speed) 取整到整秒；非正或
+// 非有限值回退默认50。
+func NoticeBarSpeedDIP(speed float32) NoticeBarOption {
+	return func(c *noticeBarConfig) { c.speedDIP = speed }
+}
+
 // NoticeBarWrap 多行换行显示（antd-mobile wrap）。
 func NoticeBarWrap(b bool) NoticeBarOption { return func(c *noticeBarConfig) { c.wrap = b } }
 
@@ -69,11 +89,20 @@ func NoticeBarWrap(b bool) NoticeBarOption { return func(c *noticeBarConfig) { c
 //
 //	antmobile.NoticeBar("活动倒计时 3 天")
 func NoticeBar(content string, opts ...NoticeBarOption) ui.Element {
-	cfg := noticeBarConfig{icon: IconSoundOutline, scroll: true}
+	cfg := noticeBarConfig{
+		icon: IconSoundOutline, scroll: true,
+		delay: marqueeDefaultDelay, speedDIP: marqueeDefaultSpeedDIP,
+	}
 	for _, o := range opts {
 		if o != nil {
 			o(&cfg)
 		}
+	}
+	if cfg.delay < 0 {
+		cfg.delay = 0
+	}
+	if !(cfg.speedDIP > 0) || math.IsInf(float64(cfg.speedDIP), 0) {
+		cfg.speedDIP = marqueeDefaultSpeedDIP
 	}
 	c := ui.Current()
 	tok := tokenOf(c)
@@ -186,7 +215,7 @@ func NoticeBar(content string, opts ...NoticeBarOption) ui.Element {
 							slide.Jump(bw)
 							dist = float64(bw) + float64(tw)
 						}
-						dur := marqueeDuration(dist)
+						dur := marqueeDuration(dist, float64(cfg.speedDIP))
 						hasTransform, running = true, true
 						slide.Animate(-tw, ui.Animation{Duration: dur, Ease: ui.Linear})
 						timer = c.After(dur, func() {
@@ -195,7 +224,7 @@ func NoticeBar(content string, opts ...NoticeBarOption) ui.Element {
 							start()
 						})
 					}
-					timer = c.After(2*time.Second, func() {
+					timer = c.After(cfg.delay, func() {
 						timer = nil
 						delayDone = true
 						start()

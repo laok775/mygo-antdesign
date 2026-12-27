@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Round 178：ant-mobile NoticeBar 补齐 delay/speed 上游 props（NoticeBarDelay / NoticeBarSpeedDIP；默认2s/50不变；0延迟与非法速度回退回归）（2026-12-27，goal round 178）
+
+- **对照/发现**：上游`notice-bar.js:13-14,24-31,53-55`公开delay(ms,默认2000)、speed(px/s,默认50)，用于首个timeout与Math.round(distance/speed)s。本地Round176/177已对齐默认值/整秒/Resize状态机，但delay写死2s、speed写死50，缺自定义配置面。
+- **实现**：`noticebar.go:20-30`默认const marqueeDefaultDelay2s/marqueeDefaultSpeedDIP50；`marqueeDuration(distancePx,speedDIP)`用传入speed并保1s下限防0时长timer。`:74 NoticeBarDelay(time.Duration)`（<=0立即）、`:81 NoticeBarSpeedDIP(float32)`（默认50；非正/NaN/Inf回退50）；配置新增delay/speedDIP，`:218`用cfg speed，`:227`用cfg delay；Round177状态机不变，无既有API破坏。示例`demos_more.go:276-277`用默认参数两选项保证docs覆盖且基线不变。
+- **验证**：新增`uiux_noticebar_motion_test.go:216 Test...DelaySpeedOptions`：Delay500ms/Speed100→首轮约7s、1s文本X左移>60px、次轮约10s；Speed0回退默认→repeat12首轮32s；Delay0→首帧即Animating约7s。既有整秒/Resize/NoticeBar三测PASS `.audit/r188-noticebar-options-formal.log`。完整ant-mobile PASS33.167s、samples/mobile PASS2.008s；apidiff0（新导出仅Compatible added）、docsite覆盖5.747s。
+- **门禁/边界**：gofmt/vet/internal check/lint0全过；golden1556+16不变；第一次最终全仓全绿（ant29.031s、ant-mobile46.838s、samples53.897s、docs/tutorial69.688s、habit-mobile18.278s、gallery11.247s等），第二次最终全仓全绿（ant32.970s、ant-mobile57.990s、samples66.594s、docs/tutorial82.042s、habit-mobile18.928s等）。只新增delay/speed选项，默认2s/50不变；time.Duration/裸DIP float32，负delay/非法speed回退；极端高speed 1s下限为本地安全偏差；实证仅Light390×120默认字体长公告，Dark/Compact/RM/DPR等未测；MutationObserver仍未做，旧backlog保留，goal active，审计§186。
+
 ### Round 177：ant-mobile NoticeBar 跑马灯 Resize 跟随对齐 notice-bar.js ResizeEffect（宽窗停滚复位、恢复窄窗立即重播、动画中变宽即停）（2026-12-27，goal round 177）
 
 - **对照/发现**：上游`notice-bar.js:39-45,58-64`：delay锁2s后才start；start先判`container>=text`命中即停并清transform/duration（在running早退之前）；否则running早退/用当前尺寸重算；transitionend再start；ResizeEffect尺寸变化调start。本地旧`started`+捕获旧tw/bw只启动一次。探针宽窗Resize800后旧仍next13.968s/timers1/animtrue；动画中变宽旧仍next13.404/timers1/animtrue。

@@ -271,7 +271,10 @@ func SkeletonDemo() {
 // sample:noticeDemo
 // NoticeDemo 公告栏。
 func NoticeDemo() {
-	antmobile.NoticeBar("活动倒计时 3 天，先到先得", antmobile.NoticeBarClosable(true))
+	antmobile.NoticeBar("活动倒计时 3 天，先到先得",
+		antmobile.NoticeBarClosable(true),
+		antmobile.NoticeBarDelay(2*time.Second),
+		antmobile.NoticeBarSpeedDIP(50))
 }
 
 // /sample

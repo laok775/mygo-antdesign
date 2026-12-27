@@ -4512,5 +4512,28 @@
 
 ### 185.4 边界
 
-- 本轮只让滚动 NoticeBar（`scroll && !wrap`）通过 `txt/box` Size Effect 响应运行时尺寸变化（Resize/布局宽度变化），未新增独立DOM subtree MutationObserver（NoticeBar字符串重建已有整组件重建路径）；不新增 delay/speed选项、不改文本测量/速度基准/时长整秒取整/linear/颜色图标。宽度变化而仍溢出时，动画中不中途重启而是等本轮 timer/transitionend 后再用新尺寸（与上游 `if(animatingRef.current) return` 一致）；变宽到可容纳则立即停；恢复窄窗在delay已解锁时立即启动第一轮（初始 translateX0→-text）。
+- 本轮只让滚动 NoticeBar（`scroll && !wrap`）通过 `txt/box` Size Effect 响应运行时尺寸变化（Resize/布局宽度变化），未新增独立DOM subtree MutationObserver（NoticeBar字符串重建已有整组件重建路径）；不改文本测量/速度基准/时长整秒取整/linear/颜色图标。宽度变化而仍溢出时，动画中不中途重启而是等本轮 timer/transitionend 后再用新尺寸（与上游 `if(animatingRef.current) return` 一致）；变宽到可容纳则立即停；恢复窄窗在delay已解锁时立即启动第一轮（初始 translateX0→-text）。（后续 Round178 §186：已新增 `NoticeBarDelay` / `NoticeBarSpeedDIP` 两选项，关闭“不新增 delay/speed”的边界；MutationObserver仍未做。）
 - 实证仅Light390×120与800×120默认字体一条长中文公告的定时器/X读数（正式还含两条时长样例）；未测Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion下Resize、极窄/多行/hover嵌套/动态文本替换、动画中途连续多次Resize的亚帧时间。旧backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体goal active。
+
+## 186. Round 178：ant-mobile NoticeBar 补齐 delay/speed 上游 props（NoticeBarDelay / NoticeBarSpeedDIP；默认2s/50不变；0延迟与非法速度回退回归）（2026-12-27，goal round 178）
+
+### 186.1 对照、真实发现
+
+- antd-mobile 5.43.0 `notice-bar.js:13-14` defaultProps `delay:2000, speed:50`；组件实际使用 `mergedProps.delay/speed`（`:24-31`），`useTimeout(..., mergedProps.delay)`（`:58-61`），`transitionDuration = Math.round(distance / speed)s`（`:53-55`）。到Round177为止，本地 NoticeBar 的默认2s、50px/s、首轮/后续距离、Resize状态机与整秒时长都已对齐，但这两个上游动画prop未暴露：delay写死`c.After(2*time.Second)`，speed写死`marqueeDuration(distance)`内部50。这是动画配置面/交互能力差异，不是默认值差异。
+- 本轮用现有选项命名惯例补齐：时间用 `time.Duration`（同 `ToastDuration`），裸像素速度带DIP后缀（同`*DIP`尺寸族）。语义：`NoticeBarDelay(d)` 设置首个2s等待/解锁时机（`<=0`立即）；`NoticeBarSpeedDIP(speed)` 设置px/s速度（裸DIP/秒，默认50；非正/非有限值回退50）。每段仍按上游 `Math.round(distance/speed)` 取整到秒；若极端小distance/极快speed四舍五入为0，则本地用1s下限，避免 `c.After(0)` 循环空转（上游CSS `0s` transition不触发transitionend，属异常边界）。
+
+### 186.2 实现
+
+- `ant-mobile/noticebar.go:20-24` 内部默认值 `marqueeDefaultDelay=2s`、`marqueeDefaultSpeedDIP=50`；`:30 marqueeDuration(distancePx, speedDIP float64)` 改为使用传入speed做`math.Round(distancePx/speedDIP)`，取整<1时钳到1s；`:218` 调用 `marqueeDuration(dist, float64(cfg.speedDIP))`；`:227` 初始timer用 `c.After(cfg.delay)`。Round177状态机（delayDone/running/hasTransform、Size Effect、停滚复位、恢复立即重播）保持不变。
+- `noticeBarConfig` 增 `delay time.Duration`、`speedDIP float32` 字段；`:74 NoticeBarDelay(d time.Duration)`、`:81 NoticeBarSpeedDIP(speed float32)` 两个新公开 Option。`:92-...` 构造默认仍 `IconSoundOutline, scroll:true, delay:2s, speedDIP:50`；构造后sanitize：负delay→0，speed非正/NaN/Inf→默认50。没有改默认视觉/布局/颜色/图标/wrap/`scroll=false`/关闭清理/API既有签名；新增导出为兼容added（apidiff0，仅列Compatible changes）。
+- 示例 [samples/mobile/demos_more.go:276](<E:/Project2026/mygo-antdesign/samples/mobile/demos_more.go#L276>) NoticeDemo 使用 `NoticeBarDelay(2*time.Second)` 与 `NoticeBarSpeedDIP(50)`（取默认值，静态与动画基线不变，同时保证 docs覆盖新导出）；docsite `TestSamplesCoverExportedAPI` 通过。
+
+### 186.3 正式回归与验证
+
+- 新增 `ant-mobile/uiux_noticebar_motion_test.go:216 TestUIUXMobileNoticeBarDelaySpeedOptions`，`:203 uiuxNoticeBarTimerNear` ±100ms Tester帧步余量。主例 Light390×120长公告 `NoticeBarDelay(500ms), NoticeBarSpeedDIP(100)`：初始 `NextTimer` 0<d<600ms且未Animating；advance后首轮应约7s（690px/100=6.9→7s）并Animating；推进1s文本真实X较静态基线左移>60px（理论≈99px）；本轮结束下一轮应约10s（容器+文本约1029px/100→10s）。子测 `invalid-speed-falls-back-50`：Delay300ms、Speed0→初始delay<400ms，随后首轮约32s（默认50基线）；`zero-delay-immediate`：Delay0、Speed100→首帧进入约7s首轮且Animating。全部PASS；同文件Round176整秒:21、Round177 Resize:106/:162与既有NoticeBar三测仍PASS。`.audit/r188-noticebar-options-formal.log` 包1.431s。
+- 完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS33.167s；`go test ./samples/mobile -count=1 -timeout 300s` PASS2.008s。gofmt clean、git diff --check、go vet、go run ./internal/check、golangci-lint 0 issues、ant apidiff0、ant-mobile apidiff0（Compatible changes含新 Export NoticeBarDelay/NoticeBarSpeedDIP）、docsite覆盖PASS5.747s。未改静态示例截图，golden桌面1556/移动16不变；第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant29.031s、ant-mobile46.838s、samples53.897s、samples/mobile3.486s、docs/tutorial69.688s、habit-mobile18.278s、gallery11.247s、gallery-mobile4.764s，其它包均ok）；第二次最终全仓全绿（ant32.970s、ant-mobile57.990s、samples66.594s、samples/mobile3.835s、docs/tutorial82.042s、habit-mobile18.928s、gallery8.003s、gallery-mobile3.669s，其它包均ok）。
+
+### 186.4 边界
+
+- 本轮只新增 NoticeBar delay/speed两个动画配置选项并让计时/时长使用它们；默认2s/50结果逐字节不变，未改文本测量/Resize状态机/整秒round/linear/关闭清理/wrap/颜色图标。delay用time.Duration（不是上游毫秒原始数）、speed用裸DIP/秒float32（不是React number）；非法负delay与非法speed按本地文档回退。极快speed导致round≤0时1s下限是本地安全偏差，高速度极端用例未另做像素/定时器正式测试。
+- 实证仅Light390×120默认字体两条长公告的定时器/文本X读数，speed只测100及回退50，delay测500ms/300ms/0；未测Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、非默认主题字号下width换算、自定义极大speed像素行程、运行中Option动态变化（选项本来就构建期静态）。独立DOM MutationObserver仍未实现；旧backlog保留，整体goal active。
