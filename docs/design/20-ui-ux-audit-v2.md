@@ -4810,6 +4810,32 @@
 
 ### 197.4 边界
 
-- 本轮只新增 CheckboxGroup 的布尔整组禁用；不改 CheckboxGroup 构造签名/逐项切片/CheckboxGroupVertical/OnChange/AriaLabel，也不把 disabled 传播到组外任意 Checkbox 子项（本地是数据驱动的 []string items，不是上游 context 子节点组合）。未新增 maxCheckbox/allCheckbox/fieldNames 等（上游 group.d.ts 无 maxCheckbox）；RadioGroup 不改，其统一禁用仍用已有 `RadioDisabled(true)`。
+- 本轮只新增 CheckboxGroup 的布尔整组禁用；不改 CheckboxGroup 构造签名/逐项切片/CheckboxGroupVertical/OnChange/AriaLabel，也不把 disabled 传播到组外任意 Checkbox 子项（本地是数据驱动的 []string items，不是上游 context 子节点组合）。未新增 maxCheckbox/allCheckbox/fieldNames 等（上游 group.d.ts 无 maxCheckbox）；RadioGroup 的构造/禁用逻辑不改（后续 Round190 §198 为支持组内 `RadioBlock` 仅将纵向组根 AlignSelf 改为 Stretch），其统一禁用仍用已有 `RadioDisabled(true)`。
 - 无新截图/golden；断言的是 Access Disabled/Checked、点击不改 set、OnChange 不触发与图像默认等价；未逐像素验证禁用后的40%淡化颜色/图标、键盘 Enter/Space（禁用行不挂钩，代码保证，但本轮未另发键）、聚焦/读屏遍历、Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、动态 items/切片长度变化或混合禁用组外观。
 - 旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 198. Round 190：ant-mobile Radio 补齐 block 块级显示（新 Option RadioBlock(bool)；默认 false；纵向 RadioGroup 根改 Stretch 让组内块级行撑满；仅布局/可点区变化，图标文字与选中语义不变）（2026-12-27，goal round 190）
+
+### 198.1 对照、真实发现
+
+- antd-mobile 5.43.0 `radio/radio.d.ts` 的 `RadioProps` 有 `block?: boolean`；`radio.js:60-63` 仅在根加 `${classPrefix}-block` 类；`radio.css:5-8` `.adm-radio` 为 `display:inline-flex;align-items:center`，`:28-30` `.adm-radio-block{display:flex}` 把它改为块级 flex 行。上游没有为 block 额外加背景/内边距/文字或图标样式，图标/内容宽度/对齐/checked/disabled/onChange 均保持。`radio/group.js:20-32` 的 Group 只返回 Context Provider，不额外包 div，因此组内 block Radio 直接占父容器行宽。
+- 本地 `Radio` 只有 `RadioDisabled`/`RadioOnChange`/`RadioAriaLabel`，`Radio()` 调用既有 `checkRow` 时把 block 参数写死为 false；`Checkbox` 已有 `CheckboxBlock`，`checkRow` 也已接收 block 并加 `AlignSelf(Stretch)`，所以 Radio 缺的是同族可见配置入口。另本地纵向 `RadioGroup` 根为 `Column` 的 `AlignSelf(Start)`（内容宽），即使子行 Stretch 也只能撑到组的内容宽，组内 block 无法真正撑满外层可用宽，需配套调整。
+
+### 198.2 实现
+
+- `ant-mobile/radio.go:31` 新增 `RadioBlock(b bool) RadioOption { ... c.block = b }`，复用既有 `checkConfig.block`（零值 false 默认不变，无新 config 字段）。`:53-54` `Radio()` 把 `cfg.block` 传给 `checkRow`；原有 block 分支在 base `AlignSelf(Start)` 后改为 `AlignSelf(Stretch)`，不改行高、图标 22px、8px 文字间距、文字 17px、Checked/Disabled 着色、RoleRadio/Checked、OnClick/OnKey/OnChange 或 aria label。`:99` 纵向 `RadioGroup` 根由 `AlignSelf(Start)` 改为 `AlignSelf(Stretch)`，让块级子行有父宽可撑满；未传 block 的行仍保持 `AlignSelf(Start)` 内容宽，所以默认组视觉不变。`:95` 横向 `RadioGroupHorizontal` 根保持 Start/横向紧凑排布，不对横向组内 block 承诺整行撑满。
+- 示例 [samples/mobile/demos_more.go:525](<E:/Project2026/mygo-antdesign/samples/mobile/demos_more.go#L525>) `SwitchCheck` 的纵向 RadioGroup 显式传 `RadioBlock(true)`，覆盖新导出并展示块级整行可点（仅命中区变化、无新增绘制）。不得忽略：纵向 RadioGroup 根由内容宽变父宽是本轮唯一默认布局属性变化，默认非 block 子行宽度/像素不变由回归与全仓 golden 核对。
+
+### 198.3 正式回归与验证
+
+- 新 `ant-mobile/uiux_radio_block_test.go:12 TestUIUXMobileRadioBlock`（Light300×100 默认字体；standalone 用 `Column(Width Fill, Gap4)` 放甲/乙两个 Radio）：
+  - 不传 `RadioBlock` 与 `RadioBlock(false)` 整张 Image.Pix `bytes.Equal`；默认甲行 `Bounds.W < 280`（内容宽非撑满）。
+  - `RadioBlock(true)` 的甲行 `Bounds.X≈0` 且 `W≈300`（容差1），行高与默认相等（差≤0.05）；未传 block 的第二行 X/W/Y 与默认差≤0.05，证明只撑当前块级行、不串到邻行/文字位置。初始 sel=1（甲未选），点击甲行右侧 `X+W-6`、Y 中心后 sel=0、OnChange=1，Access 仅甲 Checked=true、乙=false（图标/文字之外的整行可点）。临时 r190 命中探针（已删）另扫 x=10..294 均命中，仅日志留存。
+  - 纵向 RadioGroup：默认三项 `Bounds.W < 280`；传 `RadioBlock(true)` 后甲/乙/丙三项 `X≈0`、`W≈300`（容差1）；初始 sel=0，点击乙行右侧 `X+W-6`、Y 中心后 sel=1、OnChange=1、Access 乙 Checked=true。
+  - 新测与既有 `TestA11yRadioStateAndKeyboard`/`TestRadioGroup`/`TestRadioGroupNilSignalEvenWhenEmpty`/`TestCheckboxGroup`/`TestUIUXMobileCheckboxGroupDisabledAll` PASS，目标包 `1.446s` `.audit/r190-radio-block-formal.log`。
+- 完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS25.653s、`go test ./samples/mobile -count=1 -timeout 300s` PASS2.519s；gofmt clean、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；`ant-mobile` apidiff 0 本轮新增仅 `RadioBlock: added`（Compatible，日志另含前轮未入基线项）、无 Incompatible；`TestSamplesCoverExportedAPI` PASS6.180s；golden 桌面1556/移动16不变、无 r190 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant25.116s、ant-mobile38.978s、samples51.079s、samples/mobile5.389s、docs/tutorial82.095s、habit-mobile19.752s、gallery12.068s、gallery-mobile5.739s、tools/docsite25.699s，其它包均ok）；第二次最终全仓全绿（ant28.796s、ant-mobile48.195s、samples60.548s、samples/mobile14.772s、docs/tutorial81.481s、habit-mobile17.894s、gallery12.019s、gallery-mobile4.717s、tools/docsite26.957s，其它包均ok）。
+
+### 198.4 边界
+
+- 只新增 Radio 的 `RadioBlock(bool)`，并调整纵向 RadioGroup 根宽度；不改横向 RadioGroup、RadioGroup 构造签名/禁用/OnChange/禁用逻辑，不传播到组外 Radio，不改 CheckboxBlock/CheckboxGroup。block 仅承诺在 standalone 纵向 Column 或纵向 RadioGroup 中撑满父宽并扩整行命中/焦点框；横向 RadioGroup 内的 block 排布、在 Row 父容器中的行为、tall/固定高度父容器、百分比宽度、padding/scroll 容器、嵌套/动态切换 block 未验证；不新增 RadioGroupBlock 之类的组级 API（上游 RadioGroupProps 只有 value/defaultValue/disabled/onChange，没有组级 block）。
+- 无新截图/golden；block 无新增绘制样式。像素只比较 Light300×100 默认字体 standalone 的默认 vs 显式 false；未测 Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、禁用+block、长文案/溢出/窄屏、键盘 Enter/Space 在块级行的命中（沿用既有 OnKey 未改但本轮未按键）、焦点环外观/读屏遍历与精确命中面积以外的整行交互；纵向组根 Stretch 只靠默认子行宽度断言与全仓回归保护，未新增其整图与旧版逐像素对比。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。

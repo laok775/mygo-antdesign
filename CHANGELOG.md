@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Round 190：ant-mobile Radio 补齐 block 块级显示（新 Option RadioBlock(bool)；默认 false；纵向 RadioGroup 根 Stretch 让组内块级行撑满；仅布局/可点区变化）（2026-12-27，goal round 190）
+
+- **对照/发现**：上游`radio/radio.d.ts`有block?:boolean，`radio.js:60-63`只加adm-radio-block类，`radio.css:5-8,28-30`由inline-flex改为flex块级行，无背景/padding/图标文字样式变化；`group.js:20-32` Group不包div。本地Radio没有RadioBlock、Radio()调既有checkRow却写死block=false（Checkbox已有CheckboxBlock且checkRow有block），且纵向RadioGroup根AlignSelf(Start)内容宽会限制组内block撑满。
+- **实现**：`ant-mobile/radio.go:31`新Option `RadioBlock(b bool)`复用checkConfig.block（默认false）；`:53` Radio传cfg.block给既有checkRow（AlignSelf Stretch，不改行高/图标文字/Checked/Disabled/回调）；`:99`纵向RadioGroup根改AlignSelf(Stretch)，非block行仍Start自然宽，`:95`横向组不动。示例demos_more.go:525 SwitchCheck RadioGroup显式传RadioBlock(true)供docs覆盖。
+- **验证**：新`uiux_radio_block_test.go:12 TestUIUXMobileRadioBlock` Light300×100：默认vs显式false整图bytes.Equal，默认行W<280；block standalone行X≈0根W≈300、行高与默认相同（差≤0.05），第二行X/W/Y差≤0.05；初始sel1点击甲行右侧X+W-6后sel0/OnChange1且仅甲Checked；纵向组默认三项W<280，block后三项X≈0/W≈300，点乙右侧后sel1/OnChange1/乙Checked。临时命中探针已删。新+既有Radio/A11y/CheckboxGroup测试PASS1.446s `.audit/r190-radio-block-formal.log`。完整ant-mobile PASS25.653s、samples/mobile PASS2.519s；docs覆盖PASS6.180s；gofmt/diff-check/vet/internal check/lint0过；apidiff仅新增Compatible RadioBlock无Incompatible；golden1556/16不变、无r190探针。
+- **门禁/边界**：第一次最终全仓全绿（ant25.116s、ant-mobile38.978s、samples51.079s、samples/mobile5.389s、docs/tutorial82.095s、habit-mobile19.752s、gallery12.068s、gallery-mobile5.739s等），第二次最终全仓全绿（ant28.796s、ant-mobile48.195s、samples60.548s、samples/mobile14.772s、docs/tutorial81.481s、habit-mobile17.894s、gallery12.019s、gallery-mobile4.717s等）。只加RadioBlock并调整纵向RadioGroup根宽度（横向组不改），不改构造/禁用/OnChange/AriaLabel/图标文字/绘制；不新增组级API。无新截图/golden；仅Light300×100默认字体默认vs false像素与宽度/点击断言；未验Dark/Compact/HighContrast/自定义主题/RTL/RM/DPR、禁用+block、长文案/窄屏/横向组block/Row父容器/嵌套滚动/动态切换、块级行键盘/焦点/读屏外观。未新增纵向组根旧版整图对比，由默认行宽度和全仓回归保护。旧backlog保留，goal active，审计§198。
+
 ### Round 189：ant-mobile CheckboxGroup 补齐 disabled 整组禁用（新 Option CheckboxGroupDisabledAll(bool)；默认 false；与逐项 []bool 取或；已选保留但点击不切换/不回调）（2026-12-27，goal round 189）
 
 - **对照/发现**：上游`checkbox/group.d.ts`有disabled?:boolean，`group.js:5-18`默认false放GroupContext，`checkbox.js:25,48`有效disabled=props.disabled||context.disabled；本地CheckboxGroup只有CheckboxGroupDisabled([]bool)逐项切片，缺一个整组禁用开关，动态items需自己补全true切片。RadioGroup可用RadioDisabled(true)不受影响。

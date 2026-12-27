@@ -522,7 +522,7 @@ func SwitchCheck() {
 	ui.Column().Style(s.Gap(12)).Children(func() {
 		antmobile.Switch(checked)
 		antmobile.Checkbox(ui.NewSignal(false), "选项甲")
-		antmobile.RadioGroup(cur, []string{"甲", "乙", "丙"})
+		antmobile.RadioGroup(cur, []string{"甲", "乙", "丙"}, antmobile.RadioBlock(true))
 	})
 }
 

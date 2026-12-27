@@ -24,6 +24,12 @@ func RadioOnChange(fn func()) RadioOption { return func(c *checkConfig) { c.onCh
 // RadioAriaLabel 无障碍朗读名。
 func RadioAriaLabel(label string) RadioOption { return func(c *checkConfig) { c.label = label } }
 
+// RadioBlock 块级显示（antd-mobile block；默认 false）：行撑满所在纵向
+// 容器的可用宽度，整行可点击/聚焦，图标与文字仍左对齐。RadioGroup 纵向组
+// 的根已撑满父宽，传本项也可让每项撑满；RadioGroupHorizontal 仍保持横向
+// 紧凑排布，不承诺让每项占满整行。
+func RadioBlock(b bool) RadioOption { return func(c *checkConfig) { c.block = b } }
+
 // Radio 受控单选项（与 Checkbox 同形态；选中值由 int 信号给出，本项是否
 // 选中由 checked 参数判断）：
 //
@@ -45,7 +51,7 @@ func Radio(selected *ui.Signal[int], value int, label string, opts ...RadioOptio
 		tok = fallbackToken
 	}
 	return checkRow(tok, label, cfg.label, ui.RoleRadio,
-		func() bool { return selected.Get() == value }, cfg.disabled, false, func() ui.Element {
+		func() bool { return selected.Get() == value }, cfg.disabled, cfg.block, func() ui.Element {
 			return checkIconBox(tok,
 				func() (bool, bool) { return selected.Get() == value, false },
 				func() bool { return cfg.disabled },
@@ -88,7 +94,9 @@ func radioGroup(selected *ui.Signal[int], items []string, horizontal bool, opts 
 	if horizontal {
 		makeEl = func() ui.Element { return ui.Row().Style(s.Gap(gap), s.AlignSelf(s.Start)) }
 	} else {
-		makeEl = func() ui.Element { return ui.Column().Style(s.Gap(gap), s.AlignSelf(s.Start)) }
+		// 根撑满父宽，RadioBlock(true) 的行才能通过 AlignSelf(Stretch) 真正
+		// 撑满；未传 block 的行仍 AlignSelf(Start)，保持内容宽。
+		makeEl = func() ui.Element { return ui.Column().Style(s.Gap(gap), s.AlignSelf(s.Stretch)) }
 	}
 	el := makeEl()
 	el.Role(ui.RoleRadioGroup)

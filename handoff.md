@@ -676,6 +676,12 @@
 - **验证**：`go test ./ant -run Progress -count=1`、`go test ./ant-mobile -count=1`（含 Progress success/渐变与 16 张 mobile golden）通过；gofmt、git diff --check 干净。docs20 §117、CHANGELOG Round109。无 golden/API/行为变化。
 - **仍保留**：Notification 600ms/200ms 容器高度、Menu 几何（本地无独立 Menu 状态）、ghost 退场内容子树、ReduceMotion 等旧 backlog 不变；整体 goal active。
 
+### Round 190（goal round 190，2026-12-27）
+
+- **发现/实现**：上游Radio `radio.d.ts`有block?:boolean；`radio.js:60-63`仅加类，`radio.css:5-8,28-30` .adm-radio inline-flex→.adm-radio-block flex；`group.js:20-32` Group只传context无包装div。本地Checkbox已有CheckboxBlock且checkRow接block，Radio却写死false，纵向RadioGroup根AlignSelf(Start)内容宽也限制组内块级撑满。`ant-mobile/radio.go:31`新Option `RadioBlock(bool)`写既有checkConfig.block；`:53` Radio传cfg.block；`:99`纵向RadioGroup根改AlignSelf(Stretch)让block子行有父宽，非block行仍Start保持内容宽；`:95`横向组不动。示例demos_more.go:525 SwitchCheck显式RadioBlock(true)供docs覆盖，无新增绘制。
+- **验证**：`uiux_radio_block_test.go:12 TestUIUXMobileRadioBlock` Light300×100：默认vs RadioBlock(false)整图bytes.Equal，默认甲行W<280；block甲行X≈0/W≈300容差1、行高与默认差≤0.05，未block第二行X/W/Y差≤0.05；初始sel1点甲行右侧X+W-6→sel0/OnChange1/仅甲Checked；纵向组默认三项W<280，block后三项X≈0/W≈300，点乙右侧→sel1/OnChange1/乙Checked。新+既有Radio/A11y/CheckboxGroup测试PASS1.446s `.audit/r190-radio-block-formal.log`。完整ant-mobile25.653s PASS、samples/mobile2.519s PASS、docs覆盖6.180s；gofmt/vet/internal check/lint0/diff-check过；apidiff仅新增Compatible RadioBlock无Incompatible；golden1556/16不变、无r190探针。第一次最终全仓全绿（ant25.116s、ant-mobile38.978s、samples51.079s、samples/mobile5.389s、docs/tutorial82.095s、habit-mobile19.752s、gallery12.068s、gallery-mobile5.739s等），第二次最终全仓全绿（ant28.796s、ant-mobile48.195s、samples60.548s、samples/mobile14.772s、docs/tutorial81.481s、habit-mobile17.894s、gallery12.019s、gallery-mobile4.717s等）。
+- **边界**：只加RadioBlock并调纵向RadioGroup根宽度；横向组/构造/禁用/OnChange/AriaLabel/图标文字绘制均不改；不增加组级API。无截图/golden；只Light300×100默认字体默认vs false像素，未验Dark/Compact/HighContrast/自定义主题/RTL/RM/DPR、禁用+block、长文案/溢出/窄屏、横向组block/Row父容器/嵌套滚动/动态切换、块级行键盘/焦点/读屏；纵向组根无旧版整图对比，靠默认行宽度和全仓回归。旧backlog保留，goal active，审计§198。
+
 ### Round 189（goal round 189，2026-12-27）
 
 - **发现/实现**：上游CheckboxGroup `group.d.ts`有disabled?:boolean，group.js:5-18默认false放context，checkbox.js:25,48有效disabled=props.disabled||context.disabled；本地只有逐项CheckboxGroupDisabled([]bool)，缺整组总开关。`ant-mobile/checkbox.go:193,211,256` config.disabledAll bool默认false +新Option `CheckboxGroupDisabledAll(bool)`，有效disabled=disabledAll||slice[idx]，true走原checkRow禁用/40%淡化/不挂钩事件，已选Checked保留、不切换不回调；false仍逐项切片。示例demos_official.go:433原通知方式组显式传false供docs覆盖、视觉不变。
