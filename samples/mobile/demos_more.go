@@ -285,6 +285,7 @@ func SkeletonDemo() {
 func NoticeDemo() {
 	antmobile.NoticeBar("活动倒计时 3 天，先到先得",
 		antmobile.NoticeBarClosable(true),
+		antmobile.NoticeBarCloseIcon(""),
 		antmobile.NoticeBarDelay(2*time.Second),
 		antmobile.NoticeBarSpeedDIP(50))
 }

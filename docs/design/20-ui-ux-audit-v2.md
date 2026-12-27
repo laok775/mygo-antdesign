@@ -4891,3 +4891,29 @@
 
 - 只新增 `CardIcon(svg string)` 标题前图标槽，不改 Card 构造/标题/副标题/extra/footer/Flush/背景/圆角/描边/整卡点击按压/键盘/AriaLabel，也不加 `CardIconColor`/尺寸/独立 Card 自定义 builder，不改其他组件的图标。本地固定18 DIP、单一 currentColor SVG 字符串；上游是任意 ReactNode 且 header-icon 无固定尺寸，这里是有意简化：无法传自定义 Element、文字图标、颜色覆盖、动态 checked 图标、任意尺寸或图标前/后的点击回调；无效 SVG 沿用 Icon 的 fallback（未测）。
 - header 仍只在 title/subtitle/extra 任一非空时存在：仅 CardIcon 不创建 header；CardFlush/背景/圆角/描边与 CardIcon 组合、extra-only 时图标18px高于 extra文本（约17.16px）导致 header 增高约0.84px、extra 垂直居中下移约0.42px、正文下移约0.84px，属图标占高的预期布局（探针观察、日志留存，临时探针已删）；带 title+subtitle 的对照 header 高度不变。未测 Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、extra-only 整图与旧版对比、长标题/无 title 但有 subtitle、超长 extra/窄屏/换行、多图标/图标颜色随自定义 CardBackground、点击图标本体/键盘/读屏遍历、动态改 CardIcon、浅色/彩色 SVG 固定 fill。无新截图/golden；像素只 Light360×220 默认字体、IconHeartOutline 一项、空串与仅 icon 无 header 整图对比。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 201. Round 193：ant-mobile NoticeBar 补齐 closeIcon（新 Option NoticeBarCloseIcon(svg string)；空串回落 CloseOutline；自定义 SVG 继承关闭按钮前景色/字号；像素差异仅按钮盒内）（2026-12-27，goal round 193）
+
+### 201.1 对照、真实发现
+
+- antd-mobile 5.43.0 `notice-bar/notice-bar.d.ts:15-16` 公开 `closeIcon?: ReactNode`（Custom close icon）；`notice-bar.js:25-27` 默认渲染 `CloseOutline` 并合并 componentConfig/props 的 closeIcon，`:94-102` 关闭 div 的 onClick 阻止冒泡、隐藏整条并调用 onClose。`notice-bar.css:73-81` `.adm-notice-bar-close` 固定24×24、margin-right -3、居中、`font-size:var(--adm-font-size-10)`。即 closeIcon 只替换关闭按钮里的图形，不需要用户自备按钮盒/点击行为/颜色尺寸（通常由现有关闭按钮字号与前景色控制）。
+- 本地 NoticeBar 已有 `closable`、`OnClose`、左侧 `NoticeBarIcon(svg)`，但关闭按钮内 [当时写死] `Icon(IconCloseOutline, IconColor(fg), IconSizeDIP(tok.FontSize10))`，调用方无法替换成 antd-mobile 常用的 outline/check/其它 SVG；属于同源、可见配置缺口（`extra`/shape/bordered 等其它未移植项本轮不选）。
+
+### 201.2 实现
+
+- `ant-mobile/noticebar.go:45` `noticeBarConfig` 增 `closeIcon string`；[noticebar.go:61](<E:/Project2026/mygo-antdesign/ant-mobile/noticebar.go#L61>) 新增 `NoticeBarCloseIcon(svg string) NoticeBarOption`（对应 antd-mobile closeIcon，但本地只收 SVG 源码字符串）。[noticebar.go:272–274](<E:/Project2026/mygo-antdesign/ant-mobile/noticebar.go#L272-L274>) 关闭按钮内取 `cfg.closeIcon`，空串回落既有 `IconCloseOutline`，随后仍用 `Icon(icon, IconColor(fg), IconSizeDIP(tok.FontSize10))`。
+- 不改变关闭按钮24×24、MarginEnd -3、PaddingStart 12、透明底/居中、KeepFocus/按压、Label `loc().Close`、点击隐藏整条、停跑马灯、OnClose（及未设置时回退 OnClick）语义；不改变 `NoticeBarIcon` 左侧图标、颜色 fg、字体大小、关闭条件或其它 NoticeBar 选项。仅多了一个图标配置字段/替换图形，无新增绘制样式。示例 [demos_more.go:288](<E:/Project2026/mygo-antdesign/samples/mobile/demos_more.go#L288>) `NoticeDemo` 显式传 `NoticeBarCloseIcon("")` 供导出覆盖且视觉不变。
+
+### 201.3 正式回归与验证
+
+- [uiux_noticebar_close_icon_test.go:11](<E:/Project2026/mygo-antdesign/ant-mobile/uiux_noticebar_close_icon_test.go#L11>) `TestUIUXMobileNoticeBarCloseIcon`（Light360×120，closable=true，带 OnClose/OnClick 计数）：
+  - 不传 vs `NoticeBarCloseIcon("")` 整张 Image.Pix `bytes.Equal`（默认关闭图逐像素不变），`Find(loc().Close)` 能定位默认关闭按钮。
+  - `NoticeBarCloseIcon(IconCheckOutline)` 图与默认不同；关闭按钮 `Find(loc().Close)` 的 X/Y/W/H 差 ≤0.05px；全图 diff 中 `changed>0` 且按钮 Rect 外 `outside=0`，证明只换图标、不改其它文字/布局/尺寸。
+  - 点击该自定义关闭按钮后 OnClose=1、整条 OnClick=0；Close 按钮与公告文字均不再可定位（整条隐藏）。不把点击图标本身作为独立目标（按钮由 loc.Close 语义点击）。
+  - 新测与既有 `TestNoticeBar`/`TestNoticeBarCloseStopsMarqueeTimer`/`TestNoticeBarCloseButton`/`TestUIUXMobileNoticeBarScrollDurations`/`TestUIUXMobileNoticeBarResizeFollow`/`TestUIUXMobileNoticeBarResizeDuringAnimationStops`/`TestUIUXMobileNoticeBarDelaySpeedOptions` PASS，目标包 `1.208s` `.audit/r193-noticebar-close-icon-formal.log`。
+- 完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS18.849s、`go test ./samples/mobile -count=1 -timeout 300s` PASS1.754s；gofmt clean、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；`ant-mobile` apidiff 0 本轮新增仅 `NoticeBarCloseIcon: added`（Compatible，日志另含前轮未入基线项）、无 Incompatible；`TestSamplesCoverExportedAPI` PASS3.811s；golden 桌面1556/移动16不变、无 r193 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant30.168s、ant-mobile42.818s、samples49.317s、samples/mobile4.899s、docs/tutorial64.874s、habit-mobile24.131s、gallery11.983s、gallery-mobile6.034s、tools/docsite24.514s，其它包均ok）；第二次最终全仓全绿（ant27.039s、ant-mobile40.473s、samples40.475s、samples/mobile5.422s、docs/tutorial60.652s、habit-mobile16.345s、gallery11.643s、gallery-mobile6.122s、tools/docsite20.764s，其它包均ok）。
+
+### 201.4 边界
+
+- 只新增 `NoticeBarCloseIcon(svg string)` 右侧关闭图标入口；不收 ReactNode/任意 Element/二进制图片、不改关闭按钮尺寸/背景/按压/边距/颜色/字号或位置，不加颜色/尺寸覆盖/独立关闭按钮 builder；`NoticeBarIcon` 左侧图标、`NoticeBarColor`、closable、OnClose/OnClick、scroll/wrap/delay/speed、其它未移植的 `extra`/shape/bordered/icon ReactNode 均不改。空串回落默认；无效 SVG 沿用 Icon fallback（未测）；自定义 SVG 需 currentColor 才继承 fg，固定 fill 不随主题/颜色变化。
+- 无新截图/golden；实证仅 Light360×120 默认字体、closable=true、一个 IconCheckOutline 与默认对比及空串回落；未测 Dark/Compact/HighContrast/自定义主题/RTL/RM/DPR、NoticeBarColor 组合、disabled/无 closable 传 closeIcon、wrap/scroll/长文本/窄屏、鼠标按住/键盘/读屏关闭、连续点击/隐藏后重开、无效 SVG、非24px图标溢出、图标本体点击区域与按钮命中差异、跑马灯关闭重启等。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。

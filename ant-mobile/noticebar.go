@@ -39,19 +39,28 @@ func marqueeDuration(distancePx, speedDIP float64) time.Duration {
 type NoticeBarOption func(*noticeBarConfig)
 
 type noticeBarConfig struct {
-	icon     string
-	color    s.Color
-	closable bool
-	onClick  func()
-	onClose  func()
-	scroll   bool
-	wrap     bool
-	delay    time.Duration
-	speedDIP float32
+	icon      string
+	color     s.Color
+	closable  bool
+	closeIcon string
+	onClick   func()
+	onClose   func()
+	scroll    bool
+	wrap      bool
+	delay     time.Duration
+	speedDIP  float32
 }
 
 // NoticeBarIcon 覆盖左侧图标（默认 SoundOutline）。
 func NoticeBarIcon(svg string) NoticeBarOption { return func(c *noticeBarConfig) { c.icon = svg } }
+
+// NoticeBarCloseIcon 自定义右侧关闭图标（SVG 源码常量，对应 antd-mobile
+// closeIcon，但本地只收 SVG 字符串）。空串回落默认 IconCloseOutline；
+// 图标仍继承关闭按钮的主题前景色与 tok.FontSize10 尺寸，不改变
+// Closable/OnClose/OnClick、隐藏整条或跑马灯停止逻辑。
+func NoticeBarCloseIcon(svg string) NoticeBarOption {
+	return func(c *noticeBarConfig) { c.closeIcon = svg }
+}
 
 // NoticeBarColor 覆盖主题色（自定义背景淡化 + 文字/图标色）。
 func NoticeBarColor(c s.Color) NoticeBarOption { return func(cfg *noticeBarConfig) { cfg.color = c } }
@@ -260,7 +269,11 @@ func NoticeBar(content string, opts ...NoticeBarOption) ui.Element {
 						)
 						closeBtn.Label(loc().Close)
 						closeBtn.Children(func() {
-							Icon(IconCloseOutline, IconColor(fg), IconSizeDIP(tok.FontSize10))
+							icon := cfg.closeIcon
+							if icon == "" {
+								icon = IconCloseOutline
+							}
+							Icon(icon, IconColor(fg), IconSizeDIP(tok.FontSize10))
 						})
 						closeBtn.OnClick(func() {
 							if stopMarquee != nil {

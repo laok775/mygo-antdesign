@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Round 193：ant-mobile NoticeBar 补齐 closeIcon（新 Option NoticeBarCloseIcon(svg string)；空串回落 CloseOutline；自定义 SVG 继承关闭按钮前景色/字号；像素差异仅按钮盒内）（2026-12-27，goal round 193）
+
+- **对照/发现**：上游`notice-bar/notice-bar.d.ts:15-16` closeIcon?:ReactNode；`notice-bar.js:25-27`默认CloseOutline并合并component/props的closeIcon，`:94-102`关闭div阻止冒泡、隐藏整条并onClose；`notice-bar.css:73-81`关闭容器24×24、margin-right -3、居中、font-size var(--adm-font-size-10)。本地NoticeBar已有closable/OnClose/左侧NoticeBarIcon(svg)，但关闭按钮写死IconCloseOutline，无自定义入口。
+- **实现**：`ant-mobile/noticebar.go:45` noticeBarConfig.closeIcon string；`:61`新Option `NoticeBarCloseIcon(svg string)`只收SVG源码；`:272-274`取cfg.closeIcon、空串回落IconCloseOutline，仍Icon(icon,IconColor(fg),IconSizeDIP(tok.FontSize10))。关闭按钮24×24/MarginEnd-3/PaddingStart12/透明底/居中/KeepFocus/Label/点击隐藏整条/停跑马灯/OnClose（无OnClose回退OnClick）与左侧NoticeBarIcon/颜色字号/其它选项均不改。示例demos_more.go:288 NoticeDemo显式NoticeBarCloseIcon("")供docs覆盖、视觉不变。
+- **验证**：`uiux_noticebar_close_icon_test.go:11 TestUIUXMobileNoticeBarCloseIcon` Light360×120 closable=true+OnClose/OnClick计数：不传vs空串整图bytes.Equal且loc.Close可定位；IconCheckOutline图不同，关闭按钮Rect X/Y/W/H差≤0.05，全图diff changed>0/outside=0只按钮内；点击自定义关闭后OnClose=1、整条OnClick=0，loc.Close与文字均不可定位（整条隐藏）。新+既有NoticeBar/跑马灯/关闭按钮测试PASS1.208s `.audit/r193-noticebar-close-icon-formal.log`。完整ant-mobile PASS18.849s、samples/mobile PASS1.754s；docs覆盖PASS3.811s；gofmt/diff-check/vet/internal check/lint0过；apidiff仅新增Compatible NoticeBarCloseIcon无Incompatible；golden1556/16不变、无r193探针。
+- **门禁/边界**：第一次最终全仓全绿（ant30.168s、ant-mobile42.818s、samples49.317s、samples/mobile4.899s、docs/tutorial64.874s、habit-mobile24.131s、gallery11.983s、gallery-mobile6.034s等），第二次最终全仓全绿（ant27.039s、ant-mobile40.473s、samples40.475s、samples/mobile5.422s、docs/tutorial60.652s、habit-mobile16.345s、gallery11.643s、gallery-mobile6.122s等）。只加NoticeBarCloseIcon(svg string)关闭图标替换；不收ReactNode/Element/Bitmap；不改关闭按钮尺寸/背景/按压/边距/颜色字号/位置，不加颜色尺寸覆盖/独立按钮builder；左侧NoticeBarIcon/颜色/closable/OnClose/OnClick/scroll/wrap/delay/speed及其它未移植extra/shape/bordered不改。空串回落；无效SVG沿用Icon fallback（未测）；currentColor才继承fg。无新截图/golden；像素仅Light360×120默认字体IconCheckOutline/空串，未验Dark/Compact/HighContrast/自定义主题/RTL/RM/DPR、NoticeBarColor组合、无closable传closeIcon、wrap/scroll/长文本/窄屏、按住/键盘/读屏/连续点击/隐藏后重开/无效SVG/非24px溢出。旧backlog保留，goal active，审计§201。
+
 ### Round 192：ant-mobile Card 补齐标题前 icon（新 Option CardIcon(svg string)；默认18 DIP、主题文本色、沿用 header 8px gap；空串/无标题行不显示）（2026-12-27，goal round 192）
 
 - **对照/发现**：antd-mobile `card/card.d.ts`有icon?:ReactNode；`card.js:7-20` header只在title||extra时存在，`:14-16` icon在header-title前渲染adm-card-header-icon；`card.css:6-13` header flex gap8无icon固定尺寸，`card.patch.css`无引用且其margin-right8不可叠加。本地Card只有标题/副标题列+extra，没有标题前icon入口。
