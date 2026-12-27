@@ -5972,3 +5972,25 @@
 - 上游 maskClickable=false 的 Mask 还 `disableBodyScroll:true`，MyGo 无 DOM body scroll 概念；本轮只实现并验证指针点击拦截，未验证/不声称完整滚动锁定（嵌套 ScrollView/wheel/touch 滚动另属引擎边界）；也未实现 maskStyle、maskClassName、stopPropagation 配置。
 - 为避免全屏命中层导致 MyGo 内建“指针在视口内暂停 Toast 时间”的新暂停，viewport 的 OnHover 暂停回调改为无操作（只影响 antmobile 安装的自绘 Toast 宿主；该宿主无 ActionButton/CloseButton，默认卡片 IgnoreInput=true 旧路径本就不能 hover 暂停）；未提供 ActionButton/CloseButton 或通用 ui.ToastViewportBase 的其它能力。
 - 未测 Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、带 Icon/Loading/description 的 false Toast（测试仅纯文字）、窄宽/长文案/换行/maxHeight overflow、top/bottom 位置下多文本、ToastClear 强制关闭 false、多个 Toast 并存/不同 key/覆盖同一 key、嵌套 ScrollView/wheel/touch 滚动锁定、真实窗口/多窗口/真实指针与触摸、键盘 Tab/Escape/读屏遍历、ReduceMotion、入场退场中间帧/ghost 移除时序、连续重建/多实例。测试仅 Light390×300，无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 244. Round 236：ant-mobile CheckList 补齐 readOnly（新 Option CheckListReadOnly(bool)，默认 false；true 整组不可点击/不可聚焦/不触发 OnChange、不改集合；只读不改视觉/选中 Check 图标，disabled 仍独立；无事件对象）（2026-12-28，goal round 236）
+
+### 244.1 对照、真实发现
+
+- antd-mobile 5.43.0 `check-list/check-list.d.ts:5,13` 的 CheckListProps 有 `readOnly?: boolean`（同类型还有 multiple、activeIcon、extra、disabled 等）。`check-list/check-list.js:31-45` 把 readOnly 下发 context；`check-list-item.js:15,26-38` 的 item `readOnly = props.readOnly || context.readOnly`，onClick 最前 `if (readOnly) return;`（不 uncheck/check、不调用 props.onClick），并给 List.Item `clickable: !readOnly`；disabled 则独立传给 List.Item。`check-list.css:6-8` 对只读只设 `cursor: unset`，不淡化、不换色；Check 图标仍按 active 显示。本地 CheckList 只有 multiple/disabled/onChange/header，没有组级 readOnly 入口；disabled 有 40% 淡化，不适合表达“保持原样但不响应”。
+- 本地 `selector.go` 每个 CheckList 行在未 disabled 时挂 OnClick/OnKey（Enter/Space）并套 Pressed 底色；所有行都 `.Focusable().Role(RoleCheckBox).Checked(...)`。组级 readOnly 需关闭这些交互但保留 Checked/Check 图标/文字样式/选中集合，且 disabled+readOnly 仍按逐项 disabled 显示。MyGo `Element.ReadOnly(bool)` 是独立读屏状态，可与 RoleCheckBox/Checked 合用，不改视觉。
+
+### 244.2 实现
+
+- `ant-mobile/selector.go:18-24` checkListConfig 加 `readOnly bool`；`:51-57` 新增 `CheckListReadOnly(b bool) CheckListOption`，默认 false。`:110-113` 所有行仍 `Role(RoleCheckBox).Checked(...).ReadOnly(cfg.readOnly)`；只读时不调用 `Focusable()`，普通/false 仍可聚焦。`:153-159` 只读时不挂按压缩放样式；`:161` 保留 `row.Disabled(disabled).DimDisabled(false)`；`:162-190` 只读时不进入既有 toggle/OnClick/OnKey 块（原 if !disabled 改为 `!disabled && !cfg.readOnly`）。选中的 Check 图标、文字颜色、默认/disabled 淡化不变，disabled 逐项逻辑仍独立判断；禁用+只读行同时暴露 Disabled/ReadOnly。
+- 示例 `samples/mobile/demos_more.go:550` 在既有单选 CheckList 原行尾追加 `antmobile.CheckListReadOnly(false)`（默认等价、无新增行/视觉变化，覆盖导出）。未新增 per-item readOnly（本地 items 为 []string + []bool disabled 的数据模型），未改 Selector/Checkbox/Radio/List 等，也未改 CheckListMultiple/Single/Disabled/OnChange/Header 构造签名或 UI 结构。
+
+### 244.3 实测与验证
+
+- `ant-mobile/uiux_checklist_readonly_test.go:10 TestUIUXMobileCheckListReadOnly` Light390×200：默认 vs `CheckListReadOnly(false)` 整图 `bytes.Equal`；默认 vs `CheckListReadOnly(true)`（同 sel {0}）也 `bytes.Equal`（只读不淡化/不换色，Check 保留）。只读行 AccessByRole(RoleCheckBox,"甲") Checked=true、ReadOnly=true、Focusable=false；乙 Checked=false、ReadOnly=true、Focusable=false。Click("乙") 与 Click("甲") 均命中但不改集合（仍仅 {0}）、changed=0；Focus("甲") 返回不可聚焦错误；随后 Key Space/Enter 仍不改集合、changed=0。
+- 同文件 `:67 TestUIUXMobileCheckListReadOnlyModesAndDisabled`：只读 single（multiple=false）与只读 multiple（true）各自单击乙/甲后集合仍 {0}、OnChange=0；显式 false 时甲 ReadOnly=false/Focusable=true，Focus 后 Enter 选中甲 changed=1，Click 乙单选切到 {1} changed=2；只读+CheckListDisabled 的禁乙行 info.Disabled=true、ReadOnly=true、Focusable=false（disabled 与 readOnly 可叠加且各自可读）。
+- 新测单独 PASS `0.05s`/`0.02s`（包1.416s），组合回归中显示 `0.01s`/`0.00s`、目标相关回归 PASS `0.706s`；samples/mobile PASS `2.312s`、完整 ant-mobile PASS `20.666s`；gofmt、diff-check、vet、internal check、lint0 全过；apidiff 完整日志101行仅 Compatible 新增 CheckListReadOnly（另含前轮未入基线项）、无 Incompatible；docs 覆盖 `4.374s`；golden1556/16不变、无r236探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant26.889s、ant-mobile41.268s、samples51.757s、samples/mobile14.731s、docs/tutorial70.064s、habit-mobile21.305s、gallery11.027s、gallery-mobile7.884s、tools/docsite28.852s，其它包均ok）；第二次最终全仓全绿（ant22.775s、ant-mobile39.132s、samples45.064s、samples/mobile6.764s、docs/tutorial60.775s、habit-mobile12.896s、gallery10.195s、gallery-mobile3.089s、tools/docsite20.249s，其它包均ok）。
+
+### 244.4 边界
+
+- 只新增整组 `CheckListReadOnly(bool)` 无事件对象；readOnly 不写/不重置信号、不改 OnChange/集合、Check 图标、文字/背景/边框/淡化、行高/布局、禁用淡化；只读行不挂指针/键盘切换和 Pressed，且不 Focusable（对齐上游 clickable:false 的 div）；读屏通过 Checked+ReadOnly 暴露状态（上游 CheckList 项本身无 native checkbox role，此处沿用本地已有 RoleCheckBox 可访问模型）。未新增 item 级 readOnly、activeIcon、extra、defaultValue/value（本地信号绑定同名语义）、mode；未改 disabled 的逐项语义和行按压色/回调。未测 Pressed/Hover/Focus 中间帧（只验证静态图与操作结果）、Dark/Compact/HighContrast/自定义主题、RTL/RM/DPR、长文案/窄宽、0/负 count、空 items、动态 items/动态切换 readOnly、混合 disabled/readOnly 多行、Form/Dialog/Overlay、真实指针触摸、键盘 Tab 顺序/读屏、ReduceMotion、动画/重建/多实例；测试仅 Light390×200。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。

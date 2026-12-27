@@ -547,7 +547,7 @@ func CheckSelector() {
 	ui.Column().Style(s.Gap(16), s.AlignSelf(s.Stretch)).Children(func() {
 		// 默认选中一项，展示行尾主色对勾；CheckList 默认单选，多选需显式开启。
 		antmobile.CheckList(ui.NewSet(0), []string{"选项甲", "选项乙", "选项丙"}, antmobile.CheckListMultiple(true))
-		antmobile.CheckList(ui.NewSet(1), []string{"单选甲", "单选乙"})
+		antmobile.CheckList(ui.NewSet(1), []string{"单选甲", "单选乙"}, antmobile.CheckListReadOnly(false))
 		antmobile.CheckList(ui.NewSet(0), []string{"可选", "禁选"}, antmobile.CheckListDisabled([]bool{false, true}))
 	})
 }

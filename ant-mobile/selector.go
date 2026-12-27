@@ -17,6 +17,7 @@ type CheckListOption func(*checkListConfig)
 
 type checkListConfig struct {
 	multiple bool
+	readOnly bool
 	disabled []bool
 	onChange func(index int)
 	header   string
@@ -45,6 +46,14 @@ func CheckListOnChange(fn func(index int)) CheckListOption {
 // CheckListHeader 列表头文案。
 func CheckListHeader(text string) CheckListOption {
 	return func(c *checkListConfig) { c.header = text }
+}
+
+// CheckListReadOnly 整组只读（对应 antd-mobile CheckList readOnly，默认 false）。
+// true 时所有行不响应指针点击/Enter/Space，也不进入 Tab 聚焦，不触发 OnChange
+// 或改动选中集合；只读不是禁用：不淡化、不换色，选中 Check 图标、Checked 与
+// ReadOnly 读屏状态保留（逐项 disabled 仍按原规则淡化/拦截）。
+func CheckListReadOnly(b bool) CheckListOption {
+	return func(c *checkListConfig) { c.readOnly = b }
 }
 
 // CheckList 受控复选列表（选中集合由 ui.Set 绑定）。对齐 antd-mobile v5.43：
@@ -98,7 +107,10 @@ func CheckList(sel *ui.Set[int], items []string, opts ...CheckListOption) ui.Ele
 					s.Position(s.Relative),
 					s.AlignSelf(s.Stretch),
 				)
-				row.Focusable().Role(ui.RoleCheckBox).Checked(func() bool { return sel.Has(idx) })
+				row.Role(ui.RoleCheckBox).Checked(func() bool { return sel.Has(idx) }).ReadOnly(cfg.readOnly)
+				if !cfg.readOnly {
+					row.Focusable()
+				}
 				row.Children(func() {
 					content := ui.Row().Style(
 						s.Align(s.Center),
@@ -138,7 +150,7 @@ func CheckList(sel *ui.Set[int], items []string, opts ...CheckListOption) ui.Ele
 							})
 						})
 					})
-					if !disabled {
+					if !disabled && !cfg.readOnly {
 						row.Style(s.Pressed(
 							s.Background(tok.Border),
 							s.BorderWidth(0, 0, 1, 0),
@@ -147,7 +159,7 @@ func CheckList(sel *ui.Set[int], items []string, opts ...CheckListOption) ui.Ele
 					}
 				})
 				row.Disabled(disabled).DimDisabled(false)
-				if !disabled {
+				if !disabled && !cfg.readOnly {
 					toggle := func() {
 						active := sel.Has(idx)
 						if !cfg.multiple {
