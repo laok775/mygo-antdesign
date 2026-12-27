@@ -3141,6 +3141,8 @@
 ### 130.4 仍保留 / 边界
 
 - 本轮仅补测试保护：不声称重新逐像素验证 Collapse/Switch/Segmented/Progress/Rate 的完整 easing/duration（只验证过渡实际启动、100ms 仍中间、最终停稳）；Button 的 150ms 按压已有 Round121 §129 像素测试。FloatingBubble 拖动 opacity、Toast/Popup/Tabs 等其它 MyGo 动画、Dropdown 简化形态、桌面控件不在本轮新增测试范围。
+
+> **后续（Round167 §175）：** FloatingBubble 拖动 opacity 不由本轮覆盖的边界已关闭：Round167 新增正式回归验证3px阈值内不变、越过阈值后多帧过渡到80%叠白终态、松手回1；Toast/Popup/Tabs等其它动画与Dropdown简化形态仍留原范围。
 - 无生产源码/API/几何/文案改动；旧 backlog（Notification 600ms/200ms 容器高度、Menu 几何、ghost 退场内容子树、ReduceMotion 等）不变；整体 goal 保持 active。
 
 ## 131. Round 123：复核并固化桌面 Button 的 antd 3px 焦点环几何（2026-12-27，goal round 123）
@@ -4223,3 +4225,24 @@
 
 - 本轮实现的是默认/12现代placement+8旧别名的**面板与箭头**对齐：依赖MyGo `AttachTo` 的flip/窗口EdgeMargin4；不新增DOM传感器/滚动容器局部测量/完整floating-ui回退链；未知placement值fallback Bottom居中。箭头path为antd源码0.5缩放后的15×8圆角楔形，未做浏览器SVG视口裁切，尖端最高约8.119px（相对CSS8px多0.119亚像素）；沿锚点中心算法对应Arrow middleware默认居中+padding12，不是动态追踪指针位置。
 - 有意改变默认：未传 `PopoverPlacementOf` 现为Top（旧Bottom）；4个无后缀方位现沿锚点居中（旧Start左/上对齐）。`-start/-end` 与旧别名兼容新增；`PopoverPlacementOf(PopoverBottom)` 行为改变属于对齐antd语义，不算API签名破坏。上一轮 PopoverMenu 的按压::after底线/原生滚动条外观与其它未移植 ant-mobile API 边界仍保留；旧backlog（Notification容器600+200ms、Menu、ghost、ReduceMotion、Tooltip离开100ms、TextInput长值滚动、其它ant-mobile未移植API等）保留；整体 goal active。静态门禁全过：gofmt clean、git diff --check、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues（修掉新测1处多余`tc:=tc`）、ant apidiff 无本轮变化（既有兼容新增仍为 NumberInputControls / NumberInputDownIcon / NumberInputHandleVisible / NumberInputUpIcon）、ant-mobile apidiff 兼容新增8个方位常量（PopoverBottomStart/End、PopoverTopStart/End、PopoverLeftStart/End、PopoverRightStart/End；既有PopoverMenu等4项仍在列表）、docsite `TestSamplesCoverExportedAPI`；最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant 30.143s、ant-mobile 35.789s、samples 58.268s、samples/mobile 4.529s、gallery 11.374s、gallery-mobile 3.028s、docs/tutorial 70.034s、tools/mobile各包均 ok）。桌面1556张与移动16张golden均无变化（全仓截图/基线测试均通过）。
+
+## 175. Round 167：ant-mobile FloatingBubble 拖动透明度补正式逐帧回归（0.8 CSS ease→松手回1；3px阈值/点击保持）（2026-12-27，goal round 167）
+
+### 175.1 对照与范围
+
+- antd-mobile v5.43.0 `floating-bubble.css:41` 给 `.adm-floating-bubble-button` 声明 `transition: opacity ease 0.15s`；`floating-bubble.js:35-39` 的 react-spring初值 opacity1，`:81-84` 每次拖动状态处理时 `api.start({opacity: state.active ? 0.8 : 1})`；`:90-92` `filterTaps:true` 让纯点击不进入拖动。即：按下但未拖动不变浅；进入拖动 active 时150ms CSS ease到0.8；松手/取消回1。
+- 本地生产实现早已存在：`ant-mobile/float.go:298` opacity=`ui.NewAnimated(1, ui.Animation{Duration:150ms,Ease:easeCSS})`，`:318 LiveOpacity(opacity)`；pointer `:348-356` 用同一3px阈值（dx/dy都<3 return，越过才 `moved=true; opacity.Set(0.8)`），`:383-389` release/cancel `opacity.Set(1)` 并沿用 `dragged=moved` 抑制松手点击；偏移/磁吸/边界esle逻辑未改。
+- 但 Round122 §130.4 明确记录“FloatingBubble 拖动 opacity 不在本轮新增测试范围”，此前只有click/offset/magnetic测试；本轮只补正式回归，不改生产行为/API/几何/颜色。这也是对§130“有Animate不等于真实变化被覆盖”的持续审计。
+### 175.2 回归与证据
+
+- 新 `ant-mobile/uiux_floating_bubble_opacity_test.go:34::TestUIUXMobileFloatingBubbleDragOpacity`（辅助RGBA/白底合成见`:11-24`）。Light、220×140、默认48×48主色FloatingBubble；在气泡左内侧 `(b.X+8,b.Y+b.H/2)` 采样避开中心图标，初始纯主色RGB(22,119,255)=#1677ff，页面背景白色。预期拖动终态 opacity0.8叠白=RGB(69,146,255)=#4592ff（按每通道四舍五入计算）。
+- 手势/像素断言全部PASS（`.audit/r176-floating-opacity.log`）：
+- `FingerDown`未移动：仍#1677ff且`Animating/FrameRequested=false`（不启动opacity动画）。`FingerMove` +2px（dx,dy都<3）：像素仍#1677ff、bounds不变、offset回调0、无动画/点击。
+- 同手势继续移到+6px越过3px阈值：`FrameRequested/Animating=true`、onOffsetChange=1；拖动首帧颜色低于终态且不等于初始（不是硬切），随后16ms步进多帧出现中间RGB（诊断见#2580ff→#3d8eff→#4492ff），停止帧精确到#4592ff；终态G=146位于主色119和白底255之间，主色实块未变透明/变黑。循环上限30帧保护并确认停稳无心跳。
+- `FingerUp`松手：立即启动回程`Animating/FrameRequested=true`，首帧及多帧为中间色→停稳精确回#1677ff；`clicked=0`（拖动不触发OnClick），200ms级回程后像素/帧稳定。
+- 诊断过程：初版测试手动累加仅`Advance`的16ms漏算Tester.Frame自动推进（输入/Frame每个都+16ms），误报48ms；复核MyGo Tester文档后删除错误的手算时钟断言，保留“多中间帧+颜色终态+停稳”断言，未改生产。外观/终态由像素精确定义，过度细的墙钟duration不做脆弱假设。
+- 完整`go test ./ant-mobile -count=1 -timeout 300s` PASS（`.audit/r176-mobile-all.log`，11.478s）；静态门禁见收尾；只新增测试不改静态渲染，桌面1556/移动16 golden数量不变（全仓见收尾）。其它包最终状态见下。
+### 175.3 边界与收尾
+
+- 本轮仅补测试/证据，无生产源码、公共API、样式、布局或截图变化。正式像素断言只覆盖Light默认主色/bubble48/白底/单点采样；未逐帧量化Dark/Compact/自定义Primary/高对比、不同主题密度或其它采样点（圆边/图标），也未重测拖动偏移/spring/磁吸/边界（既有测试覆盖）。它验证opacity过渡真实有多中间帧且到精确0.8终态、松手回1，但不独立测量150ms墙钟时长或逐点easing曲线。
+- §130列出的Toast/Popup/Tabs等其它MyGo动画、Dropdown简化形态、桌面控件仍不在本轮范围；旧backlog（Notification容器600+200ms、Menu固定inline、ghost退场内容子树、ReduceMotion其它属性、Tooltip离开100ms、TextInput长值滚动、其它ant-mobile未移植API等）保留；整体 goal active。静态门禁全过：gofmt clean、git diff --check、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues、ant apidiff 无本轮变化、ant-mobile apidiff 无本轮变化、docsite `TestSamplesCoverExportedAPI`；最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant 33.383s、ant-mobile 36.178s、samples 110.479s、samples/mobile 5.935s、docs/tutorial 142.182s、gallery 12.534s、gallery-mobile 4.487s、tools/mobile各包均 ok）。仅新增测试，桌面1556张与移动16张golden均无变化。

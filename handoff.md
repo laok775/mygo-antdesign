@@ -676,6 +676,12 @@
 - **验证**：`go test ./ant -run Progress -count=1`、`go test ./ant-mobile -count=1`（含 Progress success/渐变与 16 张 mobile golden）通过；gofmt、git diff --check 干净。docs20 §117、CHANGELOG Round109。无 golden/API/行为变化。
 - **仍保留**：Notification 600ms/200ms 容器高度、Menu 几何（本地无独立 Menu 状态）、ghost 退场内容子树、ReduceMotion 等旧 backlog 不变；整体 goal active。
 
+### Round 167（goal round 167，2026-12-27 10:xx）
+
+- **范围**：仅补测试，无生产/API变化。antd-mobile `floating-bubble.css:41` opacity ease .15s、js `:35-39,:81-84` active0.8 else1、`:90-92` filterTaps；本地`float.go:298` NewAnimated150ms easeCSS，`:348-356` dx/dy<3 return、越3px Set(.8)，`:383-389` release Set1+dragged抑制点击。§130.4旧边界显式缺少 FloatingBubble 拖动opacity测试。
+- **新正式**：`ant-mobile/uiux_floating_bubble_opacity_test.go:34::TestUIUXMobileFloatingBubbleDragOpacity` Light220×140默认48×48主色bubble，左内侧避开图标采样。按下/移动2px阈值内#1677ff、无动画/回调/点击；移到+6px越阈值：Animating/FrameRequested=true、offset回调1、首帧非硬终态、多中间帧→精确#4592ff（Primary×.8叠白）；松手多中间色→#1677ff、clicked=0停稳。初版手动elapsed漏算Tester.Frame自动时钟误报48ms，已删除错误时序断言，无生产修改。
+- **验证/边界**：完整ant-mobile PASS11.478s；静态gates全过（gofmt clean/diff-check/vet/internal check/lint0 issues/ant&ant-mobile apidiff无变化/docsite覆盖），最终全仓`go test ./... -count=1 -timeout 300s`全绿（ant33.383s、ant-mobile36.178s、samples110.479s）；仅测试不改渲染，桌面1556+移动16 golden不变。仅Light默认主色/48px/白底/单点，不涵盖Dark/Compact/自定义色/高对比、其他采样点、offset/spring/磁吸、精确150ms墙钟/逐点easing；Toast/Popup/Tabs等其它动画、Dropdown简化与Notification等旧backlog保留，goal active。docs20 §175及§130.4后续。
+
 ### Round 166（goal round 166，2026-12-27 10:xx）
 
 - **已实现**：ant-mobile Popover方位/箭头与默认对齐antd。新增8个现代常量`PopoverBottom/Top/Left/Right Start/End`（`popover.go:22-35`，总12）；`:180 normalizePopoverPlacement`接受旧topLeft/topRight等8别名；`:204 popoverSideAlign`映射ui.Side+style.Alignment（无后缀Center/start Start/end End）；`:81`未传默认`PopoverTop`（旧Bottom）；`:147 AttachTo`带Align+Offset12（MyGo flip/EdgeMargin4）。`PopoverMenu`共用。

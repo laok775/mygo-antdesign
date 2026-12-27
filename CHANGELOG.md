@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### Round 167：ant-mobile FloatingBubble 拖动透明度补正式逐帧回归（0.8 CSS ease→松手回1；3px阈值/点击保持）（2026-12-27，goal round 167）
+
+- **真源/范围**：antd-mobile `floating-bubble.css:41` transition opacity ease .15s；`floating-bubble.js:35-39`初值1，`:81-84` active?0.8:1，`:90-92` filterTaps纯点击不进入拖动。本地`float.go:298`已用`ui.NewAnimated(1, Animation{Duration:150ms,Ease:easeCSS})`，`:348-356` dx/dy<3 return、越3px `opacity.Set(.8)`，`:383-389` release/cancel `Set(1)`且保留dragged抑制点击；§130.4此前明确未测 FloatingBubble 拖动opacity，本轮无生产源码/API修改。
+- **新回归**：`ant-mobile/uiux_floating_bubble_opacity_test.go:34::TestUIUXMobileFloatingBubbleDragOpacity`（helpers :11-24）Light220×140默认48×48主色bubble，在左内侧避开图标采样。断言按下/移动2px阈值内仍#1677ff且无动画/回调；移到+6px越阈值后Animating/FrameRequested=true、offset回调1、首帧非终态非硬切、多中间帧→停稳精确#4592ff（Primary×.8叠白）；松手首帧非终态→多中间色→精确回#1677ff，clicked=0、停稳无帧。诊断中初版手算elapsed漏算Tester.Frame自动推进误报48ms，复核文档后删错误时钟断言，不改生产。
+- **验证/边界**：完整ant-mobile PASS11.478s；静态gates全过（gofmt clean/diff-check/vet/internal check/lint0 issues/ant&ant-mobile apidiff无变化/docsite覆盖），最终全仓`go test ./... -count=1 -timeout 300s`全绿；仅新增测试，桌面1556+移动16 golden不变。仅Light默认主色48px白底单点像素，不覆盖Dark/Compact/自定义色/高对比、其他采样点、offset/spring/磁吸与精确150ms墙钟或逐点easing曲线；§130列出的Toast/Popup/Tabs等动画、Dropdown简化、Notification等旧backlog保留，goal active。静态gates全过（gofmt clean/diff-check/vet/internal check/lint0 issues/ant&ant-mobile apidiff无变化/docsite覆盖），最终全仓`go test ./... -count=1 -timeout 300s`全绿（ant33.383s、ant-mobile36.178s、samples110.479s）；仅新增测试，桌面1556+移动16 golden不变。
+
 ### Round 166：ant-mobile Popover 12方位对齐 + antd 15×8圆角楔形箭头随锚点定位（默认Top居中）（2026-12-27，goal round 166）
 
 - **真源/缺口**：antd-mobile `popover/index.d.ts` Placement12项+Deprecated8别名；`normalize-placement.js`旧8→现代-start/-end；`popover.js:19`默认Top，`:78-87`offset12/shift padding4/flip/arrow padding12；`arrow.js` SVG viewBox30×16圆角楔形 path，`popover.js:54-63,93-118`+css wrapper8 icon15×8四向旋转外伸8。旧本地仅4方位、默认Bottom且Start左对齐，箭头固定left/top16的8×8旋转方块。
