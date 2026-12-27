@@ -2,6 +2,7 @@ package antmobile
 
 import (
 	"testing"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -81,6 +82,10 @@ func TestPopupModalFocusTrapAndRestore(t *testing.T) {
 	tt.Frame()
 	if open.Get() {
 		t.Fatal("Esc 未关闭 Dialog")
+	}
+	// 入场/退场已有真实 spring：退场 ghost 结束、层解除模态后才归还焦点。
+	for waited := 0; waited < 1500 && tt.Animating(); waited += 16 {
+		tt.Advance(16 * time.Millisecond)
 	}
 	if !tt.Focused("打开弹层") {
 		t.Errorf("关闭后焦点未回到触发按钮: %v", focusedNames(tt))

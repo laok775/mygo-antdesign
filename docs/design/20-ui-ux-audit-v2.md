@@ -3143,6 +3143,7 @@
 - 本轮仅补测试保护：不声称重新逐像素验证 Collapse/Switch/Segmented/Progress/Rate 的完整 easing/duration（只验证过渡实际启动、100ms 仍中间、最终停稳）；Button 的 150ms 按压已有 Round121 §129 像素测试。FloatingBubble 拖动 opacity、Toast/Popup/Tabs 等其它 MyGo 动画、Dropdown 简化形态、桌面控件不在本轮新增测试范围。
 
 > **后续（Round167 §175）：** FloatingBubble 拖动 opacity 不由本轮覆盖的边界已关闭：Round167 新增正式回归验证3px阈值内不变、越过阈值后多帧过渡到80%叠白终态、松手回1；Toast/Popup/Tabs等其它动画与Dropdown简化形态仍留原范围。
+> **后续（Round170 §178）：** Popup/CenterPopup 的 react-spring 入场/退场两拍生命周期已补齐正式动效回归（Bottom滑动、Center缩放/opacity且无回弹、退场ghost与焦点归还）；Tabs、Dropdown等其它动画仍留原范围。
 - 无生产源码/API/几何/文案改动；旧 backlog（Notification 600ms/200ms 容器高度、Menu 几何、ghost 退场内容子树、ReduceMotion 等）不变；整体 goal 保持 active。
 
 ## 131. Round 123：复核并固化桌面 Button 的 antd 3px 焦点环几何（2026-12-27，goal round 123）
@@ -4299,3 +4300,38 @@
 
 - 本轮仅对齐可用menu item按压时底部outside1px整宽border线及末项Clip；仅Light实测新增像素，Dark沿用同一border token路径/disabled不叠加但未另加逐像素断言；不实现其它CSS伪元素动画（antd该rule无transition）。Disabled项不显示overlay（按CSS :not disabled），其他菜单点击/滑动/disabled/滚动条/旧样式不变。
 - 其它PopoverMenu未移植边界（任意ReactNode/元素icon/ref/自动overflow scrollbar常显等）、旧backlog（Notification容器600+200ms、Menu固定inline、ghost退场内容子树、ReduceMotion其它属性、Tooltip离开100ms、TextInput长值滚动、其它ant-mobile未移植API等）保留；整体 goal active。静态门禁全过（gofmt clean、git diff --check、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues、ant apidiff 无本轮变化、ant-mobile apidiff 无本轮变化、docsite `TestSamplesCoverExportedAPI`）；最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant 28.985s、ant-mobile 40.045s、samples 54.491s、samples/mobile 7.094s、docs/tutorial 60.719s、gallery 12.264s、gallery-mobile 4.581s、tools/mobile各包均 ok）。仅按压体感补线，不触发静态画面，桌面1556张与移动16张golden均无变化。
+
+> **后续（Round170 §178）：** §130.4的“Popup等MyGo动画未测”由此轮的部分关闭：Popup/CenterPopup的react-spring入场/退场此前被`ui.Show`一帧分支吞掉，现有两拍生命周期的真实滑入/缩放/淡出与ghost、焦点/关闭回归。Toast早已有独立逐帧回归（Round26；`ant-mobile/toast_motion_test.go`）；Tabs及其它动画仍未在本轮范围。
+
+## 178. Round 170：ant-mobile Popup/CenterPopup 恢复 react-spring 入退场动画（两拍生命周期+ghost、clamp 无回弹、Modal/Dialog 焦点）（2026-12-27，goal round 170）
+
+### 178.1 对照、真实发现
+
+- antd-mobile 5.43.0：`popup.js:37-57` `percent: visible ? 0 : 100`，config `mass:.4,tension:300,friction:30,precision:.1`，`popup.js:93-112` 用transform把percent映射为四向平移；`mask.js:46-56` opacity spring `mass:1,tension:250,friction:30,precision:.01,clamp:true`；`center-popup.js:25-33` scale/opacity spring `mass:1.2,tension:200,friction:25,clamp:true`。即Bottom/Top/Left/Right滑入滑出、Center从scale.8/opacity0放大淡入并回落；Mask仅opacity；panel无额外CSS transition。
+- 旧实现已写`popupSlideSpring`、`centerSpring`、`maskSpring`和`s.Enter/s.Exit`，但外层是`ui.Show(open, func(){ ui.Overlay(...) })`。Round170用真实按钮点击（`r179-*`临时探针，已删）实测：打开后首帧Bottom/Center皆`anim=false/frame=false`且内容直接在终态；关闭后下一帧全部消失、前后bitmap相等。根因是MyGo的Enter只在元素出现时其父已laid/层根才触发，新Overlay里带Animate的子元素父级同帧新建；Show关闭又立即dispose分支，Exit ghost不保留。仅把Show换成For仍因父未laid而不会Enter。
+- Round167 §175 只把 FloatingBubble 旧单点升级为正式逐帧；§130.4仍把Popup等列未测，本轮把Popup/CenterPopup及其Dialog/Modal入口实际动画与生命周期补齐。
+
+### 178.2 实现
+
+- `ant-mobile/popup.go:124-170` 两拍生命周期：`alive/shown/rows`三信号。`ui.Watch(open.Get)`在on时alive=true；off时shown=false，若`rows.Peek()==0`立即alive=false（避免内容尚未建出就关闭时留下无ghost可等的空Modal层）。`ui.Show(alive)`内`ui.Overlay`+`layer`先只建空模态层并布局一帧；`ui.AfterFrame`在帧末若open且未shown则`shown.Set(true)`；内层单行`ui.For(shown)`才在已布局层内建mask/body，使Enter真正启动。行建立时`rows+1`，`ui.OnCleanup`在Exit ghost结束后`rows-1`，若此时open=false且归零才`alive=false`关层/解除模态/归还焦点。行计数覆盖退场中重开等竞态（重开时旧ghost cleanup不把仍在打开的新内容关掉）。
+- `popup.go:171-248`：mask沿用旧语义——无Enter（进入态直接可点，避免旧Center回归挂掉），保留`maskSpring`的`Exit(Opacity0)`；Bottom/Top/Left/Right的body仍用`popupSlideSpring`四向Pose（`:193-216`）且在For顶层，Enter/Exit均执行。Center：`buildCenterPopup`把opacity+scale的Animate/Enter/Exit从内层surface上移到顶层全屏透明card（`:330`附近），card居中包surface，整体0.8→1等价绕屏心缩放surface且不缩遮罩；`s.Enter/s.Exit(Opacity0,Pose(Scale.8))`真正运行。
+- 焦点：层第一次真正建好内容时在`popup.go:240-247`才调用`layer.Modal()`一次（空层时调用会找不到控件），并显式`layer.Focus()`兜底，使普通Popup焦点进入层、按一次Tab落到首个可操作控件；`dialog.go:122`、`modal.go:129` 给带标题的`RoleDialog`根加`.AutoFocus()`，使Dialog/Modal在动画首帧仍聚焦标题对话框容器，Tab再进按钮。退场ghost结束层关闭后焦点回触发元素。
+- Center无回弹：实测原spring峰值`W=160.432`（终态160）才回落到1，是上游`clamp:true`不该有的过冲。MyGo SpringOptions无Clamp字段，故`popup.go:78-101`新增`clampedSpringAnimation`：对原`SpringOptions{Mass:1.2,Stiffness:200,Damping:25}`用同一`Progress(t)`逐毫秒找首次>=1的t，生成同前段轨迹的`Duration+Easing`并把返回钳在[0,1]；最终稳在1、不越过。仅用于Center，Popup滑动和Mask仍用原spring（Mask本轮未另套clamp）。静态画面/导出API/签名未改。
+
+### 178.3 验证
+
+- 新增正式 `ant-mobile/uiux_popup_motion_test.go:37` `TestUIUXMobilePopupSpringMotion` 两子测：
+  - Bottom：打开首帧anim/frame真，白色body top从终态约180向上进入（50ms中间位置更近终态）；终态前焦点Tab到“关闭弹层”；点击关闭后open=false但anim/frame真，退场white body下移（探针日志`settled=180 close0=203 close50=262`），遮罩色shade `close0 < close50 < baseMask` 单调淡出；停稳后文案卸载、底部背景像素回基准、遮罩像素回基准、焦点归还“打开弹层”。
+  - Center：首帧矩形W≈128.6<140、H≈64.3<70（scale.8附近），50ms介于首帧与终态之间；逐帧收集宽度，旧spring曾峰值160.432，本轮clamp后**峰值=160.000**、不回落并终态恰160×80；content点shade在入场由暗→亮。关闭首帧anim/frame真、50ms像素有变化、遮罩渐淡；停稳ghost卸载、背景回基准、焦点归还。
+- `uiux_popup_motion_test.go:291` `TestUIUXMobilePopupReopenDuringExit`：退场50ms时重开，最终有内容/停稳，再关闭后彻底卸载且焦点归还，验证rows/alive/shown状态机复用。`:353` `TestUIUXMobileModalDialogRootAutofocus`：Modal打开的RoleDialog标题取得焦点，Esc后焦点归还。
+- 既有 `popup_modal_test.go:86` 的焦点陷阱测试仅更新期待：Esc立即把open置false，但焦点在真实退场ghost结束后才归还（最多等1.5s），不放松打开后立即在弹层内/焦点环路断言。
+- 首次最终全仓暴露 `habit-mobile` 的 `TestHabitOrphanLastFiredPrunedAndNewReminderFires` 只推进2帧就点“保存提醒”：真实Bottom滑入尚未进入窗口，按钮物理上还在屏幕外，点击自然失败（不是禁用状态）。该测试在点击前复用既有 `settleHabit(tt)` 等入场后继续原保存/触发断言；`habit-mobile` 全包3.625s通过，无生产业务改动。
+- 探针/正式日志：`.audit/r179-popup-motion-probe.log`、`.audit/r179-center-overshoot-probe.log`、`.audit/r179-lifecycle-probe.log`、`.audit/r179-popup-motion-formal.log`（正式三项PASS5.22s，Bottom耗时主要来自约1.5s虚拟spring多帧软件绘制）；Popup/Swipe/Dialog/Modal相关通过后再跑完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS30.853s。临时`r179_popup_motion_probe_test.go`已删，无r179生产探针文件。
+- 静态门禁通过：gofmt clean、git diff --check、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues（首次仅3条QF1001已修）、ant/ant-mobile apidiff无本轮变化、docsite `TestSamplesCoverExportedAPI`。未改示例/静态画面，桌面1556张与移动16张golden预期/实际不变。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant24.423s、ant-mobile40.909s、samples48.101s、samples/mobile5.013s、docs/tutorial56.062s、gallery7.534s、gallery-mobile1.760s、habit-mobile12.169s，其它包均ok）；第二次最终全仓全绿（ant27.619s、ant-mobile47.749s、samples53.068s、samples/mobile6.831s、docs/tutorial57.886s、gallery9.691s、gallery-mobile2.887s、habit-mobile10.839s，其它包均ok）。
+
+### 178.4 边界
+
+- 本轮生产只动ant-mobile的Popup/CenterPopup及其共用入口的动画/焦点生命线；habit-mobile仅为一处测试补等真实滑入的时序，不改业务断言。不改变选项、视觉尺寸/颜色/文案、遮罩点关闭/关闭图标/滑动关闭阈值、Dialog/Modal内容与按钮。Toast/Notification及Tabs等其它控件不在范围；旧backlog（Notification容器600+200ms、Menu固定inline、ghost退场内容子树、ReduceMotion其它属性、Tooltip离开100ms、TextInput长值滚动、其它ant-mobile未移植API等）保留，整体goal active。
+- 两拍是为绕过MyGo“新父节点同帧不Enter”的约束：从open到入场动画首帧多了约一帧布局等待；`mask`仍不播进入opacity（保留旧可交互语义），仅退场淡出。静态/逐帧证据为Light standard；Dark/Compact/HighContrast、自定义主题、ReduceMotion、不同DPI未另做逐帧断言（由既有静态golden与MyGo Transition规则覆盖）。
+- Center的clamped helper用Duration+Easing采样原spring首次到1的轨迹，非直接spring Clamp；若在退场中途打断/重开，采用MyGo Duration过渡而非保留react-spring原弹簧速度。`clamp helper仅Center`；Mask的spring未套用，未声称mask逐帧数值与react-spring相等。
+- 通用无自定义AutoFocus的Popup：打开时焦点进入模态层容器（无可访问名称），按Tab到首个可操作控件；由原先立即聚焦首个可聚焦子控件改为这一层焦点兜底。Dialog/Modal以RoleDialog标题容器为初焦点；若自定义内容依赖Tab顺序/特殊首焦点，应自行`.AutoFocus()`。首帧open=true的旧不播入场语义保持不变。

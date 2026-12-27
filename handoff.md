@@ -676,6 +676,16 @@
 - **验证**：`go test ./ant -run Progress -count=1`、`go test ./ant-mobile -count=1`（含 Progress success/渐变与 16 张 mobile golden）通过；gofmt、git diff --check 干净。docs20 §117、CHANGELOG Round109。无 golden/API/行为变化。
 - **仍保留**：Notification 600ms/200ms 容器高度、Menu 几何（本地无独立 Menu 状态）、ghost 退场内容子树、ReduceMotion 等旧 backlog 不变；整体 goal active。
 
+### Round 170（goal round 170，2026-12-27 14:xx）
+
+- **发现**：antd-mobile popup.js/mask.js/center-popup.js 的react-spring早已配对本地3组spring+Enter/Exit，但`ui.Show`新Overlay分支父同帧未laid，Enter全部被跳过、关闭立即dispose无Exit。实测修前真实点击Bottom/Center开合anim/frame全false、一帧终态/清空。
+- **已实现**：`ant-mobile/popup.go:124-170`三信号alive/shown/rows+Watch；Show(alive)先建空Modal Overlay层，AfterFrame布局后shown true，For(shown)在已布局层内顶层建mask/body使Enter走；关先shownfalse走Exit ghost，OnCleanup rows--归零且open false才alivefalse关层解除Modal/归还焦点；rows==0立即关层处理内容未建取消。`:171-248`mask保留无Enter仅Exit淡出；Bottom四向Pose真动；Center动画移到顶层全透明card(≈`:330`)。
+- **焦点**：内容初建时`layer.Modal()`一次+`layer.Focus()`；`dialog.go:122`,`modal.go:129`RoleDialog根`.AutoFocus()`。Modal/dialog开时聚焦标题容器，Tab环路/退场后归还触发通过；普通Popup初焦点为layer容器（Tab到首按钮）。
+- **clamp**：Center原spring过冲峰值W160.432；`popup.go:78-101 clampedSpringAnimation`用同SpringOptions.Progress首次到1曲线Duration+Easing钳[0,1]；中心后测峰值160.000单调，仅Center；Mask/Pose未套。Center中断重开用Duration过渡非原弹簧速度。
+- **验证**：新增`uiux_popup_motion_test.go:37 PopupSpringMotion`（Bottom top随播/退场180→203→262、mask渐淡、停稳清除/焦点归；Center ~128.6×64.3→峰值160.000/160×80、opacity单调、退场ghost与清理）；`:291`exit50ms重开恢复再关干净；`:353`Modal RoleDialog焦点；`popup_modal_test.go:86`等退出动画完才查归还。正式三项PASS5.22s，完整ant-mobile PASS30.853s（lint修前），r179探针已删。
+- **全仓时序适配**：首次全仓发现`habit-mobile/production_fix_round3_test.go:122 TestHabitOrphanLastFiredPrunedAndNewReminderFires`等待2帧即点保存，此时Bottom还在屏下滑入（按钮物理在窗外）；点击前复用既有`settleHabit(tt)`，不改业务断言；单测/整个habit-mobile PASS3.625s。
+- **门禁/边界**：gofmt/diff-check/vet/internal check/lint0（QF1001已修）/apidiff无变化/docsite覆盖均过；golden预期1556+16不变；第一次最终全仓全绿（ant24.423s、ant-mobile40.909s、samples48.101s、docs/tutorial56.062s、habit-mobile12.169s等），第二次最终全仓全绿（ant27.619s、ant-mobile47.749s、samples53.068s、docs/tutorial57.886s、habit-mobile10.839s等）。两拍多约一帧入场启动；mask无进入fade；通用Popup初焦点layer非旧首按钮；Dark/Compact/RM未另逐帧；Tabs等其它动画、旧backlog与goal active保留。审计§178。
+
 ### Round 169（goal round 169，2026-12-27 10:xx）
 
 - **已实现**：PopoverMenu 可用项按压时补 antd `::after` 底部向下1px整宽border线，disabled不加，末项超出1px由父list Clip裁掉。`popovermenu.go:84,94`行Position Relative/`.Group()`；`:115-125`Row.Children的绝对Box `Left/Right0, Bottom(-tok.Space(.25)), Height1, Transparent, GroupPressed(Background(border))`。abs不占布局/不改行高宽文本线；首版Bottom(-1)裸间距被internal check拦，改tok.Space(.25)=1px后通过。

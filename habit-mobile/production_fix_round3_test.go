@@ -149,6 +149,7 @@ func TestHabitOrphanLastFiredPrunedAndNewReminderFires(t *testing.T) {
 	app.bumpData()
 	tt.Frame()
 	tt.Frame()
+	settleHabit(tt) // Bottom Popup 告知已有真实滑入动画：等保存按钮滑进窗口再点。
 	if err := tt.Click("保存提醒"); err != nil {
 		t.Fatalf("点击保存提醒失败: %v", err)
 	}

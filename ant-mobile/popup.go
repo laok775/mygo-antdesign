@@ -71,9 +71,34 @@ func popupCloseMaskHook(fn func()) PopupOption { return func(c *popupConfig) { c
 // 弹簧参数（popup.js / center-popup.js useSpring config）。
 var (
 	popupSlideSpring = ui.Animation{Spring: ui.SpringOptions{Mass: 0.4, Stiffness: 300, Damping: 30, Precision: 0.1}}
-	centerSpring     = ui.Animation{Spring: ui.SpringOptions{Mass: 1.2, Stiffness: 200, Damping: 25}}
+	centerSpring     = clampedSpringAnimation(ui.SpringOptions{Mass: 1.2, Stiffness: 200, Damping: 25})
 	maskSpring       = ui.Animation{Spring: ui.SpringOptions{Mass: 1, Stiffness: 250, Damping: 30, Precision: 0.01}}
 )
+
+// clampedSpringAnimation 实现 react-spring 的 clamp:true：沿着原 spring 的
+// 轨迹走到首次到达 target 的时刻就停住，不越过 1 再回弹。MyGo 的
+// SpringOptions 没有 clamp；用同一 SpringOptions.Progress 在首次到 1 前
+// 采样为 Duration+Easing，可保留原轨迹并钳在 [0,1]。
+func clampedSpringAnimation(o ui.SpringOptions) ui.Animation {
+	for t := time.Duration(time.Millisecond); t <= 2*time.Second; t += time.Millisecond {
+		if o.Progress(t) >= 1 {
+			return ui.Animation{Duration: t, Ease: func(u float32) float32 {
+				if u <= 0 {
+					return 0
+				}
+				if u >= 1 {
+					return 1
+				}
+				v := o.Progress(time.Duration(float64(u) * float64(t)))
+				if v > 1 {
+					return 1
+				}
+				return float32(v)
+			}}
+		}
+	}
+	return ui.Animation{Spring: o}
+}
 
 // Popup 受控弹出层（开合由信号绑定）：
 //
@@ -96,84 +121,131 @@ func Popup(open *ui.Signal[bool], content func(), opts ...PopupOption) ui.Elemen
 		tok = fallbackToken
 	}
 
-	ui.Show(open, func() {
+	// antd-mobile Popup 的 react-spring 退场要保留节点直到 onRest，而
+	// MyGo 在层/子树刚建的同一帧会跳过 Enter（父节点尚未 laid）。分两拍：
+	// alive 开 Overlay+Modal 层并让它先布局一帧；AfterFrame 后 shown 才在
+	// 已布局的层内用单行 For 建带 Enter/Exit 的 mask/body。退场时先
+	// shown=false，For 的 ghost 走完 spring 后 OnCleanup 再 alive=false
+	// 关层并解除模态/归还焦点。首帧 open=true 时两信号同帧建出且不播 Enter。
+	alive := ui.NewSignal(open.Get())
+	shown := ui.NewSignal(open.Get())
+	rows := ui.NewSignal(0)
+	ui.Watch(open.Get, func(on, _ bool) {
+		if on {
+			alive.Set(true)
+			return
+		}
+		shown.Set(false)
+		// 若内容行尚未真正建出就关了，没有 ghost 的 OnCleanup 可等。
+		if rows.Peek() == 0 {
+			alive.Set(false)
+		}
+	})
+	ui.Show(alive, func() {
+		modalSet := false
 		ui.Overlay(func() {
 			// 真正的模态层：焦点移入并在弹层内循环，背景控件 / 读屏不可达，
 			// 关闭后焦点回到触发元素；否则仅标 RoleDialog 的「伪模态」仍能用
 			// Tab 走到遮罩后的页面。Popup 承载 Dialog / Modal / ActionSheet /
 			// 各底部面板，一处修复覆盖全部。
-			layer := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Modal()
+			layer := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill))
 			layer.Children(func() {
-				mask := Mask()
-				mask.Style(
-					// 淡入淡出只做视觉：不给 mask 挂 Enter(Opacity 0)——进入态
-					// 未被推进到终值时，元素整体不可交互（点遮罩 / 点关闭全部
-					// 失效，CenterPopup 的回归测试曾因此挂掉）；Exit 淡出保留。
-					ui.Animate(&ui.Transition{Animation: maskSpring, Opacity: true}),
-					s.Exit(s.Opacity(0)),
-				)
-				if cfg.closeOnMask {
-					mask.OnClick(func() {
-						if cfg.closeOnMaskFn != nil {
-							cfg.closeOnMaskFn()
-						}
-						if cfg.onClose != nil {
-							cfg.onClose()
-						}
-						open.Set(false)
-					})
-				}
-				if cfg.position == PopupCenter {
-					buildCenterPopup(cfg, content, tok, open)
-					return
-				}
-
-				body := ui.Column().Style(
-					s.Position(s.Absolute),
-					s.Background(tok.Background),
-					s.AlignSelf(s.Stretch),
-				)
-				enter := s.Pose(s.Transform{})
-				switch cfg.position {
-				case PopupBottom:
-					body.Style(s.Left(0), s.Right(0), s.Bottom(0), s.Width(s.Fill))
-					enter = s.Pose(s.Transform{YPercent: 100})
-				case PopupTop:
-					body.Style(s.Left(0), s.Right(0), s.Top(0), s.Width(s.Fill))
-					enter = s.Pose(s.Transform{YPercent: -100})
-				case PopupLeft:
-					body.Style(s.Left(0), s.Top(0), s.Bottom(0), s.Height(s.Fill))
-					enter = s.Pose(s.Transform{XPercent: -100})
-				case PopupRight:
-					body.Style(s.Right(0), s.Top(0), s.Bottom(0), s.Height(s.Fill))
-					enter = s.Pose(s.Transform{XPercent: 100})
-				}
-				body.Style(
-					ui.Animate(&ui.Transition{Animation: popupSlideSpring, Pose: true}),
-					s.Enter(enter), s.Exit(enter),
-				)
-				if cfg.topRadius > 0 {
-					// s.Radius 四参数语义为 CSS border-radius：TL, TR, BR, BL
-					//（MyGo style.Round）。底部弹层只圆顶部两角：(r, r, 0, 0)。
-					// 此前 (r, 0, r, 0) 按 TL,TR,BR,BL 解释圆的是对角，顶部两角
-					// 仍是直角。
-					body.Style(s.Radius(cfg.topRadius, cfg.topRadius, 0, 0), s.Overflow(s.Clip))
-				}
-				// 内容先挂、关闭图标后挂：后画的兄弟在上层，否则满宽 header /
-				// 按钮会盖住图标（既看不见也点不到）。
-				body.Children(content)
-				if cfg.showCloseIcon {
-					spot := closeSpot{right: 8, top: 8}
-					switch cfg.position {
-					case PopupTop:
-						spot = closeSpot{right: 8, bottom: 8}
-					case PopupLeft:
-						spot = closeSpot{right: 8, top: 8}
-					case PopupRight:
-						spot = closeSpot{left: 8, top: 8}
+				ui.AfterFrame(func() {
+					if open.Peek() && !shown.Peek() {
+						shown.Set(true)
 					}
-					popupCloseIcon(body, tok, spot, open, cfg)
-				}
+				})
+				ui.For(func() []bool {
+					if shown.Get() {
+						return []bool{true}
+					}
+					return nil
+				}, func(v bool) bool { return v }, func(bool) {
+					rows.Set(rows.Peek() + 1)
+					ui.OnCleanup(func() {
+						rows.Set(rows.Peek() - 1)
+						if !open.Peek() && rows.Peek() == 0 {
+							alive.Set(false)
+						}
+					})
+					mask := Mask()
+					mask.Style(
+						// 淡入淡出只做视觉：不给 mask 挂 Enter(Opacity 0)——进入态
+						// 未被推进到终值时，元素整体不可交互（点遮罩 / 点关闭全部
+						// 失效，CenterPopup 的回归测试曾因此挂掉）；Exit 淡出保留。
+						ui.Animate(&ui.Transition{Animation: maskSpring, Opacity: true}),
+						s.Exit(s.Opacity(0)),
+					)
+					if cfg.closeOnMask {
+						mask.OnClick(func() {
+							if cfg.closeOnMaskFn != nil {
+								cfg.closeOnMaskFn()
+							}
+							if cfg.onClose != nil {
+								cfg.onClose()
+							}
+							open.Set(false)
+						})
+					}
+					if cfg.position == PopupCenter {
+						buildCenterPopup(cfg, content, tok, open)
+					} else {
+						body := ui.Column().Style(
+							s.Position(s.Absolute),
+							s.Background(tok.Background),
+							s.AlignSelf(s.Stretch),
+						)
+						enter := s.Pose(s.Transform{})
+						switch cfg.position {
+						case PopupBottom:
+							body.Style(s.Left(0), s.Right(0), s.Bottom(0), s.Width(s.Fill))
+							enter = s.Pose(s.Transform{YPercent: 100})
+						case PopupTop:
+							body.Style(s.Left(0), s.Right(0), s.Top(0), s.Width(s.Fill))
+							enter = s.Pose(s.Transform{YPercent: -100})
+						case PopupLeft:
+							body.Style(s.Left(0), s.Top(0), s.Bottom(0), s.Height(s.Fill))
+							enter = s.Pose(s.Transform{XPercent: -100})
+						case PopupRight:
+							body.Style(s.Right(0), s.Top(0), s.Bottom(0), s.Height(s.Fill))
+							enter = s.Pose(s.Transform{XPercent: 100})
+						}
+						body.Style(
+							ui.Animate(&ui.Transition{Animation: popupSlideSpring, Pose: true}),
+							s.Enter(enter), s.Exit(enter),
+						)
+						if cfg.topRadius > 0 {
+							// s.Radius 四参数语义为 CSS border-radius：TL, TR, BR, BL
+							//（MyGo style.Round）。底部弹层只圆顶部两角：(r, r, 0, 0)。
+							// 此前 (r, 0, r, 0) 按 TL,TR,BR,BL 解释圆的是对角，顶部两角
+							// 仍是直角。
+							body.Style(s.Radius(cfg.topRadius, cfg.topRadius, 0, 0), s.Overflow(s.Clip))
+						}
+						// 内容先挂、关闭图标后挂：后画的兄弟在上层，否则满宽 header /
+						// 按钮会盖住图标（既看不见也点不到）。
+						body.Children(content)
+						if cfg.showCloseIcon {
+							spot := closeSpot{right: 8, top: 8}
+							switch cfg.position {
+							case PopupTop:
+								spot = closeSpot{right: 8, bottom: 8}
+							case PopupLeft:
+								spot = closeSpot{right: 8, top: 8}
+							case PopupRight:
+								spot = closeSpot{left: 8, top: 8}
+							}
+							popupCloseIcon(body, tok, spot, open, cfg)
+						}
+					}
+					if !modalSet {
+						modalSet = true
+						layer.Modal()
+						// Modal 在层打开后才设，MyGo 不再按层打开路径找首焦点；
+						// 先把焦点放进 layer，Dialog/Modal 自己内容的 AutoFocus
+						// 会在布局时再移到标题容器。
+						layer.Focus()
+					}
+				})
 			})
 			if cfg.closeOnSwipe && (cfg.position == PopupBottom || cfg.position == PopupTop) {
 				var (
@@ -255,6 +327,9 @@ func buildCenterPopup(cfg popupConfig, content func(), tok *MobileToken, open *u
 		s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0),
 		s.Align(s.Center), s.Justify(s.Center),
 		s.Background(s.Transparent),
+		ui.Animate(&ui.Transition{Animation: centerSpring, Opacity: true, Pose: true}),
+		s.Enter(s.Opacity(0), s.Pose(s.Transform{Scale: 0.8})),
+		s.Exit(s.Opacity(0), s.Pose(s.Transform{Scale: 0.8})),
 	).PassThrough(true)
 	card.Children(func() {
 		surface := ui.Box().Style(
@@ -264,9 +339,6 @@ func buildCenterPopup(cfg popupConfig, content func(), tok *MobileToken, open *u
 			s.MaxWidth(s.Percent(75)),
 			s.Shrink(0),
 			s.Position(s.Relative),
-			ui.Animate(&ui.Transition{Animation: centerSpring, Opacity: true, Pose: true}),
-			s.Enter(s.Opacity(0), s.Pose(s.Transform{Scale: 0.8})),
-			s.Exit(s.Opacity(0), s.Pose(s.Transform{Scale: 0.8})),
 		)
 		surface.Children(func() {
 			inner := ui.Column().Style(

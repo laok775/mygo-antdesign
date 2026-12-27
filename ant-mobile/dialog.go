@@ -119,7 +119,7 @@ func Dialog(open *ui.Signal[bool], title string, opts ...DialogOption) ui.Elemen
 		body := ui.Column().Style(
 			s.AlignSelf(s.Stretch),
 			s.PaddingTop(dip20),
-		).Role(ui.RoleDialog)
+		).Role(ui.RoleDialog).AutoFocus()
 		if title != "" {
 			body.Label(title)
 		}

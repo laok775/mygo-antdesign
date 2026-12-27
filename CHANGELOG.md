@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### Round 170：ant-mobile Popup/CenterPopup 恢复 react-spring 入退场动画（两拍生命周期+ghost、无回弹、Modal/Dialog焦点）（2026-12-27，goal round 170）
+
+- **真实发现/对照**：antd-mobile `popup.js:37-57,93-112`（mass.4/tension300/friction30/precision.1 四向平移）、`mask.js:46-56`（mass1/tension250/friction30/precision.01/clamp）、`center-popup.js:25-33`（mass1.2/tension200/friction25/clamp 的scale.8→1+opacity）。旧代码虽写三组spring与Enter/Exit，但用`ui.Show`一帧建/销毁分支，实测真实点击后首帧Both anim=false/frame=false直接终态、关闭一帧清空无ghost。原因：MyGo只有父已laid才Enter，新Overlay子父同帧新建；Show关闭直接dispose。仅改For仍不Enter。
+- **实现**：`ant-mobile/popup.go:124-170`三信号alive/shown/rows+Watch：开→alive true，Show/Overlay先只建Modal layer；AfterFrame在已布局帧后shown true，内层For才建顶层带Enter/Exit的mask/body，使Enter执行；关→shown false让For ghost完成spring，OnCleanup rows--归零且open false才alive false关层解除Modal；rows==0立即关层处理内容未建就取消。`:171-248`保留旧mask无Enter（立即可点）仅Exit opacity；Bottom/Top/Left/Right body在For顶层执行popupSlideSpring四向Pose。Center把opacity+scale动画上移到顶层全屏透明card(≈`:330`)，绕屏心缩放surface不缩mask。
+- **焦点**：内容初建成时才`.Modal()`一次（空层时设会找不到子）并`layer.Focus()`使其内焦点Tab到首控件；`dialog.go:122`/`modal.go:129`给RoleDialog根`.AutoFocus()`，Dialog/Modal动画首帧仍聚焦标题容器，ghost结束层关闭后归还触发元素。普通Popup即时焦点由旧首按钮改为层容器（可Tab进入首控件）。
+- **无回弹**：原center spring实测峰值W160.432>终态160；MyGo无Clamp，新增`popup.go:78-101 clampedSpringAnimation`用同`SpringOptions.Progress`采样首次到1的Duration+Easing并钳[0,1]；仅Center用，重测峰值=160.000单调不越过。Mask/Popup滑动仍原spring；不声称mask逐帧数值等同react-spring。
+- **验证**：新增`uiux_popup_motion_test.go:37` PopupSpringMotion（Bottom白body top终态180、退场约settled180→首帧203→50ms262，mask shade 0<50<base单调淡出，停稳文案/背景清零+焦点归还；Center首帧~128.6×64.3、峰值160.000终态160×80、opacity shade单调、退场ghost/清理/焦点）。`:291`退场50ms重开恢复→再关干净+归还焦点；`:353`Modal RoleDialog标题聚焦/Esc归还。`popup_modal_test.go:86`焦点陷阱测试改为等真实退场ghost结束才验焦点归还，不放松开内焦点/Tab环路。完整ant-mobile PASS30.853s；探针r179已删。
+- **全仓回归修正（测试）**：首次全仓暴露 `habit-mobile TestHabitOrphanLastFiredPrunedAndNewReminderFires` 只等2帧即点“保存提醒”，此时Bottom正从屏下滑入、按钮物理在窗口外；该测试点击前复用既有`settleHabit(tt)`，业务保存/触发断言不变；habit-mobile全包3.625s通过，无业务生产改动。
+- **门禁/边界**：gofmt clean、git diff --check、vet、internal check、golangci-lint 0 issues（3条QF1001已修）、ant/ant-mobile apidiff无变化、docsite覆盖、无示例/API改动，桌面1556+移动16 golden预期不变；第一次最终全仓全绿（ant24.423s、ant-mobile40.909s、samples48.101s、docs/tutorial56.062s、habit-mobile12.169s等），第二次最终全仓全绿（ant27.619s、ant-mobile47.749s、samples53.068s、docs/tutorial57.886s、habit-mobile10.839s等）。两拍多约一帧入场启动延迟；mask不播进入opacity；Center中断重开用Duration非原spring速度；通用Popup初焦点为layer；Dark/Compact/RM等未另逐帧。Toast已有Round26逐帧；Tabs等其它动画及旧backlog保留，goal active。
+
 ### Round 169：ant-mobile PopoverMenu 按压项 ::after 底部1px整宽补线（GroupPressed 绝对overlay；末项按CSS裁剪）（2026-12-27，goal round 169）
 
 - **真源/边界**：antd-mobile `popover-menu.css:50-57` 可用项`:active:not(disabled)`背景border色且`::after{position:absolute;width:100%;bottom:-1px;left:0;border-bottom:1px solid border-color}`；list overflow hidden裁掉末项outside1px；disabled不画。本地Round165只有Pressed背景，缺向下补宽线（只影响非末项边界左20px padding，以及最后项下面被裁处）。无新API。

@@ -126,7 +126,7 @@ func Modal(open *ui.Signal[bool], title string, opts ...ModalOption) ui.Element 
 				return h * 0.7
 			}),
 			s.Overflow(s.Clip),
-		).Role(ui.RoleDialog)
+		).Role(ui.RoleDialog).AutoFocus()
 		if title != "" {
 			body.Label(title)
 		} else if cfg.content != "" {
