@@ -7,7 +7,8 @@ import (
 
 // Steps（antd-mobile v5.43.0 Steps 自建，docs/design/16 §6.4）。
 //
-// 视觉规格：圆点节点（当前步主色实心、已完成主色、待完成 Border 灰）、
+// 视觉规格：圆点节点（当前步主色实心、已完成主色、待完成 Border 灰；Step.Icon
+// 非空时以18px状态色图标替换圆点）、
 // 节点间连线（已完成主色、待完成 Border）、标题主文字 13px、描述弱色。
 // 水平默认；direction vertical 由 StepVertical 表达。
 
@@ -19,6 +20,9 @@ type Step struct {
 	Description string
 	// Status 覆盖状态（finish / error；当前步由 current 信号决定）。
 	Status string
+	// Icon 自定义节点图标（SVG 源码常量）；空串保留默认8px圆点，非空替换圆点并
+	// 沿用状态色/线/标题状态，仍占18×18固定图标槽。
+	Icon string
 }
 
 // StepsOption 定制步骤条。
@@ -113,13 +117,26 @@ func Steps(current *ui.Signal[int], items []Step, opts ...StepsOption) ui.Elemen
 						case stateDone, stateCurrent:
 							dotColor = tok.Primary
 						}
-						ui.Box().Style(
-							s.Position(s.Absolute),
-							s.Left(s.Percent(50)), s.Top(dip8),
-							s.TranslatePercent(-50, 0),
-							s.Width(dip8), s.Height(dip8), s.Radius(dip4),
-							s.Background(dotColor),
-						)
+						if items[idx].Icon != "" {
+							iconBox := ui.Box().Style(
+								s.Position(s.Absolute),
+								s.Left(s.Percent(50)), s.Top(dip3),
+								s.TranslatePercent(-50, 0),
+								s.Width(dip18), s.Height(dip18),
+								s.Align(s.Center), s.Justify(s.Center),
+							)
+							iconBox.Children(func() {
+								Icon(items[idx].Icon, IconColor(dotColor), IconSizeDIP(dip18))
+							})
+						} else {
+							ui.Box().Style(
+								s.Position(s.Absolute),
+								s.Left(s.Percent(50)), s.Top(dip8),
+								s.TranslatePercent(-50, 0),
+								s.Width(dip8), s.Height(dip8), s.Radius(dip4),
+								s.Background(dotColor),
+							)
+						}
 					})
 					// 内容区：上下 2px/8px 内边距，标题 13px，描述 12px 弱色上距 4。
 					content := ui.Column().Style(
@@ -237,13 +254,26 @@ func stepsVertical(current *ui.Signal[int], items []Step, tok *MobileToken, onCh
 						case stateDone, stateCurrent:
 							dotColor = tok.Primary
 						}
-						ui.Box().Style(
-							s.Position(s.Absolute),
-							s.Left(dip12), s.Top(dip5_75),
-							s.TranslatePercent(-50, 0),
-							s.Width(dip8), s.Height(dip8), s.Radius(dip4),
-							s.Background(dotColor),
-						)
+						if items[idx].Icon != "" {
+							iconBox := ui.Box().Style(
+								s.Position(s.Absolute),
+								s.Left(dip12), s.Top(dip9_75-dip18/2),
+								s.TranslatePercent(-50, 0),
+								s.Width(dip18), s.Height(dip18),
+								s.Align(s.Center), s.Justify(s.Center),
+							)
+							iconBox.Children(func() {
+								Icon(items[idx].Icon, IconColor(dotColor), IconSizeDIP(dip18))
+							})
+						} else {
+							ui.Box().Style(
+								s.Position(s.Absolute),
+								s.Left(dip12), s.Top(dip5_75),
+								s.TranslatePercent(-50, 0),
+								s.Width(dip8), s.Height(dip8), s.Radius(dip4),
+								s.Background(dotColor),
+							)
+						}
 					})
 					content := ui.Column().Style(
 						s.Grow(1), s.Shrink(1),

@@ -5193,3 +5193,27 @@
 
 - 只给 CollapseItem 新增 `ArrowIcon string` 字段，不收 `func(active bool) ui.Element`/任意 Element/ReactNode/图片 URL，不提供每项独立 `arrow` 与 `arrowIcon` 两种 prop，不接收 nil/undefined 区分；空串作为未设，因此不能用空串覆盖掉组级箭头为隐藏/默认。项级字符串非空覆盖组级字符串，不实现上游 ReactNode/函数形态，也不新增颜色/尺寸/禁用淡化/旋转/动画开关；仍固定19×19/Light/禁用0.4/自动 -180°300ms。
 - 该新增导出字段被 apidiff 判 Compatible（原结构仍可比）；本仓所有 CollapseItem 字面量均 keyed。Go 源兼容上外部若有未命名/位置字面量需补上新字段，建议 keyed。未测 Dark/Compact/HighContrast/自定义主题/RTL/RM/DPR、disabled+自定义箭头的淡化像素、多于2项/长标题/窄屏、组级与项级边界更多交错、初始 active=0 展开态自定义箭头（仅测 -1→点击展开）、收起过程自定义图中间帧方向（组级已在§207）、运行时变更 ArrowIcon 需重建、畸形/任意SVG、键盘/读屏对自定义图、动态 Option。无新截图/golden；像素/几何仅 Light390×200 默认字体、UpOutline/RightOutline 父子组合与两项。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 213. Round 205：ant-mobile Steps 补齐每步自定义节点图标（新字段 Step.Icon string；空串保留8px圆点；非空18×18沿用 wait/process/finish/error 状态色与水平/纵向布局）（2026-12-27，goal round 205）
+
+### 213.1 对照、真实发现
+
+- antd-mobile 5.43.0 `steps/step.d.ts` 的 StepProps 有 `icon?: ReactNode`（另有 title/description/status）；`steps/steps.js` 定义 defaultIcon 为 `span.adm-step-icon-dot`，并按 index/current 与子项 status 决定默认 wait/finish/process；`icon = childProps.icon ?? defaultIcon` 后传入 Step，所以自定义 icon 直接替换圆点。`step.js` 把 icon 放进 indicator 的 `adm-step-icon-container`。
+- `steps/steps.css`：icon-container 颜色 `var(--icon-color)`，wait Border、process/finish Primary、error Danger（`:27-49`）；`.adm-steps` 默认 `--icon-size:18px`（`:55`），水平容器图标居中（`:78-82`），纵向上距为 `title-font-size*1.5/2` 居中对齐（`:114-118`）。本轮前本地 Step 只有 Title/Description/Status，横向/纵向 indicator 均固定8px圆点，不能设置每步图标，属于可见配置缺口。
+
+### 213.2 实现
+
+- `ant-mobile/steps.go:23-25` `Step` 末尾新增导出字段 `Icon string`（零值空串未设）。横向 `:120-129` 非空时在 indicator 中心放绝对定位18×18图标盒（Left50%、Top3、TranslatePercent(-50,0)、Align/Justify Center），内绘 `Icon(items[idx].Icon, IconColor(dotColor), IconSizeDIP(18))`；空串保留原 `:131-141` 的8px圆点（Top8/Radius4）。
+- 纵向 `:257-266` 非空时用相同18×18盒（Left dip12、Top `dip9_75-dip18/2`=0.75、TranslatePercent(-50,0)）替换原顶部5.75px的8px圆点。`dotColor` 仍由既有状态计算（wait Border、process/finish Primary、error Danger），故自定义图标沿用状态色；状态线/标题色、Steps 的 current 信号/OnChange/读屏/水平纵向间距/圆点/描述均不改。示例 `samples/mobile/demos_official.go:318` StepsOfficial 第一步显式 `Icon:""` 覆盖新字段、默认圆点视觉不变。
+
+### 213.3 验证
+
+- 新增 `ant-mobile/uiux_steps_icon_test.go:11 TestUIUXMobileStepIcon`：Light390×240、current=1、四步「已完成/进行中/待处理/出错了」（末项 Status error）。默认零值 Step.Icon 与显式空串两方向整图 bytes.Equal；全设 `IconCheckCircleFill` 后两方向整图均不同，各步标题 Rect 相等。
+- 所有差异像素仅落各自 indicator 区域：水平在各标题中心 x±12 且 y<标题顶部，四步差异223/222/203/231（实心 probe）；纵向 x16..39 且各标题行 y±12，四步差异223/225/206/231。探针总体水平879像素 bbox40,11–349,28、纵向885像素 bbox19,9–36,156（`.audit/r205-steps-icon-probe.log`）。
+- 区域精确色断言：finish/process 含 Primary 像素、wait 含 Border 像素、error 含 Danger 像素且无 Primary；非 error indicator 不含 Danger。整个截图的精确主题色像素计数也从默认圆点增加（水平 primary227→459、border219→331、danger111→227；纵向 primary175→403、border111→220、danger112→228），证明图标替换且继承既有状态色。
+- 新测与既有 `TestA11yStepsOnChange`/`TestSteps`/`TestStepsNilSignal` PASS，formal `1.083s`（`.audit/r205-steps-icon-formal.log`）。完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS19.949s；`go test ./samples/mobile -count=1 -timeout 300s` PASS2.077s；gofmt、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；`ant-mobile` apidiff 完整日志只有 Compatible changes（本轮 `Step.Icon: added`，另含前轮未入基线项）、无 Incompatible；`TestSamplesCoverExportedAPI` PASS5.734s。golden 桌面1556/移动16不变，无 r205 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant21.890s、ant-mobile40.331s、samples50.104s、samples/mobile4.889s、docs/tutorial71.220s、habit-mobile14.301s、gallery9.082s、gallery-mobile5.291s、tools/docsite16.741s，其它包均ok）；第二次最终全仓全绿（ant30.843s、ant-mobile45.537s、samples55.826s、samples/mobile6.213s、docs/tutorial70.723s、habit-mobile14.521s、gallery9.338s、gallery-mobile2.805s、tools/docsite25.577s，其它包均ok）。
+
+### 213.4 边界
+
+- 只新增 `Step.Icon string`（不是 Option/函数），只收 SVG 源码常量/可解析字符串，不收任意 ReactNode/Element/函数/图片 URL；非空替换圆点，空串是回落默认8px圆点，不能隐藏节点。仍固定18×18槽、水平Top3/纵向Top0.75、IconSizeDIP(18)、颜色沿现有状态 dotColor，不提供 icon-size/indicator-margin-right/CSS 变量、颜色/尺寸/形状/动画开关；不改变状态线/标题/描述/current 信号/OnChange/读屏/布局；`Icon` 对无效 SVG 的现有回退文本不属上游 ReactNode 语义。
+- 新增导出字段被 apidiff 判 Compatible（Step 仍可比）；本仓 Steps 字面量均 keyed。Go 源兼容上外部未命名/位置字面量需补新字段，建议 keyed。未测 Dark/Compact/HighContrast/自定义主题/RTL/RM/DPR、混合部分步骤有图标部分默认、显式 Status wait/finish/process 与自定义图标组合（本轮只测 index 推导的 finish/process/wait + 显式 error）、超过4步/长标题/描述/窄屏、运行时 current 改变后自定义图标颜色更新、click/OnChange 与自定义图标、键盘/读屏/自定义无效 SVG/其它图标/垂直有描述时的对齐。无新截图/golden；像素/颜色仅 Light390×240 默认字体、cur=1、四步、IconCheckCircleFill 与空串两方向。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。

@@ -315,7 +315,7 @@ func StepsOfficial() {
 	names := []string{"填写信息", "确认订单", "在线支付", "完成"}
 	ui.Column().Style(s.Gap(12), s.AlignSelf(s.Stretch)).Children(func() {
 		antmobile.Steps(cur, []antmobile.Step{
-			{Title: "填写信息", Description: "收件地址"},
+			{Title: "填写信息", Description: "收件地址", Icon: ""},
 			{Title: "确认订单", Description: "核对金额"},
 			{Title: "在线支付", Description: "支付方式"},
 			{Title: "完成", Description: "等待发货"},
