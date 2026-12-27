@@ -4760,7 +4760,7 @@
 
 ### 195.4 边界
 
-- 本轮只新增 Input 的 onlyShowClearWhenFocus/onClear 两 Option；`clearIcon` 自定义图标已由 Round188 §196 补为 `InputClearIcon(SVG字符串)`；仍未新增 `enterKeyHint`、`onEnterPress` 事件对象参数（Enter 核心回调已由既有 `InputOnSubmit` 覆盖 MyGo OnSubmit）、`min/max` 数字约束、`clearable` 新别名或 InputRef `clear/focus/blur` 命令式 API；`InputAllowClear`/`InputOnChange`/`InputOnSubmit` 既有名称与语义保留，TextArea/SearchBar 原有清除实现未改。disabled 下清除按钮可见性/可点击性未单独核验；onlyShowClearWhenFocus=false 时点击清除保持/不抢焦点用 Tester 的 holdClick（按下50ms再释放）实证，不声称覆盖真实浏览器/移动端所有焦点路径。
+- 本轮只新增 Input 的 onlyShowClearWhenFocus/onClear 两 Option；`clearIcon` 自定义图标已由 Round188 §196 补为 `InputClearIcon(SVG字符串)`；仍未新增 `enterKeyHint`、`onEnterPress` 事件对象参数（Enter 核心回调已由既有 `InputOnSubmit` 覆盖 MyGo OnSubmit）、`min/max` 数字约束、`clearable` 新别名或 InputRef `clear/focus/blur` 命令式 API；`InputAllowClear`/`InputOnChange`/`InputOnSubmit` 既有名称与语义保留，TextArea/SearchBar 原有清除实现未改（注：Round221 §229 已新增 `SearchBarOnClear(func())`；SearchBar 原有清除实现未改仅指 Round187 当轮）。disabled 下清除按钮可见性/可点击性未单独核验；onlyShowClearWhenFocus=false 时点击清除保持/不抢焦点用 Tester 的 holdClick（按下50ms再释放）实证，不声称覆盖真实浏览器/移动端所有焦点路径。
 - 无独立截图/golden；实证仅 Light300×100 默认字体的 UNICODE/中文占位「输入」，未测 Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、密码/禁用/只读聚焦组合、长文本滚动、onClear 内修改 value/异常回调、onChange 与 onClear 同设时外部顺序再断言（只测计数与 onClear 值已空）、`InputOnlyShowClearWhenFocus(false)` 无 AllowClear 的显式组合；颜色/焦点环外观本项不改。
 - 旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
 
@@ -5584,3 +5584,30 @@
 
 - 只新增 `PopupCloseIcon(svg string)` 替换关闭按钮内的图形；只收 SVG 源码字符串，不收任意 ReactNode/组件/元素/函数；空串或解析失败回落 IconCloseOutline；固定 Weak 色与 18DIP、沿用既有26×26命中区与位置，不提供颜色/尺寸/位置覆盖或自定义点击/关闭回调；不新增 afterClose/afterShow/bodyStyle/bodyClassName/destroyOnClose/disableBodyScroll/forceRender/getContainer/maskStyle/maskClassName/onMaskClick/stopPropagation/onClick 等其它 PopupBase props。仅 `PopupShowCloseIcon(true)` 时渲染，不改显隐默认/false语义；不改变 PopupShowMask/Mask、圆角、位置、进场退场、正文、关闭回调或 CenterPopup 共享路径。
 - 未测 Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、Top/Left/Right 方向与不同窗口尺寸/内容高度/滚动/安全区/关闭图标与内容重叠；未测与 PopupShowMask(false)、closeOnSwipe、Dialog/Modal、动画中间帧/退场重开/多弹层/连续点击组合，键盘/读屏焦点激活，以及空串/无效SVG/非方形/多元素/更多解析异常之外的自定义图形。测试仅 Light 390×240 的 Bottom 与 CenterPopup 默认/HeartFill（193像素差异、Weak 色、命中区、点击关闭）及未显示时整图一致。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 229. Round 221：ant-mobile SearchBar 补齐 onClear（新 Option SearchBarOnClear(func())；仅清除按钮点击按 query清空→OnChange→OnClear 触发，取消 clearOnCancel 清空不误触发；默认画面不变）（2026-12-28，goal round 221）
+
+### 229.1 对照、真实发现
+
+- antd-mobile 5.43.0 `search-bar/search-bar.d.ts` 的 `SearchBarProps` 通过 `Pick<InputProps, ... | onClear ...>` 继承 `onClear`；`search-bar.js:103` 把 `onClear: mergedProps.onClear` 直传内部 Input。`input/input.js:127-143` 的清除按钮 onClick 先 `setValue('')` 再调用 `mergedProps.onClear`（`setValue` 会经 SearchBar 的 `onChange: setValue` 触发 OnChange），即清除按钮路径是清空→OnChange→OnClear。
+- `search-bar.js:60-66` 取消按钮在 `clearOnCancel` 为真时调用 `inputRef.current.clear()`，再 blur/onCancel；`input/input.js:31-34` 的 imperative `clear` 只 `setValue('')`，不调用 onClear。因此取消清空只触发 OnChange（如有）与 OnCancel，不触发 OnClear。本轮前本地 SearchBar 配置只有 onChange/onSubmit/onCancel，没有 onClear；Input 已在 Round187 §195 补 `InputOnClear`，SearchBar 的继承入口是明确遗漏。清除按钮本身已有，本轮只补回调。
+
+### 229.2 实现
+
+- `ant-mobile/input.go:351` `searchBarConfig` 增 `onClear func()`；`:370-376` 在 SearchBarOnChange 后新增 `SearchBarOnClear(fn func()) SearchBarOption`（无参回调，对应上游 onClear）。`:567-578` SearchBar 清除按钮的 OnClick：先 `query.Set("")`、再既有 `cfg.onChange()`，然后新增 `if cfg.onClear != nil { cfg.onClear() }`，最后保持既有 `if wasFocused { field.Focus() }`。因此 OnClear 内 `query.Peek()` 已是空串，OnChange 先于 OnClear；未改清除按钮显示条件/图标/焦点/只读等既有逻辑。
+- 仅此清除按钮点击路径调用 `cfg.onClear`：取消按钮的 clearOnCancel 分支（`:596-607`）不调用；程序 `query.Set("")` 不调用；clearable=false 无按钮也不是其它触发入口。取消按钮仍按 clearOnCancel 清空/保留 + OnChange/OnCancel，默认 nil 无回调，视觉不变。示例 `samples/mobile/demos_more.go:98-99` SearchBarDemo 显式加 `antmobile.SearchBarOnClear(nil)`，覆盖新导出且默认画面/交互不变。
+
+### 229.3 实测与验证
+
+- `ant-mobile/uiux_searchbar_onclear_test.go:9 TestUIUXMobileSearchBarOnClear`（Light、390×80、query "abc"、占位 "搜"、ShowCancel(true)、OnChange/OnClear/OnCancel 计数与事件顺序；OnClear 记录 `query.Peek()`）：
+  - Focus("搜")、Click(loc().Clear)、Frame：query=""、changes=1、clears=1、cancels=0、OnClear 所见 query=""、事件顺序 `[change clear]`；仍 `Focused("搜")==true`；清除按钮已消失。
+  - `q.Set("xy")` 后 clears 仍1（程序设置不触发）；再次 Click 清除：query=""、changes=2、clears=2、cancels=0；顺序长度4且再次 `change→clear`。
+  - 取消 clearOnCancel=true（再从 "abc" 起步）：Click(loc().CancelSearch) 后 query=""、changes=1、clears=0、cancels=1（清空与 OnChange/OnCancel 照旧，但 OnClear 不误触发）。
+  - 取消 clearOnCancel=false：Click 后 query 仍 "abc"、clears=0、cancels=1。
+  - clearable=false：`Find(loc().Clear)` 不存在；Click 返回错误；程序 `Set("")` 再 `Set("xyz")` 后 clears=0。
+- 新测 PASS `0.01s`，新测加既有 SearchBar/Input 相关测试 PASS `2.479s`（`.audit/r221-searchbar-onclear-formal.log`；含 TestSearchBar/TestSearchBarClearAndCancelTriggerOnChange/TestSearchBarHoldClearAndCancel/TestSearchBarClearVisible/TestInputClearTriggersOnChange/TestInputOnClear/TestUIUXMobileInputClearIcon/InputOnlyShowClearWhenFocus/InputOnClear/SearchBarCancelText/SearchBarClearOnCancel/SearchBarSearchIcon 等，均无回归）。完整 ant-mobile `28.138s` PASS、samples/mobile `4.072s` PASS；gofmt、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；apidiff 完整日志只有 Compatible changes（本轮 `SearchBarOnClear: added`，另含前轮未入基线项）、**无 Incompatible**；`TestSamplesCoverExportedAPI` PASS `5.620s`。golden 桌面1556/移动16不变，无 r221 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant24.152s、ant-mobile35.642s、samples48.614s、samples/mobile4.330s、docs/tutorial65.714s、habit-mobile18.824s、gallery10.683s、gallery-mobile3.849s、tools/docsite23.784s，其它包均ok）；第二次最终全仓全绿（ant25.827s、ant-mobile42.311s、samples58.525s、samples/mobile11.162s、docs/tutorial72.086s、habit-mobile18.828s、gallery7.214s、gallery-mobile2.836s、tools/docsite27.850s，其它包均ok）。
+
+### 229.4 边界
+
+- 只新增 `SearchBarOnClear(func())` 无参点击回调（对应上游 onClear）；只在清除按钮的清除点击中且 OnChange 之后触发，此时 query 已空；不触发于程序 Set、取消按钮的 clearOnCancel 清空（上游 Input ref.clear 不调用 onClear）、clearable=false 或清除按钮不存在。既有 SearchBarOnChange/OnSubmit/OnCancel、clearOnCancel/clearable/onlyShowClearWhenFocus/搜索图标/取消文案/焦点延迟/视觉不变；不新增 onSearch/onFocus/onBlur/onCompositionStart/onCompositionEnd/autoFocus/maxLength/showCancelButton 函数/input-without-icon 分支等其它 SearchBar props，也不改 InputOnClear/Input 清除或 TextArea。
+- 未测 Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、未聚焦时清除按钮点击的 OnClear/焦点、onlyShowClearWhenFocus 两态/ShowCancel(false)/禁用/长文本/窄宽/输入法组合、按住清除时的 OnClear 时机、连续快速点击、OnClear 内修改 query/异常/重入、OnChange 为 nil 时单独的 OnClear、不同语言/图标与查询宽度或清除按钮动画。测试仅 Light 390×80、默认字体、query "abc"、Focus("搜") 后的清除/取消/无按钮/程序 Set 路径。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。

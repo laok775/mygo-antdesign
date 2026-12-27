@@ -348,6 +348,7 @@ type searchBarConfig struct {
 	onChange         func()
 	onSubmit         func()
 	onCancel         func()
+	onClear          func()
 	showCancel       bool
 	clearable        bool
 	showClearOnFocus bool
@@ -364,6 +365,14 @@ func SearchBarPlaceholder(text string) SearchBarOption {
 // SearchBarOnChange 输入变化回调。
 func SearchBarOnChange(fn func()) SearchBarOption {
 	return func(c *searchBarConfig) { c.onChange = fn }
+}
+
+// SearchBarOnClear 点击清除按钮清空查询后的回调（antd-mobile SearchBar 透传
+// Input onClear；在既有 OnChange 之后触发，此时 query 已为空）。只有清除按钮
+// 的点击路径触发；取消按钮的 clearOnCancel 清空不触发（上游 Input ref.clear
+// 只重设为空串，不调用 onClear）。
+func SearchBarOnClear(fn func()) SearchBarOption {
+	return func(c *searchBarConfig) { c.onClear = fn }
 }
 
 // SearchBarOnSubmit 提交（Enter）。
@@ -559,6 +568,9 @@ func SearchBar(query *ui.Signal[string], opts ...SearchBarOption) ui.Element {
 					query.Set("")
 					if cfg.onChange != nil {
 						cfg.onChange()
+					}
+					if cfg.onClear != nil {
+						cfg.onClear()
 					}
 					if wasFocused {
 						field.Focus()
