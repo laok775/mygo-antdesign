@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Round 171：ant-mobile Tabs/CapsuleTabs 墨条与自动滚动补齐 react-spring clamp（无过冲）（2026-12-27，goal round 171）
+
+- **对照/发现**：antd-mobile `tabs.js:57-64`墨条x/width、`:67-73`scrollLeft均`{tension300,clamp:true}`（默认mass1/friction26）；`:77-83`mask也clamp。本地`tabs.go:77`墨条与`:287`滚动用`{Mass1,Stiffness300,Damping26}`ζ≈.75无clamp，Capsule`:361`同参。Tabs探针：终态墨条x129..160,w32，旧spring中途maxX163/w35回弹；自动滚动选第7项终态x9=307.5，旧spring先到299.451（多滚约8px）→307.714回摆→307.5。末项目标在MaxX会遮内部过冲，故必须测中部目标。
+- **实现**：`tabs.go:77`inkSpring、`:361`scrollSpring改为复用Round170的`clampedSpringAnimation(SpringOptions{Mass1,Stiffness300,Damping26})`（popup.go:78-101）以原Progress首次到1前轨迹Duration+Easing钳[0,1]；Tabs`lineX/W`与`:287`ScrollTo、Capsule`:539`ScrollTo均无过冲。Mask原spring未改；不改布局/选项/API，JumboTabs/TabBar不在范围。
+- **验证**：新增`uiux_tabs_motion_test.go:42 TestUIUXMobileTabsInkClamped`（仅扫头部底8行避开主色文字）：clamp后墨条13→26→67→102→122→129、宽恒32、最大右缘160，单调逼近且至少一中间帧、停稳129..160；旧spring曾max163/w35。`:124 TestUIUXMobileTabScrollClamped`表驱动Tabs/Capsule：选第7项逐帧选项九X单调降、始终≥终态-0.02、有中间帧、再推进一帧无回弹；Capsule/Tabs均PASS。探针log`.audit/r180-tabs-*`（r180探针已删）；完整ant-mobile PASS27.334s。
+- **门禁/边界**：gofmt/diff-check/vet/internal check/lint0/apidiff无变化/docsite覆盖均过；golden预期1556+16不变；第一次最终全仓全绿（ant23.025s、ant-mobile39.176s、samples47.761s、docs/tutorial57.486s、habit-mobile17.549s等），第二次最终全仓全绿（ant24.989s、ant-mobile46.886s、samples55.409s、docs/tutorial68.348s、habit-mobile17.252s等）。只Light390默认字体Tabs/Capsule逐帧；Mask未改、Dark/Compact/RM/RTL未另测；中途再切选中/滚动按Duration过渡不保留原spring速度；旧backlog保留，goal active，审计§179。
+
 ### Round 170：ant-mobile Popup/CenterPopup 恢复 react-spring 入退场动画（两拍生命周期+ghost、无回弹、Modal/Dialog焦点）（2026-12-27，goal round 170）
 
 - **真实发现/对照**：antd-mobile `popup.js:37-57,93-112`（mass.4/tension300/friction30/precision.1 四向平移）、`mask.js:46-56`（mass1/tension250/friction30/precision.01/clamp）、`center-popup.js:25-33`（mass1.2/tension200/friction25/clamp 的scale.8→1+opacity）。旧代码虽写三组spring与Enter/Exit，但用`ui.Show`一帧建/销毁分支，实测真实点击后首帧Both anim=false/frame=false直接终态、关闭一帧清空无ghost。原因：MyGo只有父已laid才Enter，新Overlay子父同帧新建；Show关闭直接dispose。仅改For仍不Enter。

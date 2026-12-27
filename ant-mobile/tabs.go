@@ -71,9 +71,10 @@ func Tabs(selected *ui.Signal[int], items []string, opts ...TabsOption) ui.Eleme
 	)
 
 	// antd-mobile Tabs 动效：墨条位置 / 宽度与横向自动滚动使用 react-spring
-	// （tension 300，clamp 由 MyGo 弹簧近似 + 位移逐帧绘制）；两侧 30px
-	// 渐变遮罩透明度随滚动淡入淡出。
-	inkSpring := ui.Animation{Spring: ui.SpringOptions{Mass: 1, Stiffness: 300, Damping: 26}}
+	// （tension 300, clamp:true）。MyGo 无 Clamp，clampedSpringAnimation
+	// 以原弹簧首次到终值的轨迹Duration+Easing，避免x/width/scroll过冲；
+	// 两侧 30px 渐变遮罩透明度仍随滚动淡入淡出。
+	inkSpring := clampedSpringAnimation(ui.SpringOptions{Mass: 1, Stiffness: 300, Damping: 26})
 	maskSpring := ui.Animation{Spring: ui.SpringOptions{Mass: 1, Stiffness: 170, Damping: 26}}
 	lineX := ui.NewAnimated(0, inkSpring)
 	lineW := ui.NewAnimated(0, inkSpring)
@@ -357,7 +358,7 @@ func CapsuleTabs(selected *ui.Signal[int], items []string, opts ...CapsuleTabsOp
 		tok = fallbackToken
 	}
 	scrollState := ui.NewScrollState()
-	scrollSpring := ui.Animation{Spring: ui.SpringOptions{Mass: 1, Stiffness: 300, Damping: 26}}
+	scrollSpring := clampedSpringAnimation(ui.SpringOptions{Mass: 1, Stiffness: 300, Damping: 26})
 	maskSpring := ui.Animation{Spring: ui.SpringOptions{Mass: 1, Stiffness: 170, Damping: 26}}
 	disabledAt := func(i int) bool { return i >= 0 && i < len(cfg.disabled) && cfg.disabled[i] }
 	nextEnabled := func(from, dir int) int {

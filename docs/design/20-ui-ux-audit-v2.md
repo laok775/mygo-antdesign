@@ -3144,6 +3144,7 @@
 
 > **后续（Round167 §175）：** FloatingBubble 拖动 opacity 不由本轮覆盖的边界已关闭：Round167 新增正式回归验证3px阈值内不变、越过阈值后多帧过渡到80%叠白终态、松手回1；Toast/Popup/Tabs等其它动画与Dropdown简化形态仍留原范围。
 > **后续（Round170 §178）：** Popup/CenterPopup 的 react-spring 入场/退场两拍生命周期已补齐正式动效回归（Bottom滑动、Center缩放/opacity且无回弹、退场ghost与焦点归还）；Tabs、Dropdown等其它动画仍留原范围。
+> **后续（Round171 §179）：** Tabs 的墨条x/width及Tabs/CapsuleTabs自动滚动spring也已套用同一clamp语义并固化无过冲回归；Tabs遮罩及其它未列动效仍留原范围。
 - 无生产源码/API/几何/文案改动；旧 backlog（Notification 600ms/200ms 容器高度、Menu 几何、ghost 退场内容子树、ReduceMotion 等）不变；整体 goal 保持 active。
 
 ## 131. Round 123：复核并固化桌面 Button 的 antd 3px 焦点环几何（2026-12-27，goal round 123）
@@ -4335,3 +4336,34 @@
 - 两拍是为绕过MyGo“新父节点同帧不Enter”的约束：从open到入场动画首帧多了约一帧布局等待；`mask`仍不播进入opacity（保留旧可交互语义），仅退场淡出。静态/逐帧证据为Light standard；Dark/Compact/HighContrast、自定义主题、ReduceMotion、不同DPI未另做逐帧断言（由既有静态golden与MyGo Transition规则覆盖）。
 - Center的clamped helper用Duration+Easing采样原spring首次到1的轨迹，非直接spring Clamp；若在退场中途打断/重开，采用MyGo Duration过渡而非保留react-spring原弹簧速度。`clamp helper仅Center`；Mask的spring未套用，未声称mask逐帧数值与react-spring相等。
 - 通用无自定义AutoFocus的Popup：打开时焦点进入模态层容器（无可访问名称），按Tab到首个可操作控件；由原先立即聚焦首个可聚焦子控件改为这一层焦点兜底。Dialog/Modal以RoleDialog标题容器为初焦点；若自定义内容依赖Tab顺序/特殊首焦点，应自行`.AutoFocus()`。首帧open=true的旧不播入场语义保持不变。
+
+> **后续（Round171 §179）：** `clampedSpringAnimation` 已从 Center 扩展到 Tabs/CapsuleTabs 的墨条x/width与自动滚动；Center仍使用同一helper，Mask未改。§178“clamp helper仅Center”是Round170当时范围，本轮起不再仅限Center。
+
+## 179. Round 171：ant-mobile Tabs/CapsuleTabs 墨条与自动滚动补齐 react-spring clamp（无过冲）（2026-12-27，goal round 171）
+
+### 179.1 对照、真实发现
+
+- antd-mobile 5.43.0 `tabs.js:57-64` 墨条 `x,width` useSpring config `{tension:300, clamp:true}`（其余默认 mass1/friction26）；`:67-73` 自动滚动 `scrollLeft` 同config；`:77-83` 两个 `maskOpacity` 仅 `{clamp:true}`（默认 tension170/friction26）。Round170已发现 MyGo SpringOptions无Clamp，Center弹簧会越过target后回弹。
+- 本地 `ant-mobile/tabs.go:77`把墨条x/width做成 `ui.NewAnimated(0, {Mass1,Stiffness300,Damping26})`，`:287`自动滚动复用同一`inkSpring`；CapsuleTabs的`:361 scrollSpring`同参。参数正确但欠阻尼ζ≈0.75且无clamp。Round171探针：
+  - Tabs三页签切到“我的”：终态墨条纯色行底范围`x129..160,w32`（`px64`）；旧spring全行扫描时中途`maxX=163,w35`越过终态（回弹），其中主色文字也会被全行扫描计入，后改用页签底部8行验证纯墨条。
+  - Tabs十项自动滚动到第7项：终态未被选中的“选项九”屏幕X=`307.5`；旧spring frame6先到`299.451`（滚动多走约8px）→`301.948`→`307.714`回摆→终态307.5。选末项时目标在MaxX边界把内部过冲遮住，故正式/探针用第7项的中部目标，不能只测边界。
+- CapsuleTabs同用欠阻尼自动滚动；本轮改后探针确认第7项时“选项九”X从788平滑降到352.5并停住（改动前未另取Capsule旧数值，不冒称测得旧峰值）。
+
+### 179.2 实现
+
+- `ant-mobile/tabs.go:77` 的`inkSpring`改为复用 `clampedSpringAnimation(ui.SpringOptions{Mass:1,Stiffness:300,Damping:26})`（helper在popup.go:78-101，Round170已导出包内使用）：沿原spring.Progress首次到1前采样为Duration+Easing并钳在[0,1]。`lineX/lineW`（`:79-80`）及 `scrollState.ScrollTo(target,0,inkSpring)`（`:287`）自动获得无过冲曲线。
+- `ant-mobile/tabs.go:361` CapsuleTabs `scrollSpring`同样改为该helper；`:539` ScrollTo走clamped。
+- 未改`maskSpring`（`:78,362`仍是原Spring参数）与任何静态样式/布局/API；无新公开符号，不增加选项。`JumboTabs`在misc.go独立实现未在本轮范围。
+
+### 179.3 验证
+
+- 新增 `ant-mobile/uiux_tabs_motion_test.go:14::uiuxMobileTabsInk` 只扫页签头部底部8行，避开同样主色的选中文字；`:42 TestUIUXMobileTabsInkClamped` Light390×120三页签：初始墨条32px宽，点击“我的”后逐帧收集左缘/右缘/宽度；clamp后数据`13→26→67→102→122→129`、宽恒32、右缘最大160，至少1个真实中间位置、单调逼近并停稳；断言任何帧宽度/右缘不越过终态、终帧稳定129..160。旧spring曾max163/w35；
+- `uiux_tabs_motion_test.go:124 TestUIUXMobileTabScrollClamped` 表驱动Tabs/CapsuleTabs十项390宽：选第7项触发居中滚动，逐帧记录“选项九”X；断言至少3帧、有中间位置、单调减小（不向回走）、始终`>=finalX-0.02`（不越过目标；旧Tabs最低299.451<终态307.5）、终帧稳定且再推进一帧无滞后回弹。Capsule和Tabs均PASS。
+- 探针日志：`.audit/r180-tabs-ink-probe.log`（旧spring全行含文字过冲163/35）、`.audit/r180-tabs-ink-probe-clamp-bottom.log`（clamp后纯墨条单调到129..160）、`.audit/r180-tabs-scroll-probe.log`（旧Tabs滚动299.451→回弹）、`.audit/r180-tabs-probes-after-clamp.log`（clamp后墨条/滚动不越界）、`.audit/r180-capsule-scroll-probe.log`（clamp后Capsule平滑到352.5）。临时`r180_tabs_motion_probe_test.go`已删。
+- 新正式回归 `.audit/r180-tabs-formal-new.log` 两测（含两子测）PASS；既有Tabs/TabBar/Jumbo/键盘等测试PASS；完整`go test ./ant-mobile -count=1 -timeout 300s` PASS27.334s。
+- 静态门禁全过：gofmt clean、git diff --check、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues、ant/ant-mobile apidiff无本轮变化、docsite `TestSamplesCoverExportedAPI`。无示例/静态布局变化，桌面1556张与移动16张golden预期不变。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant23.025s、ant-mobile39.176s、samples47.761s、samples/mobile4.618s、docs/tutorial57.486s、habit-mobile17.549s、gallery10.795s、gallery-mobile5.204s，其它包均ok）；第二次最终全仓全绿（ant24.989s、ant-mobile46.886s、samples55.409s、samples/mobile5.512s、docs/tutorial68.348s、habit-mobile17.252s、gallery7.670s、gallery-mobile3.665s，其它包均ok）。
+
+### 179.4 边界
+
+- 本轮仅改 Tabs/CapsuleTabs 的墨条x/width与自动横向滚动动效；不改选中/禁用/键盘焦点/滚轮用户拖动/内容面板/遮罩渐变绘制、Capsule布局、JumboTabs/TabBar，无API变化。Mask仍是原spring（antd mask也clamp:true，本轮未改未逐帧验证；其原参数近临界，未声称与react-spring数值逐帧相等）。
+- 复用Duration+Easing clamp采样，不是react-spring内部Clamp实现；动画中途再次切换选中/再次滚动会按MyGo Duration过渡从当前值改道，不保留原弹簧速度。实证仅Light standard390宽默认字体的Tabs/Capsule；Dark/Compact/HighContrast、自定义主题/字体尺寸、ReduceMotion、RTL/自动滚动关闭等未另逐帧。旧backlog（Notification容器、Menu固定inline、ghost退场内容子树、Tooltip离开延迟、TextInput长值滚动、其他未移植API等）保留，整体goal active。

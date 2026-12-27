@@ -676,6 +676,13 @@
 - **验证**：`go test ./ant -run Progress -count=1`、`go test ./ant-mobile -count=1`（含 Progress success/渐变与 16 张 mobile golden）通过；gofmt、git diff --check 干净。docs20 §117、CHANGELOG Round109。无 golden/API/行为变化。
 - **仍保留**：Notification 600ms/200ms 容器高度、Menu 几何（本地无独立 Menu 状态）、ghost 退场内容子树、ReduceMotion 等旧 backlog 不变；整体 goal active。
 
+### Round 171（goal round 171，2026-12-27 14:xx）
+
+- **发现**：antd Tabs `tabs.js:57-64,67-73`墨条x/width、scrollLeft `{tension300,clamp:true}`；本地`tabs.go:77,361`用同参spring但MyGo无clamp，ζ≈.75过冲。探针终态墨条x129..160,w32；旧spring maxX163,w35回弹；滚动第7项终态x9=307.5，旧先299.451（多8px）→307.714→307.5。末项MaxX会遮内部过冲，须测中部目标。
+- **实现**：`tabs.go:77`inkSpring、`:361`scrollSpring复用`clampedSpringAnimation`（Round170 helper popup.go:78-101），同SpringOptions mass1/stiffness300/damping26采样Progress首次到1曲线钳[0,1]；Tabs lineX/W/:287ScrollTo与Capsule:539自动无过冲。Mask原spring不变；JumboTabs(misc.go独立)/TabBar未改；无新API/布局。
+- **验证**：新增`uiux_tabs_motion_test.go:42 TabsInkClamped`（只扫底8行避主色文字；13→26→67→102→122→129/宽恒32/max160/有中间帧/停稳）；`:124 TabScrollClamped`表Tabs/Capsule（单调降、>=final-.02、中间帧、稳定后再帧无回弹）。日志`.audit/r180-*`，探针已删；新正式PASS0.01s，完整ant-mobile PASS27.334s。
+- **门禁/边界**：gofmt/vet/internal check/lint0/apidiff无变化/docsite3.865s；golden预期1556+16不变；第一次最终全仓全绿（ant23.025s、ant-mobile39.176s、samples47.761s、docs/tutorial57.486s、habit-mobile17.549s等），第二次最终全仓全绿（ant24.989s、ant-mobile46.886s、samples55.409s、docs/tutorial68.348s、habit-mobile17.252s等）。仅Light390默认字体的Tabs/Capsule；Mask未clamp未逐帧；中途重切用Duration非原spring速度；Dark/Compact/RM/RTL未测；旧backlog保留，goal active，审计§179。
+
 ### Round 170（goal round 170，2026-12-27 14:xx）
 
 - **发现**：antd-mobile popup.js/mask.js/center-popup.js 的react-spring早已配对本地3组spring+Enter/Exit，但`ui.Show`新Overlay分支父同帧未laid，Enter全部被跳过、关闭立即dispose无Exit。实测修前真实点击Bottom/Center开合anim/frame全false、一帧终态/清空。
