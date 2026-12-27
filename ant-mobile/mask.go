@@ -16,12 +16,20 @@ type MaskOption func(*maskConfig)
 type maskConfig struct {
 	opacity    float32 // 默认 0.55
 	opacitySet bool    // 显式 MaskOpacity(0) 也是合法值
+	color      s.Color // 零值未设，沿用默认黑色遮罩
 	onClick    func()
 }
 
 // MaskOpacity 覆盖遮罩不透明度（0–1；0 为完全透明）。
 func MaskOpacity(o float32) MaskOption {
 	return func(c *maskConfig) { c.opacity, c.opacitySet = o, true }
+}
+
+// MaskColor 遮罩颜色（对应 antd-mobile mask color；默认黑）。传入主题色或任意
+// s.Color；实际 alpha 为该色自身 alpha × 当前 MaskOpacity（默认0.55）。传零值
+// 颜色沿用默认黑；不改覆盖范围/点击拦截/回调。
+func MaskColor(color s.Color) MaskOption {
+	return func(c *maskConfig) { c.color = color }
 }
 
 // MaskOnClick 点击遮罩回调（Popup 的 closeOnMaskClick 语义）。
@@ -50,7 +58,11 @@ func Mask(opts ...MaskOption) ui.Element {
 		if !cfg.opacitySet && op == 0 {
 			op = 0.55
 		}
-		p.Fill(r, overlayBlack(op), 0)
+		color := overlayBlack(op)
+		if cfg.color != (s.Color{}) {
+			color = cfg.color.Alpha(op)
+		}
+		p.Fill(r, color, 0)
 	})
 	if cfg.onClick != nil {
 		el.OnClick(cfg.onClick)

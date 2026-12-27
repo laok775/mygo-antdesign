@@ -1050,7 +1050,7 @@ func MaskDemo() {
 			antmobile.ButtonOnClick(func() { open.Set(true) }))
 		ui.Show(open, func() {
 			ui.Overlay(func() {
-				antmobile.Mask(antmobile.MaskOnClick(func() { open.Set(false) }))
+				antmobile.Mask(antmobile.MaskColor(s.RGB(0, 0, 0)), antmobile.MaskOnClick(func() { open.Set(false) }))
 				layer := ui.Column().Style(
 					s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0),
 					s.Align(s.Center), s.Justify(s.Center),

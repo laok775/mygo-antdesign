@@ -5217,3 +5217,27 @@
 
 - 只新增 `Step.Icon string`（不是 Option/函数），只收 SVG 源码常量/可解析字符串，不收任意 ReactNode/Element/函数/图片 URL；非空替换圆点，空串是回落默认8px圆点，不能隐藏节点。仍固定18×18槽、水平Top3/纵向Top0.75、IconSizeDIP(18)、颜色沿现有状态 dotColor，不提供 icon-size/indicator-margin-right/CSS 变量、颜色/尺寸/形状/动画开关；不改变状态线/标题/描述/current 信号/OnChange/读屏/布局；`Icon` 对无效 SVG 的现有回退文本不属上游 ReactNode 语义。
 - 新增导出字段被 apidiff 判 Compatible（Step 仍可比）；本仓 Steps 字面量均 keyed。Go 源兼容上外部未命名/位置字面量需补新字段，建议 keyed。未测 Dark/Compact/HighContrast/自定义主题/RTL/RM/DPR、混合部分步骤有图标部分默认、显式 Status wait/finish/process 与自定义图标组合（本轮只测 index 推导的 finish/process/wait + 显式 error）、超过4步/长标题/描述/窄屏、运行时 current 改变后自定义图标颜色更新、click/OnChange 与自定义图标、键盘/读屏/自定义无效 SVG/其它图标/垂直有描述时的对齐。无新截图/golden；像素/颜色仅 Light390×240 默认字体、cur=1、四步、IconCheckCircleFill 与空串两方向。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 214. Round 206：ant-mobile Mask 补齐自定义遮罩颜色（新 Option MaskColor(s.Color)；默认黑；颜色 alpha×MaskOpacity；保留覆盖/点击/回调）（2026-12-27，goal round 206）
+
+### 214.1 对照、真实发现
+
+- antd-mobile 5.43.0 `mask/mask.d.ts` 的 `color?: 'white'|'black'|(string & {})`、`opacity?: 'default'|'thin'|'thick'|number`；`mask.js:12-16` opacityRecord default .55、thin .35、thick .75；`:17-20` colorRecord black `0,0,0`、white `255,255,255`；`:21-30` defaultProps color black/opacity default；`:38-43` background useMemo 用 opacityRecord[p.opacity]??p.opacity，colorRecord 命中则 `rgba(rgb, opacity)`，否则原样 props.color。
+- 本轮前本地 `ant-mobile/mask.go` 仅 MaskOpacity/MaskOnClick，Draw 固定 `p.Fill(r, overlayBlack(op), 0)`，无法做白/品牌/语义色遮罩。数值 `MaskOpacity` 已能表达 default/thin/thick（.55/.35/.75），缺的是颜色入口。默认黑55%与点击拦截是既有验收外观，本轮不改。
+
+### 214.2 实现
+
+- `ant-mobile/mask.go:19` `maskConfig` 增 `color s.Color`（零值未设=默认黑）；`:31` 新 Option `MaskColor(color s.Color)` 只写字段、后传生效。`:61-63` 绘制仍先取 `overlayBlack(op)`，若 cfg.color 非零值则改 `cfg.color.Alpha(op)`；MyGo `Color.Alpha` 为乘现有 alpha，故颜色自身 alpha 会与 MaskOpacity（默认 .55）相乘，显式 MaskOpacity(0) 仍全透明。
+- 默认未传色/传零值仍走原黑遮罩；覆盖范围、点击拦截、MaskOnClick、opacitySet/默认值逻辑、其它组件使用的 Mask 均不改。示例 `samples/mobile/demos_extra.go:1053` MaskDemo 显式传 `MaskColor(s.RGB(0,0,0))`，与默认黑同图。
+
+### 214.3 验证
+
+- 新增 `ant-mobile/uiux_mask_color_test.go:11 TestUIUXMobileMaskColor`：200×200、默认白底 ui.Overlay + Mask。默认、显式 `MaskColor(s.RGB(0,0,0))`、`MaskColor(s.Color{})` 整图 bytes.Equal；先红后黑整图等于显式黑（后传生效）。
+- `MaskColor(s.RGB(255,0,0))` 中心 R≥240 且高于默认黑 R+100，同时 G/B 与默认黑遮罩逐通道差≤1，证明同透明度下确实换色。`MaskColor(s.RGBA(255,0,0,.5))` 中心 R≥240、G 高于默认黑 G+40，G/B 与 `MaskOpacity(0.275)` 黑参考差≤1：自带 alpha .5 × 默认 opacity .55 的衰减等效 .275。
+- `MaskColor(红)+MaskOpacity(0.2)` 的 R≥240、高于0.2黑遮罩 R+30、G 与0.2黑差≤1；红+MaskOpacity(0) 整图与无色 MaskOpacity(0) bytes.Equal（仍全透明）。红遮罩+MaskOnClick 在(50,50) Press/Release 后 clicked=1，点击回调保留。
+- 新测与既有 `TestMaskOpacityRoute`/`TestMaskOpacityZeroIsTransparent`/`TestMaskClick` PASS，formal `1.290s`（`.audit/r206-mask-color-formal.log`）；既有 Mask/Overlay 相关全组 PASS1.022s（`.audit/r206-mask-existing.log`）。完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS23.048s；`go test ./samples/mobile -count=1 -timeout 300s` PASS1.915s；gofmt、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；`ant-mobile` apidiff 完整日志只有 Compatible changes（本轮 `MaskColor: added`，另含前轮未入基线项）、无 Incompatible；`TestSamplesCoverExportedAPI` PASS4.022s。golden 桌面1556/移动16不变，无 r206 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant26.320s、ant-mobile40.395s、samples47.126s、samples/mobile3.132s、docs/tutorial63.504s、habit-mobile17.551s、gallery13.511s、gallery-mobile2.377s、tools/docsite22.563s，其它包均ok）；第二次最终全仓全绿（ant25.417s、ant-mobile39.505s、samples52.223s、samples/mobile6.610s、docs/tutorial71.546s、habit-mobile19.469s、gallery10.393s、gallery-mobile8.097s、tools/docsite28.262s，其它包均ok）。
+
+### 214.4 边界
+
+- 只新增 `MaskColor(s.Color)`；不收任意 CSS 颜色字符串/渐变/滤镜（可用 s.Color 表示主题/固定色，白遮罩可传 s.RGB(255,255,255)，颜色 alpha 会乘 MaskOpacity），不新增 default/thin/thick 命名枚举 API（已有 MaskOpacity 数值可表达 .55/.35/.75），不改默认黑/覆盖范围/点击拦截/MaskOnClick/opacitySet 语义。Mask 仍是静态铺层；Mask 的 visible/入场退场/afterShow/afterClose/children/destroyOnClose 与 Popup/Dialog 的遮罩颜色集成均未在本轮新增。
+- 未测 Dark/Compact/HighContrast/自定义主题 token/Palette 未解析色、RTL/RM/DPR、不同底色/图片背景上的混合色、白遮罩单独视觉、非整数透明度/极值 alpha、连续多色中间覆盖之外的组合、多个遮罩叠加、Popup/Dialog 内 MaskColor 使用、键盘/读屏（Mask 原本非按钮）。无新截图/golden；像素只覆盖默认白底200×200中心(50,50)的红/黑/半透明色与0.2/0.275/0参考、整图相等和一次指针点击。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
