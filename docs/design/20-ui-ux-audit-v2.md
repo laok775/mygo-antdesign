@@ -4491,5 +4491,26 @@
 
 ### 184.4 边界
 
-- 本轮仅改滚动 NoticeBar 每段 transition 时长的秒级取整；不改文本测量/子像素宽度处理（上游 offsetWidth 为整数DOM测量，本地保留自身实测浮点宽作为distance输入）、不实现运行时 resize/mutation 后重新启动（既有挂载时一次决定边界）、不新增上游 delay/speed/speed自定义。实证仅Light390×120默认字体两条长中文公告的定时器读数，未逐帧测滚动像素位置/速度；Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/极窄容器下四舍五入为0s等未另测。`scroll=false`、wrap、关闭行为及API不变。
+- 本轮仅改滚动 NoticeBar 每段 transition 时长的秒级取整；不改文本测量/子像素宽度处理（上游 offsetWidth 为整数DOM测量，本地保留自身实测浮点宽作为distance输入）、不新增上游 delay/speed自定义。实证仅Light390×120默认字体两条长中文公告的定时器读数，未逐帧测滚动像素位置/速度；Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/极窄容器下四舍五入为0s等未另测。`scroll=false`、wrap、关闭行为及API不变。（后续 Round177 §185：已关闭“仅挂载时一次决定”的边界——Resize后按当前尺寸重算、可容纳立即停滚并复位、恢复窄窗立即重播；独立文本DOM mutation observer 仍未做。）
 - 本轮另行复核但未改：Passcode caret-blink是MyGo文本编辑器原生530ms切换/30s后常亮，不可在本地不改上游下替换；Mask `clamp:true` 的裸spring最大数值过冲约0.000081（Popup/Toast等250/30）或近无过冲（Tabs默认170/26），且Popup遮罩像素在约384ms已量化到背景静态，可见收益不足未改（`.audit/r185-mask-spring-probe.log`、`.audit/r185-popup-mask-pixels.log`）；桌面Notification list-content 600ms+200ms delay需要共享容器架构，本地每卡独立自算绝对位置，未做。上述与旧backlog（Notification容器、Menu inline、ghost退场内容子树、Tooltip离开延迟、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体goal active。
+
+## 185. Round 177：ant-mobile NoticeBar 跑马灯 Resize 跟随对齐 notice-bar.js ResizeEffect（宽窗停滚复位、恢复窄窗立即重播、动画中变宽即停）（2026-12-27，goal round 177）
+
+### 185.1 对照、真实发现
+
+- antd-mobile 5.43.0 `notice-bar.js:32-70` 状态：`delayLockRef` 初始true，首个 `delay` timeout 后才置false并调用 `start()`（`:58-61`）；`start()` 在 `delayLock||wrap` 时早退（`:35`），随后 **先**检查 `container.offsetWidth >= text.offsetWidth`（`:39-43`）——命中则 `animatingRef=false`、移除 transition-duration 与 transform 并停止，这个判断在 `if(animatingRef.current) return`（`:45`）之前；未停且仍在动画时早退；否则用当前尺寸决定 `initial` / `distance=initial?textWidth:containerWidth+textWidth` 并启动新一段。`transitionend` 会 `animatingRef=false; start()` 重算下一轮（`:86-89`）。`useResizeEffect` 在 containerRef 尺寸变化后调用 `start()`（`:62-64`），`useMutationEffect` 在文本子树变化后调用（`:65-71`）。因此 delay锁期间Resize须等 timeout 后按新尺寸决定滚/不滚；解锁后已静止且变宽可容纳时，恢复窄窗应**立即**重启（不重新等2s）；动画中变宽到可容纳要立即停滚并清位移。
+- 本地原实现 `started` 布尔+闭包捕获 `tw/bw`+只在最初 `ui.Effect` 启动一次，尺寸信号虽能重跑 Effect但被 `started` 挡住，且后续 cycle 用时旧尺寸。探针 Light390×120→Resize800×120（默认字体一条690px左右长公告）：旧 delay前变宽后，delay结束仍 `next=13.968s ok=true timers=1 anim=true`；动画中1s后变宽到可容纳仍 `next=13.404s ok=true timers=1 anim=true`。修复后同探针：宽窗delay结束 `next=0s ok=false timers=0 anim=false`；回窄窗立即 `next=13.968s timers=1 anim=true`；动画中变宽立即 `next=0s ok=false timers=0 anim=false`。旧/新log `.audit/r187-noticebar-resize-before.log`/after；临时 `r187_noticebar_resize_probe_test.go` 已删。
+
+### 185.2 实现
+
+- `ant-mobile/noticebar.go:149-203` 把跑马灯改成与上游等价的状态机：`timer`、`delayDone`、`running`、`hasTransform`。`stopMarquee`（:151）用于关闭清理：取消活动 timer 并 `slide.Jump(0)` 停止动画复位。`start()`（:158）：每次读取当前 `txt.Size().Get().Width` / `box.Size().Get().Width`；无效或 `!delayDone` 返回；若 `tw<=bw`（:165，先于running判断）取消timer、`running/hasTransform=false`、`slide.Jump(0)`返回；`running` 或 ReduceMotion 时早退；初始 `!hasTransform` → `Jump(0)`、distance=tw，后续 → `Jump(bw)`、distance=bw+tw；沿用Round176 `marqueeDuration(dist)` 整秒时长与linear，`slide.Animate(-tw,dur)` 并排 dur 后回调；回调 `timer=nil; running=false; start()` 模拟 transitionend。首个 `c.After(2s)`（:198）只置 `delayDone=true` 后 `start()`；`ui.Effect(func(){ start() })`（:203）读取 txt/box 尺寸信号，随 Resize 重跑。默认2s延迟、50px/s、首轮/后续距离、方向、循环、关闭清理、RM、颜色/布局/API不变；删除旧的“仅挂载时决定”注释。
+
+### 185.3 正式回归与验证
+
+- 在同 `ant-mobile/uiux_noticebar_motion_test.go` 增加：`:86 uiuxNoticeBarTextX`（取真实文本 X）；`:106 TestUIUXMobileNoticeBarResizeFollow`——`窄窗2s`→`Resize800`→delay结束断言 `Timers=0/!Animating`、X回宽窗布局原位、再推2s无残留；`Resize390`后断言 timer/Animating恢复，再推1s文本X左移>10px（真实恢复滚动）。`:162 TestUIUXMobileNoticeBarResizeDuringAnimationStops`——delay后滚动1s文本已左移>10px，Resize800后立即 `Timers=0/!Animating`、X回到delay前静态基线±1px、再推2s无残留。Round176 `:21 Test...ScrollDurations`与既有 `TestNoticeBar`/`CloseStopsMarqueeTimer`/`CloseButton`全PASS（`.audit/r187-noticebar-formal.log` 包1.004s）。中途一次失败因新测拿动画启动后X(36.42)当基线，正确静态X为38.00；已改测静态基线后通过。
+- 完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS24.924s。gofmt clean、git diff --check、go vet、go run ./internal/check、golangci-lint 0 issues、ant/ant-mobile apidiff无本轮变化、docsite覆盖通过；未改示例/静态布局，golden桌面1556/移动16不变。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant30.083s、ant-mobile43.273s、samples48.501s、samples/mobile5.775s、docs/tutorial56.412s、habit-mobile12.458s、gallery10.694s、gallery-mobile3.605s，其它包均ok）；第二次最终全仓全绿（ant21.735s、ant-mobile33.797s、samples37.644s、samples/mobile3.208s、docs/tutorial44.222s、habit-mobile12.635s、gallery7.548s、gallery-mobile2.979s，其它包均ok）。
+
+### 185.4 边界
+
+- 本轮只让滚动 NoticeBar（`scroll && !wrap`）通过 `txt/box` Size Effect 响应运行时尺寸变化（Resize/布局宽度变化），未新增独立DOM subtree MutationObserver（NoticeBar字符串重建已有整组件重建路径）；不新增 delay/speed选项、不改文本测量/速度基准/时长整秒取整/linear/颜色图标。宽度变化而仍溢出时，动画中不中途重启而是等本轮 timer/transitionend 后再用新尺寸（与上游 `if(animatingRef.current) return` 一致）；变宽到可容纳则立即停；恢复窄窗在delay已解锁时立即启动第一轮（初始 translateX0→-text）。
+- 实证仅Light390×120与800×120默认字体一条长中文公告的定时器/X读数（正式还含两条时长样例）；未测Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion下Resize、极窄/多行/hover嵌套/动态文本替换、动画中途连续多次Resize的亚帧时间。旧backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体goal active。

@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Round 177：ant-mobile NoticeBar 跑马灯 Resize 跟随对齐 notice-bar.js ResizeEffect（宽窗停滚复位、恢复窄窗立即重播、动画中变宽即停）（2026-12-27，goal round 177）
+
+- **对照/发现**：上游`notice-bar.js:39-45,58-64`：delay锁2s后才start；start先判`container>=text`命中即停并清transform/duration（在running早退之前）；否则running早退/用当前尺寸重算；transitionend再start；ResizeEffect尺寸变化调start。本地旧`started`+捕获旧tw/bw只启动一次。探针宽窗Resize800后旧仍next13.968s/timers1/animtrue；动画中变宽旧仍next13.404/timers1/animtrue。
+- **实现**：`ant-mobile/noticebar.go:149-203`状态机 timer/delayDone/running/hasTransform；`stopMarquee`取消timer+Jump0；`start()`读当前`txt/box.Size().Get()`，tw<=bw立即停滚复位，running/RM早退，初始/后续取当前tw/bw并沿用整秒marqueeDuration，timer回调模拟transitionend再start；2s timeout只解锁delayDone；`ui.Effect`随尺寸信号重跑。API/2s默认/50px基准/首轮后续距离/linear/关闭/RM/颜色布局不变。
+- **验证**：`uiux_noticebar_motion_test.go:106 Test...ResizeFollow`（窄→delay前宽→无timer/原位/2s静止→回窄立即timer+1s真实左移>10px）；`:162 Test...DuringAnimationStops`（滚1s已左移→Resize800立即停表/Animatingfalse/X回静态基线±1→2s无残留）；既有Round176时长:21与NoticeBar三测全PASS `.audit/r187-noticebar-formal.log`。旧/新probe `.audit/r187-noticebar-resize-{before,after}.log`，r187 probe已删。
+- **门禁/边界**：完整ant-mobile PASS24.924s；gofmt/vet/internal check/lint0/apidiff/docsite覆盖过；golden1556+16预期不变；第一次最终全仓全绿（ant30.083s、ant-mobile43.273s、samples48.501s、docs/tutorial56.412s、habit-mobile12.458s、gallery10.694s等），第二次最终全仓全绿（ant21.735s、ant-mobile33.797s、samples37.644s、docs/tutorial44.222s、habit-mobile12.635s等）。仅Light390×120↔800×120默认字体长公告Resize；不改文本测量/MutationObserver/delay-speed选项/外观API；Dark/Compact/RM等Resize未测，旧backlog保留，goal active，审计§185。
+
 ### Round 176：ant-mobile NoticeBar 每段跑马灯时长取整到整秒对齐 notice-bar.js（旧精确线速小数秒；定时器回归）（2026-12-27，goal round 176）
 
 - **对照/发现**：antd `notice-bar.js:13-14`默认delay2000ms/speed50px/s；`:46-53`首轮distance=text.offsetWidth、后续container.offsetWidth+text.offsetWidth；`:55` `transitionDuration=${Math.round(distance/speed)}s`→每段整秒，`:56`滚到-textWidth，CSS linear。本地默认/距离/方向/linear已对但用精确线速小数秒。NextTimer探针：repeat12首轮32.368s→应32s、后续39.168→39s；plain首轮13.768→14s、后续20.584→21s，偏差-0.368～+0.416s。

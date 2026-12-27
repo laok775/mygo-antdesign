@@ -141,46 +141,66 @@ func NoticeBar(content string, opts ...NoticeBarOption) ui.Element {
 							ui.LivePose(ui.AnimatedPose{X: slide}),
 						)
 					})
-					// started 是闭包布尔：建树时一次性决定是否滚动（尺寸就绪 +
-					// 超宽即启动），之后不做运行时跟随——与 antd-mobile 在
-					// mount 时决定的行为一致，不是遗漏。
-					started := false
-					ui.Effect(func() {
+					// 对齐 notice-bar.js:32-70 的状态：delayLock 在首个2s定时器
+					// 后才解锁；start() 先判断当前 container>=text（此时取消动画、
+					// 清 transform 并停），再在 animating 时早退；自然一轮结束
+					// (transitionend) 后再用当时的尺寸重算下一轮。Resize/Mutation
+					// 都会调用 start()，所以 Effect 跟随 txt/box 尺寸重跑。
+					var timer func()
+					var delayDone, running, hasTransform bool
+					stopMarquee = func() {
+						if timer != nil {
+							timer()
+							timer = nil
+						}
+						slide.Jump(0)
+					}
+					var start func()
+					start = func() {
 						tw := txt.Size().Get().Width
 						bw := box.Size().Get().Width
-						if tw <= 0 || bw <= 0 || tw <= bw || started {
+						if tw <= 0 || bw <= 0 || !delayDone {
 							return
 						}
-						started = true
-						if ui.Untrack(c.Preferences).ReduceMotion {
-							// 减弱动态：内容超出时保持单行裁切，不滚动。
-							return
-						}
-						var timer func()
-						stopMarquee = func() {
+						if tw <= bw {
+							// 上游 :39-43 在 animating 判断之前：内容已可完整
+							// 显示时立即停、清 transition 与 transform。
+							running, hasTransform = false, false
 							if timer != nil {
 								timer()
 								timer = nil
 							}
+							slide.Jump(0)
+							return
 						}
-						var cycle func(fromRight bool, delay time.Duration)
-						cycle = func(fromRight bool, delay time.Duration) {
-							timer = c.After(delay, func() {
-								timer = nil
-								if fromRight {
-									slide.Jump(bw)
-								}
-								dist := float64(tw)
-								if fromRight {
-									dist = float64(bw) + float64(tw)
-								}
-								dur := marqueeDuration(dist)
-								slide.Animate(-tw, ui.Animation{Duration: dur, Ease: ui.Linear})
-								cycle(true, dur)
-							})
+						if running || ui.Untrack(c.Preferences).ReduceMotion {
+							return
 						}
-						cycle(false, 2*time.Second)
+						initial := !hasTransform
+						var dist float64
+						if initial {
+							slide.Jump(0)
+							dist = float64(tw)
+						} else {
+							// 后续轮先从当前容器右缘瞬移，再滚出左缘。
+							slide.Jump(bw)
+							dist = float64(bw) + float64(tw)
+						}
+						dur := marqueeDuration(dist)
+						hasTransform, running = true, true
+						slide.Animate(-tw, ui.Animation{Duration: dur, Ease: ui.Linear})
+						timer = c.After(dur, func() {
+							timer = nil
+							running = false // onTransitionEnd 后再 start()
+							start()
+						})
+					}
+					timer = c.After(2*time.Second, func() {
+						timer = nil
+						delayDone = true
+						start()
 					})
+					ui.Effect(func() { start() })
 				} else {
 					contentBox := ui.Row().Style(
 						s.Grow(1), s.Shrink(1),

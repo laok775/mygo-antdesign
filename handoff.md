@@ -676,6 +676,13 @@
 - **验证**：`go test ./ant -run Progress -count=1`、`go test ./ant-mobile -count=1`（含 Progress success/渐变与 16 张 mobile golden）通过；gofmt、git diff --check 干净。docs20 §117、CHANGELOG Round109。无 golden/API/行为变化。
 - **仍保留**：Notification 600ms/200ms 容器高度、Menu 几何（本地无独立 Menu 状态）、ghost 退场内容子树、ReduceMotion 等旧 backlog 不变；整体 goal active。
 
+### Round 177（goal round 177，2026-12-27 16:xx）
+
+- **发现**：上游`notice-bar.js:39-45,58-70` delayLock后start；先判container>=text立即停滚清transform（在running早退前），否则running早退；transitionend再start；ResizeEffect/MutationEffect call start。本地旧started+旧tw/bw不跟随Resize。探针Resize800：宽窗delay后旧仍13.968s/timers1/animtrue；动画中变宽旧13.404/timers1/animtrue。
+- **实现**：`noticebar.go:149-203` timer/delayDone/running/hasTransform状态机；stopMarquee取消timer+Jump0；start每次读当前txt/box Size，tw<=bw立即停复原位，running/RM早退，初始/后续当前tw/bw+整秒marqueeDuration，timer回调running=false再start；2s timeout仅解锁；ui.Effect跟随尺寸。默认速度/延迟/距离方向/linear/RM/API不变。
+- **验证**：`uiux_noticebar_motion_test.go:106 Test...ResizeFollow`+`:162 Test...DuringAnimationStops`通过，Round176整秒时长:21与既有NoticeBar三测PASS `.audit/r187-noticebar-formal.log`；旧/新probe `.audit/r187-noticebar-resize-{before,after}.log`，probe删。
+- **门禁/边界**：完整ant-mobile PASS24.924s；gofmt/vet/internal check/lint0/apidiff无变化/docsite覆盖过；golden1556+16预期不变；第一次最终全仓全绿（ant30.083s、ant-mobile43.273s、samples48.501s、docs/tutorial56.412s、habit-mobile12.458s、gallery10.694s等），第二次最终全仓全绿（ant21.735s、ant-mobile33.797s、samples37.644s、docs/tutorial44.222s、habit-mobile12.635s等）。仅Light390×120↔800×120默认字体长公告Resize；未加MutationObserver/delay-speed选项/改测量；Dark/Compact/RM等未测，旧backlog保留，goal active，审计§185。
+
 ### Round 176（goal round 176，2026-12-27 15:xx）
 
 - **发现**：上游`notice-bar.js:53-56`每段时长`Math.round(distance/speed)s`整秒，首轮distance=text宽、后续=container+text宽；本地noticebar.go用精确线速小数秒。NextTimer探针repeat12首轮32.368s/后续39.168s vs整秒32/39，plain13.768/20.584 vs14/21（帧步剩余读数）。
