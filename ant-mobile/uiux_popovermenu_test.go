@@ -115,6 +115,30 @@ func TestUIUXMobilePopoverMenu(t *testing.T) {
 			t.Fatalf("分享项左侧padding不应画分隔线：%v，want白", got)
 		}
 
+		// :active::after：按下非末项编辑时，整个行底向下1px补border色的线，
+		// 把下一项顶线左侧原本白色的20px padding也连起来；不占布局/松开即撤回。
+		editBottomY := int(del.Bounds.Y + 0.5)
+		if got := uiuxPopoverMenuRGB(tt, int(edit.Bounds.X)+4, editBottomY); got != [3]int{255, 255, 255} {
+			t.Fatalf("未按下时下一项顶线左侧padding应白：%v", got)
+		}
+		tt.PressButton(edit.Bounds.Center(), 0, 1)
+		tt.Frame()
+		for _, off := range []int{0, 4, 19, 20, 60, 100, 119} {
+			if got := uiuxPopoverMenuRGB(tt, int(edit.Bounds.X)+off, editBottomY); got != [3]int{238, 238, 238} {
+				t.Fatalf("按下编辑后整行底补线x=+%d=%v，want [238 238 238]", off, got)
+			}
+		}
+		tt.CancelPress()
+		tt.Frame()
+		for _, off := range []int{4, 19} {
+			if got := uiuxPopoverMenuRGB(tt, int(edit.Bounds.X)+off, editBottomY); got != [3]int{255, 255, 255} {
+				t.Fatalf("取消按下后编辑底补线x=+%d应消失，got %v", off, got)
+			}
+		}
+		if !open.Get() || len(events) != 0 {
+			t.Fatalf("按下并取消编辑不应关闭/触发回调：open=%v events=%v", open.Get(), events)
+		}
+
 		// 禁用项：禁用态可访问，点击不应触发任何事件或关闭。
 		tt.ClickAt(del.Bounds.Center())
 		tt.Frame()
@@ -132,6 +156,12 @@ func TestUIUXMobilePopoverMenu(t *testing.T) {
 		tt.Frame()
 		if got := uiuxPopoverMenuRGB(tt, int(share.Bounds.X)+110, int(share.Bounds.Y+share.Bounds.H/2)); got != [3]int{238, 238, 238} {
 			t.Fatalf("分享项按压背景=%v，want [238 238 238]（border色#eee）", got)
+		}
+		// 最后一项的 ::after 虽向下超1px，但列表Overflow Clip将其裁掉：
+		// 末项底外一像素不应出现整宽#eee线（只有正常阴影/圆角抗锯齿）。
+		belowLast := int(share.Bounds.Y+share.Bounds.H+0.5) + 1
+		if got := uiuxPopoverMenuRGB(tt, int(share.Bounds.X)+8, belowLast); got == [3]int{238, 238, 238} {
+			t.Fatalf("末项底补线应被列表Clip裁掉，y=%d却出现纯#eee", belowLast)
 		}
 		tt.ReleaseButton(share.Bounds.Center(), 0)
 		tt.Frame()

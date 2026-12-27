@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Round 169：ant-mobile PopoverMenu 按压项 ::after 底部1px整宽补线（GroupPressed 绝对overlay；末项按CSS裁剪）（2026-12-27，goal round 169）
+
+- **真源/边界**：antd-mobile `popover-menu.css:50-57` 可用项`:active:not(disabled)`背景border色且`::after{position:absolute;width:100%;bottom:-1px;left:0;border-bottom:1px solid border-color}`；list overflow hidden裁掉末项outside1px；disabled不画。本地Round165只有Pressed背景，缺向下补宽线（只影响非末项边界左20px padding，以及最后项下面被裁处）。无新API。
+- **实现**：`ant-mobile/popovermenu.go:84`行attrs加Position Relative、`:94`Row链`.Group()`；`:115-125`仅!Disabled在Row.Children末尾加绝对Box `Left/Right0, Bottom(-tok.Space(.25)), Height1, Background(Transparent), GroupPressed(Background(border))`。abs不占布局；父list Overflow Clip裁末项outside；Disabled不加overlay；Dark沿用已派生border。首版Bottom(-1)被internal/check判裸间距，改`-tok.Space(.25)`=1px后通过，像素同。
+- **验证**：探针`.audit/r178-pressedline-probe.log`（r178 probe已删）：idle边界y124左padding白，Press编辑后x4..123纯#eee238，CancelPress后恢复白255且events空/open真；Press最后分享row内y220=238但底外y222 x+8=244非238（被Clip）。正式`uiux_popovermenu_test.go:118-164`新增idle白、Press offsets 0/4/19/20/60/100/119全部238、Cancel恢复/无事件、末项belowLast≠238断言，整个菜单3子测PASS；完整ant-mobile PASS37.470s。静态gates见收尾；不触发静态画面，黄金预期不变。
+- **边界**：仅可用项的按压outside1px线及Clip；Light实测新增像素，Dark同border路径未另逐像素；disabled无overlay按CSS；其它PopoverMenu未移植API/滚动条常显边界及旧backlog（Notification、Menu、ghost、ReduceMotion、Tooltip离开、TextInput滚动等）保留，goal active。静态gates全过（gofmt clean/diff-check/vet/internal check/lint0 issues/ant&ant-mobile apidiff无变化/docsite覆盖），最终全仓`go test ./... -count=1 -timeout 300s`全绿（ant28.985s、ant-mobile40.045s、samples54.491s）；仅按压体感补线，桌面1556+移动16 golden不变。
+
 ### Round 168：ant-mobile PopoverMenu 限高滚动条对齐 antd 4px圆角 #ddd 拇指（MyGo悬停时绘制）（2026-12-27，goal round 168）
 
 - **真源/范围**：antd-mobile `popover-menu.css` `.list-scroll{padding-right:2;overflow-y:scroll}`；`::-webkit-scrollbar{width:4px}`、`::-webkit-scrollbar-thumb{border-radius:4px;background:#ddd}`，无轨道/hover变色。本地Round165滚动用MyGo默认6px主题色，§173/§174登记未仿写。本轮仅改菜单maxCount超限ScrollView的滚动条样式，不改布局/其它滚动区/全局主题。

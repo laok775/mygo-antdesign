@@ -81,6 +81,7 @@ func renderPopoverMenu(cfg *popoverConfig, tok *MobileToken, border s.Color, clo
 				s.Align(s.Center),
 				s.Justify(s.Start),
 				s.Padding(0, 0, 0, dip20),
+				s.Position(s.Relative),
 				s.Background(s.Transparent),
 				s.TextColor(textColor),
 				s.FontSize(tok.FontSize7),
@@ -90,7 +91,7 @@ func renderPopoverMenu(cfg *popoverConfig, tok *MobileToken, border s.Color, clo
 			} else {
 				attrs = append(attrs, s.Opacity(0.4))
 			}
-			row := ui.ButtonBase().Style(attrs...).Label(a.Text).DimDisabled(false)
+			row := ui.ButtonBase().Style(attrs...).Label(a.Text).DimDisabled(false).Group()
 			row.Disabled(a.Disabled)
 			row.Children(func() {
 				if a.Icon != "" {
@@ -110,6 +111,19 @@ func renderPopoverMenu(cfg *popoverConfig, tok *MobileToken, border s.Color, clo
 					textAttrs = append(textAttrs, s.BorderWidth(1, 0, 0, 0))
 				}
 				ui.Text(a.Text).Style(textAttrs...)
+				if !a.Disabled {
+					// popover-menu.css 的 :active::after：width:100%;height:1px;
+					// bottom:-1px，整行底部向下补一条 border色线。用GroupPressed
+					// 只在按下时显示，绝对定位不占布局；父list Overflow Clip会在
+					// 末项/列表底裁掉超出的1px，与CSS一致。
+					ui.Box().Style(
+						s.Position(s.Absolute),
+						s.Left(0), s.Right(0), s.Bottom(-tok.Space(0.25)),
+						s.Height(1),
+						s.Background(s.Transparent),
+						s.GroupPressed(s.Background(border)),
+					)
+				}
 			})
 			row.OnClick(func() {
 				if a.Disabled {

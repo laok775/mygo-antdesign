@@ -4272,3 +4272,30 @@
 
 - 本轮仅覆盖 PopoverMenu 的 `maxCount` 超限滚动区（Light像素实测）；其它ScrollView保持MyGo主题滚动条；未对Dark maxCount的派生色做独立像素断言（仅代码路径同字段同token算法），未测自定义/HighContrast主题。MyGo滚动条只在指针悬停或拖动时绘制，而WebKit `overflow-y:scroll`通常常显——可见时机差异仍保留；未实现Chrome的滚动条最小长度/原生惯性叠加，`MinLength`沿用MyGo默认24。Thumb Hover/Active同色仅按antd CSS未定义变色对齐，轨迹未画。
 - 按压行 ::after 整宽底线边界仍保留（§173.2/§174.4）；旧backlog（Notification容器600+200ms、Menu固定inline、ghost退场内容子树、ReduceMotion其它属性、Tooltip离开100ms、TextInput长值滚动、其它ant-mobile未移植API等）保留；整体 goal active。静态门禁全过：gofmt clean、git diff --check、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues、ant apidiff 无本轮变化、ant-mobile apidiff 无本轮变化、docsite `TestSamplesCoverExportedAPI`；最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant 31.444s、ant-mobile 42.394s、samples 59.381s、samples/mobile 5.891s、docs/tutorial 66.080s、gallery 11.096s、gallery-mobile 3.825s、tools/mobile各包均 ok）。PopoverMenu滚动条只hover时绘制，桌面1556张与移动16张golden均无变化。
+
+> **后续（Round169 §177）：** §173.2/§174.4/§176.4保留的“按压行 ::after 整宽底线未绘”边界已关闭：Row成为Group，并在可用项的Row内加绝对定位1px overlay，由GroupPressed按按下态显示border色；不占布局，末项超出1px由列表Clip裁掉，Disabled不显示。其它PopoverMenu边界保留。
+
+## 177. Round 169：ant-mobile PopoverMenu 按压项 ::after 底部1px整宽补线（GroupPressed 绝对overlay；末项按CSS裁剪）（2026-12-27，goal round 169）
+
+### 177.1 对照与范围
+
+- antd-mobile v5.43.0 `popover-menu.css:50-57`：`.adm-popover-menu-item:active:not(.adm-popover-menu-item-disabled){background-color:var(--border-color)}` 且 `::after {content:' ';display:block;position:absolute;width:100%;bottom:-1px;left:0;border-bottom:solid 1px var(--border-color)}`。即按下可用项时，整行背景为border色（浅色#eee/暗色#333，Round165已有），并在行底向下越界1px画整宽（含左padding20px）的1px border色线；`.adm-popover-menu-list{overflow:hidden}` 会把末项/列表底的越界部分裁掉。Disabled项不匹配`:not(...disabled)`，不画线也不改背景。
+- 之前本地只在Row上 `Pressed(Background(border))`；空闲时下一项 text 的 top border 只从 x+20 开始，于是按下非末项时下一项边界左侧20px padding仍白，且末项没有额外向下outside行线。Round168所留“按压底补线未绘”即此细节，其余按压背景/禁用/回调/滚动/尺寸均已对齐。
+
+### 177.2 实现
+
+- `ant-mobile/popovermenu.go:84` 在行attrs加 `s.Position(s.Relative)`；`:94` 在Row链加 `.Group()`。`:115-125` 在该行Children末尾（文本之后）仅当 `!a.Disabled` 添加一个绝对定位 `ui.Box`：`Left(0), Right(0), Bottom(-tok.Space(0.25)), Height(1), Background(s.Transparent), GroupPressed(Background(border))`。它默认透明，按下该行时GroupPressed把它整宽填成border色；`tok.Space(0.25)=1px`（默认Spacing4），暗色沿用已派生的border #333，未写裸颜色/间距。
+- overlay绝对定位不占布局、不改变原有文本top边框/padding/行高/宽/滚动范围；父list的 `Overflow(s.Clip)` 沿用Round165，会把末项向下1px的overlay裁掉，视觉与CSS `overflow:hidden`一致。Row自己的Pressed背景/禁用Opacity.4/disabled guard/OnAction顺序均不变；禁用项不加overlay。
+- 自测花絮：首版写 `Bottom(-1)` 被 `go run ./internal/check` 样式铁律判裸间距，改为 `Bottom(-tok.Space(0.25))` 后通过、像素结果不变；保留主题单位而非把1px写成硬编码。无新API/类型/签名/样例修改。
+
+### 177.3 证据与验证
+
+- 临时探针 `.audit/r178-pressedline-probe.log`（`ant-mobile/r178_pressedline_probe_test.go` 已删）：390×320 Light、open=true，三项编辑/删除/分享，行x4..124；idle边界y124在x4..23白255（text顶线仅在x24..123为#eee238）。PressButton(编辑)并Frame后：行内y122..123及边界y124在x4..123全部纯#eee238（整行底部补线，含左padding）；`CancelPress()+Frame` 后y124 x4..23恢复白255、events为空/open仍true。Press分享（末项）时row内y220为238，但row底外的y222 x+8=244（并非纯238），证明父Clip裁掉末项下越1px。
+- 正式 `ant-mobile/uiux_popovermenu_test.go:118-164` 在 `light-interaction-and-press` 子测加入：未按时空闲下一项左padding白；Press编辑后边界y124相对offsets `0,4,19,20,60,100,119` 全部238；CancelPress后+4/+19恢复255且open=true/events空；原禁点、按压背景、回调顺序保持；按压最后分享时belowLast `int(share.Y+share.H+.5)+1` 的 x+8 不得为纯#eee238（实际Probe244）。子测+dark-menu-colors+max-count-scroll 全部PASS（`.audit/r178-popovermenu-formal.log`）。
+- 完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS（`.audit/r178-mobile-all.log`，37.470s）。静态门禁见收尾；只改按压瞬态overlay，默认静态渲染不触发GroupPressed，预期desktop1556+mobile16 golden不变（全仓见收尾）。
+- 探针未另保存截图，像素数值来自上述探针日志；Round168 hover scrollbar截图不变（该子测重跑通过）。尺寸断言沿用现有tests：行高/宽/位置无变化。
+
+### 177.4 边界与收尾
+
+- 本轮仅对齐可用menu item按压时底部outside1px整宽border线及末项Clip；仅Light实测新增像素，Dark沿用同一border token路径/disabled不叠加但未另加逐像素断言；不实现其它CSS伪元素动画（antd该rule无transition）。Disabled项不显示overlay（按CSS :not disabled），其他菜单点击/滑动/disabled/滚动条/旧样式不变。
+- 其它PopoverMenu未移植边界（任意ReactNode/元素icon/ref/自动overflow scrollbar常显等）、旧backlog（Notification容器600+200ms、Menu固定inline、ghost退场内容子树、ReduceMotion其它属性、Tooltip离开100ms、TextInput长值滚动、其它ant-mobile未移植API等）保留；整体 goal active。静态门禁全过（gofmt clean、git diff --check、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues、ant apidiff 无本轮变化、ant-mobile apidiff 无本轮变化、docsite `TestSamplesCoverExportedAPI`）；最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant 28.985s、ant-mobile 40.045s、samples 54.491s、samples/mobile 7.094s、docs/tutorial 60.719s、gallery 12.264s、gallery-mobile 4.581s、tools/mobile各包均 ok）。仅按压体感补线，不触发静态画面，桌面1556张与移动16张golden均无变化。

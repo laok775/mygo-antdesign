@@ -676,6 +676,12 @@
 - **验证**：`go test ./ant -run Progress -count=1`、`go test ./ant-mobile -count=1`（含 Progress success/渐变与 16 张 mobile golden）通过；gofmt、git diff --check 干净。docs20 §117、CHANGELOG Round109。无 golden/API/行为变化。
 - **仍保留**：Notification 600ms/200ms 容器高度、Menu 几何（本地无独立 Menu 状态）、ghost 退场内容子树、ReduceMotion 等旧 backlog 不变；整体 goal active。
 
+### Round 169（goal round 169，2026-12-27 10:xx）
+
+- **已实现**：PopoverMenu 可用项按压时补 antd `::after` 底部向下1px整宽border线，disabled不加，末项超出1px由父list Clip裁掉。`popovermenu.go:84,94`行Position Relative/`.Group()`；`:115-125`Row.Children的绝对Box `Left/Right0, Bottom(-tok.Space(.25)), Height1, Transparent, GroupPressed(Background(border))`。abs不占布局/不改行高宽文本线；首版Bottom(-1)裸间距被internal check拦，改tok.Space(.25)=1px后通过。
+- **验证**：探针`.audit/r178-pressedline-probe.log`（r178 probe已删）：idle边界y124左padding白，Press编辑后x4..123全#eee238，Cancel后恢复白/events空/open真；Press末项share row内238但底外y222 x+8=244非238。正式`uiux_popovermenu_test.go:118-164` idle白、Press offsets 0/4/19/20/60/100/119=238、Cancel恢复无事件、belowLast≠238通过；TestUIUXMobilePopoverMenu PASS；完整ant-mobile PASS37.470s。
+- **边界/收尾**：仅Light实测新增线/Dark同border路径；disabled无overlay;其它PopoverMenu边界及旧backlog保留，goal active。docs20 §177并给§173.2/§174.4/§176.4加后续；静态gates全过（gofmt clean/diff-check/vet/internal check/lint0 issues/ant&ant-mobile apidiff无变化/docsite覆盖），最终全仓`go test ./... -count=1 -timeout 300s`全绿（ant28.985s、ant-mobile40.045s、samples54.491s）；桌面1556+移动16 golden不变。
+
 ### Round 168（goal round 168，2026-12-27 10:xx）
 
 - **已实现**：PopoverMenu maxCount超限滚动区滚动条对齐antd `.list-scroll::-webkit-scrollbar{width:4px}`、thumb `border-radius:4px;background:#ddd`（无轨道/悬停变色）。`ant-mobile/popovermenu.go:133-156` 在ScrollView链`.ScrollbarStyle{TrackWidth:dip4,ThumbWidth:dip4,Radius:dip4,Flush:true,Thumb/Hover/Active:thumb}`；Light thumb `darken(tok.Border,.07)` #eee→#ddd，Dark `darken(tok.Text,.039)` #e6→#ddd；Track透明。其它样式/高度/paddingRight2/宽118不变。
