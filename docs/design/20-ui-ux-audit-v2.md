@@ -5363,7 +5363,7 @@
 
 ### 219.4 边界
 
-- 只新增 `SearchBarSearchIcon(svg string)` 替换左侧搜索图标；只收 SVG 源码字符串，不收任意 ReactNode/组件/函数，不提供隐藏图标（空串仍回落默认）或输入框无图标左内边距分支；不新增图标颜色/尺寸覆盖、cancelText、clearOnCancel、showCancelButton 函数、maxLength、onSearch 等其它 SearchBar props，也未接入 InputClearIcon 以外的其它控件。（注：Round212 §220 已新增 `SearchBarClearOnCancel(bool)`；此处 clearOnCancel 边界仅指 Round211 当轮。）
+- 只新增 `SearchBarSearchIcon(svg string)` 替换左侧搜索图标；只收 SVG 源码字符串，不收任意 ReactNode/组件/函数，不提供隐藏图标（空串仍回落默认）或输入框无图标左内边距分支；不新增图标颜色/尺寸覆盖、cancelText、clearOnCancel、showCancelButton 函数、maxLength、onSearch 等其它 SearchBar props，也未接入 InputClearIcon 以外的其它控件。（注：Round212 §220 已新增 `SearchBarClearOnCancel(bool)`；Round213 §221 已新增 `SearchBarCancelText(string)`；此处 clearOnCancel/cancelText 边界仅指 Round211 当轮。）
 - 未测 Dark/Compact/HighContrast/自定义主题 token/Palette 未解析色、RTL/RM/DPR、不同 placeholder/查询宽度、显示取消按钮/聚焦/失焦/禁用等状态、长文本裁切、其它图标/动画 SVG/解析异常、隐藏图标场景。测试仅 Light 300×60、查询 "hello"、无取消按钮、HeartFill 与两类回退、一次清除点击。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
 
 ## 220. Round 212：ant-mobile SearchBar 补齐 clearOnCancel（新 Option SearchBarClearOnCancel(bool)；默认 true 保持取消清空；false 保留 query/不触发清空 OnChange，仍失焦并回调 OnCancel；清除按钮等其它路径不变）（2026-12-27，goal round 212）
@@ -5385,5 +5385,29 @@
 
 ### 220.4 边界
 
-- 只新增 `SearchBarClearOnCancel(bool)`，默认 true 与上游一致；不改 clearable/onlyShowClearWhenFocus/清除按钮逻辑、输入提交、焦点延迟、图标和样式。false 时取消只保留 query、失焦并调用 OnCancel，不触发由清空引发的 OnChange（其它用户输入/外部 set 的回调不受影响）；不新增 cancelText、maxLength、onSearch、showCancelButton 函数等其它 SearchBar props，也未接入其它控件。
+- 只新增 `SearchBarClearOnCancel(bool)`，默认 true 与上游一致；不改 clearable/onlyShowClearWhenFocus/清除按钮逻辑、输入提交、焦点延迟、图标和样式。false 时取消只保留 query、失焦并调用 OnCancel，不触发由清空引发的 OnChange（其它用户输入/外部 set 的回调不受影响）；不新增 cancelText、maxLength、onSearch、showCancelButton 函数等其它 SearchBar props，也未接入其它控件。（注：Round213 §221 已新增 `SearchBarCancelText(string)`；此处 cancelText 边界仅指 Round212 当轮。）
 - 未测 Dark/Compact/HighContrast/自定义主题 token 变化、RTL/RM/DPR、不同查询/空查询下 false、按住取消（holdClick）在 false 下、focus/blur 后再设置取消、clearable false 或 onlyShowClearWhenFocus 组合、禁用、OnCancel 内修改信号、连续多次取消、其它宽度/语言。测试仅 390×80、Light、q "abc"、ShowCancel(true)、Focus("搜")、显式 true/false 各一次取消与 false 后一次清除点击。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 221. Round 213：ant-mobile SearchBar 补齐 cancelText（新 Option SearchBarCancelText(string)；空串回落当前 Locale 的 CancelSearch；只换取消按钮文案；布局/清空/回调/图标不变）（2026-12-27，goal round 213）
+
+### 221.1 对照、真实发现
+
+- antd-mobile 5.43.0 `search-bar/search-bar.d.ts` 有 `cancelText?: string`；`search-bar.js:23-25` 用 `{ cancelText: locale.common.cancel }` 作为默认再合并 props，`:55-71` 取消按钮（`.adm-search-bar-suffix` 内 Button）渲染 `mergedProps.cancelText`，点击仍按 clearOnCancel→blur→onCancel。`search-bar.css:48-50` 取消按钮为 `.adm-search-bar-cancel-button.adm-button` padding 3px 12px；本地既有取消按钮已用 ButtonBase padding dip3/dip12。本轮前本地 `input.go` 的取消按钮 Children 固定 `ui.Text(loc().CancelSearch)`（旧行577），选项没有文案入口；与上游默认（本地 Locale 默认 "取消"）一致，但不可自定义可见文案。
+
+### 221.2 实现
+
+- `ant-mobile/input.go:356` searchBarConfig 增 `cancelText string`；`:384-388` 新 Option `SearchBarCancelText(text string)`（对应 antd-mobile cancelText），空串回落当前 Locale 的 `CancelSearch`。`:584-588` 取消按钮 Children 取 `cancelText := cfg.cancelText`，为空则 `loc().CancelSearch`，再 `ui.Text(cancelText).Style(...)`。
+- 只替换文字内容：仍沿用原 TextColor(tok.Text)、FontSize(tok.FontSize9)、LineHeight(1.4)、SingleLine(true)、ButtonBase padding/按压背景、KeepFocus、焦点延迟、clearOnCancel/query 清空/OnChange/OnCancel 顺序与搜索图标均不改。示例 `samples/mobile/demos_more.go:97` SearchBarDemo 显式加 `SearchBarCancelText(antmobile.DefaultLocale().CancelSearch)`（默认 "取消"），覆盖导出且默认画面/行为不变。
+
+### 221.3 实测与验证
+
+- `ant-mobile/uiux_searchbar_cancel_text_test.go:10 TestUIUXMobileSearchBarCancelText`（Light、390×80、q "abc"、Placeholder "搜"、ShowCancel(true)、Focus("搜") 后渲染取消按钮）：`DefaultLocale().CancelSearch` 默认值 "取消"。
+- `SearchBarCancelText("")` 与默认聚焦整图 `bytes.Equal`；`SearchBarCancelText(DefaultLocale().CancelSearch)` 与默认整图 `bytes.Equal`；`SearchBarCancelText("返回")` 与默认不同。
+- 探针（临时已删）："返回" 与默认差异401像素，bbox `(344,9)-(377,24)`；测试断言全部差异位于右侧取消按钮区（x≥300 且 ≤389、y在0..31内），未改输入区/清除按钮/左侧图标。
+- 自定义文案下 `Click("返回")` 成功定位点击，之后 query "abc"→空、OnCancel 计数1（沿用默认 clearOnCancel=true 清空与回调）；既有 SearchBar 测试另验默认 "取消"、按住取消/清除与 clearOnCancel 分支。
+- 新测与既有 `TestSearchBarClearAndCancelTriggerOnChange`/`TestSearchBar`/`TestSearchBarHoldClearAndCancel`/`TestSearchBarClearVisible`/`TestUIUXMobileSearchBarSearchIcon`/`TestUIUXMobileSearchBarClearOnCancel` PASS `1.479s`（`.audit/r213-searchbar-cancel-text-formal.log`）；完整 ant-mobile `22.612s` PASS、samples/mobile `2.290s` PASS；gofmt、diff-check、vet、internal check、lint **0 issues**；apidiff 完整日志只有 Compatible changes（本轮 `SearchBarCancelText: added`，另含前轮未入基线项）、**无 Incompatible**；docsite 覆盖 `5.776s` PASS。golden 桌面1556/移动16不变，无 r213 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant25.907s、ant-mobile43.456s、samples51.847s、samples/mobile11.034s、docs/tutorial72.152s、habit-mobile25.400s、gallery10.760s、gallery-mobile7.570s、tools/docsite29.715s，其它包均ok）；第二次最终全仓全绿（ant23.772s、ant-mobile39.035s、samples47.131s、samples/mobile5.706s、docs/tutorial59.828s、habit-mobile12.519s、gallery8.081s、gallery-mobile2.696s、tools/docsite21.186s，其它包均ok）。
+
+### 221.4 边界
+
+- 只新增 `SearchBarCancelText(string)` 可见文案入口；空串回落当前 Locale 的 CancelSearch，不能强制真正空白文案；不改按钮颜色/字号/内边距/单行、清空/失焦/回调时机、clearOnCancel/清除按钮/搜索图标的行为。不新增 cancelText 之外的 maxLength、onSearch、showCancelButton 函数等其它 SearchBar props，也未接入其它控件；自定义文案不随运行中 Locale 切换自动更新（构建时取值）。
+- 未测 Dark/Compact/HighContrast/自定义主题 token 变化、RTL/RM/DPR、自定义 Locale（非默认文案）、长文案/窄宽下的裁切或换行、空空白文案、自定义文案下 clearOnCancel=false/禁用/焦点失焦/按住取消、多次点击、不同宽度或语言。测试仅 Light 390×80、q "abc"、ShowCancel(true)、Focus("搜")、默认/空串/默认值整图相等、"返回" 差异与一次清除点击。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。

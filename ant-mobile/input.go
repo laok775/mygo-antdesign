@@ -353,6 +353,7 @@ type searchBarConfig struct {
 	showClearOnFocus bool
 	searchIcon       string
 	clearOnCancel    bool
+	cancelText       string
 }
 
 // SearchBarPlaceholder 占位文案。
@@ -378,6 +379,12 @@ func SearchBarOnCancel(fn func()) SearchBarOption {
 // SearchBarShowCancel 显示取消按钮。
 func SearchBarShowCancel(b bool) SearchBarOption {
 	return func(c *searchBarConfig) { c.showCancel = b }
+}
+
+// SearchBarCancelText 自定义取消按钮文案（antd-mobile cancelText）。空串回落
+// 当前 Locale 的 CancelSearch；只改按钮文字，不改样式、清空/失焦/回调时机。
+func SearchBarCancelText(text string) SearchBarOption {
+	return func(c *searchBarConfig) { c.cancelText = text }
 }
 
 // SearchBarClearOnCancel 点击取消时是否清空查询（antd-mobile clearOnCancel，
@@ -574,7 +581,11 @@ func SearchBar(query *ui.Signal[string], opts ...SearchBarOption) ui.Element {
 				// KeepFocus：按下取消按钮时不让输入框失焦，否则 focusOff 计时器
 				// 在按下与释放之间把取消按钮卸载，点击回调不会触发。
 				cancel.Children(func() {
-					ui.Text(loc().CancelSearch).Style(
+					cancelText := cfg.cancelText
+					if cancelText == "" {
+						cancelText = loc().CancelSearch
+					}
+					ui.Text(cancelText).Style(
 						s.TextColor(tok.Text),
 						s.FontSize(tok.FontSize9),
 						s.LineHeight(1.4),
