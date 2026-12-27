@@ -526,7 +526,7 @@ func SwitchCheck() {
 	checked := ui.NewSignal(false)
 	cur := ui.NewSignal(0)
 	ui.Column().Style(s.Gap(12)).Children(func() {
-		antmobile.Switch(checked)
+		antmobile.Switch(checked, antmobile.SwitchOnChangeValue(nil))
 		antmobile.Checkbox(ui.NewSignal(false), "选项甲", antmobile.CheckboxIcon(nil))
 		antmobile.RadioGroup(cur, []string{"甲", "乙", "丙"}, antmobile.RadioBlock(true), antmobile.RadioIcon(nil))
 	})

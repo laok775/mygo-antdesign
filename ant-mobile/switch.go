@@ -22,6 +22,7 @@ type switchConfig struct {
 	disabled      bool
 	loading       bool
 	onChange      func()
+	onChangeValue func(checked bool)
 	label         string
 	checkedText   string
 	uncheckedText string
@@ -33,8 +34,19 @@ func SwitchDisabled(b bool) SwitchOption { return func(c *switchConfig) { c.disa
 // SwitchLoading 加载中（把手内转圈、点击拦截，40% 不透明度）。
 func SwitchLoading(b bool) SwitchOption { return func(c *switchConfig) { c.loading = b } }
 
-// SwitchOnChange 状态切换回调（切换后的新值由信号持有）。
-func SwitchOnChange(fn func()) SwitchOption { return func(c *switchConfig) { c.onChange = fn } }
+// SwitchOnChange 无参状态切换回调（切换后的新值由信号持有）。与
+// SwitchOnChangeValue 同设时后传者生效。
+func SwitchOnChange(fn func()) SwitchOption {
+	return func(c *switchConfig) { c.onChange, c.onChangeValue = fn, nil }
+}
+
+// SwitchOnChangeValue 状态切换回调（对应 antd-mobile onChange(checked)）。
+// 仅在用户点击切换后、信号已更新时同步调用，参数为新 checked 值；初始状态、
+// 程序化信号赋值及禁用/加载拦截不触发。与 SwitchOnChange 同设时后传者生效；
+// 后传 nil 关闭此前回调但不改切换。不改变视觉、动画或禁用/加载语义。
+func SwitchOnChangeValue(fn func(checked bool)) SwitchOption {
+	return func(c *switchConfig) { c.onChange, c.onChangeValue = nil, fn }
+}
 
 // SwitchAriaLabel 无障碍朗读名。
 func SwitchAriaLabel(label string) SwitchOption { return func(c *switchConfig) { c.label = label } }
@@ -229,8 +241,11 @@ func Switch(on *ui.Signal[bool], opts ...SwitchOption) ui.Element {
 		if guard {
 			return
 		}
-		on.Set(!on.Get())
-		if cfg.onChange != nil {
+		next := !on.Get()
+		on.Set(next)
+		if cfg.onChangeValue != nil {
+			cfg.onChangeValue(next)
+		} else if cfg.onChange != nil {
 			cfg.onChange()
 		}
 	})

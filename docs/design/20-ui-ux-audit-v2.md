@@ -5123,3 +5123,26 @@
 
 - 只补 `ImageFitNone` 枚举与到现有 `ui.NaturalSize` 的映射；不等同于实现任意 CSS object-position/object-fit 属性或新尺寸/裁剪选项，也不改 MyGo。未补 Image 的 lazy/draggable/onError/onLoad/onContainerClick、自行解析失败处理或 placeholder 节点定制。
 - 像素实证只覆盖 Light、默认主题字体的离线内联SVG 80×40→40×100盒、无圆角/无占位/无点击，一图四色带；未测固有尺寸小于盒（两侧留白）、两轴都超出、非整数/DPR、位图/PNG/远端 netimage 异步加载、placeholder/加载失败、动态改src/尺寸、ImageFit(未知值)、与 Radius/OnClick/Aria 组合、Dark/Compact/HighContrast/自定义主题/RTL/RM/DPR、动态重建。无新截图/golden；旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 210. Round 202：ant-mobile Switch 补齐 onChange(checked) 回调值形态（新 Option SwitchOnChangeValue(func(checked bool))；与无参 SwitchOnChange(func()) 后传者生效；初始/程序化/守卫不回调）（2026-12-27，goal round 202）
+
+### 210.1 对照、真实发现
+
+- antd-mobile 5.43.0 `switch/switch.d.ts` 的 `onChange?: (checked:boolean)=>void|Promise<void>`、`beforeChange?: (val:boolean)=>Promise<void>`；`switch.js:21-25` 将 value checked/defaultChecked 与 `onChange:props.onChange` 交 `usePropsValue`，`:28` 对 disabled/loading/changing 提前返回，`:31-52` 取反 nextChecked、可选 await beforeChange、setChecked(nextChecked) 并处理 Promise 结果。`onChange` 因而直接拿到新 bool。
+- 本轮前本地 `ant-mobile/switch.go` 只有 `SwitchOnChange(func())`；点击先 `on.Set(!on.Get())`，回调无参数，调用方只能事后读 `*ui.Signal[bool]`。信号虽然持有新值，但回调不能直接取得 checked，缺少与上游一致的值回调形态；旧无参回调不可直接改签名，需新增 Option。
+
+### 210.2 实现
+
+- `ant-mobile/switch.go:25` `switchConfig` 增 `onChangeValue func(checked bool)`；`:39-40` 旧 `SwitchOnChange(fn func())` 写 onChange 并清空 onChangeValue；`:47-48` 新 `SwitchOnChangeValue(fn func(checked bool))` 写 onChangeValue 并清空 onChange。两者是同一回调槽的两种值形态，同设时后传者生效；后传 nil 清除此前回调，但不改切换。
+- `:244-248` 点击先 `next := !on.Get()`、`on.Set(next)`，再在 onChangeValue 非 nil 时以 next 调用，否则走旧无参回调。仍由原有 disabled/loading guard 前置拦截；初始状态、程序化信号赋值不调用。视觉规格、200ms 动画、disabled/loading 40%与转圈、check 语义、读屏文案、Locale、原 SwitchOnChange 签名均不改。示例 `samples/mobile/demos_more.go:529` SwitchCheck 的 Switch 显式传 `SwitchOnChangeValue(nil)`，覆盖新导出且默认画面不变。
+
+### 210.3 验证
+
+- 新增 `ant-mobile/uiux_switch_change_value_test.go:12 TestUIUXMobileSwitchOnChangeValue`：Light100×60、默认 false/中文 Locale。`SwitchOnChangeValue(nil)` 初始整图与未传回调 bytes.Equal；初始 false 与程序化 `on.Set(true)`→`on.Set(false)` 均无回调。
+- 新回调首次 Click 后信号 true、收到 `[true]`；Advance250ms/Frame 后第二次 Click 信号 false、收到 `[true,false]`；回调内读到的 `on.Get()` 序列同为 `[true,false]`，证明先 Set 后回调。disabled 与 loading 两个守卫点击后信号仍 false、回调为空。旧 SwitchOnChange 后传新 Value：仅新回调收到 `[true,false]`、旧计数0；新 Value 后传旧无参回调：旧计数2、新回调空；旧回调后传 `SwitchOnChangeValue(nil)`：仍切换 true、旧计数0（nil 清除）。
+- 新测与既有 `TestSwitchCheckedText`/`TestSwitchToggle`/`TestSwitchLoading`/`TestSwitchNilSignal` PASS，formal `1.292s`（`.audit/r202-switch-change-value-formal.log`）；既有 Switch 名称全组 PASS1.272s（`.audit/r202-switch-existing.log`）。完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS24.244s；`go test ./samples/mobile -count=1 -timeout 300s` PASS2.668s；gofmt、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；`ant-mobile` apidiff 完整日志只有 Compatible changes（本轮 `SwitchOnChangeValue: added`，另含前轮未入基线项）、无 Incompatible；`TestSamplesCoverExportedAPI` PASS7.264s。golden 桌面1556/移动16不变，无 r202 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant23.044s、ant-mobile38.853s、samples56.468s、samples/mobile7.016s、docs/tutorial77.382s、habit-mobile13.325s、gallery12.854s、gallery-mobile8.810s、tools/docsite32.541s，其它包均ok）；第二次最终全仓全绿（ant31.568s、ant-mobile46.629s、samples58.150s、samples/mobile7.453s、docs/tutorial86.246s、habit-mobile31.209s、gallery8.673s、gallery-mobile3.023s、tools/docsite49.322s，其它包均ok）。
+
+### 210.4 边界
+
+- 只新增同步 bool 值回调 Option，不改旧 `SwitchOnChange(func())`，不收上游事件对象、不等待/接受 Promise 返回值，不实现 `beforeChange(nextChecked)` 异步门禁及 changing 互斥、受控 checked/defaultChecked props（仍用必填 *ui.Signal[bool]）或 loading 延迟。新旧回调同槽，不并存；后传覆盖规则与 nil 清除前回调是新值形态的明确语义，依赖旧回调的现有调用不传新项则完全不变。
+- 回调仅用户点击后同步一次，在信号 Set 之后；初始、程序化 Set、disabled/loading guard 不触发。未测初始 true、回调内再次 Set/触发点击的重入与 panic、正在200ms动画中快速连点、回调返回/异步行为、nil 与两回调更多交错、Locale 切英文、Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、键盘/Space 与读屏、动态重建换回调。无新截图/golden；像素只验证 nil 新项初始与默认整图相同，Light100×60初始false默认中文。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
