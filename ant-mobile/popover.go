@@ -13,14 +13,25 @@ import (
 // 8px 箭头；面板经 MyGo 的 AttachTo 跟随锚点并在空间不足时翻面；点击外部
 // 或 Esc 关闭。
 
-// PopoverPlacement 气泡相对锚点的方位。
+// PopoverPlacement 气泡相对锚点的方位（antd-mobile Popover placement）。
+// 支持 top/right/bottom/left 及 -start/-end 变体；旧版 topLeft/topRight/
+// bottomLeft/bottomRight/leftTop/leftBottom/rightTop/rightBottom 别名也归一
+// 到对应 -start/-end（normalize-placement.js）。未指定时默认 top（antd-mobile）。
 type PopoverPlacement string
 
 const (
-	PopoverBottom PopoverPlacement = "bottom"
-	PopoverTop    PopoverPlacement = "top"
-	PopoverLeft   PopoverPlacement = "left"
-	PopoverRight  PopoverPlacement = "right"
+	PopoverBottom      PopoverPlacement = "bottom"
+	PopoverTop         PopoverPlacement = "top"
+	PopoverLeft        PopoverPlacement = "left"
+	PopoverRight       PopoverPlacement = "right"
+	PopoverBottomStart PopoverPlacement = "bottom-start"
+	PopoverBottomEnd   PopoverPlacement = "bottom-end"
+	PopoverTopStart    PopoverPlacement = "top-start"
+	PopoverTopEnd      PopoverPlacement = "top-end"
+	PopoverLeftStart   PopoverPlacement = "left-start"
+	PopoverLeftEnd     PopoverPlacement = "left-end"
+	PopoverRightStart  PopoverPlacement = "right-start"
+	PopoverRightEnd    PopoverPlacement = "right-end"
 )
 
 // PopoverOption 定制气泡。
@@ -42,7 +53,9 @@ type popoverConfig struct {
 // PopoverContent 气泡内容闭包。
 func PopoverContent(fn func()) PopoverOption { return func(c *popoverConfig) { c.content = fn } }
 
-// PopoverPlacementOf 气泡方位（默认下方）。
+// PopoverPlacementOf 气泡方位（默认上方、沿锚点水平居中；antd-mobile 的
+// top/right/bottom/left 同样沿锚点居中，-start/-end 则贴锚点起/终边对齐）。
+// 也接受旧 topLeft 等别名（见 PopoverPlacement）。
 func PopoverPlacementOf(p PopoverPlacement) PopoverOption {
 	return func(c *popoverConfig) { c.placement = p }
 }
@@ -65,7 +78,7 @@ func Popover(anchor ui.Element, open *ui.Signal[bool], opts ...PopoverOption) ui
 	if open == nil {
 		panic("antmobile.Popover: open signal must not be nil")
 	}
-	cfg := popoverConfig{placement: PopoverBottom, arrow: true}
+	cfg := popoverConfig{placement: PopoverTop, arrow: true}
 	for _, o := range opts {
 		if o != nil {
 			o(&cfg)
@@ -87,16 +100,7 @@ func Popover(anchor ui.Element, open *ui.Signal[bool], opts ...PopoverOption) ui
 	}
 	// 点击锚点外部关闭（锚点本身由应用切换 open，故不在此关闭）。
 	anchor.OnPressOutside(closePop)
-	side := ui.SideBottom
-	switch cfg.placement {
-	case PopoverTop:
-		side = ui.SideTop
-	case PopoverLeft:
-		side = ui.SideLeft
-	case PopoverRight:
-		side = ui.SideRight
-	case PopoverBottom:
-	}
+	side, align := popoverSideAlign(cfg.placement)
 	bg := tok.Background // popover default mode=light --background #fff
 	panelAttrs := []s.Attr{
 		s.Background(bg),
@@ -140,28 +144,22 @@ func Popover(anchor ui.Element, open *ui.Signal[bool], opts ...PopoverOption) ui
 		}
 	}
 	ui.Show(open, func() {
-		ui.AttachTo(anchor, ui.Placement{Side: side, Offset: 12}, func(panel ui.Element) {
+		ui.AttachTo(anchor, ui.Placement{Side: side, Align: align, Offset: 12}, func(panel ui.Element) {
 			panel.Style(panelAttrs...)
 			// Esc 关闭（overlay 层快捷键；与注释「点击外部或 Esc 关闭」一致）。
 			panel.OverlayShortcut(0, ui.KeyEscape, closePop)
 			if cfg.arrow {
-				arrow := ui.Box().Style(
-					s.Position(s.Absolute),
-					s.Width(dip8), s.Height(dip8),
-					s.Background(bg),
-					s.Rotate(45),
-				)
-				// 箭头贴在朝向锚点的那条边上。
-				switch cfg.placement {
-				case PopoverTop:
-					arrow.Style(s.Bottom(-dip4), s.Left(dip16))
-				case PopoverLeft:
-					arrow.Style(s.Right(-dip4), s.Top(dip16))
-				case PopoverRight:
-					arrow.Style(s.Left(-dip4), s.Top(dip16))
-				default:
-					arrow.Style(s.Top(-dip4), s.Left(dip16))
-				}
+				// 箭头不再写死左/上16px：用实际面板矩形和锚点bounds在 DrawOver
+				// 里按 AttachedPlacement（含翻转）沿锚点中心夹在面板内12px处，
+				// 与floating-ui Arrow(padding12)同向。路径为antd Arrow 30×16源码
+				// 的0.5倍(15×8，朝向锚点的圆角楔形)，取代旧的8×8旋转方块。
+				panel.DrawOver(func(p *ui.Painter, r ui.Rect) {
+					actual := panel.AttachedPlacement().Side
+					if actual == 0 {
+						actual = side
+					}
+					drawMobilePopoverArrow(p, r, anchor.Bounds(), actual, bg)
+				})
 			}
 			if cfg.isMenu {
 				menuBorder := tok.Border
@@ -175,4 +173,108 @@ func Popover(anchor ui.Element, open *ui.Signal[bool], opts ...PopoverOption) ui
 		})
 	})
 	return anchor
+}
+
+// normalizePopoverPlacement 把 antd-mobile normalize-placement.js 的旧别名
+// 归一到现代 -start/-end 值。
+func normalizePopoverPlacement(p PopoverPlacement) PopoverPlacement {
+	switch p {
+	case "topLeft":
+		return PopoverTopStart
+	case "topRight":
+		return PopoverTopEnd
+	case "bottomLeft":
+		return PopoverBottomStart
+	case "bottomRight":
+		return PopoverBottomEnd
+	case "leftTop":
+		return PopoverLeftStart
+	case "leftBottom":
+		return PopoverLeftEnd
+	case "rightTop":
+		return PopoverRightStart
+	case "rightBottom":
+		return PopoverRightEnd
+	}
+	return p
+}
+
+// popoverSideAlign 把antd-mobile的12个placement值映射为MyGo Side+Alignment：
+// 无后缀的top/right/bottom/left沿锚点居中；-start/-end对齐锚点起/终边。
+func popoverSideAlign(p PopoverPlacement) (ui.Side, s.Alignment) {
+	switch normalizePopoverPlacement(p) {
+	case PopoverTop:
+		return ui.SideTop, s.Center
+	case PopoverTopStart:
+		return ui.SideTop, s.Start
+	case PopoverTopEnd:
+		return ui.SideTop, s.End
+	case PopoverRight:
+		return ui.SideRight, s.Center
+	case PopoverRightStart:
+		return ui.SideRight, s.Start
+	case PopoverRightEnd:
+		return ui.SideRight, s.End
+	case PopoverLeft:
+		return ui.SideLeft, s.Center
+	case PopoverLeftStart:
+		return ui.SideLeft, s.Start
+	case PopoverLeftEnd:
+		return ui.SideLeft, s.End
+	case PopoverBottomStart:
+		return ui.SideBottom, s.Start
+	case PopoverBottomEnd:
+		return ui.SideBottom, s.End
+	default: // PopoverBottom及未知值保持本地原默认方向
+		return ui.SideBottom, s.Center
+	}
+}
+
+// mobilePopoverArrowShape 是 antd-mobile arrow.js 的 SVG path
+// （viewBox 30×16）按0.5倍缩小并把“朝下”改为朝上，基线y=baseY、中心cx：
+// 底边宽15，两侧斜边与两段三次贝塞尔形成圆滑尖端，顶端约高出8.119。
+func mobilePopoverArrowShape(cx, baseY float32) *ui.Path {
+	var path ui.Path
+	path.MoveTo(cx-7.5, baseY)
+	path.LineTo(cx+7.5, baseY)
+	path.LineTo(cx+1.536445, baseY-7.156269)
+	path.CubeTo(cx+0.829315, baseY-8.004823, cx-0.431815, baseY-8.119471, cx-1.28037, baseY-7.412343)
+	path.CubeTo(cx-1.373295, baseY-7.334904, cx-1.459005, baseY-7.249195, cx-1.536445, baseY-7.156269)
+	path.LineTo(cx-7.5, baseY)
+	path.Close()
+	return &path
+}
+
+// drawMobilePopoverArrow 在面板朝向锚点的一侧画antd-mobile箭头；baseY/baseX
+// 位于面板边，箭头向外伸8px；沿锚点中心并夹在面板边内12px，与Arrow middleware
+// 的padding12一致。四向旋转与popover.js的top0/bottom180/left270/right90等价：
+// 本地路径已朝上，所以 top→180、bottom→0、left→90、right→-90。
+func drawMobilePopoverArrow(p *ui.Painter, r, anchor ui.Rect, side ui.Side, bg s.Color) {
+	if r.W <= 0 || r.H <= 0 || bg.A <= 0 {
+		return
+	}
+	const inset = float32(12)
+	switch side {
+	case ui.SideTop: // 面板在锚点上方，箭头从底边向下
+		cx := clampFinite(anchor.X+anchor.W/2, r.X+inset, r.X+r.W-inset)
+		baseY := r.Y + r.H
+		p.Transform(ui.Rotation(180).Around(cx, baseY), func() {
+			p.FillPath(mobilePopoverArrowShape(cx, baseY), bg)
+		})
+	case ui.SideLeft: // 面板在锚点左侧，箭头从右边向右
+		cy := clampFinite(anchor.Y+anchor.H/2, r.Y+inset, r.Y+r.H-inset)
+		baseX := r.X + r.W
+		p.Transform(ui.Rotation(90).Around(baseX, cy), func() {
+			p.FillPath(mobilePopoverArrowShape(baseX, cy), bg)
+		})
+	case ui.SideRight: // 面板在锚点右侧，箭头从左边向左
+		cy := clampFinite(anchor.Y+anchor.H/2, r.Y+inset, r.Y+r.H-inset)
+		baseX := r.X
+		p.Transform(ui.Rotation(-90).Around(baseX, cy), func() {
+			p.FillPath(mobilePopoverArrowShape(baseX, cy), bg)
+		})
+	default: // SideBottom（或未知）：面板在锚点下方，箭头从顶边向上
+		cx := clampFinite(anchor.X+anchor.W/2, r.X+inset, r.X+r.W-inset)
+		p.FillPath(mobilePopoverArrowShape(cx, r.Y), bg)
+	}
 }

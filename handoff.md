@@ -676,6 +676,13 @@
 - **验证**：`go test ./ant -run Progress -count=1`、`go test ./ant-mobile -count=1`（含 Progress success/渐变与 16 张 mobile golden）通过；gofmt、git diff --check 干净。docs20 §117、CHANGELOG Round109。无 golden/API/行为变化。
 - **仍保留**：Notification 600ms/200ms 容器高度、Menu 几何（本地无独立 Menu 状态）、ghost 退场内容子树、ReduceMotion 等旧 backlog 不变；整体 goal active。
 
+### Round 166（goal round 166，2026-12-27 10:xx）
+
+- **已实现**：ant-mobile Popover方位/箭头与默认对齐antd。新增8个现代常量`PopoverBottom/Top/Left/Right Start/End`（`popover.go:22-35`，总12）；`:180 normalizePopoverPlacement`接受旧topLeft/topRight等8别名；`:204 popoverSideAlign`映射ui.Side+style.Alignment（无后缀Center/start Start/end End）；`:81`未传默认`PopoverTop`（旧Bottom）；`:147 AttachTo`带Align+Offset12（MyGo flip/EdgeMargin4）。`PopoverMenu`共用。
+- **箭头**：旧固定left/top16的8×8旋转方块删除；`popover.go:236 mobilePopoverArrowShape`为antd arrow.js SVG viewBox30×16圆角楔形path的0.5倍（15×8）；`:156 DrawOver`取`panel.AttachedPlacement().Side`实际侧（含翻面），`:252 drawMobilePopoverArrow`沿锚点中心、夹面板内12px、四向旋转、外伸8px与popover.css/arrow middleware同向。
+- **验证**：探针`.audit/r175-popover-alignment-probe{,2}.log`+6PNG目检（r175 probe已删）：20值几何正确（bottom中心x120/start150/end90；left center y136.00131/start140/end132.00264等；start/end箭头中心仍锚点x180）。正式`uiux_popover_placement_test.go:58::TestUIUXMobilePopoverPlacements`25子测（12现代+8旧别名+default Top）PASS；`:188::TestUIUXMobilePopoverArrow`7子测PASS（bottom白宽1,4,4,6,8,10,12；top12,12,10,8,6,4,2；left/right竖向对应；翻面用actual side）。Round165 `uiux_popovermenu_test.go:37`唯一有意改动：默认Top+居中→390顶部锚点翻下、x4替代原x24，全PASS；完整ant-mobile PASS13.601s。
+- **示例/边界/收尾**：samples/mobile/demos_more.go:673,757,776描述并示例BottomStart/BottomEnd。默认Top居中（旧Bottom/Start语义有意校正）；未知值fallback Bottom居中；依赖MyGo布局flip/EdgeMargin4，无DOM传感/完整floating-ui回退；SVG路径尖端8.119亚像素；Round165菜单::after底线/原生滚动条边界与旧backlog保留，goal active。docs20 §174并给§173加后续；静态gates全过（gofmt clean/diff-check/vet/internal check/lint0 issues/ant apidiff无本轮变化/ant-mobile apidiff新增8方位常量兼容+既有4项/docsite覆盖），最终全仓`go test ./... -count=1 -timeout 300s`全绿；桌面1556+移动16 golden不变。
+
 ### Round 165（goal round 165，2026-12-27 10:xx）
 
 - **已实现**：ant-mobile 补齐 Popover.Menu 静态子导出，新 `ant-mobile/popovermenu.go`：`PopoverMenuItem{Text,Icon string,Disabled bool,Key string,OnClick func()}`(:12)、`PopoverMenuOnAction(func(item PopoverMenuItem)) PopoverOption`(:22)、`PopoverMenuMaxCount(n int) PopoverOption`(:28)、`PopoverMenu(anchor,open,actions,opts ...PopoverOption)`(:48)。真源 antd-mobile `popover-menu.d.ts/js`、css/patch：content padding0/list min120/item padding-left20/icon20+pad8/text pad14,20,14,0+top1 border/disabled.4/active背景light#eee dark#333/maxCount n×48超限scroll/dark .9黑底patch#333；点击顺序OnAction→关闭→OnClick、disabled不响应。`popover.go:36,122-136,166-171`复用Popover几何/箭头/开关/关闭；renderPopoverMenu(:66)整行按压/禁用/ScrollView；颜色走token（dark Border darken(tok.Text,.78)默认51）。

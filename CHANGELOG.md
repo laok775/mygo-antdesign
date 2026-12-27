@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Round 166：ant-mobile Popover 12方位对齐 + antd 15×8圆角楔形箭头随锚点定位（默认Top居中）（2026-12-27，goal round 166）
+
+- **真源/缺口**：antd-mobile `popover/index.d.ts` Placement12项+Deprecated8别名；`normalize-placement.js`旧8→现代-start/-end；`popover.js:19`默认Top，`:78-87`offset12/shift padding4/flip/arrow padding12；`arrow.js` SVG viewBox30×16圆角楔形 path，`popover.js:54-63,93-118`+css wrapper8 icon15×8四向旋转外伸8。旧本地仅4方位、默认Bottom且Start左对齐，箭头固定left/top16的8×8旋转方块。
+- **API/实现**：`ant-mobile/popover.go:22-35`新增8个现代常量Bottom/Top/Left/Right Start/End（共12）；`:180 normalizePopoverPlacement`接受旧topLeft等8别名；`:204 popoverSideAlign`映射Side+style.Alignment（无后缀Center/start Start/end End）；`:81`默认Top；`:147 AttachTo`带Align+Offset12，由MyGo flip/EdgeMargin4；`:156 DrawOver`取实际AttachedPlacement，`:252 drawMobilePopoverArrow`沿锚点中心并夹12px、`:236 mobilePopoverArrowShape`为antd path0.5倍15×8圆角楔形。旧方块箭头代码删除。PopoverMenu共用生效。
+- **验证**：临时探针`.audit/r175-popover-alignment-probe{,2}.log`+6张PNG目检（r175 probe已删）：20值几何匹配（bottom center x120/start150/end90；top y80.20264；left x18/rightx222；left center y136.00131/start140/end132.00264），start/end箭头中心仍锚点x180。正式`ant-mobile/uiux_popover_placement_test.go:58::TestUIUXMobilePopoverPlacements`25子测（12现代+8别名+default Top）PASS；`:188::TestUIUXMobilePopoverArrow`7子测PASS：bottom白宽1,4,4,6,8,10,12居中; top12,12,10,8,6,4,2; left12,10,9,7,6,4,2; right2,4,6,7,9,10,12; 翻面用actual side。Round165菜单测试唯一有意变化：默认Top居中→顶部锚点翻下、宽窗口水平夹x4（原x24）全PASS；完整ant-mobile PASS13.601s。
+- **示例/边界**：`samples/mobile/demos_more.go:673,757,776`描述并显式演示原Popover `PopoverBottomStart`、PopoverMenu `PopoverBottomEnd`。默认由旧Bottom改Top；无后缀沿锚点居中（旧Start）；-start/-end/旧别名兼容新增。依赖MyGo flip/EdgeMargin4，无DOM传感/局部滚动测量/floating-ui回退链；未知值fallback Bottom居中；箭头15×8按SVG path未做视口裁切尖端最高8.119亚像素；Round165菜单::after底线/原生滚动条等边界及旧backlog保留，goal active。静态gates全过（gofmt clean/diff-check/vet/internal check/lint0 issues/ant apidiff无本轮变化/ant-mobile apidiff新增8方位常量兼容+既有4项/docsite覆盖），最终全仓`go test ./... -count=1 -timeout 300s`全绿；桌面1556+移动16 golden不变。
+
 ### Round 165：ant-mobile 补齐 Popover.Menu 菜单气泡（PopoverMenu / PopoverMenuItem / 全局 OnAction / maxCount 滚动）（2026-12-27，goal round 165）
 
 - **真源/缺口**：antd-mobile v5.43.0 `popover/index.d.ts`的静态子导出`Menu`及`popover-menu.d.ts`（Action含text/icon/disabled/key/onClick；props继承Popover另actions/maxCount/onAction）；`popover-menu.js:9-18,20-24,31-56`全局onAction→隐藏→item.onClick、disabled不响应、maxCount固定n×48且超限才scroll；`popover-menu.css`/`patch.css` padding0、list min120 overflow hidden、item padding-left20、icon20/pad-right8、text padding14/20/14/0+top1分隔线、disabled .4、:active背景border色(light#eee/dark#333)，dark .9黑底+patch #333。本地Popover旧仅content，无菜单入口。

@@ -71,9 +71,11 @@ func TestUIUXMobilePopoverMenu(t *testing.T) {
 		if !ok {
 			t.Fatal("找不到分享菜单项")
 		}
+		// bottom 沿锚点居中：anchor x24..84 center54，面板宽120理想x=-6，
+		// 被MyGo默认EdgeMargin4夹到x4（antd floating-ui shift padding4同向）。
 		if edit.Bounds.W != 120 || del.Bounds.W != 120 || share.Bounds.W != 120 ||
-			edit.Bounds.X != anchor.Bounds.X || del.Bounds.X != anchor.Bounds.X || share.Bounds.X != anchor.Bounds.X {
-			t.Fatalf("菜单应贴锚点左缘、min-width120：anchor=%+v edit=%+v del=%+v share=%+v", anchor.Bounds, edit.Bounds, del.Bounds, share.Bounds)
+			edit.Bounds.X != 4 || del.Bounds.X != 4 || share.Bounds.X != 4 {
+			t.Fatalf("默认bottom应居中被窗口夹到x4、min-width120：anchor=%+v edit=%+v del=%+v share=%+v", anchor.Bounds, edit.Bounds, del.Bounds, share.Bounds)
 		}
 		if !uiuxPopoverMenuNear(edit.Bounds.Y, anchor.Bounds.Y+anchor.Bounds.H+12) {
 			t.Fatalf("菜单应位于锚点下12：anchor=%+v edit=%+v", anchor.Bounds, edit.Bounds)

@@ -4193,3 +4193,33 @@
 
 - 本轮新增的是 antd-mobile Popover 的静态菜单子导出等价物与基础样式/交互；不改原 `Popover(anchor, open, ...)` 的默认路径、几何、颜色、箭头形状或回调顺序，不改其它 ant-mobile 控件/桌面控件。未移植的其它 ant-mobile API仍保留为旧backlog；本次亦不实现任意ReactNode/元素图标、命令式ref、旧全量属性。
 - 近似如§173.2：按压行底部 ::after 线未单独绘制；滚动条外观为MyGo原生而非WebKit 4px；颜色走主题token。未做 HighContrast/自定义主题逐字节、暗色逐帧测试（暗色只有静态像素断言）。旧 backlog（Notification 容器600+200ms、Menu固定inline、ghost、ReduceMotion其它属性、Tooltip离开100ms、TextInput长值滚动、其它ant-mobile未移植API等）保留；整体 goal active。静态门禁全过：gofmt clean、git diff --check、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues、ant apidiff 无本轮新导出变化（既有兼容新增仍为 NumberInputControls / NumberInputDownIcon / NumberInputHandleVisible / NumberInputUpIcon）、ant-mobile apidiff 仅兼容新增 `PopoverMenu / PopoverMenuItem / PopoverMenuMaxCount / PopoverMenuOnAction: added`、docsite `TestSamplesCoverExportedAPI`；最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant 24.487s、ant-mobile 8.104s、samples 45.349s、gallery 10.940s、gallery-mobile 6.076s、docs/tutorial 49.403s、tools/mobile各包均 ok）。桌面1556张与移动16张golden均无变化。
+
+> **后续（Round166 §174）：** 本条记录的“默认Bottom左对齐（菜单x24）”是当轮语义；本轮已按antd改为未指定placement默认Top、无后缀方位沿锚点居中，并补齐-start/-end与旧别名。Round165的菜单几何/x24证据保留为历史，当前断言与语义见§174。
+
+## 174. Round 166：ant-mobile Popover 12方位对齐 + antd 15×8圆角楔形箭头随锚点定位（默认Top居中）（2026-12-27，goal round 166）
+
+### 174.1 对照与缺口
+
+- antd-mobile v5.43.0 `es/components/popover/index.d.ts` 的 `Placement` 是12项：`top|top-start|top-end|right|right-start|right-end|bottom|bottom-start|bottom-end|left|left-start|left-end`；另有8个 `DeprecatedPlacement`：`topLeft/topRight/bottomLeft/bottomRight/leftTop/leftBottom/rightTop/rightBottom`。`normalize-placement.js` 把后8个映射到现代值：topLeft→top-start、topRight→top-end、bottomLeft→bottom-start、bottomRight→bottom-end、leftTop→left-start、leftBottom→left-end、rightTop→right-start、rightBottom→right-end。
+- `popover.js:19` 默认 `placement:'top'`；`:78-87 computePosition` 用 `offset(12)`、`shift({padding:4,crossAxis:false})`、`flip()`、`arrow({padding:12})`。floating-ui的top/right/bottom/left沿锚点中心对齐；-start贴锚点起边，-end贴锚点终边。本地旧 `PopoverPlacement` 只有4个常量，使用默认`ui.Placement`的Start对齐（于是bottom左对齐）、且未指定默认bottom；这是本轮前与antd不一致的地方。
+- `popover.js:54-63,93-118` + `arrow.js` + `popover.css`：箭头不是方块，而是SVG `viewBox="0 0 30 16"` 的圆角楔形 path（平底宽30，向下圆尖端；本地取0.5倍即15×8），CSS wrapper 8×8、icon宽15高8，按 top0°/bottom180°/left270°/right90° 放在面板朝向锚点一侧并向外伸8px；arrow middleware将其沿锚点中心定位，padding12夹在面板边内。旧本地箭头是固定left/top=16px的8×8旋转45°方块，既不贴antd形状，也不会随宽锚点/方位移动。
+
+### 174.2 API 与实现
+
+- `ant-mobile/popover.go:22-35` 兼容新增8个现代常量：`PopoverBottomStart/End`、`PopoverTopStart/End`、`PopoverLeftStart/End`、`PopoverRightStart/End`（加上既有4个共12）；旧8别名不新增常量，经 `:180 normalizePopoverPlacement` 接受 `PopoverPlacement("topLeft")` 等并归一。`:204 popoverSideAlign` 映射为 `ui.Side` + `style.Alignment`：无后缀 `s.Center`、-start `s.Start`、-end `s.End`；未知/空值fallback bottom+center（不传时配置在`:81`已默认 `PopoverTop`，对齐antd默认Top）。
+- `:147 ui.AttachTo` 现传 `ui.Placement{Side:side, Align:align, Offset:12}`：面板沿锚点居中/起/终对齐，空间不足仍由MyGo flip翻面并夹在窗口内（默认EdgeMargin4，对应floating-ui shift padding4）。`PopoverMenu` 共用这条路径，菜单宽120时默认Top在空间足够的锚点上方居中；顶部锚点如390×320的y24仍翻到下方居中并被窗口夹到x4。
+- `:156 panel.DrawOver` + `:252 drawMobilePopoverArrow`：用实际 `panel.AttachedPlacement().Side`（含翻转）选方向，取锚点中心 x/y，`clampFinite(..., r边缘+12, r边缘-12)`夹在面板内12px，跨向基线放面板边，四向旋转与popover.js同等价。`:236 mobilePopoverArrowShape` 按antd arrow.js path缩小并转成朝上的本地路径（0.5倍：底宽15，两段CubeTo圆尖端，约高8.119）。旧的绝对定位方块箭头代码删除，不再写死left/top16；暗/亮、菜单/普通Popover共用最终bg绘制。
+- 示例 `samples/mobile/demos_more.go:673` 描述更新；`:757` 原「更多」Popover显式 `PopoverBottomStart`，`:776` 操作菜单显式 `PopoverBottomEnd`，保留Round165菜单示例行为；两者均只在打开时呈现。
+
+### 174.3 证据与验证
+
+- 临时探针 `.audit/r175-popover-alignment-probe{,2}.log` + PNG（bottom/bottom-start/bottom-end/top/left/right 6张）目检（`ant-mobile/r175_popover_alignment_probe_test.go` 已删）：460×360、Light、锚点 x150..210/y140..179.8、PopoverMenu面板120×47.797；20种placement(12现代+8旧别名)全部几何匹配：bottom中心x120、start x150、end x90；top同x且y80.20264；left x18、right x222；left/right中心y136.00131、start y140、end y132.00264。彩色#93c5fd背景下白箭头形状平底、两腰圆滑、指向前景锚点；bottom-start/end面板变了但箭头中心都仍为锚点x180，证明是锚点跟随而非面板固定偏移。
+- 正式 `ant-mobile/uiux_popover_placement_test.go:58::TestUIUXMobilePopoverPlacements`：上表12现代值逐个 + 8旧别名逐个（别名与对应现代同几何），加 `default-is-antd-top`（未传placement在窗口中屏→面板 y=anchor.Y-12-menu.H 且在锚点水平居中x120）；共25个几何子测全部PASS（`.audit/r175-popover-formal.log`）。
+- 正式 `uiux_popover_placement_test.go:188::TestUIUXMobilePopoverArrow` 7个子测全部PASS：蓝色背景清点白箭头像素。bottom的3个对齐(top-8..top-2)行白宽均 `[1,4,4,6,8,10,12]` 且中心约锚点x180（start/end也一样，不是面板x+16）；top(bottom..bottom+6)行 `[12,12,10,8,6,4,2]`；left(right..right+6)列高 `[12,10,9,7,6,4,2]` 中心约锚点y159.9；right(left-7..left-1)列高 `[2,4,6,7,9,10,12]`；`flipped-uses-actual-side` 请求Top但顶部空间不足时翻到下方，箭头仍按actual bottom向上呈1→12递增。
+- Round165 `uiux_popovermenu_test.go:37` 回归更新唯一有意变化：默认Bottom→Top且居中后，在390×320顶部锚点的菜单因默认Top无空间翻到下方；宽120居中理想x=-6被EdgeMargin4夹到x4（原左对齐x24）。浅色交互/深色像素/maxCount滚动其余断言全部仍PASS（`.audit/r175-popover-final.log`）。
+- 完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS（`.audit/r175-mobile-all.log`，13.601s）；`samples/mobile` 与全仓见收尾。无桌面控件改动，预期桌面1556/移动16 golden不变（见收尾）。
+
+### 174.4 边界与收尾
+
+- 本轮实现的是默认/12现代placement+8旧别名的**面板与箭头**对齐：依赖MyGo `AttachTo` 的flip/窗口EdgeMargin4；不新增DOM传感器/滚动容器局部测量/完整floating-ui回退链；未知placement值fallback Bottom居中。箭头path为antd源码0.5缩放后的15×8圆角楔形，未做浏览器SVG视口裁切，尖端最高约8.119px（相对CSS8px多0.119亚像素）；沿锚点中心算法对应Arrow middleware默认居中+padding12，不是动态追踪指针位置。
+- 有意改变默认：未传 `PopoverPlacementOf` 现为Top（旧Bottom）；4个无后缀方位现沿锚点居中（旧Start左/上对齐）。`-start/-end` 与旧别名兼容新增；`PopoverPlacementOf(PopoverBottom)` 行为改变属于对齐antd语义，不算API签名破坏。上一轮 PopoverMenu 的按压::after底线/原生滚动条外观与其它未移植 ant-mobile API 边界仍保留；旧backlog（Notification容器600+200ms、Menu、ghost、ReduceMotion、Tooltip离开100ms、TextInput长值滚动、其它ant-mobile未移植API等）保留；整体 goal active。静态门禁全过：gofmt clean、git diff --check、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues（修掉新测1处多余`tc:=tc`）、ant apidiff 无本轮变化（既有兼容新增仍为 NumberInputControls / NumberInputDownIcon / NumberInputHandleVisible / NumberInputUpIcon）、ant-mobile apidiff 兼容新增8个方位常量（PopoverBottomStart/End、PopoverTopStart/End、PopoverLeftStart/End、PopoverRightStart/End；既有PopoverMenu等4项仍在列表）、docsite `TestSamplesCoverExportedAPI`；最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant 30.143s、ant-mobile 35.789s、samples 58.268s、samples/mobile 4.529s、gallery 11.374s、gallery-mobile 3.028s、docs/tutorial 70.034s、tools/mobile各包均 ok）。桌面1556张与移动16张golden均无变化（全仓截图/基线测试均通过）。

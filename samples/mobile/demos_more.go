@@ -670,7 +670,7 @@ func miscDemo() sample.WidgetDemo {
 			},
 			{
 				Title:       "气泡卡片",
-				Description: "Popover 浅色 / 深色气泡；PopoverMenu 菜单项、禁用、限高滚动与选择回调，点击外部或 Esc 关闭",
+				Description: "Popover 浅色 / 深色气泡与方位（BottomStart/End）；PopoverMenu 菜单项、禁用、限高滚动与选择回调，点击外部或 Esc 关闭",
 				Code:        sample.Extract(demosMoreSrc, "popoverDemo"),
 				View:        PopoverDemo,
 				Page:        "M-Popover",
@@ -753,7 +753,10 @@ func PopoverDemo() {
 		btn := antmobile.Button("更多", antmobile.ButtonOnClick(func() { open.Set(!open.Peek()) }))
 		antmobile.Popover(btn, open, antmobile.PopoverContent(func() {
 			ui.Text("气泡内容")
-		}), antmobile.PopoverOnClose(func() { closed.Set("气泡已关闭") }))
+		}),
+			antmobile.PopoverPlacementOf(antmobile.PopoverBottomStart),
+			antmobile.PopoverOnClose(func() { closed.Set("气泡已关闭") }),
+		)
 		ui.Text(func() string {
 			if open.Get() {
 				return "气泡已打开，点击外部或按 Esc 关闭"
@@ -770,6 +773,7 @@ func PopoverDemo() {
 			{Text: "删除", Icon: antmobile.IconDeleteOutline, Key: "delete", Disabled: true},
 		},
 			antmobile.PopoverMenuMaxCount(2),
+			antmobile.PopoverPlacementOf(antmobile.PopoverBottomEnd),
 			antmobile.PopoverMenuOnAction(func(item antmobile.PopoverMenuItem) { menuChosen.Set(item.Text) }),
 		)
 		ui.Text(func() string {
