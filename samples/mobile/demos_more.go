@@ -98,7 +98,7 @@ func SearchBarDemo() {
 		antmobile.SearchBarSearchIcon(""), antmobile.SearchBarClearOnCancel(true),
 		antmobile.SearchBarOnClear(nil), antmobile.SearchBarMaxLength(0),
 		antmobile.SearchBarOnFocus(nil), antmobile.SearchBarOnBlur(nil),
-		antmobile.SearchBarAutoFocus(false), antmobile.SearchBarOnSearch(nil))
+		antmobile.SearchBarAutoFocus(false), antmobile.SearchBarOnSearch(nil), antmobile.SearchBarShowSearchIcon(true))
 }
 
 // /sample

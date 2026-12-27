@@ -358,6 +358,7 @@ type searchBarConfig struct {
 	clearable        bool
 	showClearOnFocus bool
 	searchIcon       string
+	showSearchIcon   bool
 	clearOnCancel    bool
 	cancelText       string
 	maxLen           int
@@ -476,6 +477,14 @@ func SearchBarSearchIcon(svg string) SearchBarOption {
 	return func(c *searchBarConfig) { c.searchIcon = svg }
 }
 
+// SearchBarShowSearchIcon 是否显示左侧搜索图标（默认 true；对应 antd-mobile
+// searchIcon 为空时不渲染并加 input-without-icon 的布局分支）。false 时不渲染
+// 搜索图标，输入框左内边距由 4 改为 8（与上游 without-icon 一致），其它布局、
+// 输入、清除/取消与回调不变；不影响 SearchBarSearchIcon 的 SVG 设置。
+func SearchBarShowSearchIcon(b bool) SearchBarOption {
+	return func(c *searchBarConfig) { c.showSearchIcon = b }
+}
+
 // loc 返回当前文案（Locale 的短名）。
 func loc() *Locale { return installedLocale() }
 
@@ -487,7 +496,7 @@ func SearchBar(query *ui.Signal[string], opts ...SearchBarOption) ui.Element {
 	if query == nil {
 		panic("antmobile.SearchBar: query signal must not be nil")
 	}
-	cfg := searchBarConfig{clearable: true, clearOnCancel: true}
+	cfg := searchBarConfig{clearable: true, clearOnCancel: true, showSearchIcon: true}
 	for _, o := range opts {
 		if o != nil {
 			o(&cfg)
@@ -531,11 +540,13 @@ func SearchBar(query *ui.Signal[string], opts ...SearchBarOption) ui.Element {
 			}),
 		)
 		box.Children(func() {
-			searchIcon := cfg.searchIcon
-			if _, ok := parseSVG(searchIcon); !ok {
-				searchIcon = IconSearchOutline
+			if cfg.showSearchIcon {
+				searchIcon := cfg.searchIcon
+				if _, ok := parseSVG(searchIcon); !ok {
+					searchIcon = IconSearchOutline
+				}
+				Icon(searchIcon, IconColor(tok.Light), IconSizeDIP(tok.FontSize(8)))
 			}
-			Icon(searchIcon, IconColor(tok.Light), IconSizeDIP(tok.FontSize(8)))
 			field := ui.TextInputBase(query)
 			// 让内部 focus 信号与实际 field 焦点双向绑定：取消按钮的
 			// focus.Set(false) 因而真正失焦并触发 OnFocus(false)/OnBlur。
@@ -603,10 +614,14 @@ func SearchBar(query *ui.Signal[string], opts ...SearchBarOption) ui.Element {
 					focus.Set(false)
 				})
 			})
+			fieldLeftPad := dip4
+			if !cfg.showSearchIcon {
+				fieldLeftPad = dip8
+			}
 			field.Style(
 				s.Grow(1), s.Shrink(1),
 				s.Height(dip30),
-				s.Padding(dip4, dip8, dip4, dip4),
+				s.Padding(dip4, dip8, dip4, fieldLeftPad),
 				s.MinHeight(dip30),
 				s.MinWidth(0),
 				s.Background(s.Transparent),
