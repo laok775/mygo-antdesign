@@ -29,6 +29,7 @@ type inputConfig struct {
 	clearIcon              string
 	password               bool
 	readonly               bool
+	autoFocus              bool
 	maxLen                 int
 	label                  string
 }
@@ -75,6 +76,11 @@ func InputPassword(b bool) InputOption { return func(c *inputConfig) { c.passwor
 // InputReadOnly 只读。
 func InputReadOnly(b bool) InputOption { return func(c *inputConfig) { c.readonly = b } }
 
+// InputAutoFocus 初始布局时自动聚焦输入框（antd-mobile Input 继承原生
+// autoFocus，默认 false）。通过 MyGo AutoFocus 于布局前请求焦点；未显示或
+// 禁用时由 MyGo 跳过。不改其它输入、清除、只读或回调行为。
+func InputAutoFocus(b bool) InputOption { return func(c *inputConfig) { c.autoFocus = b } }
+
 // InputMaxLength 最大长度。
 func InputMaxLength(n int) InputOption { return func(c *inputConfig) { c.maxLen = n } }
 
@@ -111,6 +117,9 @@ func Input(value *ui.Signal[string], opts ...InputOption) ui.Element {
 	)
 	row.Children(func() {
 		field := ui.TextInputBase(value)
+		if cfg.autoFocus {
+			field.AutoFocus()
+		}
 		field.Placeholder(cfg.placeholder)
 		if cfg.password {
 			field.Password(true)
@@ -219,6 +228,7 @@ type textAreaConfig struct {
 	placeholder string
 	disabled    bool
 	onChange    func()
+	autoFocus   bool
 	rows        int
 	maxLen      int
 	showCount   bool
@@ -235,6 +245,13 @@ func TextAreaDisabled(b bool) TextAreaOption { return func(c *textAreaConfig) { 
 
 // TextAreaOnChange 输入变化回调。
 func TextAreaOnChange(fn func()) TextAreaOption { return func(c *textAreaConfig) { c.onChange = fn } }
+
+// TextAreaAutoFocus 初始布局时自动聚焦多行输入框（antd-mobile TextArea 继承
+// 原生 autoFocus，默认 false）。通过 MyGo AutoFocus 于布局前请求焦点；未显示
+// 或禁用时由 MyGo 跳过。不改其它输入、计数、只读或回调行为。
+func TextAreaAutoFocus(b bool) TextAreaOption {
+	return func(c *textAreaConfig) { c.autoFocus = b }
+}
 
 // TextAreaRows 最小行数（默认 2，与 antd-mobile 一致）。
 func TextAreaRows(n int) TextAreaOption { return func(c *textAreaConfig) { c.rows = n } }
@@ -278,6 +295,9 @@ func TextArea(value *ui.Signal[string], opts ...TextAreaOption) ui.Element {
 	)
 	root.Children(func() {
 		field := ui.TextAreaBase(value)
+		if cfg.autoFocus {
+			field.AutoFocus()
+		}
 		field.Placeholder(cfg.placeholder)
 		if cfg.rows > 0 {
 			field.Lines(cfg.rows, 0)

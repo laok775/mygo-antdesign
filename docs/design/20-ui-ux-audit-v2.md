@@ -4760,7 +4760,7 @@
 
 ### 195.4 边界
 
-- 本轮只新增 Input 的 onlyShowClearWhenFocus/onClear 两 Option；`clearIcon` 自定义图标已由 Round188 §196 补为 `InputClearIcon(SVG字符串)`；仍未新增 `enterKeyHint`、`onEnterPress` 事件对象参数（Enter 核心回调已由既有 `InputOnSubmit` 覆盖 MyGo OnSubmit）、`min/max` 数字约束、`clearable` 新别名或 InputRef `clear/focus/blur` 命令式 API；`InputAllowClear`/`InputOnChange`/`InputOnSubmit` 既有名称与语义保留，TextArea/SearchBar 原有清除实现未改（注：Round221 §229 已新增 `SearchBarOnClear(func())`；SearchBar 原有清除实现未改仅指 Round187 当轮）。disabled 下清除按钮可见性/可点击性未单独核验；onlyShowClearWhenFocus=false 时点击清除保持/不抢焦点用 Tester 的 holdClick（按下50ms再释放）实证，不声称覆盖真实浏览器/移动端所有焦点路径。
+- 本轮只新增 Input 的 onlyShowClearWhenFocus/onClear 两 Option；`clearIcon` 自定义图标已由 Round188 §196 补为 `InputClearIcon(SVG字符串)`；仍未新增 `enterKeyHint`、`onEnterPress` 事件对象参数（Enter 核心回调已由既有 `InputOnSubmit` 覆盖 MyGo OnSubmit）、`min/max` 数字约束、`clearable` 新别名或 InputRef `clear/focus/blur` 命令式 API；`InputAllowClear`/`InputOnChange`/`InputOnSubmit` 既有名称与语义保留，TextArea/SearchBar 原有清除实现未改（注：Round221 §229 已新增 `SearchBarOnClear(func())`；SearchBar 原有清除实现未改仅指 Round187 当轮）。disabled 下清除按钮可见性/可点击性未单独核验；onlyShowClearWhenFocus=false 时点击清除保持/不抢焦点用 Tester 的 holdClick（按下50ms再释放）实证，不声称覆盖真实浏览器/移动端所有焦点路径。（注：Round231 §239 已新增 `InputAutoFocus(bool)`/`TextAreaAutoFocus(bool)`。）
 - 无独立截图/golden；实证仅 Light300×100 默认字体的 UNICODE/中文占位「输入」，未测 Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、密码/禁用/只读聚焦组合、长文本滚动、onClear 内修改 value/异常回调、onChange 与 onClear 同设时外部顺序再断言（只测计数与 onClear 值已空）、`InputOnlyShowClearWhenFocus(false)` 无 AllowClear 的显式组合；颜色/焦点环外观本项不改。
 - 旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
 
@@ -5843,3 +5843,27 @@
 
 - 只新增 `SearchBarShowSearchIcon(bool)`，默认 true；false 隐藏左侧搜索图标（含自定义 SVG），输入框左内边距4→8，输入域左移16/宽+16；box左侧8、外层高度圆角、字号/颜色、输入/清除/取消/焦点/回调/搜索提交不变；`SearchBarSearchIcon("")`/无效 SVG 的默认回落仍保留（仅在图标显示开启时渲染）；false 时自定义源码不显示。未新增任意 ReactNode 图标/自定义颜色尺寸/定位，不改其它 SearchBar props（onCompositionStart/onCompositionEnd 等仍未补）；不改变旧 SearchBarSearchIcon 签名或空串回落。无新增截图/golden（仅初始图与交互断言）。
 - 未测 Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、长/空 placeholder、不同宽度语言、show=false 与 ShowCancel(true)/ShowCancelWhen/AutoFocus/OnSearch/clearable(false)/onlyShowClearWhenFocus/clearOnCancel(false) 组合、动态 Option、disabled（无该 Option）、Dialog/Overlay/Form/真实窗口焦点、真实 IME、按住清除/取消、焦点/输入后像素、键盘读屏、动画/中间帧、更多自定义 SVG/解析失败。测试仅 Light390×80 初始图、默认/显式true、false/custom false 对照、一次 Focus/Type/清除及矩形/像素差。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 239. Round 231：ant-mobile Input/TextArea 补齐 autoFocus（新 Option InputAutoFocus(bool) / TextAreaAutoFocus(bool)，默认 false；true 复用 MyGo 布局前 AutoFocus，未手动 Focus 可直接 Type；禁用时不聚焦；Input 聚焦驱动既有清除显隐；不改旧行为）（2026-12-28，goal round 231）
+
+### 239.1 对照、真实发现
+
+- antd-mobile 5.43.0 `input/input.d.ts:7` 的 `InputProps` 从原生 InputHTMLAttributes `Pick` 继承 `autoFocus`；`text-area/text-area.d.ts:4` 的 `TextAreaProps` 同样继承 `autoFocus`（均为原生默认 false）。本地此前 `inputConfig`/`textAreaConfig` 均无该字段，`Input`/`TextArea` 构造 field 后也未请求初始焦点；同族 `SearchBarAutoFocus` 已在 Round227 以 MyGo `Element.AutoFocus()` 落地，基础单行/多行仍缺入口。
+- MyGo `ui/focus.go:18-32` 的 `AutoFocus()` 把 beforeLayout 回调登记到当前元素，布局前检查 `node==0/!shown/disabled/inert` 后调用 Focus。因此可复用同机制：true 在初始布局聚焦并可立即输入，禁用时由 MyGo 跳过，不新建焦点状态机。
+
+### 239.2 实现
+
+- `ant-mobile/input.go:32` `inputConfig` 增 `autoFocus bool`；`:79-82` 新 `InputAutoFocus(b bool) InputOption`（默认 false）。`:120-121` 在 `field := ui.TextInputBase(value)` 后仅 `cfg.autoFocus` 为真调用 `field.AutoFocus()`，其余 Placeholder/Password/ReadOnly/MaxLength/OnChange/OnSubmit/Style/清除/Disabled/Form 路径原样。
+- `ant-mobile/input.go:231` `textAreaConfig` 增 `autoFocus bool`；`:249-252` 新 `TextAreaAutoFocus(b bool) TextAreaOption`（默认 false）。`:298-299` 在 `field := ui.TextAreaBase(value)` 后仅 true 调用 `field.AutoFocus()`，其余 Rows/ShowCount/MaxLength/Style/Disabled/Form 路径原样。
+- 两个 Option 只设自身配置、互不联动；默认 false 维持原有不聚焦/静态画面。示例 `samples/mobile/demos_more.go:81` InputBasicDemo 追加 `InputAutoFocus(false)`，`samples/mobile/demos_official.go:397` TextAreaOfficial 追加 `TextAreaAutoFocus(false)`，均覆盖新导出且不改默认。
+
+### 239.3 实测与验证
+
+- `ant-mobile/uiux_input_textarea_autofocus_test.go:10 TestUIUXMobileInputAutoFocus`（Light300×100，单个 Input，Placeholder "输入"）：未传 vs `InputAutoFocus(false)` Frame 后整图 `bytes.Equal`，两者 `Focused("输入")==false`、q=""；`InputAutoFocus(true)` 在 NewTester 初始布局后未手动 Frame 即 `Focused("输入")==true`，Frame 后仍聚焦，`Type("abc")`→q="abc"/Focused=true，再 Frame 焦点/值不变。预填 "abc"+`InputAllowClear(true)`（默认 onlyShowClearWhenFocus=true）：未 AutoFocus 对照未聚焦且无 Clear；AutoFocus true 后聚焦、`Find(loc().Clear)` 存在且 q 仍 "abc"（真实焦点驱动既有清除显隐）。`InputDisabled(true)+InputAutoFocus(true)` Frame 后不聚焦（`Focused("输入")==false`、q=""）。
+- `ant-mobile/uiux_input_textarea_autofocus_test.go:71 TestUIUXMobileTextAreaAutoFocus`（Light300×140，单个 TextArea，Placeholder "描述"）：未传 vs `TextAreaAutoFocus(false)` 整图 `bytes.Equal`，两者不聚焦；true 初始布局后即 `Focused("描述")==true`，Frame 后保持，`Type("abc")`→q="abc"/Focused=true，再 Frame 稳定；`TextAreaDisabled(true)+TextAreaAutoFocus(true)` 不聚焦（q=""）。
+- 两条新测在组合回归中各显示 PASS `0.01s`（单独运行分别 0.04s/0.00s；包1.266s），新测加既有 SearchBar/Input/TextArea 相关测试 PASS `0.499s`（`.audit/r231-input-textarea-autofocus-formal.log`；含 TestInput/TestTextArea/TestInputClearHold/TestInputClearTriggersOnChange/SearchBarAutoFocus/ShowSearchIcon 等，无回归）。完整 ant-mobile `22.035s` PASS、samples/mobile `2.052s` PASS；gofmt、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；apidiff 完整日志 92 行只有 Compatible changes（本轮 `InputAutoFocus: added`、`TextAreaAutoFocus: added`，另含前轮未入基线项）、**无 Incompatible**；`TestSamplesCoverExportedAPI` PASS `6.116s`。golden 桌面1556/移动16不变，无 r231 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant27.504s、ant-mobile46.473s、samples57.007s、samples/mobile4.902s、docs/tutorial70.005s、habit-mobile17.073s、gallery12.032s、gallery-mobile5.264s、tools/docsite25.588s，其它包均ok）；第二次最终全仓全绿（ant31.948s、ant-mobile43.718s、samples55.400s、samples/mobile4.245s、docs/tutorial72.042s、habit-mobile18.414s、gallery9.581s、gallery-mobile1.980s、tools/docsite23.168s，其它包均ok）。
+
+### 239.4 边界
+
+- 只新增 `InputAutoFocus(bool)` 与 `TextAreaAutoFocus(bool)`（均默认 false）；true 在构建时调用一次 MyGo AutoFocus，由 beforeLayout 在元素已显示/可聚焦/非禁用时请求初始焦点；不实现持续抢焦/每次更新重聚焦。与 Round227 `SearchBarAutoFocus` 的机制相同但互不影响；Input 聚焦后可驱动既有 OnlyShowClearWhenFocus/清除显隐与 KeepFocus，未改 OnChange/OnSubmit/OnClear/ReadOnly/MaxLength/Password/ShowCount/Disabled/Form/样式/颜色/边框/布局；TextArea 不改 rows/count/maxLength 等。未新增原生 Input 的 onFocus/onBlur/onCompositionStart/onCompositionEnd/min/max/enterKeyHint/onEnterPress 等其它属性，也不改 SearchBar 的其它 props。
+- 未测 Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、初始隐藏后条件显示/AutoFocus 重来、多个 Input/TextArea/SearchBar 同时 AutoFocus 竞争、ReadOnly+AutoFocus、Password+AutoFocus、MaxLength/ShowCount/rows 与 AutoFocus 组合、Form/Dialog/Overlay/真实窗口焦点、真实 IME、外部按钮失焦/再次聚焦、按住清除时的焦点/回调计数、动态 Option、disabled 下 Type 尝试、键盘读屏及动画中间帧。测试仅 Light300×100 Input 与 Light300×140 TextArea（空值初始、一次 Type/Frame，Input 预填 abc+AllowClear 的清除显隐，Input/TextArea Disabled 不聚焦）；无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
