@@ -128,7 +128,8 @@ func BtnSizeShape() {
 // BtnLoadDisable 加载与禁用态。
 func BtnLoadDisable() {
 	ui.Column().Style(s.Gap(8)).Children(func() {
-		antmobile.Button("提交中…", antmobile.ButtonLoading(true), antmobile.ButtonLoadingText("提交中"), antmobile.ButtonBlock())
+		antmobile.Button("提交中…", antmobile.ButtonLoading(true), antmobile.ButtonLoadingIcon(nil),
+			antmobile.ButtonLoadingText("提交中"), antmobile.ButtonBlock())
 		antmobile.Button("禁用", antmobile.ButtonDisabled(true), antmobile.ButtonBlock())
 	})
 }

@@ -4973,3 +4973,30 @@
 
 - 只新增 NoticeBar 的 shape/bordered Option 与共享 ShapeKind 常量 ShapeNeutral；其它控件/Border/NoticeBarColor 等不新增 neutral 能力（Button 的 normalize 会把 ShapeNeutral 归 Default）。NoticeBarShape 不设颜色/尺寸/其它圆角数值覆盖，只支持4px/1000px/直角；未知 ShapeKind 值无告警并落直角（本地容忍）。NoticeBarBordered 零值默认 block；布尔 true/false 不能表达「显式 block」字符串（省略该 Option 即默认 block；若先用 false 之后想恢复 block 只能重建/省略）。`Bordered(true)` 会使内容起点右移1px且左右边框依赖现有边框色填充；默认 color 下背景与边框同 Weak，左右边框可能同色不可见（用 NoticeBarColor 才能如测试明显区分），也不为某些颜色新增对比度。
 - 无新截图/golden；实证仅 Light360×120、自定义蓝底、无 extra/closable/icon 改变、默认字体、scroll=false；未测 Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、wrap 多行/大圆角、窄屏/长文/滚动/宽度变化、形状+bordered 同时开启、extra/closable/自定义 icon 与四边/无边框组合、未知 ShapeKind、连续 Option 覆盖、disabled/键盘/读屏、默认色下四边像素可见性（只以自定义色测边框）、focus/按压态、动态改 shape/bordered、与 NoticeBarExtra/NoticeBarClosable 同时的整图。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 204. Round 196：ant-mobile Button 补齐 loadingIcon（新 Option ButtonLoadingIcon(func() ui.Element)；nil 回落 DotLoading；builder 仅 loading 时调用、在 loadingText 前、不自动加0.6/颜色尺寸；保留40%与点击拦截）（2026-12-27，goal round 196）
+
+### 204.1 对照、真实发现
+
+- antd-mobile 5.43.0 `button/button.d.ts` 的 `ButtonProps` 有 `loadingIcon?: ReactNode`；`button.js:13-15` 默认 `loadingIcon` 是 DotLoading，`:67-69` loading-wrapper 内渲染 `props.loadingIcon, props.loadingText`（icon先于文字）。`button.css:120-128` wrapper为单位1.4em高的居中flex，`wrapper > .adm-loading` 才加 `opacity:0.6`；即自定义 ReactNode 不被强制套默认 DotLoading 的0.6/颜色/尺寸；`button.js:26,54` 的 loading 仍并入 disabled（整按钮40%）。上游还支持 `loading:'auto'`（异步 onClick 自动切换），该部分本轮不实现。
+- 本地 Button 已有 `ButtonLoading`、`ButtonLoadingText`，loading 行里此前写死 `dotLoading(textCol,font)` 并包在 `Opacity(0.6)` 的 loader Box，没有 `loadingIcon` 入口；调用方无法换用其它静态图标或 `SpinLoading` 等动画元素，属于可见配置缺口。
+
+### 204.2 实现
+
+- `ant-mobile/control.go:70-71` `controlConfig` 增 `loadingIcon func() ui.Element`（用延迟 builder 而非直接 `ui.Element`：`ui.Element` 参数在调用 Option 时即会挂到外层父节点，延迟调用可避免非 loading 状态出现游离节点/不显示）。[button.go:67](<E:/Project2026/mygo-antdesign/ant-mobile/button.go#L67>) 新增 `ButtonLoadingIcon(fn func() ui.Element) ButtonOption`，nil 表示默认。
+- [button.go:226–227](<E:/Project2026/mygo-antdesign/ant-mobile/button.go#L226-L227>) loading 分支：`cfg.loadingIcon != nil` 时直接调用 builder，把返回元素放进 loading Row（在既有 loadingText 之前）；否则保持原 `loader := Box(Opacity(0.6), Shrink(0)); dotLoading(textCol,font)` 路径。自定义元素不改色、不加默认0.6、不套默认字体/尺寸、不自动包额外 Box；调用方可用 `SpinLoading(...)`/`Icon(..., IconColor/IconSizeDIP)` 自定。Button 根 loading 的 `Opacity(0.4)`、Disabled、点击 guard、可访问 Label、loadingText、Row height(font*1.4)/居中/字体大小均保留；非 loading 时不调用 builder，普通/loadingText 路径不受影响。
+- 示例 [samples/mobile/demos.go:131](<E:/Project2026/mygo-antdesign/samples/mobile/demos.go#L131>) `BtnLoadDisable` 的既 loading Button 显式传 `ButtonLoadingIcon(nil)` 供覆盖、逐像素不变（不新增可见示例）。
+
+### 204.3 正式回归与验证
+
+- [uiux_button_loading_icon_test.go:11](<E:/Project2026/mygo-antdesign/ant-mobile/uiux_button_loading_icon_test.go#L11>) `TestUIUXMobileButtonLoadingIcon`（Light320×100，primary 按钮“加载按钮”）：
+  - loading=true：不传 vs `ButtonLoadingIcon(nil)` 整图 `bytes.Equal`（默认 DotLoading+0.6逐像素不变）。
+  - loading=false：不传 vs 带 builder 整图 `bytes.Equal`；builder 调用数0、且 builder 的内容不出现（延迟构建/非 loading 不挂载）。
+  - loading=true + `ButtonLoadingText("处理中")` + 自定义 builder 返回红色18×18带Label“自定义加载图”的 Box + OnClick 计数：builder 被调用>0；图与默认 loading 不同；`Find("自定义加载图")` 存在且 Rect W/H=18×18；`Find("处理中")` 存在；自定义图 X+W ≤ loadingText X+0.05（位于文本左侧）；`AccessByRole(RoleButton,"加载按钮")` 仍存在且 Disabled=true；`ClickAt` 中心后 OnClick仍0（loading 拦截未被绕过）。
+  - 新测与既有 `TestA11yButtonLoadingKeepsName`/`TestButtonStateMatrix`/`TestButtonContent*`/`TestButtonColorOutlineAndPressed`/`TestUIUXButtonLoadingOpacity` PASS，目标包 `1.422s` `.audit/r196-button-loading-icon-formal.log`。
+- 完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS26.729s、`go test ./samples/mobile -count=1 -timeout 300s` PASS2.965s；gofmt clean、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；`ant-mobile` apidiff 0 本轮新增仅 `ButtonLoadingIcon: added`（Compatible，日志另含前轮未入基线项）、无 Incompatible；`TestSamplesCoverExportedAPI` PASS9.671s；golden 桌面1556/移动16不变、无 r196 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant30.768s、ant-mobile44.166s、samples52.879s、samples/mobile6.809s、docs/tutorial77.127s、habit-mobile22.408s、gallery13.255s、gallery-mobile6.163s、tools/docsite27.598s，其它包均ok）；第二次最终全仓全绿（ant28.729s、ant-mobile46.253s、samples49.352s、samples/mobile5.330s、docs/tutorial80.765s、habit-mobile25.494s、gallery6.992s、gallery-mobile4.660s、tools/docsite23.435s，其它包均ok）。
+
+### 204.4 边界
+
+- 只新增 Button 的 `ButtonLoadingIcon(func() ui.Element)`；不收字符串/ReactNode/图片 URL，不改变 `ButtonContent` 与默认 loading 图、loadingText、颜色/位置/尺寸/Row高度、Button 40%与点击拦截、aria。builder 只有 loading=true 才调用；返回任意元素时不自动颜色/尺寸/0.6不透明度/居中误差，也不强制是单个元素或非 nil/非 panic；不含 `loading:'auto'` 异步自动状态（本地 ButtonLoading 仍只收静态 bool，上游 auto 未移植）。无独立视觉示例（sample只传 nil 保留默认）。
+- 无新截图/golden；像素/几何仅 Light320×100、primary、默认字体、一个红18×18 Box 与 loadingText；未测 Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、SpinLoading 动画/定时器/循环帧、SVG Icon/其它元素/多元素/返回零值/panic、loading=false→true 动态切换与重建、disabled+loading、各 size/color/fill/shape/block/无 loadingText、文本宽度变化/窄屏、输入/键盘/读屏对自定义 label 暴露、builder 调用次数恰一次/重入、hover/pressed 过渡、LoadingText为空时布局、异步 onClick。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。

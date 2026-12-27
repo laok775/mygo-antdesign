@@ -1,5 +1,7 @@
 package antmobile
 
+import "github.com/egoist/mygo/ui"
+
 // 共享枚举与选项类型：antd-mobile 的 color / fill / shape / size 属性统一
 // 在此定义（docs/design/16 §4.1），各控件不再各起一套。各控件目前用各自的
 // XxxOption（配置类型共享为 controlConfig，只增字段），为未来统一到共享
@@ -65,6 +67,8 @@ type controlConfig struct {
 	size     SizeKind
 	// loadingText 加载中的替换文字（ButtonLoadingText）。
 	loadingText string
+	// loadingIcon 加载中的自定义图标 builder（ButtonLoadingIcon；nil 用默认 DotLoading）。
+	loadingIcon func() ui.Element
 
 	// —— 按钮专用（antd-mobile Button）——
 	color ColorKind

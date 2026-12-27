@@ -59,6 +59,15 @@ func ButtonLoadingText(text string) ButtonOption {
 	return func(c *controlConfig) { c.loadingText = text }
 }
 
+// ButtonLoadingIcon 自定义加载图标（对应 antd-mobile Button loadingIcon；本地
+// 收延迟 builder，loading 时在 loadingText 之前调用，可返回 Icon/SpinLoading
+// 等任意元素）。nil builder 回落默认 DotLoading。自定义元素原样送入 loading
+// 行，不自动加默认加载圈的0.6不透明度、颜色或尺寸；Button 整体 loading 的
+// 40%仍适用。不改变 loading 阻断/加载文字/可访问名/键盘。
+func ButtonLoadingIcon(fn func() ui.Element) ButtonOption {
+	return func(c *controlConfig) { c.loadingIcon = fn }
+}
+
 // ButtonOnClick 点击回调；loading / disabled 时拦截。
 func ButtonOnClick(fn func()) ButtonOption { return func(c *controlConfig) { c.onClk = fn } }
 
@@ -214,11 +223,15 @@ func Button(label string, opts ...ButtonOption) ui.Element {
 		if cfg.loading {
 			row := ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Height(font*1.4)) // loading-wrapper height 1.4em
 			row.Children(func() {
-				// antd-mobile loading-icon 是 DotLoading（currentColor、60%）。
-				loader := ui.Box().Style(s.Opacity(0.6), s.Shrink(0))
-				loader.Children(func() {
-					dotLoading(textCol, font)
-				})
+				if cfg.loadingIcon != nil {
+					cfg.loadingIcon()
+				} else {
+					// antd-mobile loading-icon 是 DotLoading（currentColor、60%）。
+					loader := ui.Box().Style(s.Opacity(0.6), s.Shrink(0))
+					loader.Children(func() {
+						dotLoading(textCol, font)
+					})
+				}
 				if cfg.loadingText != "" {
 					ui.Text(cfg.loadingText).Style(s.TextColor(textCol), s.FontSize(font), s.SingleLine(true))
 				}
