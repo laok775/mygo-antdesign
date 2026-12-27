@@ -114,3 +114,28 @@ func TestUIUXMobilePullToRefreshCompleteDelay(t *testing.T) {
 		}
 	})
 }
+
+// TestUIUXMobilePullToRefreshTextOptions 对齐上游 PullToRefresh 的
+// refreshingText / completeText 两个文本prop（pull-to-refresh.js:13-31,
+// 150-153）：本地默认走 Locale.PullLoading / Locale.PullDone，显式Option
+// 覆盖对应阶段文案且互不串用。
+func TestUIUXMobilePullToRefreshTextOptions(t *testing.T) {
+	refreshing := ui.NewSignal(false)
+	tt := uiuxPullRefreshTester(t, refreshing,
+		PullToRefreshRefreshingText("正在同步"),
+		PullToRefreshCompleteText("同步完成"))
+	defer tt.Close()
+	refreshing.Set(true)
+	tt.Frame()
+	if !tt.HasText("正在同步") || tt.HasText("加载中...") || tt.HasText("同步完成") {
+		t.Fatalf("自定义refreshingText应只显示在刷新中: texts=%q", tt.Texts())
+	}
+	refreshing.Set(false)
+	tt.Frame()
+	if !tt.HasText("同步完成") || tt.HasText("刷新成功") || tt.HasText("正在同步") {
+		t.Fatalf("自定义completeText应只显示在完成态: texts=%q", tt.Texts())
+	}
+	if !tt.HasText("刷新内容") {
+		t.Fatal("覆盖文案不应影响内容")
+	}
+}

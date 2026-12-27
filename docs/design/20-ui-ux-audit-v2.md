@@ -4586,5 +4586,26 @@
 
 ### 188.4 边界
 
-- 本轮只补完成态显示时长与文案并让原生指示器延时收起；PullDown/PullRelease仍不生效（MyGo仅暴露on/off，没有pulling/canRelease阶段），上游pullingText/canReleaseText/completeText自定义props未新增本地选项（完成文案走已存在Locale.PullDone）。上游基于Promise的onRefresh resolve/reject与completeDelay只对成功路径等待、异常reset的契约未移植（本地是同步回调+外部refreshing信号）；本库没有Promise约定，不声称错误流已对齐。
+- 本轮只补完成态显示时长与文案并让原生指示器延时收起；PullDown/PullRelease仍不生效（MyGo仅暴露on/off，没有pulling/canRelease阶段），上游pullingText/canReleaseText仍无对应选项（MyGo未暴露下拉/松手阶段）；后续 Round181 §189 已新增 `PullToRefreshRefreshingText` 与 `PullToRefreshCompleteText`，关闭“refreshingText/completeText自定义props未新增”的边界。上游基于Promise的onRefresh resolve/reject与completeDelay只对成功路径等待、异常reset的契约未移植（本地是同步回调+外部refreshing信号）；本库没有Promise约定，不声称错误流已对齐。
 - 实证仅Light390×300默认字体通过直接驱动外部refreshing信号（与既有TestPullToRefresh一致），未用真实触摸下拉重测MyGo原生手势→回调→external true桥接（MyGo测试的overscroll设置非公开）；未测Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/原生spinner在完成态是否仍旋转（MyGo原生指示器代码未改，只延后shown=false）、不同DPR/多行内容。旧backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体goal active。
+
+## 189. Round 181：ant-mobile PullToRefresh 补齐 refreshingText / completeText 文本props（新 Option：默认回落 Locale；自定义加载中与刷新成功文案）（2026-12-27，goal round 181）
+
+### 189.1 对照、真实发现
+
+- antd-mobile 5.43.0 `pull-to-refresh.d.ts:5-8` 公开 `pullingText/canReleaseText/refreshingText/completeText`（ReactNode）；`pull-to-refresh.js:13-31` 合并 defaultProps/locale 与调用方props，`:145-153 renderStatusText` 按 status `pulling/canRelease/refreshing/complete` 返回对应文案（默认 `加载中...`/`刷新成功`）。上轮本地已补完成态与completeDelay并让默认加载/完成文案走 `Locale.PullLoading`/`PullDone`，但没有按组件覆盖 `refreshingText`/`completeText` 的入口——自定义同一界面的不同刷新任务文案只能改全局Locale，影响所有实例。这是可见文案/配置面差异。
+
+### 189.2 实现
+
+- `ant-mobile/swipe.go:480-481` `ptrConfig` 增 `refreshingText string`、`completeText string`；`:502 PullToRefreshRefreshingText(text string)`、`:508 PullToRefreshCompleteText(text string)` 两个新公开Option（antd refreshingText/completeText语义；空串回落Locale）。`:607-613` 覆盖层文案选择：刷新中 `cfg.refreshingText`，空则 `loc().PullLoading`；completed时 `cfg.completeText`，空则 `loc().PullDone`。沿用上轮 `shown/completed/completeDelay` 状态机、几何/位置/颜色/文字字号与原生手势；不改默认文案、完成态时长、API既有签名。静态字符串而非ReactNode；未新增renderText回调及pulling/canRelease text。
+- 示例 [samples/mobile/demos_extra.go:1119-1120](<E:/Project2026/mygo-antdesign/samples/mobile/demos_extra.go#L1119-L1120>) 显式传 `PullToRefreshRefreshingText("加载中...")`、`PullToRefreshCompleteText("刷新成功")`（与默认Locale一致，基线/截图不变，供docs覆盖新导出）。
+
+### 189.3 正式回归与验证
+
+- 同 `ant-mobile/uiux_pull_refresh_complete_test.go:122 TestUIUXMobilePullToRefreshTextOptions`：外部refreshing true→显式「正在同步」，原默认「加载中...」与完成「同步完成」均不出现；false→显式「同步完成」，默认「刷新成功」与加载「正在同步」均不出现；`刷新内容`始终保留。既有 `TestUIUXMobilePullToRefreshCompleteDelay`（default500/custom1200+rerefresh取消timer/0立即）与 `TestPullToRefresh`/`TestPullToRefreshNilSignal`均PASS；`.audit/r191-pull-refresh-text-formal.log` 包1.299s。空字符串回落Locale由实现空判断保证，既有默认测试覆盖。
+- 完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS37.752s、`go test ./samples/mobile -count=1 -timeout 300s` PASS2.701s。gofmt clean、git diff --check、go vet、go run ./internal/check、golangci-lint 0 issues、ant-mobile apidiff0（本轮Compatible新增`PullToRefreshRefreshingText`/`PullToRefreshCompleteText`；日志另含更早累计added）、docsite覆盖PASS7.884s。未改静态截图，golden桌面1556/移动16不变；第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant28.082s、ant-mobile38.370s、samples48.208s、samples/mobile4.335s、docs/tutorial69.715s、habit-mobile11.966s、gallery11.026s、gallery-mobile5.070s，其它包均ok）；第二次最终全仓全绿（ant30.485s、ant-mobile50.738s、samples71.573s、samples/mobile8.407s、docs/tutorial91.568s、habit-mobile13.752s、gallery11.638s、gallery-mobile3.835s，其它包均ok）。
+
+### 189.4 边界与上轮补充核实
+
+- 本轮仅新增两处字符串文案覆盖；不实现上游 `pullingText`/`canReleaseText`（MyGo原生手势未暴露pulling/canRelease阶段，PullDown/PullRelease仍预留），不实现ReactNode任意元素/自定义 `renderText(status)` 渲染回调；不新增 `headHeight`/`threshold` 等上游几何props。完成态期间原生spinner：本轮r191探针结果——直接信号进入completed态，比较相隔100ms的像素 `diffPixels=0, anim=false, frameReq=false, timers=1`（`.audit/r191-pull-refresh-spinner-before.log`），但该路径没有触发MyGo真实overscroll绘制；尝试本地直接Finger下拉因Tester没有公开overscroll设置而 `fired=0`（`.audit/r191-pull-refresh-gesture-probe.log`），故真实手势+原生spinner在完成态是否仍转仍未验证，MyGo源码未改；r191临时探针已删。
+- 本轮未重新测Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/长文案换行或截断、空串/空白串区别（仅空串回落）、不同DPR。Promise resolve/reject错误流、completeText等ReactNode和pulling/canRelease文案、原生手势spinner视觉边界继续保留；旧backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体goal active。

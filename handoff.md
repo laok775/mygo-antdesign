@@ -676,6 +676,12 @@
 - **验证**：`go test ./ant -run Progress -count=1`、`go test ./ant-mobile -count=1`（含 Progress success/渐变与 16 张 mobile golden）通过；gofmt、git diff --check 干净。docs20 §117、CHANGELOG Round109。无 golden/API/行为变化。
 - **仍保留**：Notification 600ms/200ms 容器高度、Menu 几何（本地无独立 Menu 状态）、ghost 退场内容子树、ReduceMotion 等旧 backlog 不变；整体 goal active。
 
+### Round 181（goal round 181，2026-12-27 17:xx）
+
+- **发现/实现**：上游PullToRefresh公开refreshingText/completeText；本地上轮默认Locale文案无按实例覆盖。`swipe.go:480-481,502-508,607-613` ptrConfig加refreshingText/completeText，新Option `PullToRefreshRefreshingText(string)`、`PullToRefreshCompleteText(string)`，空串回落Locale.PullLoading/PullDone。沿用shown/completed/completeDelay状态机与几何/默认/API不变。示例demos_extra.go:1119-1120传默认值供docs覆盖。
+- **验证**：`uiux_pull_refresh_complete_test.go:122 Test...TextOptions`自定义「正在同步」「同步完成」只在各自阶段、默认文本/内容不串；既有completeDelay三子测+PTR两测PASS `.audit/r191-pull-refresh-text-formal.log`。完整ant-mobile37.752s PASS、samples/mobile2.701s PASS；gofmt/vet/internal check/lint0/apidiff新增Compatible两export/docs覆盖7.884s过，golden不变；第一次最终全仓全绿（ant28.082s、ant-mobile38.370s、samples48.208s、docs/tutorial69.715s、habit-mobile11.966s、gallery11.026s等），第二次最终全仓全绿（ant30.485s、ant-mobile50.738s、samples71.573s、docs/tutorial91.568s、habit-mobile13.752s等）。
+- **边界**：只加两处字符串文案覆盖；pullingText/canReleaseText仍无（阶段未暴露），ReactNode/renderText/headHeight/threshold/Promise错误流未做。r191探针直接信号complete态100ms diffPixels0/animfalse，但真实手势因Tester无公开overscroll fired0，原生spinner完成态仍未验证；只测Light390×300直接信号，Dark/Compact/RM等未测；旧backlog保留，goal active，审计§189。
+
 ### Round 180（goal round 180，2026-12-27 17:xx）
 
 - **发现/实现**：上游PullToRefresh completeDelay500/completeText；旧本地external refreshing false立即回弹且从不显示PullDone。`swipe.go:478-604` ptrConfig completeDelay默认500常量，新Option `PullToRefreshCompleteDelay(d)`；内部shown/completed信号，Watch external true→false启动完成态，timer默认500后清completed并shown=false让MyGo收起；再刷新取消timer。MyGo回调先置external true再OnRefresh，同步false立刻complete。overlay完成显示Locale.PullDone「刷新成功」否则Loading；locale注释更新；示例demos_extra.go:1118默认500 option。

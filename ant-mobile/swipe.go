@@ -475,8 +475,10 @@ func SwipeAction(content func(), opts ...SwipeActionOption) ui.Element {
 type PullToRefreshOption func(*ptrConfig)
 
 type ptrConfig struct {
-	onRefresh     func()
-	completeDelay time.Duration
+	onRefresh      func()
+	completeDelay  time.Duration
+	refreshingText string
+	completeText   string
 }
 
 // pullRefreshDefaultCompleteDelay 刷新完成后保留完成态的默认时长
@@ -493,6 +495,18 @@ func PullToRefreshOnRefresh(fn func()) PullToRefreshOption {
 // <=0 立即收起）。完成后到时才让 MyGo 指示器开始回弹收起。
 func PullToRefreshCompleteDelay(d time.Duration) PullToRefreshOption {
 	return func(c *ptrConfig) { c.completeDelay = d }
+}
+
+// PullToRefreshRefreshingText 刷新中显示文案（antd-mobile
+// refreshingText；空使用 Locale.PullLoading）。
+func PullToRefreshRefreshingText(text string) PullToRefreshOption {
+	return func(c *ptrConfig) { c.refreshingText = text }
+}
+
+// PullToRefreshCompleteText 刷新完成态显示文案（antd-mobile
+// completeText；空使用 Locale.PullDone）。
+func PullToRefreshCompleteText(text string) PullToRefreshOption {
+	return func(c *ptrConfig) { c.completeText = text }
 }
 
 // PullToRefresh 受控下拉刷新容器（refreshing 信号驱动状态文案）：
@@ -590,9 +604,15 @@ func PullToRefresh(refreshing *ui.Signal[bool], content func(), opts ...PullToRe
 			if !shown.Get() {
 				return
 			}
-			label := loc().PullLoading
+			label := cfg.refreshingText
+			if label == "" {
+				label = loc().PullLoading
+			}
 			if completed.Get() {
-				label = loc().PullDone
+				label = cfg.completeText
+				if label == "" {
+					label = loc().PullDone
+				}
 			}
 			row := ui.Row().Style(
 				s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0),

@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Round 181：ant-mobile PullToRefresh 补齐 refreshingText / completeText 文本props（新 Option：默认回落 Locale；自定义加载中与刷新成功文案）（2026-12-27，goal round 181）
+
+- **对照/发现**：上游`pull-to-refresh.d.ts:5-8`公开pulling/canRelease/refreshing/completeText，js:13-31,145-153按status渲染；上轮本地完成态/延时已有但只能靠全局Locale改文案，无按实例覆盖refreshing/complete文案入口。
+- **实现**：`ant-mobile/swipe.go:480-481,502-508,607-613` ptrConfig加refreshingText/completeText；新Option `PullToRefreshRefreshingText(text string)`、`PullToRefreshCompleteText(text string)`；空串回落 `Locale.PullLoading`/`Locale.PullDone`。沿用shown/completed/completeDelay状态机/几何/原生手势/默认文案不改；ReactNode/renderText/pullingText/canReleaseText仍未做。示例demos_extra.go:1119-1120传默认文案值供docs覆盖、基线不变。
+- **验证**：`uiux_pull_refresh_complete_test.go:122 Test...TextOptions`自定义「正在同步」「同步完成」只在各自阶段出现、默认文案/内容不受影响；既有completeDelay三子测与PTR两测PASS `.audit/r191-pull-refresh-text-formal.log`。完整ant-mobile PASS37.752s、samples/mobile PASS2.701s；apidiff新增Compatible两export；go gates/lint0/docs覆盖7.884s过，golden不变。
+- **门禁/边界**：第一次最终全仓全绿（ant28.082s、ant-mobile38.370s、samples48.208s、docs/tutorial69.715s、habit-mobile11.966s、gallery11.026s等），第二次最终全仓全绿（ant30.485s、ant-mobile50.738s、samples71.573s、docs/tutorial91.568s、habit-mobile13.752s等）。只新增两字符串文案覆盖，不改其他文案/几何/API既有签名；pulling/canRelease阶段/ReactNode/renderText/headHeight/threshold/Promise错误流未做；r191探针直接信号complete 100ms diffPixels0/animfalse，但Tester无公开overscroll、真实手势fired0，原生spinner完成态未验证；仅Light390×300直接信号测试，Dark/Compact/RM等未测；旧backlog保留，goal active，审计§189。
+
 ### Round 180：ant-mobile PullToRefresh 补齐完成态与 completeDelay（默认500ms「刷新成功」→收起；新增 PullToRefreshCompleteDelay；旧false立即回弹无完成态）（2026-12-27，goal round 180）
 
 - **对照/发现**：上游`pull-to-refresh.js:13-18,54-84`默认completeDelay500，onRefresh resolve后status complete显示completeText，sleep500后才reset收起。本地旧直接把external refreshing交给MyGo，false立即回弹且从不显示Locale.PullDone(已预留)。
