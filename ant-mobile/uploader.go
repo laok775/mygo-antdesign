@@ -40,6 +40,7 @@ type uploaderConfig struct {
 	imageFit   ImageFitKind
 	deletable  bool
 	showUpload bool
+	deleteIcon string
 }
 
 // ImageUploaderMaxCount 最大张数（默认 9）。
@@ -83,6 +84,13 @@ func ImageUploaderDeletable(b bool) ImageUploaderOption {
 // false 时即使未满 maxCount 也不渲染添加格/读屏按钮；已选图/移除/上传状态不变。
 func ImageUploaderShowUpload(b bool) ImageUploaderOption {
 	return func(c *uploaderConfig) { c.showUpload = b }
+}
+
+// ImageUploaderDeleteIcon 自定义移除角标图标（SVG 源码常量；对应 antd-mobile
+// deleteIcon，但本地只收 SVG 字符串）。空串或解析失败回落 IconCloseOutline；
+// 仍用 TextLightSolid 色与8 DIP尺寸，放在既有14×14角标里。
+func ImageUploaderDeleteIcon(svg string) ImageUploaderOption {
+	return func(c *uploaderConfig) { c.deleteIcon = svg }
 }
 
 // uploaderCell 图片格边长（组件基准；antd-mobile 约 80px）。
@@ -202,7 +210,11 @@ func uploaderCellBox(item ImageUploadItem, cfg uploaderConfig, tok *MobileToken)
 			)
 			rm.Label(locOr(loc().ImageUploaderDelete, DefaultLocale().ImageUploaderDelete))
 			rm.Children(func() {
-				Icon(IconCloseOutline, IconColor(tok.TextLightSolid), IconSizeDIP(8))
+				deleteIcon := cfg.deleteIcon
+				if _, ok := parseSVG(deleteIcon); !ok {
+					deleteIcon = IconCloseOutline
+				}
+				Icon(deleteIcon, IconColor(tok.TextLightSolid), IconSizeDIP(8))
 			})
 			rm.OnClick(func() {
 				if cfg.onRemove != nil {

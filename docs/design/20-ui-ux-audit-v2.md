@@ -5431,7 +5431,7 @@
 
 ### 222.4 边界
 
-- 只新增 `ImageUploaderImageFit(ImageFitKind)` 设置所选格缩略图的 fit；默认 Cover、空串回落 Cover，未知枚举依赖 Image 既有 fallback（未测）。不新增 preview/showUpload/deletable/deleteIcon/multiple/accept/capture/beforeUpload/onDelete/onUploadQueueChange/renderItem/showFailed 等其它 image-uploader props；不改上传/移除/计数/遮罩/读屏/单元格尺寸或布局。（注：Round215 §223 已新增 `ImageUploaderDeletable(bool)`；Round216 §224 已新增 `ImageUploaderShowUpload(bool)`；此处 deletable/showUpload 边界仅指 Round214 当轮。）
+- 只新增 `ImageUploaderImageFit(ImageFitKind)` 设置所选格缩略图的 fit；默认 Cover、空串回落 Cover，未知枚举依赖 Image 既有 fallback（未测）。不新增 preview/showUpload/deletable/deleteIcon/multiple/accept/capture/beforeUpload/onDelete/onUploadQueueChange/renderItem/showFailed 等其它 image-uploader props；不改上传/移除/计数/遮罩/读屏/单元格尺寸或布局。（注：Round215 §223 已新增 `ImageUploaderDeletable(bool)`；Round216 §224 已新增 `ImageUploaderShowUpload(bool)`；Round217 §225 已新增 `ImageUploaderDeleteIcon(string)`；此处 deletable/showUpload/deleteIcon 边界仅指 Round214 当轮。）
 - 未测 Dark/Compact/HighContrast/自定义主题 token 变化、RTL/RM/DPR、其它宽高比图片与全部 fit 值的像素差异、上传中/失败/移除角标下的 Contain 叠加、多列/多行/不同格子尺寸/maxCount、远程图片/缓存加载与异步 fade、其它内联 SVG/无颜色图、pixel compare beyond inline fixture。测试仅 Light 100×100、单个 80×40 内联红蓝 SVG、默认/空串/Cover/Contain 与像素采样。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
 
 ## 223. Round 215：ant-mobile ImageUploader 补齐 deletable（新 Option ImageUploaderDeletable(bool)；默认 true；false 不渲染/不可点右上移除角标；onRemove/上传/计数/其它不变）（2026-12-27，goal round 215）
@@ -5454,7 +5454,7 @@
 
 ### 223.4 边界
 
-- 只新增 `ImageUploaderDeletable(bool)`（默认 true）；false 仅隐藏右上移除角标及其点击/读屏节点，不会自动删除 item、不触发 onRemove/onChange；不改上传/计数/遮罩/添加按钮/ImageFit/块几何。不新增 showUpload、preview、deleteIcon、multiple、accept、capture、beforeUpload、onDelete、onUploadQueueChange、renderItem、showFailed 等其它 image-uploader props。（注：Round216 §224 已新增 `ImageUploaderShowUpload(bool)`；此处 showUpload 边界仅指 Round215 当轮。）
+- 只新增 `ImageUploaderDeletable(bool)`（默认 true）；false 仅隐藏右上移除角标及其点击/读屏节点，不会自动删除 item、不触发 onRemove/onChange；不改上传/计数/遮罩/添加按钮/ImageFit/块几何。不新增 showUpload、preview、deleteIcon、multiple、accept、capture、beforeUpload、onDelete、onUploadQueueChange、renderItem、showFailed 等其它 image-uploader props。（注：Round216 §224 已新增 `ImageUploaderShowUpload(bool)`；Round217 §225 已新增 `ImageUploaderDeleteIcon(string)`；此处 showUpload/deleteIcon 边界仅指 Round215 当轮。）
 - 未测 Dark/Compact/HighContrast/自定义主题 token 变化、RTL/RM/DPR、上传中/失败格在 false 下叠加遮罩、多个 item 逐个隐藏、false 下 add 流程/maxCount/source、onRemove 修改信号、角标其他状态、禁用态、网络图加载。测试仅 Light 100×100、单个普通 Item 的80×40内联红蓝 SVG、默认/true整图相等、false 差异 bbox/像素、无障碍和一次删除点击。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
 
 ## 224. Round 216：ant-mobile ImageUploader 补齐 showUpload（新 Option ImageUploaderShowUpload(bool)；默认 true；false 隐藏未满 maxCount 的添加格/Add 读屏按钮；已选图/删除/遮罩不变）（2026-12-27，goal round 216）
@@ -5478,5 +5478,28 @@
 
 ### 224.4 边界
 
-- 只新增 `ImageUploaderShowUpload(bool)`（默认 true）：false 仅隐藏未满 maxCount 时的添加格及其读屏/点击路径，不删除已选图、不改 maxCount/columns/删除/上传/遮罩/ImageFit；已满额与默认一致。不新增 preview、deleteIcon、multiple、accept、capture、beforeUpload、onDelete、onUploadQueueChange、renderItem、showFailed、disableUpload 等 props，也不提供 upload 函数式自定义内容。
+- 只新增 `ImageUploaderShowUpload(bool)`（默认 true）：false 仅隐藏未满 maxCount 时的添加格及其读屏/点击路径，不删除已选图、不改 maxCount/columns/删除/上传/遮罩/ImageFit；已满额与默认一致。不新增 preview、deleteIcon、multiple、accept、capture、beforeUpload、onDelete、onUploadQueueChange、renderItem、showFailed、disableUpload 等 props，也不提供 upload 函数式自定义内容。（注：Round217 §225 已新增 `ImageUploaderDeleteIcon(string)`；此处 deleteIcon 边界仅指 Round216 当轮。）
 - 未测 Dark/Compact/HighContrast/自定义主题 token 变化、RTL/RM/DPR、上传中/失败格与 false 叠加、多行超一行的 slots 计算（仅空列表/单行一图/满3图）、动态修改 Option、false 下 Source 回调经由其它入口、禁用/其他列数/不同格子尺寸、Source 点选后追加的完整流程、网络图加载。测试仅 Light 100/220/300 宽、同一内联红蓝 SVG、空列表/一图/满 maxCount、默认/显式 true 相等、false 差异与角色/Source 计数。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 225. Round 217：ant-mobile ImageUploader 补齐 deleteIcon（新 Option ImageUploaderDeleteIcon(svg string)；空串/解析失败回落 IconCloseOutline；仍 TextLightSolid 8DIP 在14×14角标；删除/其它不变）（2026-12-27，goal round 217）
+
+### 225.1 对照、真实发现
+
+- antd-mobile 5.43.0 `image-uploader/image-uploader.d.ts` 有 `deleteIcon?: ReactNode`；`image-uploader.js:18-20` 默认 `deleteIcon: React.createElement(CloseOutline,{className:"adm-image-uploader-cell-delete-icon"})`；`:176/:202` 将 `props.deleteIcon` 传给 PreviewItem；`preview-item.js:45-48` delete span 的子节点即 `deleteIcon`。CSS：`.adm-image-uploader-cell-delete` 为 14×14、rgba(0,0,0,.7)、左下 12px 圆角、font-size8、白色；`.cell-delete-icon` 绝对定位 left4/top3。本轮前本地 `uploader.go` rm.Children 固定 `Icon(IconCloseOutline, IconColor(tok.TextLightSolid), IconSizeDIP(8))`（旧行205），uploaderConfig 没有 deleteIcon 入口。
+
+### 225.2 实现
+
+- `ant-mobile/uploader.go:43` uploaderConfig 增 `deleteIcon string`；`:89-94` 新 Option `ImageUploaderDeleteIcon(svg string)`（对应 antd-mobile deleteIcon，本地只收 SVG 字符串）。`:212-218` rm.Children 先取 `deleteIcon := cfg.deleteIcon`，用 `parseSVG` 校验：空串或解析失败回落内置 `IconCloseOutline`，成功则替换；随后仍 `Icon(deleteIcon, IconColor(tok.TextLightSolid), IconSizeDIP(8))`，沿用 TextLightSolid 色、8 DIP尺寸和14×14角标内位置。
+- 只替换角标内图形；不改 14×14 角标底/黑70%/左下12px圆角、Label/ImageUploaderDelete无障碍名、OnClick→onRemove、deletable 门禁、ImageFit/ShowUpload/上传遮罩/计数。示例 `samples/mobile/demos_extra.go:937` ImageUploaderDemo 在 ImageUploaderShowUpload(true) 后显式加 `ImageUploaderDeleteIcon("")`，覆盖导出且默认画面/行为不变。
+
+### 225.3 实测与验证
+
+- `ant-mobile/uiux_imageuploader_delete_icon_test.go:10 TestUIUXMobileImageUploaderDeleteIcon`（Light、100×100、一个 Item、内联 SVG 80×40 上红下蓝）：未传、`ImageUploaderDeleteIcon("")`、`ImageUploaderDeleteIcon("not svg")` 三者整图 `bytes.Equal`；`ImageUploaderDeleteIcon(IconHeartFill)` 与默认不同。
+- 自定义 HeartFill 差异52像素，bbox `(69,3)-(76,10)`，恰为14×14角标内的8×8图标区；测试断言全部差异限于 x69..76/y3..10。探针：默认 `(73,6)` 为抗锯齿 `{180,148,148}`，自定义为纯白 `{255,255,255}`；角标底/缩略图 `(68,2)/(74,2)/(70,10)/(78,12)/(40,5)/(40,50)` 两图相等。
+- 自定义图标下 `AccessByRole(RoleButton, loc().ImageUploaderDelete)` 仍为真；`Click(loc().ImageUploaderDelete)` 成功且 OnRemove 计数1（removed=1），移除按钮 Label 与点击路径不变。
+- 新测与既有 `TestImageUploader`/`TestImageUploaderNilSignal`/`TestImageUploaderButtonAccessibleNames`/`TestImageUploaderLatePickCannotExceedMaxCount`/`TestUIUXMobileImageUploaderDeletable`/`TestUIUXMobileImageUploaderImageFit`/`TestUIUXMobileImageUploaderShowUpload` PASS `1.201s`（`.audit/r217-imageuploader-delete-icon-formal.log`）；完整 ant-mobile `18.286s` PASS、samples/mobile `1.540s` PASS；gofmt、diff-check、vet、internal check、lint **0 issues**；apidiff 完整日志只有 Compatible changes（本轮 `ImageUploaderDeleteIcon: added`，另含前轮未入基线项）、**无 Incompatible**；docsite 覆盖 `4.316s` PASS。golden 桌面1556/移动16不变，无 r217 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant27.601s、ant-mobile42.512s、samples49.013s、samples/mobile2.931s、docs/tutorial67.190s、habit-mobile19.938s、gallery10.994s、gallery-mobile5.673s、tools/docsite21.447s，其它包均ok）；第二次最终全仓全绿（ant28.125s、ant-mobile39.886s、samples48.250s、samples/mobile5.160s、docs/tutorial66.264s、habit-mobile19.051s、gallery8.140s、gallery-mobile2.212s、tools/docsite35.970s，其它包均ok）。
+
+### 225.4 边界
+
+- 只新增 `ImageUploaderDeleteIcon(svg string)` 替换角标内的移除图标；只收 SVG 源码字符串，不收任意 ReactNode/组件/元素/函数；空串或解析失败回落 IconCloseOutline；固定 TextLightSolid 色与8 DIP尺寸并限定既有角标内，不提供自定义颜色/尺寸/位置、不改角标底/圆角/大小或删除按钮显隐（deletable 在 Round215 §223 已有）。不改 OnRemove/Delatable/ImageFit/ShowUpload/上传/计数/遮罩。
+- 未测 Dark/Compact/HighContrast/自定义主题 token 变化、RTL/RM/DPR、其它图标/多元素/非方形SVG/更多解析异常、上传中/失败/空图与自定义图标叠加、不同角标/尺寸、禁用、多个 item、删除后信号更新、网络图加载。测试仅 Light 100×100、一个普通 Item 的80×40内联红蓝 SVG、默认/空串/无效/HeartFill 与一次删除点击。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
