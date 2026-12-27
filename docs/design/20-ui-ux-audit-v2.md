@@ -5664,3 +5664,28 @@
 
 - 只新增 `RateReadOnly(bool)` 只读交互/读屏开关；true 不挂键盘或指针改值（含 clearable 的 Backspace/再点清零与拖动），保留 ReadOnly 语义、Focusable、Range/Value/Step/Now、当前分值、正常颜色与布局、程序 Set 更新；不是 RateDisabled，不设 Disabled/不可聚焦。不改既有 RateDisabled 路径、RateIcon 图形/半星/Count/AllowHalf/Clearable/OnChange/选中色动画；不新增 defaultValue、allowClear 别名、inactiveColor/starSize 等其它 props。上游 Rate 根 role=radiogroup、星 role=radio，本地既有 RoleSlider+Focusable/键盘扩展未重构，不声称与 radio DOM 键盘模型逐项一致。
 - 未测 Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、Count 非5/0、只读下 AllowHalf 的更多值/拖动/Backspace/重复点击、clearable=false 与只读、RateIcon 自定义图只读、焦点/悬停颜色过渡、disabled+readOnly 的点击（仅 Access）、动态 Option、多个 Rate 并排/窄宽、中间帧动画。测试仅 Light 320×120、Rate(初值3)/RateFloat(3.5 AllowHalf)、点击两处、一次拖动、七个按键、一次程序 Set 与 disabled 两态 Access。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 232. Round 224：ant-mobile List 补齐项级 arrowIcon（新字段 ListItem.ArrowIcon string；非空显示并替换 RightOutline 为自定义 SVG，空串沿用 Arrow/OnClick/默认；无效回落；19DIP Light/槽/禁用不变）（2026-12-28，goal round 224）
+
+### 232.1 对照、真实发现
+
+- antd-mobile 5.43.0 `list/list-item.d.ts` 的 `ListItemProps` 有 `arrowIcon?: boolean | ReactNode`（`arrow` 为已弃用同型 prop）、`clickable?: boolean`；`list-item.js:18-23` 计算 `clickable = props.clickable ?? !!props.onClick`、`showArrow = arrow ?? arrowIcon ?? clickable`，并用 `mergeProp(componentConfig.arrowIcon, arrow !== true ? arrow : undefined, arrowIcon !== true ? arrowIcon : undefined)` 合并图形，`showArrow` 时渲染 `content-arrow` 包裹 `mergedArrowIcon || RightOutline`。因此 arrowIcon 既控制箭头显隐也可替换图形；默认 RightOutline。
+- 本轮前本地 `ListItem` 已有 Title/Description/Extra/Prefix/Arrow/Disabled/OnClick；`Arrow || OnClick != nil` 显示固定 `IconRightOutline`（19DIP、Light、PaddingStart4、禁用0.4），没有自定义箭头入口。List 容器已有 ListCard，无列表级全局箭头配置；本轮只补项级自定义图形，不新增独立 `clickable` prop（本地仍由 OnClick 设置推断可点击）。
+
+### 232.2 实现
+
+- `ant-mobile/list.go:30-34` 在 `Arrow bool` 后新增导出字段 `ListItem.ArrowIcon string`（零值空串=未设）；`:189` 显示条件改为 `item.Arrow || item.OnClick != nil || item.ArrowIcon != ""`（非空 ArrowIcon 本身也可显示箭头，对应上游 arrowIcon 参与 showArrow；无效源码同样算非空）。`:194-199` 渲染时取 `arrowIcon := item.ArrowIcon`，`parseSVG` 校验失败则回落 `IconRightOutline`，成功则替换，仍用 `Icon(arrowIcon, IconColor(tok.Light), IconSizeDIP(19))`；既有 `Shrink(0)`、`PaddingStart(dip4)`、禁用 0.4 透明均不改。
+- 仅替换既有箭头槽内图形/让非空 ArrowIcon 显形：不改列表 header/footer/card、行主/描述/extra/prefix 几何与颜色、行高/分隔线、按压背景、RoleButton/Focusable/Label/OnClick/Enter/Space/Disabled 路径；不新增 `ListItem.Clickable` 或全局 arrowIcon Option。示例 `samples/mobile/demos_more.go:242` ListDemo 首条（Arrow:true、OnClick）显式加 `ArrowIcon: ""` 覆盖新字段且默认右箭头/交互不变。
+
+### 232.3 实测与验证
+
+- `ant-mobile/uiux_list_arrow_icon_test.go:10 TestUIUXMobileListArrowIcon`（Light、360×120、单行 Title "订单详情"、Extra "查看"、Arrow:true、OnClick 计数）：未传 ArrowIcon、`ArrowIcon:""`、`ArrowIcon:"not svg"` 三者整图 `bytes.Equal`（均默认 RightOutline）；`ArrowIcon:IconHeartFill` 与默认不同。
+  - 默认 vs HeartFill 逐像素差异 `n=200`、bbox `(330,17)–(346,33)`，仅落在右侧既有19DIP箭头槽内。自定义中心 `(338,25)` 为 Light `{204,204,204,255}`，默认 RightOutline 同点为空心白 `{255,255,255,255}`；槽外采样 `(350,20)/(330,50)/(10,5)/(10,20)` 两图相等。
+  - 自定义图以下 `AccessByRole(ui.RoleButton,"订单详情")` 仍存在；Click("订单详情") 成功，Frame 后 OnClick 次数=1。
+  - 仅设非空 ArrowIcon、Arrow:false、OnClick:nil 时：与无 ArrowIcon 的 bare 行比较整图不同（箭头显形）；`Find("订单详情")` 仍找到标题；`AccessByRole(ui.RoleButton,"订单详情")` 在 bare 与 onlyIcon 两行都为 false，证明非空 ArrowIcon 只显示箭头/占既有箭头槽，不会把行自动变成可点击 RoleButton。
+- 新测 PASS `0.03s`，新测加既有 List 相关测试 PASS `1.450s`（`.audit/r224-list-arrowicon-formal.log`；含 TestA11yCheckListStateAndKeyboard/TestA11yListRowKeyboard/TestCascaderViewHeaderAboveList/TestListItems/TestCheckListToggle/TestCheckListDefaultSingleAndMultiple/TestCheckListNilSignal，对行点击、键盘/禁用、CheckList 无回归）。完整 ant-mobile `23.009s` PASS、samples/mobile `2.573s` PASS；gofmt、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；apidiff 完整日志只有 Compatible changes（本轮 `ListItem.ArrowIcon: added`，另含前轮未入基线项）、**无 Incompatible**；`TestSamplesCoverExportedAPI` PASS `6.729s`。golden 桌面1556/移动16不变，无 r224 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant23.003s、ant-mobile35.657s、samples43.955s、samples/mobile5.408s、docs/tutorial56.836s、habit-mobile9.667s、gallery10.638s、gallery-mobile4.083s、tools/docsite23.418s，其它包均ok）；第二次最终全仓全绿（ant24.327s、ant-mobile39.865s、samples49.724s、samples/mobile5.524s、docs/tutorial81.160s、habit-mobile26.407s、gallery6.298s、gallery-mobile2.116s、tools/docsite21.954s，其它包均ok）。
+
+### 232.4 边界
+
+- 只新增导出字段 `ListItem.ArrowIcon string`（SVG 源码字符串，不收 bool/ReactNode/函数/Element/图片URL）；非空表示使用该图形并显示箭头，空串/解析失败不显示自定义而回落既有 Arrow/OnClick/默认 RightOutline。非空 ArrowIcon 即使 Arrow:false、OnClick:nil 也会占箭头槽显示（与 Arrow:true 一样会挤压/布局 Extra），但不会让行成为可点击 RoleButton；它不能作为 `arrowIcon=true` 的开关，也不能隐藏已有默认箭头（空串仍可能因 Arrow/OnClick 显示默认）。不新增 `ListItem.Clickable`、`arrow` 双别名、全局 List arrowIcon 配置或箭头颜色/尺寸/位置选项；不改 ListItem 其它字段、点击/禁用/按压/keyboard/a11y 及 CheckList/List 容器。
+- 未测 Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、多行列表/header/footer/card 组合、禁用行自定义图的像素（探针只看到不同，未作正式断言）、ArrowIcon:invalid 且 Arrow:false/OnClick:nil、长标题/Extra 截断/窄宽/换行、多个/不同自定义图或非方形 SVG、动态字段/宽高、Click 后状态变化/键盘激活自定义图/焦点样式、中间帧动画。测试仅 Light360×120 单行常规 List、Arrow:true+OnClick 的默认/空串/无效/HeartFill 四种，另有 bare 与 onlyIcon 的显形/非按钮检查。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。

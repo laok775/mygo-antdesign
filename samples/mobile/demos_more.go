@@ -239,7 +239,7 @@ func ListDemo() {
 	clicked := ui.NewSignal("尚未点击")
 	ui.Column().Style(s.Gap(8)).Children(func() {
 		antmobile.List([]antmobile.ListItem{
-			{Title: "订单详情", Extra: "查看", Arrow: true, OnClick: func() { clicked.Set("点击了：订单详情") }},
+			{Title: "订单详情", Extra: "查看", Arrow: true, ArrowIcon: "", OnClick: func() { clicked.Set("点击了：订单详情") }},
 			{Title: "收货地址", Extra: "修改", Arrow: true, OnClick: func() { clicked.Set("点击了：收货地址") }},
 			{Title: "客服中心", Disabled: true},
 		}, antmobile.ListHeader("我的"))

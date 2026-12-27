@@ -27,6 +27,11 @@ type ListItem struct {
 	Prefix func()
 	// Arrow 是否显示右箭头（可点击行的惯例）。
 	Arrow bool
+	// ArrowIcon 自定义右箭头（SVG 源码常量，对应 antd-mobile arrowIcon 的图形
+	// 形态；本地只收 SVG 字符串）。非空即显示并替换默认 IconRightOutline；空串
+	// 沿用 Arrow/OnClick 的显隐规则与默认箭头；无效源码回落默认箭头。仍固定
+	// 19DIP Light 色、原槽位与禁用40%不透明度。
+	ArrowIcon string
 	// Disabled 禁用行（仅内容 40% 不透明度、不响应点击）。
 	Disabled bool
 	// OnClick 点击回调（设置后行可点击、按压态生效）。
@@ -181,13 +186,17 @@ func listItem(item *ListItem, tok *MobileToken, withTopBorder bool) {
 				}
 			}
 			// antd List.Item：clickable（有 onClick）时默认显示右箭头，也可 Arrow 显式开。
-			if item.Arrow || item.OnClick != nil {
+			if item.Arrow || item.OnClick != nil || item.ArrowIcon != "" {
 				arrow := ui.Row().Style(s.Shrink(0), s.PaddingStart(dip4), s.Align(s.Center))
 				if item.Disabled {
 					arrow.Style(s.Opacity(0.4))
 				}
 				arrow.Children(func() {
-					Icon(IconRightOutline, IconColor(tok.Light), IconSizeDIP(19))
+					arrowIcon := item.ArrowIcon
+					if _, ok := parseSVG(arrowIcon); !ok {
+						arrowIcon = IconRightOutline
+					}
+					Icon(arrowIcon, IconColor(tok.Light), IconSizeDIP(19))
 				})
 			}
 		})
