@@ -5865,7 +5865,7 @@
 
 ### 239.4 边界
 
-- 只新增 `InputAutoFocus(bool)` 与 `TextAreaAutoFocus(bool)`（均默认 false）；true 在构建时调用一次 MyGo AutoFocus，由 beforeLayout 在元素已显示/可聚焦/非禁用时请求初始焦点；不实现持续抢焦/每次更新重聚焦。与 Round227 `SearchBarAutoFocus` 的机制相同但互不影响；Input 聚焦后可驱动既有 OnlyShowClearWhenFocus/清除显隐与 KeepFocus，未改 OnChange/OnSubmit/OnClear/ReadOnly/MaxLength/Password/ShowCount/Disabled/Form/样式/颜色/边框/布局；TextArea 不改 rows/count/maxLength 等。未新增原生 Input 的 onFocus/onBlur/onCompositionStart/onCompositionEnd/min/max/enterKeyHint/onEnterPress 等其它属性，也不改 SearchBar 的其它 props。
+- 只新增 `InputAutoFocus(bool)` 与 `TextAreaAutoFocus(bool)`（均默认 false）；true 在构建时调用一次 MyGo AutoFocus，由 beforeLayout 在元素已显示/可聚焦/非禁用时请求初始焦点；不实现持续抢焦/每次更新重聚焦。与 Round227 `SearchBarAutoFocus` 的机制相同但互不影响；Input 聚焦后可驱动既有 OnlyShowClearWhenFocus/清除显隐与 KeepFocus，未改 OnChange/OnSubmit/OnClear/ReadOnly/MaxLength/Password/ShowCount/Disabled/Form/样式/颜色/边框/布局；TextArea 不改 rows/count/maxLength 等。未新增原生 Input 的 onFocus/onBlur/onCompositionStart/onCompositionEnd/min/max/enterKeyHint/onEnterPress 等其它属性，也不改 SearchBar 的其它 props。（注：Round233 §241 已新增 InputOnFocus/InputOnBlur/TextAreaOnFocus/TextAreaOnBlur；此处 onFocus/onBlur 边界仅指 Round231 当轮。）
 - 未测 Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、初始隐藏后条件显示/AutoFocus 重来、多个 Input/TextArea/SearchBar 同时 AutoFocus 竞争、ReadOnly+AutoFocus、Password+AutoFocus、MaxLength/ShowCount/rows 与 AutoFocus 组合、Form/Dialog/Overlay/真实窗口焦点、真实 IME、外部按钮失焦/再次聚焦、按住清除时的焦点/回调计数、动态 Option、disabled 下 Type 尝试、键盘读屏及动画中间帧。测试仅 Light300×100 Input 与 Light300×140 TextArea（空值初始、一次 Type/Frame，Input 预填 abc+AllowClear 的清除显隐，Input/TextArea Disabled 不聚焦）；无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
 
 ## 240. Round 232：ant-mobile Empty 补齐自定义 image（新 Option EmptyImage(ui.Element)；有效节点替换内置插图并居中保留描述布局，零值/无效回落默认；不改 description/OnClick）（2026-12-28，goal round 232）
@@ -5888,3 +5888,33 @@
 
 - 只新增 `EmptyImage(ui.Element)`，有效元素替换内置空图并居中占位；零值（`ui.Element{}`；值类型不能传 nil）/无效元素回落默认。自定义图由调用方决定尺寸/内容/样式，不强制64×41；同尺寸时 description 位置不变，尺寸不同则按列布局自然变化（与上游直接节点相同）。不改 EmptyDescription（空串仍不显示）/EmptyOnClick/默认对齐/内边距24/默认图/颜色字号；未新增 imageStyle、string URL img、alt/lazy/onError 等其它上游 image 形态；上游 Empty 的 deprecated 状态不作更改。示例用 `ui.Element{}` 而非 nil（nil 不能作为 ui.Element 实参；本轮早期示例误写已改为零值）。
 - 未测 Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、自定义图不同宽高比/大图/远程URL字符串/损坏图/emoji/任意复杂节点、长/空/无 description、Empty在窄宽/不同对齐容器、EmptyOnClick 点击自定义图、多次重建 ReparentTo、动态 Option、多个 Empty 并存、读屏语义/键盘/动画。测试仅 Light300×160 与64×41纯红Box、一次初始图比较和像素采样。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 241. Round 233：ant-mobile Input/TextArea 补齐 onFocus/onBlur（新 Option InputOnFocus/InputOnBlur/TextAreaOnFocus/TextAreaOnBlur(func())；无事件对象；Input 先更新内部 focus 再回调、与清除显隐/AutoFocus 兼容；TextArea 透传；默认 nil 不改行为）（2026-12-28，goal round 233）
+
+### 241.1 对照、真实发现
+
+- antd-mobile 5.43.0 `input/input.d.ts:7` 的 `InputProps` 原生 Pick 包含 `onFocus`/`onBlur`；`input/input.js:77-86` 的 onFocus 先 `setHasFocus(true)` 再调用 `mergedProps.onFocus(e)`，onBlur 先 `setHasFocus(false)`、`checkValue()` 再 `mergedProps.onBlur(e)`。`text-area/text-area.d.ts:4` 同样 Pick `onFocus`/`onBlur`；`text-area/text-area.js:129-130` 直接透传 `props.onFocus`/`props.onBlur`。本地此前 Input 的 `field.OnFocus` 只在 `cfg.clear` 内创建内部 focus 信号，无用户回调 Option；TextArea 完全没有焦点回调入口。
+- MyGo `Element.OnFocus`（`ui/engine.go:1973-1980`）是单槽回调 `func(bool)`，所以 Input 必须把原有清除显隐的内部 focus 信号与用户 OnFocus/OnBlur 合并进同一个 field.OnFocus：先更新内部 focus，再按 in 调用用户回调，对齐上游 setHasFocus→用户回调的顺序。TextArea 只有用户回调，可直接挂接。
+
+### 241.2 实现
+
+- `ant-mobile/input.go:33-34` inputConfig 增 `onFocus`/`onBlur func()`；`:48-55` 新 `InputOnFocus(fn func())`/`InputOnBlur(fn func()) InputOption`（对应上游继承原生 onFocus/onBlur，本地无事件对象/参数）。`:184-200` 仅在 cfg.clear 时创建内部 `focus`；只要 cfg.clear 或任一用户回调非 nil，就设置单一 `field.OnFocus(func(in bool){...})`：先 `focus.Set(in)`（focus 非 nil 时），in=true 调 `cfg.onFocus()`，否则调 `cfg.onBlur()`。无回调/无 clear 的旧 Input 不挂任何 handler；清除 Dynamic 继续读同一 focus 信号，OnChange/OnClear/KeepFocus/ReadOnly/Password/MaxLength/Disabled/Form 路径不改。
+- `ant-mobile/input.go:257-258` textAreaConfig 增 onFocus/onBlur；`:276-282` 新 `TextAreaOnFocus(fn func())`/`TextAreaOnBlur(fn func()) TextAreaOption`；`:336-346` 任一回调非 nil 时 `field.OnFocus`：in=true 调 TextAreaOnFocus，in=false 调 TextAreaOnBlur。AutoFocus/ShowCount/MaxLength/rows/Style/Disabled/Form 不变。示例 `samples/mobile/demos_more.go:81` InputBasicDemo 追加 `InputOnFocus(nil)`/`InputOnBlur(nil)`，`samples/mobile/demos_official.go:397` TextAreaOfficial 追加 `TextAreaOnFocus(nil)`/`TextAreaOnBlur(nil)`，覆盖导出且默认无回调/画面不变。
+
+### 241.3 实测与验证
+
+- `ant-mobile/uiux_input_textarea_focus_callbacks_test.go:10 TestUIUXMobileInputFocusCallbacks`（Light300×100/140）：
+  - 未传 vs `InputOnFocus(nil)`+`InputOnBlur(nil)` Frame 后整图 `bytes.Equal`。
+  - q="abc"、InputAllowClear(true)、Column 内 Input+Button "外部"：初始 foci=0/blurs=0、不聚焦、Clear 隐藏；Focus("输入")→Frame 后 foci=1/blurs=0/Focused=true、Clear 可见；Click(loc().Clear) 后 q=""、foci仍1/blurs0/Focused=true、Clear 消失；Type("ab") 后 q="ab"、foci/blurs仍1/0/Focused=true；Click("外部")→Frame 后 foci=1/blurs=1/Focused=false/外部聚焦/q仍"ab"、Clear 隐藏；再次 Focus("输入")→foci=2/blurs=1/Focused=true。
+  - `InputAutoFocus(true)`+OnFocus/OnBlur+q="xyz"+AllowClear：NewTester 初始布局即 Focused("自动")=true、af=1/ab=0；Frame 后不变且 Clear 可见、q="xyz"；Click("外部自动") 后 af=1/ab=1、Focused=false（AutoFocus 也走同一用户 OnFocus 桥接）。
+  - 不启用 AllowClear 的 Input（focus 为 nil 但回调存在）：Focus("普通") 后 pf=1/pb=0/Focused=true；Click("外部普通") 后 pf=1/pb=1/Focused=false（用户回调独立工作）。
+- `ant-mobile/uiux_input_textarea_focus_callbacks_test.go:146 TestUIUXMobileTextAreaFocusCallbacks`（Light300×140/160）：
+  - 未传 vs `TextAreaOnFocus(nil)`+`TextAreaOnBlur(nil)` 整图 `bytes.Equal`。
+  - q=""、Column 内 TextArea+Button "外部区域"：初始 tf=0/tb=0、不聚焦；Focus("描述")→tf=1/tb=0/Focused=true；Type("xy")→q="xy"、计数仍1/0；Click("外部区域")→tf=1/tb=1/Focused=false/外部聚焦/q仍"xy"；再 Focus("描述")→tf=2/tb=1。
+  - `TextAreaAutoFocus(true)`+独立 af/ab 计数：初始布局即 Focused("自动描述")=true、af=1/ab=0；Frame 后不变；Click("外部自动区域") 后 af=1/ab=1、Focused=false。
+- 两条新测单独运行 PASS `0.03s`/`0.01s`（包1.158s），组合回归中显示 `0.01s`/`0.00s`；新测加既有 SearchBar/Input/TextArea 相关测试 PASS `0.597s`（`.audit/r233-input-textarea-focus-callbacks-formal.log`；含既有 Input/TextArea/清除/AutoFocus/InputOnClear 等，无回归）。完整 ant-mobile `19.639s` PASS、samples/mobile `2.213s` PASS；gofmt、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；apidiff 完整日志 97 行只有 Compatible changes（本轮 `InputOnFocus: added`、`InputOnBlur: added`、`TextAreaOnFocus: added`、`TextAreaOnBlur: added`，另含前轮未入基线项）、**无 Incompatible**；`TestSamplesCoverExportedAPI` PASS `5.609s`。golden 桌面1556/移动16不变，无 r233 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant25.926s、ant-mobile38.368s、samples45.563s、samples/mobile5.903s、docs/tutorial61.443s、habit-mobile18.451s、gallery11.202s、gallery-mobile3.833s、tools/docsite22.974s，其它包均ok）；第二次最终全仓全绿（ant23.277s、ant-mobile39.332s、samples45.206s、samples/mobile4.376s、docs/tutorial60.559s、habit-mobile14.641s、gallery7.998s、gallery-mobile2.253s、tools/docsite19.715s，其它包均ok）。
+
+### 241.4 边界
+
+- 只新增 `InputOnFocus/InputOnBlur/TextAreaOnFocus/TextAreaOnBlur(func())` 四个无参无事件对象回调（默认 nil 不改行为）。Input 内部 focus 信号仅 cfg.clear 时创建；有 clear 或任一回调时只挂一个合并 handler，先更新内部 focus 再调用户回调（对齐上游顺序）。清除 KeepFocus 不清焦点，不重复 OnBlur/OnFocus；AutoFocus 初始聚焦经同一路径触发一次用户 OnFocus；外部失焦/再次 Focus 各触发一次对应回调；无 clear 时用户回调独立工作。TextArea 直接转发 in=true/false 到两回调，无内部状态。未改 OnChange/OnClear/OnSubmit/clearable/onlyShowClearWhenFocus/ReadOnly/Password/MaxLength/ShowCount/Disabled/样式/布局；未新增原生 Input/TextArea 的 onCompositionStart/onCompositionEnd、onPaste、onClick、onKeyDown/onKeyUp、InputRef focus/blur 等接口，也不改 SearchBar 的焦点回调。
+- 未测 Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、disabled/ReadOnly/Password+回调组合、回调内改信号/重新 Focus/清空/抛错重入、按住清除/取消时回调计数、Form/Dialog/Overlay/真实窗口焦点、真实平台 IME 组合、多个字段间 Tab 切换/动态 Option、键盘读屏及动画中间帧。测试仅 Light300×100 Input、Light300×140/160 TextArea；Input 涵盖 q=abc+AllowClear 的 Focus→Clear→Type→外点→再 Focus、AutoFocus+q=xyz、无 AllowClear 回调；TextArea 涵盖空值 Focus→Type→外点→再 Focus、AutoFocus 初始焦点/外点。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。

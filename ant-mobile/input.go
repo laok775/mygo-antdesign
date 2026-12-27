@@ -30,6 +30,8 @@ type inputConfig struct {
 	password               bool
 	readonly               bool
 	autoFocus              bool
+	onFocus                func()
+	onBlur                 func()
 	maxLen                 int
 	label                  string
 }
@@ -42,6 +44,15 @@ func InputDisabled(b bool) InputOption { return func(c *inputConfig) { c.disable
 
 // InputOnChange 输入变化回调（每次输入边沿）。
 func InputOnChange(fn func()) InputOption { return func(c *inputConfig) { c.onChange = fn } }
+
+// InputOnFocus 输入框获得焦点回调（对应 antd-mobile Input 继承原生 onFocus）。
+// 本地回调无事件对象、无参数；内部焦点/清除状态先更新，再调用此回调。只读通知，
+// 不改输入/清除/焦点行为。
+func InputOnFocus(fn func()) InputOption { return func(c *inputConfig) { c.onFocus = fn } }
+
+// InputOnBlur 输入框失去焦点回调（对应 antd-mobile Input 继承原生 onBlur）。
+// 本地回调无事件对象、无参数；在内部焦点状态清假后调用，不改清除/焦点行为。
+func InputOnBlur(fn func()) InputOption { return func(c *inputConfig) { c.onBlur = fn } }
 
 // InputOnSubmit 键盘确认（Enter）。
 func InputOnSubmit(fn func()) InputOption { return func(c *inputConfig) { c.onSubmit = fn } }
@@ -170,11 +181,25 @@ func Input(value *ui.Signal[string], opts ...InputOption) ui.Element {
 		if cfg.disabled {
 			field.Disabled(true).DimDisabled(false)
 		}
+		var focus *ui.Signal[bool]
 		if cfg.clear {
-			focus := ui.NewSignal(false)
+			focus = ui.NewSignal(false)
+		}
+		if cfg.clear || cfg.onFocus != nil || cfg.onBlur != nil {
 			field.OnFocus(func(in bool) {
-				focus.Set(in)
+				if focus != nil {
+					focus.Set(in)
+				}
+				if in {
+					if cfg.onFocus != nil {
+						cfg.onFocus()
+					}
+				} else if cfg.onBlur != nil {
+					cfg.onBlur()
+				}
 			})
+		}
+		if cfg.clear {
 			row.Children(func() {
 				ui.Dynamic(func() {
 					if value.Get() == "" || cfg.readonly || (cfg.onlyShowClearWhenFocus && !focus.Get()) {
@@ -229,6 +254,8 @@ type textAreaConfig struct {
 	disabled    bool
 	onChange    func()
 	autoFocus   bool
+	onFocus     func()
+	onBlur      func()
 	rows        int
 	maxLen      int
 	showCount   bool
@@ -245,6 +272,14 @@ func TextAreaDisabled(b bool) TextAreaOption { return func(c *textAreaConfig) { 
 
 // TextAreaOnChange 输入变化回调。
 func TextAreaOnChange(fn func()) TextAreaOption { return func(c *textAreaConfig) { c.onChange = fn } }
+
+// TextAreaOnFocus 多行输入框获得焦点回调（对应 antd-mobile TextArea 继承原生
+// onFocus）。本地回调无事件对象、无参数；只读通知，不改输入/计数/焦点行为。
+func TextAreaOnFocus(fn func()) TextAreaOption { return func(c *textAreaConfig) { c.onFocus = fn } }
+
+// TextAreaOnBlur 多行输入框失去焦点回调（对应 antd-mobile TextArea 继承原生
+// onBlur）。本地回调无事件对象、无参数；只读通知，不改输入/计数/焦点行为。
+func TextAreaOnBlur(fn func()) TextAreaOption { return func(c *textAreaConfig) { c.onBlur = fn } }
 
 // TextAreaAutoFocus 初始布局时自动聚焦多行输入框（antd-mobile TextArea 继承
 // 原生 autoFocus，默认 false）。通过 MyGo AutoFocus 于布局前请求焦点；未显示
@@ -297,6 +332,17 @@ func TextArea(value *ui.Signal[string], opts ...TextAreaOption) ui.Element {
 		field := ui.TextAreaBase(value)
 		if cfg.autoFocus {
 			field.AutoFocus()
+		}
+		if cfg.onFocus != nil || cfg.onBlur != nil {
+			field.OnFocus(func(in bool) {
+				if in {
+					if cfg.onFocus != nil {
+						cfg.onFocus()
+					}
+				} else if cfg.onBlur != nil {
+					cfg.onBlur()
+				}
+			})
 		}
 		field.Placeholder(cfg.placeholder)
 		if cfg.rows > 0 {
