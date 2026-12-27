@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Round 183：ant-mobile Selector 补齐 showCheckMark（新 Option 控制选中项右下角勾选三角；默认true；false仅隐藏勾仍保留选中态/点击）（2026-12-27，goal round 183）
+
+- **对照/发现**：上游`selector.js:12-16`默认`showCheckMark:true`，`:63-65`仅`active && props.showCheckMark`时渲染右下20×16主色三角+白勾；本地`selector.go:341-359`只要选中就无条件Draw，没有隐藏开关，调用方无法保留Wathet底/主色字而隐藏勾选标记。
+- **实现**：`ant-mobile/selector.go:193,248` selectorConfig增`showCheckMark`并在selectorOf默认true；`:218`新增公开Option `SelectorShowCheckMark(b bool)`（nil仍跳过）；`:351` Draw条件`!isActive(idx) || !cfg.showCheckMark`。false仅隐藏三角/白勾，Wathet底、主色字、Selected/Role、禁用、点击/键盘、单选取消/多选切换、OnChange及网格/换行全不变。Selector与SelectorMulti共用。示例`demos_official.go:470-471`显式传true（默认同视觉，供docs覆盖）。
+- **验证**：新`ant-mobile/uiux_selector_check_mark_test.go:10 TestUIUXMobileSelectorShowCheckMark` Light300×120：默认与显式true整图逐字节相同；右下最后15×16区精确主色像素默认/true≥20、false为0；三者Wathet选中底仍在；false甲Selected+Focusable、文案在，点乙后信号1且乙Selected/甲false、乙主色像素仍0。既有7个Selector/可访问测试PASS，目标包1.205s `.audit/r193-selector-checkmark-formal.log`。完整ant-mobile PASS35.044s、samples/mobile PASS2.108s；docs覆盖PASS5.868s；gofmt/diff-check/vet/internal check过、lint0；apidiff仅兼容新增SelectorShowCheckMark无Incompatible；golden桌面1556/移动16不变、无r193探针。
+- **门禁/边界**：第一次最终全仓全绿（ant33.878s、ant-mobile54.516s、samples92.078s、samples/mobile5.368s、docs/tutorial101.416s、habit-mobile15.727s、gallery9.644s、gallery-mobile3.772s等），第二次最终全仓全绿（ant39.025s、ant-mobile51.110s、samples62.738s、samples/mobile10.447s、docs/tutorial73.037s、habit-mobile18.364s、gallery12.904s、gallery-mobile8.334s等）。只补showCheckMark布尔开关，不改既有签名/默认true/37px几何/选中颜色/点击逻辑/可访问语义；仅隐藏图形，无动画；不支持上游description/ReactNode label、fieldNames、自定义CheckMark/icon回调或泛型值，仅字符串项。像素实证只Light300×120默认字体单选，多选像素/Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/禁用选中+隐藏/长文案/窄屏/DPR未另测；无独立golden；旧backlog保留，goal active，审计§191。
+
 ### Round 182：ant-mobile ResultPage 新增完整形态 ResultPageWith（头部状态图标/标题/描述/详情折叠/主次按钮；保留旧简版）（2026-12-27，goal round 182）
 
 - **对照/发现**：上游`result-page.js/css/d.ts`是完整整页结果（主色大圆背景、状态图标、标题/描述、details超过3条折叠、底部主/次按钮），d.ts公开primaryButtonText/secondaryButtonText与on*Click、--background-color。本地旧`ResultPage(content)`仅SafeArea+居中包装，示例手工用Result/Button仿造局部，缺头部/详情折叠/内置按钮区。

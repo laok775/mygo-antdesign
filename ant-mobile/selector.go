@@ -186,10 +186,11 @@ func CheckList(sel *ui.Set[int], items []string, opts ...CheckListOption) ui.Ele
 type SelectorOption func(*selectorConfig)
 
 type selectorConfig struct {
-	multiple bool
-	columns  int
-	onChange func(index int)
-	disabled []bool
+	multiple      bool
+	columns       int
+	onChange      func(index int)
+	disabled      []bool
+	showCheckMark bool
 }
 
 // SelectorMultiple 多选模式。SelectorMulti 默认已开启多选；仅在需要把
@@ -211,10 +212,18 @@ func SelectorDisabled(disabled []bool) SelectorOption {
 	return func(c *selectorConfig) { c.disabled = disabled }
 }
 
+// SelectorShowCheckMark 是否显示选中项右下角的主色勾选三角（antd-mobile
+// showCheckMark，默认 true）；false 只隐藏勾选标记，选中底色、文字色与
+// 点击/可访问选中态不变。
+func SelectorShowCheckMark(b bool) SelectorOption {
+	return func(c *selectorConfig) { c.showCheckMark = b }
+}
+
 // Selector 受控单选选择器（antd-mobile Selector 形态：FillContent 小卡片
 // padding 8px 16px、圆角 2px、字号 15px；选中 Wathet 底 + 主色字 + 右下角
 // 20×16 主色勾选三角；默认横向流式换行间距 12px，SelectorColumns 指定列数
-// 时按 8px 间距等宽网格；再次点击当前项取消选中，信号置 -1）：
+// 时按 8px 间距等宽网格；再次点击当前项取消选中，信号置 -1；
+// SelectorShowCheckMark(false) 可隐藏右下角勾选三角）：
 //
 //	cur := ui.NewSignal(0)
 //	antmobile.Selector(cur, []string{"选项甲", "选项乙", "选项丙"})
@@ -236,7 +245,7 @@ func SelectorMulti(selected *ui.Set[int], items []string, opts ...SelectorOption
 }
 
 func selectorOf(sig *ui.Signal[int], set *ui.Set[int], items []string, opts []SelectorOption) ui.Element {
-	cfg := selectorConfig{}
+	cfg := selectorConfig{showCheckMark: true}
 	for _, o := range opts {
 		if o != nil {
 			o(&cfg)
@@ -339,7 +348,7 @@ func selectorOf(sig *ui.Signal[int], set *ui.Set[int], items []string, opts []Se
 		})
 		// 右下角主色勾选三角 + 白色对勾（selector.css check-mark）。
 		item.Draw(func(p *ui.Painter, r ui.Rect) {
-			if !isActive(idx) {
+			if !isActive(idx) || !cfg.showCheckMark {
 				return
 			}
 			var tri ui.Path

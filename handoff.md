@@ -676,6 +676,12 @@
 - **验证**：`go test ./ant -run Progress -count=1`、`go test ./ant-mobile -count=1`（含 Progress success/渐变与 16 张 mobile golden）通过；gofmt、git diff --check 干净。docs20 §117、CHANGELOG Round109。无 golden/API/行为变化。
 - **仍保留**：Notification 600ms/200ms 容器高度、Menu 几何（本地无独立 Menu 状态）、ghost 退场内容子树、ReduceMotion 等旧 backlog 不变；整体 goal active。
 
+### Round 183（goal round 183，2026-12-27）
+
+- **发现/实现**：上游Selector default showCheckMark true、仅选中且true时绘右下20×16主色三角+白勾；本地无开关总绘。`ant-mobile/selector.go:193,248` selectorConfig加showCheckMark并默认true；`:218`新Option `SelectorShowCheckMark(b bool)`；`:351` Draw仅isActive且showCheckMark时绘。false保留Wathet底/主色字/Selected/Focusable/点击键盘/取消多选/OnChange/网格换行全不变。示例demos_official.go:470-471显式true供docs覆盖，视觉不变。
+- **验证**：`ant-mobile/uiux_selector_check_mark_test.go:10 TestUIUXMobileSelectorShowCheckMark` Light300×120默认/true整图bytes.Equal；右下最后15×16精确Primary像素默认/true≥20、false0；Wathet底保留；false甲Selected+Focusable、点乙后signal1且乙selected/甲false/乙主色像素0。既有7个Selector/可访问测试PASS，目标1.205s `.audit/r193-selector-checkmark-formal.log`。完整ant-mobile35.044s PASS、samples/mobile2.108s PASS、docs覆盖5.868s；gofmt/vet/internal check/lint0/diff-check过，apidiff仅兼容新增SelectorShowCheckMark，golden1556/16不变、无r193探针。第一次最终全仓全绿（ant33.878s、ant-mobile54.516s、samples92.078s、samples/mobile5.368s、docs/tutorial101.416s、habit-mobile15.727s、gallery9.644s、gallery-mobile3.772s等），第二次最终全仓全绿（ant39.025s、ant-mobile51.110s、samples62.738s、samples/mobile10.447s、docs/tutorial73.037s、habit-mobile18.364s、gallery12.904s、gallery-mobile8.334s等）。
+- **边界**：只补showCheckMark布尔开关，不改默认/几何/颜色/交互/语义；false只隐藏三角与白勾，无动画；未收description/ReactNode label/fieldNames/自定义CheckMark/泛型值。像素只Light300×120单选，多选及Dark/Compact/HighContrast/RTL/RM/禁用+隐藏/长文案/窄屏/DPR未另测，无独立golden；旧backlog保留，goal active，审计§191。
+
 ### Round 182（goal round 182，2026-12-27）
 
 - **发现/实现**：上游`result-page.js/css/d.ts`为完整整页结果（主色大圆、状态图标、标题/描述、details超过3条折叠、主/次按钮），本地旧`ResultPage(content)`仅SafeArea+居中。保留旧入口不动，新增`ant-mobile/resultpage.go:100 ResultPageWith(content func(), opts ...ResultPageOption)`及ResultPageDetail/Option/Status/Title/Description/Icon/Details/PrimaryButton/SecondaryButton/BackgroundColor（:9-69）。根Draw按header实宽比例画440vw大圆下弧(:129-141)，白32px图标/FontSize10标题/60%白FontSize6描述，details前3条可展开/折起(:176-215)，正文上移100(:221-229)，底部次前主后Large solid Block按钮(:231-255)。全走MobileToken/既有Button，未改MyGo。非golden的samples/mobile ResultPageDemo升620px完整两态并覆盖全部新导出，末尾保留200px旧ResultPage示例供inventory。

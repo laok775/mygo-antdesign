@@ -4638,3 +4638,27 @@
 - 本轮只新增 `ResultPageWith` 完整形态，不改旧 `ResultPage(content)` 的签名/样式/居中行为；旧调用不会自动变成新布局，调用方需迁移到 With。没有强制校验 title，只按空字符串省略标题/描述/按钮；未加默认按钮或默认正文卡片，正文仍由调用方传入。
 - 只收字符串（title/description/details Label/Value/按钮文案）与同步 `func()` 回调；不收 ReactNode/自定义元素进入 details/标题、不接受 Promise/异步错误流或事件对象、不实现 `renderText` 等额外扩展。`--background-color` 在本实现为 `s.Color`，不支持图片等其他 CSS background；大圆底弧是按头部实宽与上游440vw比例近似并用 `Painter.Fill` 绘制，不是上游 CSS/DOM 原生层，极端宽度/缩放/折行未验证。
 - 仅回归/目检 Light390×620 默认字体（以及既有全包移动测试的 Light+Dark 16 golden，未动相关控件），未逐一看 Dark/Compact/HighContrast/自定义主色/`ResultPageBackgroundColor` 自定义图、RTL/ReduceMotion/长文案换行/截断/不同 DPR/窄屏；未验证滚动或键盘焦点顺序、动效/过渡（上游结果页本身以静态布局为主）。未新增独立 golden。旧backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体goal active。
+
+## 191. Round 183：ant-mobile Selector 补齐 showCheckMark（新 Option 控制选中项右下角勾选三角；默认true；false仅隐藏勾仍保留选中态/点击）（2026-12-27，goal round 183）
+
+### 191.1 对照、真实发现
+
+- antd-mobile 5.43.0 `components/selector/selector.js:12-16` defaultProps 含 `showCheckMark: true`；`:63-65` 仅在 `active && props.showCheckMark` 时创建 `.adm-selector-check-mark-wrapper`（右下角20×16主色三角与白色小勾，`selector.css:50-67`）；未选中项从不显示。因此这是选中项可见的勾选标记配置，不只是装饰常量。
+- 本地 [ant-mobile/selector.go:341-359](<E:/Project2026/mygo-antdesign/ant-mobile/selector.go#L341-L359>) 的 `item.Draw` 只要 `isActive(idx)` 就无条件画主色右下三角+白勾，没有 `showCheckMark` 入口；调用方想隐藏勾选标记但保留 Wathet 底/主色字的选中反馈时只能放弃控件或自行改样式。这是配置面与视觉状态缺项，范围独立。
+
+### 191.2 实现
+
+- `ant-mobile/selector.go:188-194` `selectorConfig` 增 `showCheckMark bool`；`:248` `selectorOf` 默认初始化为 `true`（Selector、SelectorMulti 及其单选/多选路径共用）；新公开 Option `SelectorShowCheckMark(b bool)`（:218，antd showCheckMark，默认true；false关闭）。nil Option 仍跳过；无新依赖、未改 MyGo。
+- `:351` `item.Draw` 条件改为 `if !isActive(idx) || !cfg.showCheckMark { return }`：false 只跳过右下20×16三角和白色对勾，选中项 `Background(tok.Wathet)`、主色字、`AccessSelected`/RoleListItem、禁用40%、`OnClick`/键盘 Enter/Space、单选取消/多选切换与 `SelectorOnChange` 全部保留。SelectorShowCheckMark(true) 与不传 Option 逐像素相同。SelectorColumns 网格与流式换行均走同一 makeItem，两形态都生效。
+- 示例 [samples/mobile/demos_official.go:470-471](<E:/Project2026/mygo-antdesign/samples/mobile/demos_official.go#L470-L471>) 给既有三列单选 Selector 显式追加 `SelectorShowCheckMark(true)`（与默认一致，静态/截图不变，供 docs 导出覆盖）。
+
+### 191.3 正式回归与验证
+
+- 新 `ant-mobile/uiux_selector_check_mark_test.go:10 TestUIUXMobileSelectorShowCheckMark`：Light300×120；同时建默认（不传）、`SelectorShowCheckMark(true)`、`SelectorShowCheckMark(false)` 三个 tester，初始均选中第一项；默认与显式 true 的整张 `Image().Pix` 用 `bytes.Equal` 逐字节一致；按 AccessByRole(RoleListItem,"选项甲") 的 `Bounds` 在右下最后15×16像素区精确统计 `tok.Primary`：默认/true各≥20个，false为0；三者选中项左上内部采样仍为 `tok.Wathet`；false 的甲仍 `Selected` 且 `Focusable`，两项文案仍在；`Click("选项乙")` 后信号变1、甲 Selected false/乙 true、乙右下主色像素也为0（排除只是状态未迁移的假绿）。既有 `TestSelectorSelect`/`TestSelectorNilSignal`/`TestSelectorDeselect`/`TestSelectorMultiGrid`/`TestSelectorMultiDefaultsMultiple`/`TestSelectorMultiSingleCancelReportsMinusOne`/`TestA11ySelectorSelectedState` PASS；目标回归包1.205s `.audit/r193-selector-checkmark-formal.log`。
+- 完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS35.044s、`go test ./samples/mobile -count=1 -timeout 300s` PASS2.108s；`go test ./tools/docsite -run '^TestSamplesCoverExportedAPI$' -count=1` PASS5.868s。gofmt clean、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；`ant-mobile` apidiff 0 仅列兼容新增 `SelectorShowCheckMark: added`、无 Incompatible；桌面1556/移动16 golden不变、无 r193 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant33.878s、ant-mobile54.516s、samples92.078s、samples/mobile5.368s、docs/tutorial101.416s、habit-mobile15.727s、gallery9.644s、gallery-mobile3.772s、tools/docsite20.820s，其它包均ok）；第二次最终全仓全绿（ant39.025s、ant-mobile51.110s、samples62.738s、samples/mobile10.447s、docs/tutorial73.037s、habit-mobile18.364s、gallery12.904s、gallery-mobile8.334s、tools/docsite22.819s，其它包均ok）。
+
+### 191.4 边界
+
+- 本轮只补 `showCheckMark` 布尔开关；不改 Selector/SelectorMulti 的既有签名、默认 true、37px 几何/底色/文字色/禁用、点击与取消/多选逻辑、可访问语义、网格/换行布局。仅隐藏右下角图形，不新增动画（上游该项为条件渲染，无 CSS transition）；选项名按上游 camelCase 转 Go 导出，无 `With`/Opt 后缀。
+- 仍不收上游 `description`/ReactNode label、`fieldNames` 自定义、任意 V 泛型值或自定义 CheckMark 图形/`icon` 渲染回调；仅支持本地既有 []string 字符串项。无独立 golden/截图；像素实证仅 Light300×120 默认字体单选（多选同一 makeItem 代码路径仅由既有功能测试覆盖，未另测像素）；未测 Dark/Compact/HighContrast/自定义主题或 Wathet/主色、RTL、ReduceMotion、禁用选中+隐藏组合、长文案换行/窄屏、不同 DPR 或 hover/focus 与隐藏的组合。
+- 旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
