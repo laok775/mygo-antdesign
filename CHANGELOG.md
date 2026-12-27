@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Round 174：ant-mobile PasscodeInput 错误抖动逐段对齐 CSS ease-in-out（旧MyGo关键帧默认Linear；3×100ms不变）（2026-12-27，goal round 174）
+
+- **对照/发现**：antd `passcode-input.css:44`（`:73`同）`animation:100ms ease-in-out 0s 3 ... adm-shake-horizontal`，关键帧0,-4,5,-1,8,0,-8,1,-5,4,0每10ms；本地misc.go shake.Play关键帧只有At/Value无Ease→MyGo文档`Ease nil=Linear`，每10ms段直线折线而非CSS每段ease-in-out(.42,0,.58,1)。Repeat:2=首发+2=3次100ms正确，值/时长没改。Tester虚拟时钟+outer.Bounds.X实物：旧Linear偏差1.065px。
+- **实现**：`motion.go:56`新增内部`easeInOutCSS=cubicBezier(.42,0,.58,1)`；`misc.go:85-103` frames保留At/Value，i从1起设`frames[i].Ease=easeInOutCSS`，`Repeat:2`不变。只改错误抖动段曲线；无API/布局/外观/时长/回调变化。
+- **验证**：新增`uiux_passcode_shake_motion_test.go:38 TestUIUXMobilePasscodeShakeEasing`，用`c.Now`虚拟时钟+outer实际Pose X对每采样点比对CSS期望；正式`.audit/r183-passcode-shake-formal.log`: stop304ms samples18 baseX24 maxErrEase0.000px oldLinearErr1.065px；断言ease≤.12px且旧线性≥.5px。旧/新probe `.audit/r183-passcode-shake-{before,after}.log`（r183 probe已删）；Dropdown开合已真动（`.audit/r183-dropdown-motion-before.log`，probe删、未改Dropdown）。
+- **门禁/边界**：既有Passcode test全PASS；完整ant-mobile PASS16.062s；gofmt/vet/internal check/lint0/apidiff无变化/docsite覆盖过；golden预期1556+16不变；第一次最终全仓全绿（ant23.751s、ant-mobile38.516s、samples45.459s、docs/tutorial50.759s、habit-mobile13.956s等），第二次最终全仓全绿（ant27.918s、ant-mobile45.160s、samples53.355s、docs/tutorial62.988s、habit-mobile14.455s等）。仅Light300×120默认字体初始error抖动；caret blink/其它动画未改；Dark/Compact/RM/DPI未逐帧；旧backlog、ImageViewer/PageView等未做项保留，goal active，审计§182。
+
 ### Round 173：ant-mobile Collapse 箭头旋转方向对齐 antd rotate(-180deg)（由+180改逆时针；中点方向像素回归）（2026-12-27，goal round 173）
 
 - **对照/发现**：antd `collapse.css:2-10`箭头 `transform:rotate(0)`→active `rotate(-180deg)`，`transition:all ease .3s`；MyGo Rotate正角顺时针。本地`collapse.go`旧`Rotate:180`导致展开/收起中间帧与antd镜像，终态±180重合静态截屏看不出。探针Light390×200箭头Light像素、排除#eee底线：旧+180近90°帧tipDelta=-3.27/-3.56（左尖）；高度spring另核实：MyGo transition.go:590把propCollapse夹[0,1]，红盒探针展开0→22→60→90→109→120、收起120→96→58→28→9→0无越界，故不改高度spring。ImageViewer slides.js tension250 clamp vs PageView ui.Snappy无侵入替换，登记未做。

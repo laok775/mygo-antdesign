@@ -676,6 +676,13 @@
 - **验证**：`go test ./ant -run Progress -count=1`、`go test ./ant-mobile -count=1`（含 Progress success/渐变与 16 张 mobile golden）通过；gofmt、git diff --check 干净。docs20 §117、CHANGELOG Round109。无 golden/API/行为变化。
 - **仍保留**：Notification 600ms/200ms 容器高度、Menu 几何（本地无独立 Menu 状态）、ghost 退场内容子树、ReduceMotion 等旧 backlog 不变；整体 goal active。
 
+### Round 174（goal round 174，2026-12-27 15:xx）
+
+- **发现**：antd `passcode-input.css:44` shake `100ms ease-in-out 0s 3`；本地misc.go关键帧只有At/Value、Ease nil→MyGo文档Linear，每10ms段是直线而非CSS每段ease-in-out(.42,0,.58,1)。Repeat:2=共3次；值/时长正确。
+- **实现**：`motion.go:56`新增内部`easeInOutCSS=cubicBezier(.42,0,.58,1)`；`misc.go:85-103`从i=1给到达关键帧Ease，保留At/Value/Repeat2。只改错误抖动段曲线。
+- **验证**：新增`uiux_passcode_shake_motion_test.go:38 TestUIUXMobilePasscodeShakeEasing`（c.Now虚拟时钟+outer.Bounds X，逐段CSS公式）；log`.audit/r183-passcode-shake-formal.log`: stop304ms samples18 baseX24 maxErrEase0.000 oldLinearErr1.065，阈值ease≤.12且旧linear≥.5。旧/新probe `.audit/r183-passcode-shake-before.log`/after（probe已删）。Dropdown探针开合已真动（`.audit/r183-dropdown-motion-before.log`）无需改，已删。
+- **门禁/边界**：既有Passcode tests PASS；完整ant-mobile PASS16.062s；gofmt/vet/internal check/lint0/apidiff/docsite覆盖过；golden1556+16预期不变；第一次最终全仓全绿（ant23.751s、ant-mobile38.516s、samples45.459s、docs/tutorial50.759s、habit-mobile13.956s等），第二次最终全仓全绿（ant27.918s、ant-mobile45.160s、samples53.355s、docs/tutorial62.988s、habit-mobile14.455s等）。仅Light300×120默认字体初始error；caret blink/其它动画未改；Dark/Compact/RM/DPI未逐帧；旧backlog、ImageViewer/PageView保留，goal active，审计§182。
+
 ### Round 173（goal round 173，2026-12-27 15:xx）
 
 - **发现**：antd collapse.css箭头0→active rotate(-180deg)，transition all ease .3s；MyGo Rotate正角顺时针，本地+180中途镜像。探针Light390×200右端箭头像素不计#eee底线：旧+180近90°帧tipDelta=-3.27/-3.56（左尖）。

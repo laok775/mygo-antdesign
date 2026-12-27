@@ -82,7 +82,7 @@ func PasscodeInput(code *ui.Signal[string], opts ...PasscodeOption) ui.Element {
 	// 错误抖动：antd-mobile adm-shake-horizontal 100ms × 3（位移序列）。
 	shake := ui.NewAnimated(0, ui.Animation{})
 	if cfg.error {
-		shake.Play([]ui.Keyframe{
+		frames := []ui.Keyframe{
 			{At: 0, Value: 0},
 			{At: 10 * time.Millisecond, Value: -4},
 			{At: 20 * time.Millisecond, Value: 5},
@@ -94,7 +94,13 @@ func PasscodeInput(code *ui.Signal[string], opts ...PasscodeOption) ui.Element {
 			{At: 80 * time.Millisecond, Value: -5},
 			{At: 90 * time.Millisecond, Value: 4},
 			{At: 100 * time.Millisecond, Value: 0},
-		}, ui.KeyframeOptions{Repeat: 2})
+		}
+		// CSS animation-timing-function applies ease-in-out to every segment
+		// between keyframes; MyGo Keyframe.Ease nil would interpolate linearly.
+		for i := 1; i < len(frames); i++ {
+			frames[i].Ease = easeInOutCSS
+		}
+		shake.Play(frames, ui.KeyframeOptions{Repeat: 2})
 	}
 
 	// 外框：1px 描边、圆角 8、overflow hidden；聚焦 / 错误切换描边与 2px 光晕。

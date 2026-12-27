@@ -4423,3 +4423,28 @@
 
 - 本轮只改Collapse箭头旋转路径方向（及注释）；不改旋转时长/缓动、终态、尺寸/颜色/字重、高度展开收起（已验证无可见clamp偏差）、禁用/键盘/内容/API。实证仅Light standard390宽、标题“高级”、默认字体与300ms；Dark/Compact/高对比、自定义主题、ReduceMotion、不同DPI未另逐帧，也不声称逐帧角度/整条曲线与浏览器像素一致（只测中点方向）。
 - 仍开放的勘察项：ImageViewer的mobile.PageView使用MyGo `ui.Snappy`（非antd slides tension250 clamp），本轮未改；Collapse原spring未套clamp但MyGo对collapse进度已夹取；Mask/ScrollMask clamp、其它旧backlog（Notification容器、Menu inline、ghost退场内容子树、Tooltip离开延迟、TextInput长值滚动、其它未移植API等）保留，整体goal active。
+
+## 182. Round 174：ant-mobile PasscodeInput 错误抖动逐段对齐 CSS ease-in-out（旧MyGo关键帧默认Linear；3×100ms不变）（2026-12-27，goal round 174）
+
+### 182.1 对照、真实发现
+
+- antd-mobile 5.43.0 `passcode-input/passcode-input.css:44`（错误态，另一处`:73`同）`animation: 100ms ease-in-out 0s 3 normal none running adm-shake-horizontal`；`:103-107` 关键帧按时间百分比给X位移，本地已正确映射为0..100ms的序列 `0,-4,5,-1,8,0,-8,1,-5,4,0`（每10ms一个，共100ms），`Repeat:2`在MyGo是“首次后再重复2次”=共3次300ms，与CSS iteration-count3一致。
+- 本地 `misc.go:83-103` 用 `ui.Animated.Play([]ui.Keyframe...)`，旧的关键帧只有At/Value、没有Ease。MyGo `Keyframe`文档明确“Ease is the curve of the segment arriving at this frame, Linear when nil”；所以每个10ms段是线性折线，而CSS `animation-timing-function:ease-in-out`（`cubic-bezier(0.42,0,0.58,1)`）应用于每两帧之间。问题在**曲线**，不在位移值、关键帧时间或循环次数。
+- 用Tester虚拟时钟`c.Now()`与 `outer.Bounds().X` 实测（Light、`PasscodeInput(code, PasscodeLength(6), PasscodeError(true))`、300×120）：旧Linear的同帧位移是直线插值折线，逐帧模型最大偏差 `1.065px`；尤其开头几帧相对位移与CSS ease-in-out不同。`NewTester`已有首个16ms帧，正式测试以view构建时的虚拟时刻为origin，采样至 `stop=304ms`（18个anim帧，最后一次Frame到304ms才停）。
+
+### 182.2 实现
+
+- `ant-mobile/motion.go:56`新增包内 `easeInOutCSS = cubicBezier(0.42, 0, 0.58, 1)`（注释列到常用动效曲线；不新增导出API）；保留既有easeCSS/easeMdBaz。
+- `ant-mobile/misc.go:85-103`：保留原 `frames` 的At/Value与 `Repeat:2`，从i=1起给每个到达帧`frames[i].Ease=easeInOutCSS`（0ms首帧无需到达曲线），再`shake.Play(frames, ui.KeyframeOptions{Repeat:2})`。仅错误抖动的段插值改变；无位移/时长/样式/布局/回调/API变化。
+
+### 182.3 验证
+
+- 新增 `ant-mobile/uiux_passcode_shake_motion_test.go`：`:12-13`原序列常量；`:15 uiuxPasscodeShakeOffset(t,ease)`按CSS cubic-bezier逐段算期望（ease=false为旧Linear对照）；`:38 TestUIUXMobilePasscodeShakeEasing`在Light300×120记录每Frame的虚拟时刻与outer真实Pose X，待动画停止后以终态X24为基准，逐样比对ease-in-out期望与旧Linear期望。
+- 正式日志`.audit/r183-passcode-shake-formal.log`：`stop=304ms samples=18 baseX=24.00 maxErrEase=0.000px oldLinearErr=1.065px`，断言`maxErrEase<=0.12px`且旧线性误差`>=0.5px`（确保回归能区分）；并断言最后`tt.Animating=false`、300ms附近停稳、至少15个采样帧覆盖三次循环。
+- 旧/新探针日志（以NewTester后首次采样为相对t0）：`.audit/r183-passcode-shake-before.log` 旧Linear前3帧outer X=`25.4→24.8→25.6`；`.audit/r183-passcode-shake-after.log` 新ease-in-out同帧=`26.013→23.735→24.653`（基准终态X24）；临时`r183_passcode_shake_probe_test.go`已删。另临时测了Dropdown开/关（`.audit/r183-dropdown-motion-before.log`）：打开已真滑入、关闭也有约14帧退场/遮罩淡出，不是旧Popup缺陷；对应`r183_dropdown_motion_probe_test.go`已删、未改Dropdown。
+- 既有PasscodeInput/Password/Nil/NoStrayCaret/PasscodeErrorState测试全PASS；完整`go test ./ant-mobile -count=1 -timeout 300s` PASS16.062s。静态门禁全过：gofmt clean、git diff --check、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues、ant/ant-mobile apidiff无本轮变化、docsite `TestSamplesCoverExportedAPI`。无示例/静态布局变化，桌面1556张与移动16张golden预期不变。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant23.751s、ant-mobile38.516s、samples45.459s、samples/mobile8.098s、docs/tutorial50.759s、habit-mobile13.956s、gallery13.066s、gallery-mobile4.176s，其它包均ok）；第二次最终全仓全绿（ant27.918s、ant-mobile45.160s、samples53.355s、samples/mobile5.940s、docs/tutorial62.988s、habit-mobile14.455s、gallery10.522s、gallery-mobile4.935s，其它包均ok）。
+
+### 182.4 边界
+
+- 本轮只改PasscodeInput错误抖动的关键帧段曲线与新增内部常量；不改错误抖动序列值/100ms×3/Repeat语义、PasscodeInput其它外观/焦点/输入/禁用/密码掩码/API，也不改OneTimeCodeInput自身caret blink/其它CSS动画（仍沿用MyGo实现）。`PasscodeError(true)`静态选项的行为不变。
+- 实证仅Light300×120默认字体、初始已error的构建时抖动；Dark/Compact/HighContrast、自定义主题、ReduceMotion、不同DPI、运行中动态触发错误（若将来支持）未另逐帧。MyGo关键帧曲线按CSS cubic-bezier(.42,0,.58,1)匹配，不声称带浏览器反锯齿逐像素相等。旧backlog（Notification容器、Menu inline、ghost退场内容子树、Tooltip离开延迟、TextInput长值滚动、其它未移植API等）与ImageViewer/PageView等未做项保留，整体goal active。

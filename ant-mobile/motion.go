@@ -49,8 +49,10 @@ func cubicBezier(x1, y1, x2, y2 float64) func(float32) float32 {
 // antd-mobile 常用动效曲线：
 //   - CSS 默认 ease（cubic-bezier(0.25,0.1,0.25,1)）：Switch / Rate / Progress /
 //     Collapse 箭头等 transition 未显式指定 timing-function 的样式；
+//   - CSS ease-in-out（cubic-bezier(0.42,0,0.58,1)）：PasscodeInput 错误抖动；
 //   - 品牌曲线 cubic-bezier(0.645,0.045,0.355,1)：Segmented 切换。
 var (
-	easeCSS   = cubicBezier(0.25, 0.1, 0.25, 1)
-	easeMdBaz = cubicBezier(0.645, 0.045, 0.355, 1)
+	easeCSS      = cubicBezier(0.25, 0.1, 0.25, 1)
+	easeInOutCSS = cubicBezier(0.42, 0, 0.58, 1)
+	easeMdBaz    = cubicBezier(0.645, 0.045, 0.355, 1)
 )
