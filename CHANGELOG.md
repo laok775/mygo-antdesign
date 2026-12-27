@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Round 184：ant-mobile Tabs 补齐 activeLineMode 墨条宽度模式（TabsActiveLineMode / Kind / Auto·Full·Fixed；默认auto不变；fixed固定30px居中）（2026-12-27，goal round 184）
+
+- **对照/发现**：上游`tabs.js:19,107-118,261` activeLineMode默认auto：auto=内部tab文字宽/left，full=外层wrapper宽/left（含左右各12px），fixed=30px居中；本地旧tabs.go总按start+12、宽-24算，等同auto却无配置入口，无法铺满整页签或固定30px，是可见指示器几何缺项。
+- **实现**：`ant-mobile/tabs.go:20,23-25,36,59` 新类型TabsActiveLineModeKind、常量TabsActiveLineAuto/Full/Fixed、tabsConfig.activeLineMode、Option `TabsActiveLineMode(mode TabsActiveLineModeKind)`；`:282-286` 墨条Effect按模式算tx/tw（auto原公式、Full start/整宽、Fixed dip30居中、未知回落auto），保留初帧Jump/后续clamped inkSpring与滚动；其它页签几何/颜色/点击/键盘/禁用/内容/滚动不变，默认与显式Auto逐像素相同。`samples/mobile/demos_extra.go:567 TabsDemo` 保留原面板示例并追加可交互auto/full/fixed模式选择（实际使用类型/三常量/Option，未改注册数）。
+- **验证**：新`ant-mobile/uiux_tabs_active_line_mode_test.go:15 TestUIUXMobileTabsActiveLineModes` Light390×140：默认与Auto整图bytes.Equal；四子测auto/full/fixed/unknown，按RoleTab Bounds算几何、uiuxMobileTabsInk纯主色内芯扫描（圆角抗锯齿使实心宽=几何−2，±1容差）：首页实心32/56/28，点更长标题并停稳后auto/full变宽66/90、fixed保持28且居中迁移、selected==1。既有InkClamped/ScrollClamped(Tabs/Capsule/Jumbo)及全部Tabs族测试PASS，目标最终1.119s `.audit/r194-tabs-line-mode-formal.log`。完整ant-mobile PASS44.816s、samples/mobile PASS3.295s；docs覆盖7.314s、unknown追加后最终5.481s；gofmt/diff-check/vet/internal check/lint0过；apidiff仅5项Compatible added（Kind/Option/三常量）无Incompatible；golden1556/16不变、无r194探针。
+- **门禁/边界**：第一次最终全仓全绿（ant35.254s、ant-mobile52.868s、samples78.121s、samples/mobile6.870s、docs/tutorial109.151s、habit-mobile24.803s、gallery13.011s、gallery-mobile6.599s等），第二次最终全仓全绿（ant33.708s、ant-mobile49.649s、samples56.012s、samples/mobile5.984s、docs/tutorial79.977s、habit-mobile23.468s、gallery8.992s、gallery-mobile4.069s等）。只补Tabs activeLineMode构建期Option，默认auto/既有API/页签布局/点击/动画框架/滚动不变；stretch/direction RTL/autoScroll、自定义fixed宽/CSS变量、Capsule/Jumbo/ant.Tabs未做；未知Kind回落auto是本地容错。像素实证只Light390×140默认字体中文2/4字标签四路径，Dark/Compact/HighContrast/自定义主题/RTL/RM/DPR/窄屏溢出/短英单字/禁用选中/连续切换亚帧未另测；无截图/golden；旧backlog保留，goal active，审计§192。
+
 ### Round 183：ant-mobile Selector 补齐 showCheckMark（新 Option 控制选中项右下角勾选三角；默认true；false仅隐藏勾仍保留选中态/点击）（2026-12-27，goal round 183）
 
 - **对照/发现**：上游`selector.js:12-16`默认`showCheckMark:true`，`:63-65`仅`active && props.showCheckMark`时渲染右下20×16主色三角+白勾；本地`selector.go:341-359`只要选中就无条件Draw，没有隐藏开关，调用方无法保留Wathet底/主色字而隐藏勾选标记。

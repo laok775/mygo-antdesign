@@ -15,6 +15,16 @@ import (
 // Tabs 默认只渲染页签行（内容由应用配 PageView），传 TabsContent 时渲染
 // 当前页签的内容面板（默认 12px 内边距，可经 TabsContentPadding(false) 关闭）。
 
+// TabsActiveLineModeKind 是 Tabs 底部墨条的宽度与对齐模式（antd-mobile
+// activeLineMode: auto / full / fixed）。零值即 Auto。
+type TabsActiveLineModeKind string
+
+const (
+	TabsActiveLineAuto  TabsActiveLineModeKind = "auto"
+	TabsActiveLineFull  TabsActiveLineModeKind = "full"
+	TabsActiveLineFixed TabsActiveLineModeKind = "fixed"
+)
+
 // TabsOption 定制页签。
 type TabsOption func(*tabsConfig)
 
@@ -23,6 +33,7 @@ type tabsConfig struct {
 	onChange       func(index int)
 	contentPadding bool
 	content        func(index int)
+	activeLineMode TabsActiveLineModeKind
 }
 
 // TabsDisabled 逐项禁用（长度不足时按 false）。
@@ -39,6 +50,14 @@ func TabsContentPadding(b bool) TabsOption { return func(c *tabsConfig) { c.cont
 // 语义；不提供时保持旧行为（仅页签行 + 可选 12px 占位，内容由应用自配）。
 func TabsContent(fn func(index int)) TabsOption {
 	return func(c *tabsConfig) { c.content = fn }
+}
+
+// TabsActiveLineMode 设置底部墨条的宽度/对齐模式（antd-mobile
+// activeLineMode，默认 TabsActiveLineAuto）：Auto 跟随选中文字宽度；
+// Full 覆盖选中页签整块宽度（含左右各12px内边距）；Fixed 固定为30px并在
+// 选中页签内居中。未知值回落 Auto；不影响点击/键盘/选中变化与滚动动画。
+func TabsActiveLineMode(mode TabsActiveLineModeKind) TabsOption {
+	return func(c *tabsConfig) { c.activeLineMode = mode }
 }
 
 // Tabs 受控页签（选中索引由信号绑定；条目切片驱动）：
@@ -260,6 +279,14 @@ func Tabs(selected *ui.Signal[int], items []string, opts ...TabsOption) ui.Eleme
 				}
 				tx := start + padX
 				tw := widths[idx] - 2*padX
+				switch cfg.activeLineMode {
+				case TabsActiveLineFull:
+					tx = start
+					tw = widths[idx]
+				case TabsActiveLineFixed:
+					tw = dip30
+					tx = start + (widths[idx]-tw)/2
+				}
 				if tw < 0 {
 					tw = 0
 				}

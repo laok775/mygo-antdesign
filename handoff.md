@@ -676,6 +676,12 @@
 - **验证**：`go test ./ant -run Progress -count=1`、`go test ./ant-mobile -count=1`（含 Progress success/渐变与 16 张 mobile golden）通过；gofmt、git diff --check 干净。docs20 §117、CHANGELOG Round109。无 golden/API/行为变化。
 - **仍保留**：Notification 600ms/200ms 容器高度、Menu 几何（本地无独立 Menu 状态）、ghost 退场内容子树、ReduceMotion 等旧 backlog 不变；整体 goal active。
 
+### Round 184（goal round 184，2026-12-27）
+
+- **发现/实现**：上游Tabs activeLineMode默认auto（内部tab文字宽），full=wrapper整宽（含左右12px），fixed=30px居中。本地原公式等同auto但无入口。`ant-mobile/tabs.go:20,23-25,36,59` 新Kind、常量Auto/Full/Fixed、config字段、Option `TabsActiveLineMode(mode)`；`:282-286` 墨条Effect按模式算tx/tw，Full=start/整宽，Fixed=dip30居中，未知回落auto；保留Jump/clamped inkSpring/滚动及其它Tabs行为。`demos_extra.go:567 TabsDemo`保留原例并追加模式选择Tabs+Dynamic演示三档，实际用Kind/常量/Option，未改示例注册数。
+- **验证**：`ant-mobile/uiux_tabs_active_line_mode_test.go:15 TestUIUXMobileTabsActiveLineModes` Light390×140默认与Auto逐字节同；四子测auto/full/fixed/unknown，按RoleTab Bounds几何和墨条纯主色内芯（实宽=几何−2，±1容差）：首页实心32/56/28，切更长订单详情的终态66/90/28且fixed居中迁移、selected1。既有墨条/滚动/键盘等Tabs测试PASS，目标最终1.119s `.audit/r194-tabs-line-mode-formal.log`。完整ant-mobile44.816s PASS、samples/mobile3.295s PASS、docs覆盖7.314s→最终5.481s；gofmt/vet/internal check/lint0/diff-check过；apidiff仅5个兼容新增（Kind/Option/auto/full/fixed）无Incompatible；golden1556/16不变、无r194探针。第一次最终全仓全绿（ant35.254s、ant-mobile52.868s、samples78.121s、samples/mobile6.870s、docs/tutorial109.151s、habit-mobile24.803s、gallery13.011s、gallery-mobile6.599s等），第二次最终全仓全绿（ant33.708s、ant-mobile49.649s、samples56.012s、samples/mobile5.984s、docs/tutorial79.977s、habit-mobile23.468s、gallery8.992s、gallery-mobile4.069s等）。
+- **边界**：只补Tabs activeLineMode构建期Option；默认auto、页签几何/颜色/交互/滚动/动画框架不变；stretch/direction RTL/autoScroll、自定义fixed宽/CSS变量、Capsule/Jumbo/ant.Tabs未做；未知Kind回落auto本地容错。像素仅Light390×140默认字体中文2/4字标签四路径，Dark/Compact/HighContrast/自定义主题/RTL/RM/DPR/窄屏溢出/短英单字/禁用选中/连续切换亚帧未另测；无截图/golden；旧backlog保留，goal active，审计§192。
+
 ### Round 183（goal round 183，2026-12-27）
 
 - **发现/实现**：上游Selector default showCheckMark true、仅选中且true时绘右下20×16主色三角+白勾；本地无开关总绘。`ant-mobile/selector.go:193,248` selectorConfig加showCheckMark并默认true；`:218`新Option `SelectorShowCheckMark(b bool)`；`:351` Draw仅isActive且showCheckMark时绘。false保留Wathet底/主色字/Selected/Focusable/点击键盘/取消多选/OnChange/网格换行全不变。示例demos_official.go:470-471显式true供docs覆盖，视觉不变。

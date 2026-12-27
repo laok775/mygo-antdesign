@@ -4662,3 +4662,27 @@
 - 本轮只补 `showCheckMark` 布尔开关；不改 Selector/SelectorMulti 的既有签名、默认 true、37px 几何/底色/文字色/禁用、点击与取消/多选逻辑、可访问语义、网格/换行布局。仅隐藏右下角图形，不新增动画（上游该项为条件渲染，无 CSS transition）；选项名按上游 camelCase 转 Go 导出，无 `With`/Opt 后缀。
 - 仍不收上游 `description`/ReactNode label、`fieldNames` 自定义、任意 V 泛型值或自定义 CheckMark 图形/`icon` 渲染回调；仅支持本地既有 []string 字符串项。无独立 golden/截图；像素实证仅 Light300×120 默认字体单选（多选同一 makeItem 代码路径仅由既有功能测试覆盖，未另测像素）；未测 Dark/Compact/HighContrast/自定义主题或 Wathet/主色、RTL、ReduceMotion、禁用选中+隐藏组合、长文案换行/窄屏、不同 DPR 或 hover/focus 与隐藏的组合。
 - 旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 192. Round 184：ant-mobile Tabs 补齐 activeLineMode 墨条宽度模式（TabsActiveLineMode / Kind / Auto·Full·Fixed；默认auto不变；fixed固定30px居中）（2026-12-27，goal round 184）
+
+### 192.1 对照、真实发现
+
+- antd-mobile 5.43.0 `components/tabs/tabs.js:19` defaultProps `activeLineMode:'auto'`（同处 `stretch:true` / `direction:'ltr'`）；`:107-118` 按模式算墨条：`auto` 用当前内部 tab 的 `offsetLeft/offsetWidth`（宽度只含文字），`full` 用外层 wrapper 的 `offsetLeft/offsetWidth`（含左右12px），`fixed` 以 tab 中心对齐固定宽30px（`:261` `var(--fixed-active-line-width, 30px)`），再沿 `inkApi` 动画。`tabs.css:27-39,50-55` wrapper左右各12px、内部tab水平padding为0，故 local 的“整页签宽”就是文字宽+24。
+- 本地旧 `tabs.go` 始终按 `start=前项总宽`，`tx=start+12`, `tw=选中项宽-24` 算墨条——等于上游默认 `auto`（文字宽），但没有 `activeLineMode` 入口，无法让墨条铺满整页签或用固定30px短横；这是底部指示器的可见几何配置差。`stretch/direction/autoScroll` 也仍无对应本地 Option，本轮只补 activeLineMode。
+
+### 192.2 实现
+
+- `ant-mobile/tabs.go:20` 新公开类型 `TabsActiveLineModeKind`（对齐 activeLineMode）；`:23-25` 常量 `TabsActiveLineAuto="auto"`、`TabsActiveLineFull="full"`、`TabsActiveLineFixed="fixed"`（零值即 auto）；`:36` `tabsConfig` 增 `activeLineMode`；`:59 TabsActiveLineMode(mode TabsActiveLineModeKind) TabsOption`（nil Option 仍跳过）。命名按既有 `FillKind`/`SizeKind` 的 Kind 约定，不引入 `With*`/Opt。
+- `tabs.go:282-286` 原墨条 Effect 的测量改为：auto 保持 `tx=start+12`, `tw=width-24`；Full 用 `tx=start`, `tw=选中页签整宽`；Fixed 用 `tw=dip30`, `tx=start+(整宽-30)/2` 居中；未知 Kind 走默认 auto。宽度小于0仍夹0，初帧 Jump/后续 Set 仍复用既有 clamped inkSpring（clampedSpringAnimation）与滚动居中；页签文字/颜色/布局/基线/点击/键盘/禁用/内容面板/滚动均未变，默认不传 Option 与显式 Auto 逐像素相同。
+- 示例 `samples/mobile/demos_extra.go:567` `TabsDemo` 保留原内容面板/禁用示例，外层改为 Column 并追加“底部墨条模式”三页签选择器（auto/full/fixed），下方 `ui.Dynamic` 按索引以 `TabsActiveLineModeKind` 常量数组重建第二个 Tabs 演示墨条；实际覆盖类型、三常量与 Option（非新注册示例，不改变示例总数；不影响 golden）。
+
+### 192.3 正式回归与验证
+
+- 新 `ant-mobile/uiux_tabs_active_line_mode_test.go:15 TestUIUXMobileTabsActiveLineModes`：Light390×140，默认字体，标签 `["首页","订单详情","我的"]`（2/4/2字）。不传 Option 与显式 `TabsActiveLineAuto` 整张 `Image().Pix` 逐字节相同；四个子测 auto/full/fixed/`TabsActiveLineModeKind("unknown")`（回落 auto）。按 AccessByRole(RoleTab) 的 `Bounds` 计算：auto 几何=x+12/宽=W−24；full=x/宽=W；fixed 宽30/x+(W−30)/2；量 `uiuxMobileTabsInk` 纯主色扫描头底：2px高墨条的圆角/抗锯齿边不入阈值，故实心宽=几何宽−2px、左缘约内收1px，用±1px容差。首页初始实心宽 auto32/full56/fixed28（bounds宽58）；点「订单详情」并等 clamped ink 动效停稳后，auto/full 随更长标题变宽（66/90），fixed 保持28且位置移到新页签中心；同时断言 `selected==1`。既有 `TestUIUXMobileTabsInkClamped`、`TestUIUXMobileTabScrollClamped`（Tabs/Capsule/Jumbo 3子测）、`TestTabsSelect/NilSignal/ContentPanels/Keyboard` 与 Jumbo/Capsule、焦点起点测试均 PASS；最终目标包1.119s `.audit/r194-tabs-line-mode-formal.log`。
+- 首次测试跑出的差全部是上述测量口径（实宽比几何宽小2），改为纯色内芯口径后复跑全PASS；无生产行为改动以迁就测试。完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS44.816s、`go test ./samples/mobile -count=1 -timeout 300s` PASS3.295s。gofmt clean、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；`ant-mobile` apidiff 0 仅列兼容新增 `TabsActiveLineAuto`/`TabsActiveLineFixed`/`TabsActiveLineFull`/`TabsActiveLineMode`/`TabsActiveLineModeKind`（全 added）、无 Incompatible；`TestSamplesCoverExportedAPI` 更新示例后 PASS7.314s、加 unknown 子测后的最终复跑 PASS5.481s；golden 桌面1556/移动16不变、无 r194 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant35.254s、ant-mobile52.868s、samples78.121s、samples/mobile6.870s、docs/tutorial109.151s、habit-mobile24.803s、gallery13.011s、gallery-mobile6.599s、tools/docsite26.176s，其它包均ok）；第二次最终全仓全绿（ant33.708s、ant-mobile49.649s、samples56.012s、samples/mobile5.984s、docs/tutorial79.977s、habit-mobile23.468s、gallery8.992s、gallery-mobile4.069s、tools/docsite23.152s，其它包均ok）。
+
+### 192.4 边界
+
+- 本轮只补 Tabs 的 activeLineMode（默认 auto）；不改默认值/既有 API 签名/页签尺寸与 padding/文字颜色/点击回传/禁用透明/方向键/内容面板/滚动渐隐/自动滚动算法，不把配置做成运行中可变信号（构建期 Option）。Tabs 的 `stretch`、`direction`/RTL、`autoScroll` 和 antd 的 `--fixed-active-line-width`/其它 CSS 变量仍未移植，capsule/jumbo/ant.Tabs 不在本轮范围；未知 Kind 本地回落 auto 属于容错，不声称上游支持非法值。
+- 无新截图/golden；像素与动画终态实证仅 Light390×140 默认字体的中文2/4字标签与 auto/full/fixed/unknown 四路径，不含 Dark/Compact/HighContrast/自定义主题/主色/RTL/ReduceMotion/不同 DPR/极窄或溢出滚动场景、更短/英文/单字标签、禁用选中、连续快速切换时的亚帧轨迹（沿用既有 clamped 动效测试）；也不验证 fixed 自定义宽度。
+- 旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。

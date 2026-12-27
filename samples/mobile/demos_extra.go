@@ -563,26 +563,42 @@ func JumboTabsDemo() {
 // /sample
 
 // sample:tabsDemo
-// TabsDemo Tabs 内容面板与禁用项。
+// TabsDemo Tabs 内容面板与禁用项，以及可切换的墨条宽度模式。
 func TabsDemo() {
 	cur := ui.NewSignal(0)
-	antmobile.Tabs(cur, []string{"全部", "待付款", "已完成", "已取消"},
-		antmobile.TabsDisabled([]bool{false, false, true, false}),
-		antmobile.TabsOnChange(func(index int) {}),
-		antmobile.TabsContent(func(index int) {
-			switch index {
-			case 1:
-				antmobile.List([]antmobile.ListItem{{Title: "订单 #1002", Extra: "待付款", Arrow: true}})
-			case 3:
-				antmobile.List([]antmobile.ListItem{{Title: "订单 #0998", Extra: "已取消"}})
-			default:
-				antmobile.List([]antmobile.ListItem{
-					{Title: "订单 #1001", Extra: "已完成"},
-					{Title: "订单 #1003", Extra: "运输中"},
-				})
-			}
-		}),
-	)
+	lineMode := ui.NewSignal(0)
+	lineTab := ui.NewSignal(0)
+	ui.Column().Style(s.Gap(12), s.AlignSelf(s.Stretch)).Children(func() {
+		antmobile.Tabs(cur, []string{"全部", "待付款", "已完成", "已取消"},
+			antmobile.TabsDisabled([]bool{false, false, true, false}),
+			antmobile.TabsOnChange(func(index int) {}),
+			antmobile.TabsContent(func(index int) {
+				switch index {
+				case 1:
+					antmobile.List([]antmobile.ListItem{{Title: "订单 #1002", Extra: "待付款", Arrow: true}})
+				case 3:
+					antmobile.List([]antmobile.ListItem{{Title: "订单 #0998", Extra: "已取消"}})
+				default:
+					antmobile.List([]antmobile.ListItem{
+						{Title: "订单 #1001", Extra: "已完成"},
+						{Title: "订单 #1003", Extra: "运输中"},
+					})
+				}
+			}),
+		)
+		ui.Text("底部墨条模式（auto / full / fixed，点击上方切换）").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+		antmobile.Tabs(lineMode, []string{"auto", "full", "fixed"}, antmobile.TabsContentPadding(false))
+		ui.Dynamic(func() {
+			mode := []antmobile.TabsActiveLineModeKind{
+				antmobile.TabsActiveLineAuto,
+				antmobile.TabsActiveLineFull,
+				antmobile.TabsActiveLineFixed,
+			}[lineMode.Get()]
+			antmobile.Tabs(lineTab, []string{"首页", "订单详情", "我的"},
+				antmobile.TabsContentPadding(false),
+				antmobile.TabsActiveLineMode(mode))
+		})
+	})
 }
 
 // /sample
