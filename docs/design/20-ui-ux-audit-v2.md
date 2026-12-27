@@ -5263,7 +5263,7 @@
 
 ### 215.4 边界
 
-- 只新增 `RateIcon(svg string)`；仅收SVG源码字符串（智能图标常量/方形图），不收任意 ReactNode/Element/文字/emoji/多元素 character，不提供 inactiveIcon 或单独颜色/尺寸/间距/CSS变量选项，也不补 readOnly 等其它上游 props。空串/解析失败回落默认星；自定义图固定24×24内容、水平居中于既有31.2星盒，仍用状态色/半星裁剪/动画/点击/键盘与固定5星布局；非方形SVG的缩放未验证，不声称任意character宽高比。
+- 只新增 `RateIcon(svg string)`；仅收SVG源码字符串（智能图标常量/方形图），不收任意 ReactNode/Element/文字/emoji/多元素 character，不提供 inactiveIcon 或单独颜色/尺寸/间距/CSS变量选项，也不补 readOnly 等其它上游 props（注：Round223 §231 已新增 `RateReadOnly(bool)`；此处 readOnly 边界仅指当轮）。空串/解析失败回落默认星；自定义图固定24×24内容、水平居中于既有31.2星盒，仍用状态色/半星裁剪/动画/点击/键盘与固定5星布局；非方形SVG的缩放未验证，不声称任意character宽高比。
 - 未测 Dark/Compact/HighContrast/自定义主题/Yellow或Border token变化、RTL/RM/DPR、Count非5/0、整星与半星的更多分值组合、自定义图标动态切换（Option静态）、AllowHalf下自定义图点击/键盘/clearable以外的交互、自定义 disabled 像素、中间帧颜色、其它图标/多元素/非方形SVG/无效源码之外的解析异常。无新截图/golden；像素/颜色仅 Light200×60默认字体、5颗、IconHeartFill的0/3/5分与2.5半星、一次点击。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
 
 ## 216. Round 208：ant-mobile ProgressCircle 补齐 track-color 与 track-width（新 Option ProgressCircleTrackColor(s.Color) / ProgressCircleTrackWidthDIP(float32)；默认 Border/3；同一线宽调半径/弧；不改颜色动画信号）（2026-12-27，goal round 208）
@@ -5637,3 +5637,30 @@
 
 - 只新增 `StepperInputReadOnly(bool)` 编辑只读开关；true 真正阻止键入/粘贴类文本修改并停用本地 ↑/↓/Home/End 步进，但保留 `+/-` 按钮步进、OnChange、范围/步长归一、焦点、读屏 ReadOnly 语义与静态视觉；不是整组禁用（禁用仍用 StepperDisabled 的淡化/不可聚焦）。不新增 digits、formatter/parser、allowEmpty/stringMode、onFocus/onBlur、inputReadOnly 别名等其它 Stepper props；不改默认 false 的键盘步进、Slider/NumberInput/Rate 等其它数值控件。
 - 未测 Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、不同尺寸/宽度/小数/负数/极大值/非有限值/自定义 step 下的只读、Set 程序值后聚焦中显示、只读下粘贴/剪切/选择复制/输入法/长文本滚动、OnFocus/OnBlur 下多次切换焦点、readOnly+disabled 的按钮点击（仅验 Access 语义）、动态 Option 切换、连续快速点击、窄宽布局。测试仅 Light 320×120、整数范围0..10、step1、初值3、一次 Type、四个键、+/- 各一次、上限Disabled检查与一次 disabled 组合。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 231. Round 223：ant-mobile Rate 补齐 readOnly（新 Option RateReadOnly(bool)；只读时不可点击/拖动/键盘改值但保留 Focusable、ReadOnly 读屏、Range/Value 与正常颜色；disabled 语义不变）（2026-12-28，goal round 223）
+
+### 231.1 对照、真实发现
+
+- antd-mobile 5.43.0 `rate/rate.js:15-17` defaultProps `readOnly: false`、`allowClear: true` 等；`rate.js:31-32` useDrag 回调开头 `if (props.readOnly) return;`，命中后不拖动/点击改值；`:66` 根节点 `aria-readonly: props.readOnly`（根 role=radiogroup、每星 role=radio）；`:28-31` 每星加 `adm-rate-star-readonly` 类，而 `rate.css` 该规则仅 `cursor: unset`，不改颜色/尺寸/透明。因此 readOnly 不是颜色/布局变化，也不是 disabled。
+- 本地 Rate 是已有 `RoleSlider` + Range/Value/Step（与上游 DOM radio 组不同），并扩展了 OnKey 方向键/Home/End/Backspace（clearable）与 OnPointer 点击/拖动改值；此前只有 `RateDisabled(bool)`，没有 `readOnly` 入口（Round207 §215 RateIcon 边界明确未补 readOnly）。本轮按本地既有 RoleSlider 语义实现只读：保留可聚焦与读屏范围/值，不实现星标 radio 组键盘模型；静态外观不变。
+
+### 231.2 实现
+
+- `ant-mobile/numeric.go:36` `rateConfig` 增 `readOnly bool`；`:57` 新 `RateReadOnly(b bool) RateOption { return func(c *rateConfig) { c.readOnly = b } }`（对应上游 readOnly，默认 false）。`:198-199` 仅 cfg.readOnly 时 `root.ReadOnly(true)`（RoleSlider 的 ReadOnly 辅助技术语义）；`:201-203` 非 disabled 时仍 `root.Focusable()`（只读也可聚焦读值）；`:204` 把原交互门禁改为 `if !cfg.disabled && !cfg.readOnly` 才挂 OnKey 与 OnPointer（点击/拖动/键盘步进/Backspace清零全部不挂载）；`:271` 原 else 改为 `else if cfg.disabled` 才 `root.Disabled(true).DimDisabled(false)`。默认 false 路径完全同旧行为；disabled+readOnly 同时保留 ReadOnly/Disabled 状态且不可聚焦。
+- 只改变用户交互及读屏 ReadOnly 语义：不改颜色/星尺寸/半星几何/图标/Count/AllowHalf/Clearable 配置/OnChange/受控信号（程序 Set 仍更新显示）；`Rate` 与 `RateFloat` 共用 `rateOf`。示例 `samples/mobile/demos_official.go:563` RateOfficial 的整星 Rate 调用加 `antmobile.RateReadOnly(false)` 覆盖新导出，默认画面/交互不变。
+
+### 231.3 实测与验证
+
+- `ant-mobile/uiux_rate_readonly_test.go:10 TestUIUXMobileRateReadOnly`（Light、320×120、RateCount(5)、AriaLabel "评分"、整星初值3、Range0..5 Step1、OnChange 计数）：
+  - 未传、`RateReadOnly(false)`、`RateReadOnly(true)` 三者 Image.Pix `bytes.Equal`（静态外观不变）。默认 Access ReadOnly=false/Focusable=true/Disabled=false/Value="3"；true 时 AccessByRole(RoleSlider,"评分") ReadOnly=true、Focusable=true、Disabled=false、Value="3"、Now=3、Max=5、Step=1。
+  - 只读 Focus("评分") 成功；依次按 Right/Up/Left/Down/Home/End/Backspace 后 value 仍3、changes=0，且每键后 Access Value/Now 仍 "3"/3。
+  - 只读点击 `(7,15)` 首星、`(51,15)` 第二星均不改值（value3、changes0）；FingerDown(7,15)→FingerMove(95,15)→FingerUp(95,15) Frame 后仍3、changes0。相同拖动在默认 Rate 上 value 变4、changes=1，证明同一手势路径正常可命中而只读被拦。
+  - 只读时程序 `roValue.Set(4)` 后 Access Value="4"、Now=4、changes=0（程序更新仍生效）。RateFloat 3.5 + RateAllowHalf(true)+RateReadOnly(true)：Access ReadOnly=true/Focusable=true/Disabled=false/Value="3.5"/Step=0.5；Focus 成功，按 Right 与点击 `(7,15)` 后仍3.5、changes=0。
+  - RateDisabled(true)（未设 readOnly）：Access ReadOnly=false、Disabled=true、Focusable=false；RateDisabled(true)+RateReadOnly(true)：Access ReadOnly=true、Disabled=true、Focusable=false。
+- 新测 PASS `0.01s`，新测加既有 Rate 相关测试 PASS `1.319s`（`.audit/r223-rate-readonly-formal.log`；含 TestRateA11yKeyboard/TestRateIntAllowHalfNoPhantomOnChange/TestRateDefaultAriaLabelFromLocale/TestRate/TestRateHalf/TestUIUXMobileRateIcon，如默认键盘步进、半星点击清零、图标均无回归）。完整 ant-mobile `22.851s` PASS、samples/mobile `2.302s` PASS；gofmt、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；apidiff 完整日志只有 Compatible changes（本轮 `RateReadOnly: added`，另含前轮未入基线项）、**无 Incompatible**；`TestSamplesCoverExportedAPI` PASS `5.470s`。golden 桌面1556/移动16不变，无 r223 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant26.256s、ant-mobile43.862s、samples54.041s、samples/mobile3.975s、docs/tutorial72.197s、habit-mobile20.279s、gallery10.163s、gallery-mobile4.875s、tools/docsite31.094s，其它包均ok）；第二次最终全仓全绿（ant27.589s、ant-mobile45.450s、samples49.829s、samples/mobile3.769s、docs/tutorial71.401s、habit-mobile14.941s、gallery8.560s、gallery-mobile3.347s、tools/docsite20.987s，其它包均ok）。
+
+### 231.4 边界
+
+- 只新增 `RateReadOnly(bool)` 只读交互/读屏开关；true 不挂键盘或指针改值（含 clearable 的 Backspace/再点清零与拖动），保留 ReadOnly 语义、Focusable、Range/Value/Step/Now、当前分值、正常颜色与布局、程序 Set 更新；不是 RateDisabled，不设 Disabled/不可聚焦。不改既有 RateDisabled 路径、RateIcon 图形/半星/Count/AllowHalf/Clearable/OnChange/选中色动画；不新增 defaultValue、allowClear 别名、inactiveColor/starSize 等其它 props。上游 Rate 根 role=radiogroup、星 role=radio，本地既有 RoleSlider+Focusable/键盘扩展未重构，不声称与 radio DOM 键盘模型逐项一致。
+- 未测 Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、Count 非5/0、只读下 AllowHalf 的更多值/拖动/Backspace/重复点击、clearable=false 与只读、RateIcon 自定义图只读、焦点/悬停颜色过渡、disabled+readOnly 的点击（仅 Access）、动态 Option、多个 Rate 并排/窄宽、中间帧动画。测试仅 Light 320×120、Rate(初值3)/RateFloat(3.5 AllowHalf)、点击两处、一次拖动、七个按键、一次程序 Set 与 disabled 两态 Access。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。

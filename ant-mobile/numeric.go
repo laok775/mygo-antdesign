@@ -33,6 +33,7 @@ type rateConfig struct {
 	allowHalf bool
 	clearable bool
 	disabled  bool
+	readOnly  bool
 	onChange  func()
 	label     string
 	icon      string
@@ -49,6 +50,11 @@ func RateClearable(b bool) RateOption { return func(c *rateConfig) { c.clearable
 
 // RateDisabled 禁用。
 func RateDisabled(b bool) RateOption { return func(c *rateConfig) { c.disabled = b } }
+
+// RateReadOnly 只读评分（对应 antd-mobile readOnly，默认 false）：不可点击/拖动/
+// 键盘改值，但仍可聚焦、保留当前分值、读屏 Range/Value/ReadOnly 语义与正常颜色；
+// 区别于 RateDisabled 的 Disabled 语义与不可聚焦。
+func RateReadOnly(b bool) RateOption { return func(c *rateConfig) { c.readOnly = b } }
 
 // RateOnChange 评分变化回调。
 func RateOnChange(fn func()) RateOption { return func(c *rateConfig) { c.onChange = fn } }
@@ -189,8 +195,13 @@ func rateOf[T rateValue](value *ui.Signal[T], opts ...RateOption) ui.Element {
 		Step(rateStep).
 		Value(func() string { return strconv.FormatFloat(get(), 'f', -1, 64) }).
 		AccessDisabled(cfg.disabled)
+	if cfg.readOnly {
+		root.ReadOnly(true)
+	}
 	if !cfg.disabled {
 		root.Focusable()
+	}
+	if !cfg.disabled && !cfg.readOnly {
 		root.OnKey(func(k ui.KeyEvent) bool {
 			if k.Mods != 0 {
 				return false
@@ -257,7 +268,7 @@ func rateOf[T rateValue](value *ui.Signal[T], opts ...RateOption) ui.Element {
 				}
 			}
 		})
-	} else {
+	} else if cfg.disabled {
 		root.Disabled(true).DimDisabled(false)
 	}
 	root.Children(func() {
