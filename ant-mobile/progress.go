@@ -215,8 +215,10 @@ func ProgressBar(percent *ui.Signal[float32], opts ...ProgressBarOption) ui.Elem
 type ProgressCircleOption func(*progressCircleConfig)
 
 type progressCircleConfig struct {
-	sizeDIP float32
-	color   s.Color
+	sizeDIP       float32
+	color         s.Color
+	trackColor    s.Color
+	trackWidthDIP float32
 }
 
 // ProgressCircleSizeDIP 环直径（裸 DIP，默认 50）。
@@ -229,6 +231,17 @@ func ProgressCircleColor(c s.Color) ProgressCircleOption {
 	return func(cfg *progressCircleConfig) { cfg.color = c }
 }
 
+// ProgressCircleTrackColor 覆盖轨道颜色（antd-mobile --track-color，默认主题 Border 色）。
+func ProgressCircleTrackColor(c s.Color) ProgressCircleOption {
+	return func(cfg *progressCircleConfig) { cfg.trackColor = c }
+}
+
+// ProgressCircleTrackWidthDIP 覆盖轨道/进度弧线宽（antd-mobile --track-width，
+// 裸 DIP，默认3）。圆环半径随线宽按 r.W/2-线宽/2 调整；不改尺寸/进度色/动画。
+func ProgressCircleTrackWidthDIP(dip float32) ProgressCircleOption {
+	return func(cfg *progressCircleConfig) { cfg.trackWidthDIP = dip }
+}
+
 // ProgressCircle 受控环形进度（值 0–100 由信号绑定）：
 //
 //	p := ui.NewSignal(72.0)
@@ -237,7 +250,7 @@ func ProgressCircle(percent *ui.Signal[float32], opts ...ProgressCircleOption) u
 	if percent == nil {
 		panic("antmobile.ProgressCircle: percent signal must not be nil")
 	}
-	cfg := progressCircleConfig{sizeDIP: 50}
+	cfg := progressCircleConfig{sizeDIP: 50, trackWidthDIP: 3}
 	for _, o := range opts {
 		if o != nil {
 			o(&cfg)
@@ -248,7 +261,7 @@ func ProgressCircle(percent *ui.Signal[float32], opts ...ProgressCircleOption) u
 	if tok == nil {
 		tok = fallbackToken
 	}
-	const stroke = float32(3) // progress-circle.css --track-width: 3px
+	stroke := cfg.trackWidthDIP // progress-circle.css --track-width: 3px default
 
 	// 同 ProgressBar：非有限百分比在进入动画 / 弧线计算前归一为 0–100。
 	clean := sanitizePercent(percent.Peek())
@@ -268,7 +281,11 @@ func ProgressCircle(percent *ui.Signal[float32], opts ...ProgressCircleOption) u
 		// 轨道：Border 色满环。
 		var track ui.Path
 		track.Circle(r.X+r.W/2, r.Y+r.H/2, r.W/2-stroke/2)
-		p.StrokePath(&track, stroke, tok.Border)
+		trackColor := cfg.trackColor
+		if trackColor == (s.Color{}) {
+			trackColor = tok.Border
+		}
+		p.StrokePath(&track, stroke, trackColor)
 		// 进度弧：从顶部顺时针，圆头端点。
 		if v > 0 {
 			color := cfg.color

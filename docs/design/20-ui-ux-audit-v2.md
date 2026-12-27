@@ -5265,3 +5265,26 @@
 
 - 只新增 `RateIcon(svg string)`；仅收SVG源码字符串（智能图标常量/方形图），不收任意 ReactNode/Element/文字/emoji/多元素 character，不提供 inactiveIcon 或单独颜色/尺寸/间距/CSS变量选项，也不补 readOnly 等其它上游 props。空串/解析失败回落默认星；自定义图固定24×24内容、水平居中于既有31.2星盒，仍用状态色/半星裁剪/动画/点击/键盘与固定5星布局；非方形SVG的缩放未验证，不声称任意character宽高比。
 - 未测 Dark/Compact/HighContrast/自定义主题/Yellow或Border token变化、RTL/RM/DPR、Count非5/0、整星与半星的更多分值组合、自定义图标动态切换（Option静态）、AllowHalf下自定义图点击/键盘/clearable以外的交互、自定义 disabled 像素、中间帧颜色、其它图标/多元素/非方形SVG/无效源码之外的解析异常。无新截图/golden；像素/颜色仅 Light200×60默认字体、5颗、IconHeartFill的0/3/5分与2.5半星、一次点击。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 216. Round 208：ant-mobile ProgressCircle 补齐 track-color 与 track-width（新 Option ProgressCircleTrackColor(s.Color) / ProgressCircleTrackWidthDIP(float32)；默认 Border/3；同一线宽调半径/弧；不改颜色动画信号）（2026-12-27，goal round 208）
+
+### 216.1 对照、真实发现
+
+- antd-mobile 5.43.0 `progress-circle/progress-circle.d.ts` 通过 NativeProps 公开 `--size`/`--track-width`/`--track-color`/`--fill-color`；`progress-circle.css:3-6` track-width 默认3px、size 50px、track-color 默认 `--adm-color-border`、fill-color 默认 primary；`:9` `--radius: calc(size/2 - track-width/2)`；`:19-21` track/fill stroke-width 都用 `--track-width`；`:28-33` track stroke=track-color、fill stroke=fill-color并保留 `.35s stroke-dashoffset`/圆头端点。
+- 本轮前本地 ProgressCircle 只有 `ProgressCircleSizeDIP` 与 `ProgressCircleColor`；绘制固定 `stroke=3`、轨道固定 `tok.Border`，无法配置轨道色/线宽。轨道半径与 fill 弧本来就按 stroke 计算（`r.W/2-stroke/2`、`arcPath(inset stroke/2)`），缺的是公开入口。
+
+### 216.2 实现
+
+- `ant-mobile/progress.go:220-221` progressCircleConfig 增 `trackColor s.Color`、`trackWidthDIP float32`；`:234-236` 新 Option `ProgressCircleTrackColor(s.Color)`；`:239-242` 新 Option `ProgressCircleTrackWidthDIP(float32)`（裸 DIP，默认3）。`:253` 构造默认 `trackWidthDIP:3`；`:264` `stroke := cfg.trackWidthDIP` 替换常量3；`:284-288` 轨道色若零值回落 `tok.Border`，否则用 cfg.trackColor 画 `p.StrokePath(&track, stroke, trackColor)`。
+- 同一个 stroke 同时用于 Circle 半径 `r.W/2-stroke/2`、fill 的 `arcPath(..., stroke/2, ...)` 与 `StrokePath` 宽度，所以线宽变化同步改变轨道与进度弧内外半径；选中色 cfg.color/默认 Primary、350ms ease 弧长动画、sanitizePercent、圆头端点、尺寸/线帽/信号语义/其它 ProgressBar 分支均不改。示例 `samples/mobile/demos.go:294` ProgressDemo 显式传 `ProgressCircleTrackColor(Light().Border)` 与 `ProgressCircleTrackWidthDIP(3)`，默认整图不变。
+
+### 216.3 验证
+
+- 新增 `ant-mobile/uiux_progress_circle_track_test.go:11 TestUIUXMobileProgressCircleTrackOptions`：Light、60×60、默认直径50。未传 vs 显式 `TrackColor(Light().Border)+TrackWidthDIP(3)` 整图 bytes.Equal；`TrackColor(s.Color{})` 也等于默认整图。默认图精确 Border 像素>0、无Red；红轨宽3则 Border=0、Red>0（探针 Border300/Red276）。
+- 红色轨道线宽3→5：精确 Red 像素276→548，大于1.5倍；两宽度红像素 bbox 同为(1,1)-(48,48)，落在50×50环范围内。即外边界未扩，线宽通过半径调整向内加厚。50%时红轨+宽5+`ProgressCircleColor(blue)`：Red252/Blue310均>0且无 Border，轨道/填充两色与线宽共存。
+- 新测与既有 `TestProgressCircle`/`TestProgressBar`/`TestUIUXMobileProgressBarRounded`/`TestUIUXMobileProgressBarTextFormat`/`TestUIUXMobileStateMotionActivation`（含 Progress 动效）PASS，formal `1.299s`（`.audit/r208-progresscircle-track-formal.log`）。完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS23.781s；`go test ./samples/mobile -count=1 -timeout 300s` PASS3.431s；gofmt、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；`ant-mobile` apidiff 完整日志只有 Compatible changes（本轮 `ProgressCircleTrackColor: added`、`ProgressCircleTrackWidthDIP: added`，另含前轮未入基线项）、无 Incompatible；`TestSamplesCoverExportedAPI` PASS7.594s。golden 桌面1556/移动16不变，无 r208 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant21.176s、ant-mobile42.375s、samples43.844s、samples/mobile4.040s、docs/tutorial55.959s、habit-mobile11.342s、gallery9.196s、gallery-mobile4.154s、tools/docsite15.908s，其它包均ok）；第二次最终全仓全绿（ant26.307s、ant-mobile38.629s、samples45.485s、samples/mobile4.633s、docs/tutorial55.528s、habit-mobile16.031s、gallery9.891s、gallery-mobile4.293s、tools/docsite19.094s，其它包均ok）。
+
+### 216.4 边界
+
+- 只新增 `ProgressCircleTrackColor(s.Color)` 与 `ProgressCircleTrackWidthDIP(float32)`（不是任意 CSS 变量/字符串/百分比/响应式单位）；不加 `--fill-color` 新入口（已有 ProgressCircleColor）、不改变 SizeDIP/颜色/动画/信号或 3px 默认；传零色回落 Border。线宽为裸浮点 DIP，未对0/负值/大于半径/超过尺寸的线宽作保护或夹取；不提供虚线/条纹/渐变/额外进度文字。自定义线宽与尺寸组合的半径边界未验。
+- 未测 Dark/Compact/HighContrast/自定义主题 token 变化、RTL/RM/DPR、透明轨道色、其它百分比/尺寸/线宽组合、350ms 动画中间帧在自定义线宽下的半径、动态重建、zero/negative/极大线宽、p100 圆头端点或 p0↔100 完整过渡；只测 Light60×60直径50、p0与p50、宽3/5、固定红/蓝、s.Color 零值、整图 equal与精确像素/bbox。无新截图/golden；旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。

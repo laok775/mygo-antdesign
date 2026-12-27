@@ -291,7 +291,7 @@ func ProgressDemo() {
 	p := ui.NewSignal[float32](72)
 	ui.Column().Style(s.Gap(12)).Children(func() {
 		antmobile.ProgressBar(p, antmobile.ProgressBarTextFormat(nil), antmobile.ProgressBarText(true), antmobile.ProgressBarRounded(true))
-		antmobile.ProgressCircle(p)
+		antmobile.ProgressCircle(p, antmobile.ProgressCircleTrackColor(antmobile.Light().Border), antmobile.ProgressCircleTrackWidthDIP(3))
 	})
 }
 
