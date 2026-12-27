@@ -32,12 +32,13 @@ type ImageUploadSource func(pick func(url string))
 type ImageUploaderOption func(*uploaderConfig)
 
 type uploaderConfig struct {
-	maxCount int
-	columns  int
-	source   ImageUploadSource
-	onRemove func(item ImageUploadItem)
-	onChange func(items []ImageUploadItem)
-	imageFit ImageFitKind
+	maxCount  int
+	columns   int
+	source    ImageUploadSource
+	onRemove  func(item ImageUploadItem)
+	onChange  func(items []ImageUploadItem)
+	imageFit  ImageFitKind
+	deletable bool
 }
 
 // ImageUploaderMaxCount 最大张数（默认 9）。
@@ -71,6 +72,12 @@ func ImageUploaderImageFit(k ImageFitKind) ImageUploaderOption {
 	return func(c *uploaderConfig) { c.imageFit = k }
 }
 
+// ImageUploaderDeletable 是否显示已选图片的右上角移除角标（antd-mobile
+// deletable，默认 true）。false 时角标不渲染、不可点击移除；不改上传/计数。
+func ImageUploaderDeletable(b bool) ImageUploaderOption {
+	return func(c *uploaderConfig) { c.deletable = b }
+}
+
 // uploaderCell 图片格边长（组件基准；antd-mobile 约 80px）。
 const uploaderCell = float32(80)
 
@@ -84,7 +91,7 @@ func ImageUploader(items *ui.Signal[[]ImageUploadItem], opts ...ImageUploaderOpt
 	if items == nil {
 		panic("antmobile.ImageUploader: items signal must not be nil")
 	}
-	cfg := uploaderConfig{maxCount: 9, columns: 3, imageFit: ImageFitCover}
+	cfg := uploaderConfig{maxCount: 9, columns: 3, imageFit: ImageFitCover, deletable: true}
 	for _, o := range opts {
 		if o != nil {
 			o(&cfg)
@@ -175,24 +182,26 @@ func uploaderCellBox(item ImageUploadItem, cfg uploaderConfig, tok *MobileToken)
 		Image(item.URL, ImageFit(cfg.imageFit)).Style(
 			s.Width(uploaderCell), s.Height(uploaderCell),
 		)
-		// 移除角标：右上 14×14 黑 70% 底、左下 12px 圆角。
-		rm := ui.ButtonBase().Style(
-			s.Position(s.Absolute), s.Right(0), s.Top(0),
-			s.Width(dip14), s.Height(dip14),
-			s.Radius(0, 0, 0, dip12),
-			s.Background(overlayBlack(0.7)),
-			s.Align(s.Center), s.Justify(s.Center),
-			s.Shrink(0),
-		)
-		rm.Label(locOr(loc().ImageUploaderDelete, DefaultLocale().ImageUploaderDelete))
-		rm.Children(func() {
-			Icon(IconCloseOutline, IconColor(tok.TextLightSolid), IconSizeDIP(8))
-		})
-		rm.OnClick(func() {
-			if cfg.onRemove != nil {
-				cfg.onRemove(item)
-			}
-		})
+		if cfg.deletable {
+			// 移除角标：右上 14×14 黑 70% 底、左下 12px 圆角。
+			rm := ui.ButtonBase().Style(
+				s.Position(s.Absolute), s.Right(0), s.Top(0),
+				s.Width(dip14), s.Height(dip14),
+				s.Radius(0, 0, 0, dip12),
+				s.Background(overlayBlack(0.7)),
+				s.Align(s.Center), s.Justify(s.Center),
+				s.Shrink(0),
+			)
+			rm.Label(locOr(loc().ImageUploaderDelete, DefaultLocale().ImageUploaderDelete))
+			rm.Children(func() {
+				Icon(IconCloseOutline, IconColor(tok.TextLightSolid), IconSizeDIP(8))
+			})
+			rm.OnClick(func() {
+				if cfg.onRemove != nil {
+					cfg.onRemove(item)
+				}
+			})
+		}
 		if item.Uploading {
 			// cell-mask：上 8px 内边距纵向居中，32px 白色 SpinLoading + 12px 文案。
 			ui.Box().Style(
