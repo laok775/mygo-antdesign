@@ -676,6 +676,12 @@
 - **验证**：`go test ./ant -run Progress -count=1`、`go test ./ant-mobile -count=1`（含 Progress success/渐变与 16 张 mobile golden）通过；gofmt、git diff --check 干净。docs20 §117、CHANGELOG Round109。无 golden/API/行为变化。
 - **仍保留**：Notification 600ms/200ms 容器高度、Menu 几何（本地无独立 Menu 状态）、ghost 退场内容子树、ReduceMotion 等旧 backlog 不变；整体 goal active。
 
+### Round 188（goal round 188，2026-12-27）
+
+- **发现/实现**：上游Input公开clearIcon ReactNode，input.js:14默认CloseCircleFill、`:127-143`清除按钮渲染；本地清除图标写死IconCloseCircleFill无入口。`ant-mobile/input.go:29,68,186-190` config.clearIcon string +新Option `InputClearIcon(svg string)`，空串回落IconCloseCircleFill，否则既有Icon(icon, IconSizeDIP(tok.FontSize(7)))；沿用tok.Light/Pressed Weak/Margin8/Padding4/KeepFocus/角色/文案与清除条件/onClear，不改行为。示例demos_more.go:81传默认IconCloseCircleFill供docs覆盖，视觉不变。
+- **验证**：`uiux_input_clear_icon_test.go:11 TestUIUXMobileInputClearIcon` Light300×100：plain与InputClearIcon("")整图bytes.Equal；plain与InputClearIcon(IconCheckOutline)图不等；清除按钮X/Y/W/H差≤0.05；全图diff changed>0且outside=0仅清除盒内；自定义清除holdClick后value=""且按钮消失。与既有Input清除/输入测试合计7顶层PASS0.930s `.audit/r198-input-clear-icon-formal.log`。完整ant-mobile13.009s PASS、samples/mobile1.444s PASS、docs覆盖4.921s；gofmt/vet/internal check/lint0/diff-check过；apidiff仅新增Compatible InputClearIcon无Incompatible；golden1556/16不变、无r198探针。第一次最终全仓全绿（ant20.468s、ant-mobile38.265s、samples45.498s、samples/mobile4.734s、docs/tutorial61.981s、habit-mobile18.761s、gallery6.914s、gallery-mobile3.092s等），第二次最终全仓全绿（ant24.883s、ant-mobile37.937s、samples45.762s、samples/mobile4.982s、docs/tutorial58.535s、habit-mobile12.304s、gallery8.640s、gallery-mobile2.591s等）。
+- **边界**：只支持SVG源码字符串（currentColor才继承Token颜色，自带fill不随主题），不收ReactNode/Bitmap/自定义颜色尺寸/单独按压；无效SVG未验。默认/空串回落；不改清除/焦点/onChange/onClear。像素仅Light300×100默认字体、IconCheckOutline一个对比；Dark/Compact/HighContrast/自定义主题/RTL/RM/DPR/复杂有色SVG/密码禁用只读/长文本/窄屏/拖动键盘未测；无截图/golden；旧backlog保留，goal active，审计§196。
+
 ### Round 187（goal round 187，2026-12-27）
 
 - **发现/实现**：上游Input `input.js:12-16,60-67,127-143`默认onlyShowClearWhenFocus true，shouldShowClear=clearable&&value&&!readOnly（true再要求hasFocus），clear click setValue→onClear且不补focus。本地旧条件写死focus-only，无onClear，且无条件field.Focus；SearchBar已有同族选项。`ant-mobile/input.go:27-28,84` config加两字段默认true；`:54 InputOnlyShowClearWhenFocus(bool)`、`:60 InputOnClear(fn)`；`:163`按上游三条件；`:181-190`清点击记wasFocused，value.Set("")→onChange→onClear→wasFocused时field.Focus，程序Set不清onClear，KeepFocus/default clearable不变。示例demos_more.go:78-83显式true+回调并显示“已清除（InputOnClear 已触发）”，无新示例。

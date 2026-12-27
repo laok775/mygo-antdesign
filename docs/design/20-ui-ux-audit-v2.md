@@ -4760,6 +4760,28 @@
 
 ### 195.4 边界
 
-- 本轮只新增 Input 的 onlyShowClearWhenFocus/onClear 两 Option，未新增 `clearIcon` 自定义图标、`enterKeyHint`、`onEnterPress`、`min/max` 数字约束、`clearable` 新别名或 InputRef `clear/focus/blur` 命令式 API；`InputAllowClear`/`InputOnChange`/`InputOnSubmit` 既有名称与语义保留，TextArea/SearchBar 原有清除实现未改。disabled 下清除按钮可见性/可点击性未单独核验；onlyShowClearWhenFocus=false 时点击清除保持/不抢焦点用 Tester 的 holdClick（按下50ms再释放）实证，不声称覆盖真实浏览器/移动端所有焦点路径。
+- 本轮只新增 Input 的 onlyShowClearWhenFocus/onClear 两 Option；`clearIcon` 自定义图标已由 Round188 §196 补为 `InputClearIcon(SVG字符串)`；仍未新增 `enterKeyHint`、`onEnterPress` 事件对象参数（Enter 核心回调已由既有 `InputOnSubmit` 覆盖 MyGo OnSubmit）、`min/max` 数字约束、`clearable` 新别名或 InputRef `clear/focus/blur` 命令式 API；`InputAllowClear`/`InputOnChange`/`InputOnSubmit` 既有名称与语义保留，TextArea/SearchBar 原有清除实现未改。disabled 下清除按钮可见性/可点击性未单独核验；onlyShowClearWhenFocus=false 时点击清除保持/不抢焦点用 Tester 的 holdClick（按下50ms再释放）实证，不声称覆盖真实浏览器/移动端所有焦点路径。
 - 无独立截图/golden；实证仅 Light300×100 默认字体的 UNICODE/中文占位「输入」，未测 Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、密码/禁用/只读聚焦组合、长文本滚动、onClear 内修改 value/异常回调、onChange 与 onClear 同设时外部顺序再断言（只测计数与 onClear 值已空）、`InputOnlyShowClearWhenFocus(false)` 无 AllowClear 的显式组合；颜色/焦点环外观本项不改。
 - 旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 196. Round 188：ant-mobile Input 补齐 clearIcon（新 Option InputClearIcon(svg string)；空串回落 CloseCircleFill；自定义 SVG 同 Token 颜色/尺寸；像素差异仅图标盒内）（2026-12-27，goal round 188）
+
+### 196.1 对照、真实发现
+
+- antd-mobile 5.43.0 `input.d.ts` 公开 `clearIcon?: ReactNode`；`input.js:14` defaultProps 默认 `clearIcon: CloseCircleFill`；`:127-143` 在清除按钮内渲染 `mergedProps.clearIcon`（aria-label locale.Input.clear）。即 clearIcon 是清除按钮的可见图形自定义项，不改清除行为。
+- 本地上轮补了清除显示条件/onClear，但旧实现清除按钮内写死 `Icon(IconCloseCircleFill, IconSizeDIP(tok.FontSize(7)))`，没有传入自定义图形的入口；调用方无法换成 antd-mobile 生态常用的 Outline 或其他 SVG 图标。属于可见配置缺项。
+
+### 196.2 实现
+
+- `ant-mobile/input.go:29` inputConfig 增 `clearIcon string`；`:68 InputClearIcon(svg string) InputOption`（对应 antd clearIcon 概念；本地只收 SVG源码字符串）。`:186-190` 清除按钮内 `icon := cfg.clearIcon`，空串回落 `IconCloseCircleFill`，再以既有 `Icon(icon, IconSizeDIP(tok.FontSize(7)))` 绘制；不消费额外颜色/尺寸参数，沿用清除按钮盒本身的 `tok.Light`（Pressed→tok.Weak）、MarginStart8/Padding4、RoleButton/KeepFocus、定位与读出名 loc().Clear。
+- 只替换图标，不改 `InputAllowClear`/`InputOnlyShowClearWhenFocus`/`InputOnClear` 条件或回调；默认不传与 `InputClearIcon("")` 逐像素相同。示例 [samples/mobile/demos_more.go:81](<E:/Project2026/mygo-antdesign/samples/mobile/demos_more.go#L81>) `InputBasicDemo` 显式传默认 `IconCloseCircleFill` 覆盖新导出，视觉不变。
+
+### 196.3 正式回归与验证
+
+- 新 `ant-mobile/uiux_input_clear_icon_test.go:11 TestUIUXMobileInputClearIcon`（Light300×100，value=abc、AllowClear、onlyShowClearWhenFocus=false）：plain 对照、`InputClearIcon("")` 与 `InputClearIcon(IconCheckOutline)`。plain 与空串整图 `bytes.Equal` 为真（回落默认）；plain 与自定义不等。两者 `Find(loc().Clear)` 的 X/Y/W/H 差≤0.05px，证明盒尺寸不变；遍历完整 300×100 像素，changed>0 且落在 clearRect floor/ceil 范围内的 outside=0（图标变化不引起文字/输入域位移）。自定义图标 `holdClick(loc().Clear)` 可按住触发，value 变空、清除按钮消失。与既有 Input 清除/输入测试合计7顶层测试 PASS，最终目标包0.930s `.audit/r198-input-clear-icon-formal.log`。
+- 完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS13.009s、`go test ./samples/mobile -count=1 -timeout 300s` PASS1.444s；gofmt clean、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；`ant-mobile` apidiff 0 本轮新增仅 `InputClearIcon: added`（Compatible，日志另含前轮未入基线项）、无 Incompatible；`TestSamplesCoverExportedAPI` PASS4.921s；golden 桌面1556/移动16不变、无 r198 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant20.468s、ant-mobile38.265s、samples45.498s、samples/mobile4.734s、docs/tutorial61.981s、habit-mobile18.761s、gallery6.914s、gallery-mobile3.092s、tools/docsite17.633s，其它包均ok）；第二次最终全仓全绿（ant24.883s、ant-mobile37.937s、samples45.762s、samples/mobile4.982s、docs/tutorial58.535s、habit-mobile12.304s、gallery8.640s、gallery-mobile2.591s、tools/docsite19.695s，其它包均ok）。
+
+### 196.4 边界
+
+- 只支持以 SVG源码字符串替换清除图形（constant 如 Icon 系列）；不接收任意 ReactNode、*ui.Bitmap、自定义颜色/尺寸或独立按压效果。SVG 需使用 currentColor 才能继承清除按钮 token 文字色；自带固定 fill 的 SVG 可能不随主题/按压态变化。空串/未传才回落默认；传入无效 SVG 的绘制结果未验证。无新 API 别名，`clearIcon` 在本地未暴露为 other控件共享 Option。
+- 不改原有清除/焦点/onChange/onClear/清零；不新增截图或 golden。像素实证仅 Light300×100 默认字体、一个 outline/check 自定义 SVG 与默认 CloseCircleFill 的对比；未测 Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、其他复杂/有色/带渐变/尺寸异常 SVG、密码/禁用/只读组合、长文本或窄屏、拖动/键盘/多点触控。目标包与全仓之外的旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。

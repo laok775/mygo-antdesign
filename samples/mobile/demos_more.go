@@ -77,7 +77,8 @@ func InputBasicDemo() {
 	ui.Column().Style(s.Gap(8)).Children(func() {
 		antmobile.Input(ui.NewSignal("可清除内容"), antmobile.InputPlaceholder("请输入内容"), antmobile.InputAllowClear(true),
 			antmobile.InputOnlyShowClearWhenFocus(true),
-			antmobile.InputOnClear(func() { cleared.Set(true) }))
+			antmobile.InputOnClear(func() { cleared.Set(true) }),
+			antmobile.InputClearIcon(antmobile.IconCloseCircleFill))
 		ui.Text(func() string {
 			if cleared.Get() {
 				return "已清除（InputOnClear 已触发）"

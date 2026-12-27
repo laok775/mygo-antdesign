@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Round 188：ant-mobile Input 补齐 clearIcon（新 Option InputClearIcon(svg string)；空串回落 CloseCircleFill；自定义 SVG 同 Token 颜色/尺寸；像素差异仅图标盒内）（2026-12-27，goal round 188）
+
+- **对照/发现**：上游input.d.ts公开clearIcon:ReactNode，input.js:14默认CloseCircleFill，`:127-143`清除按钮渲染mergedProps.clearIcon。本地Input清除图标写死`IconCloseCircleFill`，无自定义入口，无法换Outline等SVG，是可见配置缺项。
+- **实现**：`ant-mobile/input.go:29` config增clearIcon string；`:68`新Option `InputClearIcon(svg string)`（只收SVG源码，对应上游clearIcon）；`:186-190`空串回落IconCloseCircleFill，否则用既有Icon(icon, IconSizeDIP(tok.FontSize(7)))，沿用清除盒tok.Light/Pressed Weak/Margin8/Padding4/KeepFocus/角色/文案，不改清除条件/onClear。示例demos_more.go:81显式传默认IconCloseCircleFill供docs覆盖、视觉不变。
+- **验证**：新`uiux_input_clear_icon_test.go:11 TestUIUXMobileInputClearIcon` Light300×100，value abc/AllowClear/onlyShowClearWhenFocus=false：plain与InputClearIcon("")整图bytes.Equal；plain与InputClearIcon(IconCheckOutline)图不等；Find(loc().Clear)的X/Y/W/H差≤0.05；全图diff changed>0且outside=0（仅清除盒内变化）；自定义清除holdClick后value=""且按钮消失。与既有Input清除/输入测试合计7顶层PASS0.930s `.audit/r198-input-clear-icon-formal.log`。完整ant-mobile PASS13.009s、samples/mobile PASS1.444s；docs覆盖PASS4.921s；gofmt/diff-check/vet/internal check/lint0过；apidiff仅新增Compatible InputClearIcon无Incompatible；golden1556/16不变、无r198探针。
+- **门禁/边界**：第一次最终全仓全绿（ant20.468s、ant-mobile38.265s、samples45.498s、samples/mobile4.734s、docs/tutorial61.981s、habit-mobile18.761s、gallery6.914s、gallery-mobile3.092s等），第二次最终全仓全绿（ant24.883s、ant-mobile37.937s、samples45.762s、samples/mobile4.982s、docs/tutorial58.535s、habit-mobile12.304s、gallery8.640s、gallery-mobile2.591s等）。只支持SVG源码字符串替换图标，不收ReactNode/Bitmap/自定义颜色尺寸/独立按压；SVG需currentColor才继承Token颜色，自带fill不随主题；无效SVG未验。图标空串回落默认，不改清除/焦点/onChange/onClear。像素实证仅Light300×100默认字体、一个IconCheckOutline与默认对比；Dark/Compact/HighContrast/自定义主题/RTL/RM/DPR/复杂有色SVG/密码禁用只读/长文本/窄屏/拖动键盘未测；无截图/golden；旧backlog保留，goal active，审计§196。
+
 ### Round 187：ant-mobile Input 补齐 onlyShowClearWhenFocus 与 onClear（默认true不变；false未聚焦也显示清除且不抢焦点；新 InputOnClear 在清空/onChange后触发）（2026-12-27，goal round 187）
 
 - **对照/发现**：上游input.js`:12-16`默认onlyShowClearWhenFocus:true；`:60-67` shouldShowClear=clearable&&value&&!readOnly，仅focus模式下再要求hasFocus；clear click：setValue→onClear（`:127-143`），无未聚焦时补focus。本地Input旧conditions写死focus-only、无onClear、且无条件field.Focus，SearchBar则已有同族焦点选项。

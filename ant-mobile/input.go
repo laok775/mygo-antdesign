@@ -26,6 +26,7 @@ type inputConfig struct {
 	clear                  bool
 	onlyShowClearWhenFocus bool
 	onClear                func()
+	clearIcon              string
 	password               bool
 	readonly               bool
 	maxLen                 int
@@ -59,6 +60,13 @@ func InputOnlyShowClearWhenFocus(b bool) InputOption {
 // onChange 之后调用，此时 value 已为空）。
 func InputOnClear(fn func()) InputOption {
 	return func(c *inputConfig) { c.onClear = fn }
+}
+
+// InputClearIcon 自定义清除按钮图标（SVG源码常量；对应 antd-mobile
+// clearIcon，但本地只收 SVG 字符串）。空串回落内置 IconCloseCircleFill；
+// 图标仍继承清除按钮的 token 颜色与 FontSize(7) 尺寸。
+func InputClearIcon(svg string) InputOption {
+	return func(c *inputConfig) { c.clearIcon = svg }
 }
 
 // InputPassword 密码模式。
@@ -175,7 +183,11 @@ func Input(value *ui.Signal[string], opts ...InputOption) ui.Element {
 					// 会让 Dynamic 把清除按钮从树上移除，释放时点击落空、值清不掉。
 					clear.Label(loc().Clear)
 					clear.Children(func() {
-						Icon(IconCloseCircleFill, IconSizeDIP(tok.FontSize(7)))
+						icon := cfg.clearIcon
+						if icon == "" {
+							icon = IconCloseCircleFill
+						}
+						Icon(icon, IconSizeDIP(tok.FontSize(7)))
 					})
 					clear.OnClick(func() {
 						wasFocused := focus.Peek()
