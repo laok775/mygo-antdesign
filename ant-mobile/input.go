@@ -355,11 +355,19 @@ type searchBarConfig struct {
 	searchIcon       string
 	clearOnCancel    bool
 	cancelText       string
+	maxLen           int
 }
 
 // SearchBarPlaceholder 占位文案。
 func SearchBarPlaceholder(text string) SearchBarOption {
 	return func(c *searchBarConfig) { c.placeholder = text }
+}
+
+// SearchBarMaxLength 输入最大长度（antd-mobile SearchBar maxLength，透传 Input）；
+// n>0 时限制键入/粘贴的字符数，<=0 不限制。只影响编辑上限，不改已有外部值、
+// 清除/取消/OnChange/OnSubmit/图标/焦点或静态视觉。
+func SearchBarMaxLength(n int) SearchBarOption {
+	return func(c *searchBarConfig) { c.maxLen = n }
 }
 
 // SearchBarOnChange 输入变化回调。
@@ -486,6 +494,9 @@ func SearchBar(query *ui.Signal[string], opts ...SearchBarOption) ui.Element {
 			field.Placeholder(loc().Search)
 			if cfg.placeholder != "" {
 				field.Placeholder(cfg.placeholder)
+			}
+			if cfg.maxLen > 0 {
+				field.MaxLength(cfg.maxLen)
 			}
 			if hasFormScope {
 				field.LabelledBy(formScope.labelElement)

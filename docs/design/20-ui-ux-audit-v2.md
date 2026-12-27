@@ -5363,7 +5363,7 @@
 
 ### 219.4 边界
 
-- 只新增 `SearchBarSearchIcon(svg string)` 替换左侧搜索图标；只收 SVG 源码字符串，不收任意 ReactNode/组件/函数，不提供隐藏图标（空串仍回落默认）或输入框无图标左内边距分支；不新增图标颜色/尺寸覆盖、cancelText、clearOnCancel、showCancelButton 函数、maxLength、onSearch 等其它 SearchBar props，也未接入 InputClearIcon 以外的其它控件。（注：Round212 §220 已新增 `SearchBarClearOnCancel(bool)`；Round213 §221 已新增 `SearchBarCancelText(string)`；此处 clearOnCancel/cancelText 边界仅指 Round211 当轮。）
+- 只新增 `SearchBarSearchIcon(svg string)` 替换左侧搜索图标；只收 SVG 源码字符串，不收任意 ReactNode/组件/函数，不提供隐藏图标（空串仍回落默认）或输入框无图标左内边距分支；不新增图标颜色/尺寸覆盖、cancelText、clearOnCancel、showCancelButton 函数、maxLength、onSearch 等其它 SearchBar props，也未接入 InputClearIcon 以外的其它控件。（注：Round212 §220 已新增 `SearchBarClearOnCancel(bool)`；Round213 §221 已新增 `SearchBarCancelText(string)`；Round225 §233 已新增 `SearchBarMaxLength(int)`；此处 clearOnCancel/cancelText/maxLength 边界仅指 Round211 当轮。）
 - 未测 Dark/Compact/HighContrast/自定义主题 token/Palette 未解析色、RTL/RM/DPR、不同 placeholder/查询宽度、显示取消按钮/聚焦/失焦/禁用等状态、长文本裁切、其它图标/动画 SVG/解析异常、隐藏图标场景。测试仅 Light 300×60、查询 "hello"、无取消按钮、HeartFill 与两类回退、一次清除点击。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
 
 ## 220. Round 212：ant-mobile SearchBar 补齐 clearOnCancel（新 Option SearchBarClearOnCancel(bool)；默认 true 保持取消清空；false 保留 query/不触发清空 OnChange，仍失焦并回调 OnCancel；清除按钮等其它路径不变）（2026-12-27，goal round 212）
@@ -5385,7 +5385,7 @@
 
 ### 220.4 边界
 
-- 只新增 `SearchBarClearOnCancel(bool)`，默认 true 与上游一致；不改 clearable/onlyShowClearWhenFocus/清除按钮逻辑、输入提交、焦点延迟、图标和样式。false 时取消只保留 query、失焦并调用 OnCancel，不触发由清空引发的 OnChange（其它用户输入/外部 set 的回调不受影响）；不新增 cancelText、maxLength、onSearch、showCancelButton 函数等其它 SearchBar props，也未接入其它控件。（注：Round213 §221 已新增 `SearchBarCancelText(string)`；此处 cancelText 边界仅指 Round212 当轮。）
+- 只新增 `SearchBarClearOnCancel(bool)`，默认 true 与上游一致；不改 clearable/onlyShowClearWhenFocus/清除按钮逻辑、输入提交、焦点延迟、图标和样式。false 时取消只保留 query、失焦并调用 OnCancel，不触发由清空引发的 OnChange（其它用户输入/外部 set 的回调不受影响）；不新增 cancelText、maxLength、onSearch、showCancelButton 函数等其它 SearchBar props，也未接入其它控件。（注：Round213 §221 已新增 `SearchBarCancelText(string)`；Round225 §233 已新增 `SearchBarMaxLength(int)`；此处 cancelText/maxLength 边界仅指 Round212 当轮。）
 - 未测 Dark/Compact/HighContrast/自定义主题 token 变化、RTL/RM/DPR、不同查询/空查询下 false、按住取消（holdClick）在 false 下、focus/blur 后再设置取消、clearable false 或 onlyShowClearWhenFocus 组合、禁用、OnCancel 内修改信号、连续多次取消、其它宽度/语言。测试仅 390×80、Light、q "abc"、ShowCancel(true)、Focus("搜")、显式 true/false 各一次取消与 false 后一次清除点击。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
 
 ## 221. Round 213：ant-mobile SearchBar 补齐 cancelText（新 Option SearchBarCancelText(string)；空串回落当前 Locale 的 CancelSearch；只换取消按钮文案；布局/清空/回调/图标不变）（2026-12-27，goal round 213）
@@ -5409,7 +5409,7 @@
 
 ### 221.4 边界
 
-- 只新增 `SearchBarCancelText(string)` 可见文案入口；空串回落当前 Locale 的 CancelSearch，不能强制真正空白文案；不改按钮颜色/字号/内边距/单行、清空/失焦/回调时机、clearOnCancel/清除按钮/搜索图标的行为。不新增 cancelText 之外的 maxLength、onSearch、showCancelButton 函数等其它 SearchBar props，也未接入其它控件；自定义文案不随运行中 Locale 切换自动更新（构建时取值）。
+- 只新增 `SearchBarCancelText(string)` 可见文案入口；空串回落当前 Locale 的 CancelSearch，不能强制真正空白文案；不改按钮颜色/字号/内边距/单行、清空/失焦/回调时机、clearOnCancel/清除按钮/搜索图标的行为。不新增 cancelText 之外的 maxLength、onSearch、showCancelButton 函数等其它 SearchBar props，也未接入其它控件；自定义文案不随运行中 Locale 切换自动更新（构建时取值）。（注：Round225 §233 已新增 `SearchBarMaxLength(int)`；此处 maxLength 边界仅指 Round213 当轮。）
 - 未测 Dark/Compact/HighContrast/自定义主题 token 变化、RTL/RM/DPR、自定义 Locale（非默认文案）、长文案/窄宽下的裁切或换行、空空白文案、自定义文案下 clearOnCancel=false/禁用/焦点失焦/按住取消、多次点击、不同宽度或语言。测试仅 Light 390×80、q "abc"、ShowCancel(true)、Focus("搜")、默认/空串/默认值整图相等、"返回" 差异与一次清除点击。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
 
 ## 222. Round 214：ant-mobile ImageUploader 补齐 imageFit（新 Option ImageUploaderImageFit(ImageFitKind)；默认 Cover 保持不变；空串回落 Cover；只改缩略图填充；上传/移除/计数/遮罩不变）（2026-12-27，goal round 214）
@@ -5609,7 +5609,7 @@
 
 ### 229.4 边界
 
-- 只新增 `SearchBarOnClear(func())` 无参点击回调（对应上游 onClear）；只在清除按钮的清除点击中且 OnChange 之后触发，此时 query 已空；不触发于程序 Set、取消按钮的 clearOnCancel 清空（上游 Input ref.clear 不调用 onClear）、clearable=false 或清除按钮不存在。既有 SearchBarOnChange/OnSubmit/OnCancel、clearOnCancel/clearable/onlyShowClearWhenFocus/搜索图标/取消文案/焦点延迟/视觉不变；不新增 onSearch/onFocus/onBlur/onCompositionStart/onCompositionEnd/autoFocus/maxLength/showCancelButton 函数/input-without-icon 分支等其它 SearchBar props，也不改 InputOnClear/Input 清除或 TextArea。
+- 只新增 `SearchBarOnClear(func())` 无参点击回调（对应上游 onClear）；只在清除按钮的清除点击中且 OnChange 之后触发，此时 query 已空；不触发于程序 Set、取消按钮的 clearOnCancel 清空（上游 Input ref.clear 不调用 onClear）、clearable=false 或清除按钮不存在。既有 SearchBarOnChange/OnSubmit/OnCancel、clearOnCancel/clearable/onlyShowClearWhenFocus/搜索图标/取消文案/焦点延迟/视觉不变；不新增 onSearch/onFocus/onBlur/onCompositionStart/onCompositionEnd/autoFocus/maxLength/showCancelButton 函数/input-without-icon 分支等其它 SearchBar props，也不改 InputOnClear/Input 清除或 TextArea（注：Round225 §233 已新增 `SearchBarMaxLength(int)`；此处 maxLength 边界仅指 Round221 当轮）。
 - 未测 Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、未聚焦时清除按钮点击的 OnClear/焦点、onlyShowClearWhenFocus 两态/ShowCancel(false)/禁用/长文本/窄宽/输入法组合、按住清除时的 OnClear 时机、连续快速点击、OnClear 内修改 query/异常/重入、OnChange 为 nil 时单独的 OnClear、不同语言/图标与查询宽度或清除按钮动画。测试仅 Light 390×80、默认字体、query "abc"、Focus("搜") 后的清除/取消/无按钮/程序 Set 路径。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
 
 ## 230. Round 222：ant-mobile Stepper 补齐 inputReadOnly（新 Option StepperInputReadOnly(bool)；只读时阻止键入并停用本地键盘步进，+/- 按钮/范围/OnChange/禁用语义保持，静态图不变）（2026-12-28，goal round 222）
@@ -5689,3 +5689,29 @@
 
 - 只新增导出字段 `ListItem.ArrowIcon string`（SVG 源码字符串，不收 bool/ReactNode/函数/Element/图片URL）；非空表示使用该图形并显示箭头，空串/解析失败不显示自定义而回落既有 Arrow/OnClick/默认 RightOutline。非空 ArrowIcon 即使 Arrow:false、OnClick:nil 也会占箭头槽显示（与 Arrow:true 一样会挤压/布局 Extra），但不会让行成为可点击 RoleButton；它不能作为 `arrowIcon=true` 的开关，也不能隐藏已有默认箭头（空串仍可能因 Arrow/OnClick 显示默认）。不新增 `ListItem.Clickable`、`arrow` 双别名、全局 List arrowIcon 配置或箭头颜色/尺寸/位置选项；不改 ListItem 其它字段、点击/禁用/按压/keyboard/a11y 及 CheckList/List 容器。
 - 未测 Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、多行列表/header/footer/card 组合、禁用行自定义图的像素（探针只看到不同，未作正式断言）、ArrowIcon:invalid 且 Arrow:false/OnClick:nil、长标题/Extra 截断/窄宽/换行、多个/不同自定义图或非方形 SVG、动态字段/宽高、Click 后状态变化/键盘激活自定义图/焦点样式、中间帧动画。测试仅 Light360×120 单行常规 List、Arrow:true+OnClick 的默认/空串/无效/HeartFill 四种，另有 bare 与 onlyIcon 的显形/非按钮检查。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 233. Round 225：ant-mobile SearchBar 补齐 maxLength（新 Option SearchBarMaxLength(n int)；n>0 按字符限制键入/粘贴，<=0 不限制；外部预填不截断；清除/取消/OnChange/OnClear/视觉不变）（2026-12-28，goal round 225）
+
+### 233.1 对照、真实发现
+
+- antd-mobile 5.43.0 `search-bar/search-bar.d.ts` 的 `SearchBarProps` 有 `maxLength?: number`；`search-bar.js:88` 将它 `maxLength: mergedProps.maxLength` 直传内部 Input。本地 `InputMaxLength` 与 `TextAreaMaxLength` 已用 `field.MaxLength(n)` 限制输入，而 SearchBar 的 `searchBarConfig` 此前没有 maxLength 入口（Round211 §219、Round212 §220、Round213 §221、Round221 §229 的边界都列了未补 maxLength）。本轮复用既有 TextInputElement.MaxLength 补上。
+
+### 233.2 实现
+
+- `ant-mobile/input.go:358` `searchBarConfig` 增 `maxLen int`；`:366-371` 新增 `SearchBarMaxLength(n int) SearchBarOption { return func(c *searchBarConfig) { c.maxLen = n } }`（对应上游 maxLength）。`:493-500` 在 `field := ui.TextInputBase(query)` 的 placeholder 设置后，`if cfg.maxLen > 0 { field.MaxLength(cfg.maxLen) }`；n<=0 不调用（不限制，与既有 Input/TextArea 的 >0 约定一致）。不改 field.Style/清除/取消/焦点/OnChange/OnSubmit/输入框图形与布局。
+- 只影响输入编辑上限：已有外部/受控 query 不被构建时或键入时截断；超过或正好达到上限后继续键入不改值/不触发 OnChange；清除按钮仍可清空、之后可再输入。默认未传与 0/负值同样不限制、静态画面不变；不改 SearchBarOnClear/OnChange/OnCancel/ClearOnCancel/Clearable/焦点延迟等逻辑。示例 `samples/mobile/demos_more.go:99` SearchBarDemo 在 SearchBarOnClear(nil) 后显式加 `SearchBarMaxLength(0)` 覆盖新导出且默认画面/交互不变。
+
+### 233.3 实测与验证
+
+- `ant-mobile/uiux_searchbar_max_length_test.go:10 TestUIUXMobileSearchBarMaxLength`（Light、390×80、Placeholder "搜"、ShowCancel(true)、OnChange/OnClear 计数）：
+  - 空初始值下未传、`SearchBarMaxLength(0)`、`SearchBarMaxLength(-2)`、`SearchBarMaxLength(3)` 整图 `bytes.Equal`（静态无变化）。
+  - max=3：Focus("搜") 后 Type("abcd") → query "abc"、changes=1、clears=0（超限截断并只回调一次）；再 Type("ef") → query 仍 "abc"、changes=1、clears=0。清除按钮存在，Click(loc().Clear) → query ""、changes=2、clears=1（OnClear 在限制下仍正常）；再 Type("de") → query "de"、changes=3、clears=1。
+  - Unicode max=3：Type("搜a中文") → query "搜a中"（3字符，len([]rune)=3、changes=1），确认中文/ASCII 混合按字符截断。
+  - max=0 Type("abcde") → query "abcde"、changes=1、clears=0；max=-2 Type "abcde" → query "abcde"（不限制）。
+  - 外部预填 max=3：初值 "abcdef" 不被截断，Focus 后 Type("x") 仍 "abcdef"、changes=0；初值 "abc"（已达上限）后 Type("d") 仍 "abc"、changes=0。
+- 新测 PASS `0.10s`，新测加既有 SearchBar/Input 相关测试 PASS `1.680s`（`.audit/r225-searchbar-maxlength-formal.log`；含 TestSearchBar/TestSearchBarClearAndCancelTriggerOnChange/TestSearchBarHoldClearAndCancel/TestSearchBarClearVisible/TestInputClearTriggersOnChange/TestInputOnClear/TestUIUXMobileInputClearIcon/InputOnlyShowClearWhenFocus/InputOnClear/SearchBarCancelText/ClearOnCancel/SearchBarOnClear/SearchBarSearchIcon/StepperInputReadOnly 等，默认输入/清除/取消无回归）。完整 ant-mobile `25.704s` PASS、samples/mobile `2.599s` PASS；gofmt、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；apidiff 完整日志只有 Compatible changes（本轮 `SearchBarMaxLength: added`，另含前轮未入基线项）、**无 Incompatible**；`TestSamplesCoverExportedAPI` PASS `6.435s`。golden 桌面1556/移动16不变，无 r225 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant25.236s、ant-mobile42.318s、samples53.831s、samples/mobile5.731s、docs/tutorial67.616s、habit-mobile18.404s、gallery12.877s、gallery-mobile7.849s、tools/docsite27.055s，其它包均ok）；第二次最终全仓全绿（ant24.106s、ant-mobile38.835s、samples46.641s、samples/mobile6.533s、docs/tutorial61.494s、habit-mobile10.873s、gallery10.218s、gallery-mobile3.786s、tools/docsite19.529s，其它包均ok）。
+
+### 233.4 边界
+
+- 只新增 `SearchBarMaxLength(n int)`：n>0 时对 SearchBar 内部 TextInputBase 调用既有 MaxLength；<=0 不限制。只限制编辑（键入/粘贴类文本变更），不截断程序 Set/外部预填值，超限后继续键入被拦（需清空/回到上限以下才能编辑）；清除按钮/取消/OnChange/OnClear/OnSubmit/焦点/搜索图标/静态视觉均不改。不新增 autoFocus/onFocus/onBlur/onCompositionStart/onCompositionEnd/onSearch/showCancelButton 函数/input-without-icon 分支等其它 SearchBar props，不改 Input/TextArea 的 MaxLength。
+- 未测 Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、n=1/更大值、emoji/组合字素/全角/零宽字符的计数、粘贴/剪切/输入法组合、清除/取消/失焦后多轮边界、外部值超限后删到上限以下再输入、动态 Option、长度限制与密码/其他表单集成、长文本布局/窄屏、动画。测试仅 Light390×80 默认字体、空初始值与外部预填 ASCII、一次 Unicode 4字混合 Type、0/-2 边界、一次清除后重输。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
