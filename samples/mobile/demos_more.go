@@ -96,7 +96,8 @@ func SearchBarDemo() {
 	antmobile.SearchBar(ui.NewSignal(""), antmobile.SearchBarPlaceholder("搜索商品"), antmobile.SearchBarShowCancel(true),
 		antmobile.SearchBarCancelText(antmobile.DefaultLocale().CancelSearch),
 		antmobile.SearchBarSearchIcon(""), antmobile.SearchBarClearOnCancel(true),
-		antmobile.SearchBarOnClear(nil), antmobile.SearchBarMaxLength(0))
+		antmobile.SearchBarOnClear(nil), antmobile.SearchBarMaxLength(0),
+		antmobile.SearchBarOnFocus(nil), antmobile.SearchBarOnBlur(nil))
 }
 
 // /sample

@@ -349,6 +349,8 @@ type searchBarConfig struct {
 	onSubmit         func()
 	onCancel         func()
 	onClear          func()
+	onFocus          func()
+	onBlur           func()
 	showCancel       bool
 	clearable        bool
 	showClearOnFocus bool
@@ -373,6 +375,20 @@ func SearchBarMaxLength(n int) SearchBarOption {
 // SearchBarOnChange 输入变化回调。
 func SearchBarOnChange(fn func()) SearchBarOption {
 	return func(c *searchBarConfig) { c.onChange = fn }
+}
+
+// SearchBarOnFocus 输入框获得焦点回调（对应 antd-mobile SearchBar 继承 Input 的
+// onFocus；本地回调无事件对象、无参数）。在内部焦点状态置真后调用；清除/取消
+// 按钮的 KeepFocus 继续避免额外失焦。
+func SearchBarOnFocus(fn func()) SearchBarOption {
+	return func(c *searchBarConfig) { c.onFocus = fn }
+}
+
+// SearchBarOnBlur 输入框失焦回调（对应 antd-mobile SearchBar 继承 Input 的
+// onBlur；本地回调无事件对象、无参数）。在 field 失焦事件时调用；既有焦点视觉
+// 仍延迟1ms隐藏以保留清除/取消按钮点击，不改该时序。
+func SearchBarOnBlur(fn func()) SearchBarOption {
+	return func(c *searchBarConfig) { c.onBlur = fn }
 }
 
 // SearchBarOnClear 点击清除按钮清空查询后的回调（antd-mobile SearchBar 透传
@@ -491,6 +507,9 @@ func SearchBar(query *ui.Signal[string], opts ...SearchBarOption) ui.Element {
 			}
 			Icon(searchIcon, IconColor(tok.Light), IconSizeDIP(tok.FontSize(8)))
 			field := ui.TextInputBase(query)
+			// 让内部 focus 信号与实际 field 焦点双向绑定：取消按钮的
+			// focus.Set(false) 因而真正失焦并触发 OnFocus(false)/OnBlur。
+			field.FocusBind(focus, true)
 			field.Placeholder(loc().Search)
 			if cfg.placeholder != "" {
 				field.Placeholder(cfg.placeholder)
@@ -523,7 +542,13 @@ func SearchBar(query *ui.Signal[string], opts ...SearchBarOption) ui.Element {
 						focusOff = nil
 					}
 					focus.Set(true)
+					if cfg.onFocus != nil {
+						cfg.onFocus()
+					}
 					return
+				}
+				if cfg.onBlur != nil {
+					cfg.onBlur()
 				}
 				// 延迟隐藏取消 / 清除按钮，避免按下按钮时输入框先失焦
 				// 把按钮从树上移除而吞掉点击（antd 用 mousedown 阻止

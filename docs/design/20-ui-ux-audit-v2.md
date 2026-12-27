@@ -5609,7 +5609,7 @@
 
 ### 229.4 边界
 
-- 只新增 `SearchBarOnClear(func())` 无参点击回调（对应上游 onClear）；只在清除按钮的清除点击中且 OnChange 之后触发，此时 query 已空；不触发于程序 Set、取消按钮的 clearOnCancel 清空（上游 Input ref.clear 不调用 onClear）、clearable=false 或清除按钮不存在。既有 SearchBarOnChange/OnSubmit/OnCancel、clearOnCancel/clearable/onlyShowClearWhenFocus/搜索图标/取消文案/焦点延迟/视觉不变；不新增 onSearch/onFocus/onBlur/onCompositionStart/onCompositionEnd/autoFocus/maxLength/showCancelButton 函数/input-without-icon 分支等其它 SearchBar props，也不改 InputOnClear/Input 清除或 TextArea（注：Round225 §233 已新增 `SearchBarMaxLength(int)`；此处 maxLength 边界仅指 Round221 当轮）。
+- 只新增 `SearchBarOnClear(func())` 无参点击回调（对应上游 onClear）；只在清除按钮的清除点击中且 OnChange 之后触发，此时 query 已空；不触发于程序 Set、取消按钮的 clearOnCancel 清空（上游 Input ref.clear 不调用 onClear）、clearable=false 或清除按钮不存在。既有 SearchBarOnChange/OnSubmit/OnCancel、clearOnCancel/clearable/onlyShowClearWhenFocus/搜索图标/取消文案/焦点延迟/视觉不变；不新增 onSearch/onFocus/onBlur/onCompositionStart/onCompositionEnd/autoFocus/maxLength/showCancelButton 函数/input-without-icon 分支等其它 SearchBar props，也不改 InputOnClear/Input 清除或 TextArea（注：Round225 §233 已新增 `SearchBarMaxLength(int)`；此处 maxLength 边界仅指 Round221 当轮）。（注：Round226 §234 已新增 `SearchBarOnFocus`/`SearchBarOnBlur`；此处 onFocus/onBlur 边界仅指 Round221 当轮。）
 - 未测 Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、未聚焦时清除按钮点击的 OnClear/焦点、onlyShowClearWhenFocus 两态/ShowCancel(false)/禁用/长文本/窄宽/输入法组合、按住清除时的 OnClear 时机、连续快速点击、OnClear 内修改 query/异常/重入、OnChange 为 nil 时单独的 OnClear、不同语言/图标与查询宽度或清除按钮动画。测试仅 Light 390×80、默认字体、query "abc"、Focus("搜") 后的清除/取消/无按钮/程序 Set 路径。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
 
 ## 230. Round 222：ant-mobile Stepper 补齐 inputReadOnly（新 Option StepperInputReadOnly(bool)；只读时阻止键入并停用本地键盘步进，+/- 按钮/范围/OnChange/禁用语义保持，静态图不变）（2026-12-28，goal round 222）
@@ -5713,5 +5713,33 @@
 
 ### 233.4 边界
 
-- 只新增 `SearchBarMaxLength(n int)`：n>0 时对 SearchBar 内部 TextInputBase 调用既有 MaxLength；<=0 不限制。只限制编辑（键入/粘贴类文本变更），不截断程序 Set/外部预填值，超限后继续键入被拦（需清空/回到上限以下才能编辑）；清除按钮/取消/OnChange/OnClear/OnSubmit/焦点/搜索图标/静态视觉均不改。不新增 autoFocus/onFocus/onBlur/onCompositionStart/onCompositionEnd/onSearch/showCancelButton 函数/input-without-icon 分支等其它 SearchBar props，不改 Input/TextArea 的 MaxLength。
+- 只新增 `SearchBarMaxLength(n int)`：n>0 时对 SearchBar 内部 TextInputBase 调用既有 MaxLength；<=0 不限制。只限制编辑（键入/粘贴类文本变更），不截断程序 Set/外部预填值，超限后继续键入被拦（需清空/回到上限以下才能编辑）；清除按钮/取消/OnChange/OnClear/OnSubmit/焦点/搜索图标/静态视觉均不改。不新增 autoFocus/onFocus/onBlur/onCompositionStart/onCompositionEnd/onSearch/showCancelButton 函数/input-without-icon 分支等其它 SearchBar props，不改 Input/TextArea 的 MaxLength（注：Round226 §234 已新增 `SearchBarOnFocus`/`SearchBarOnBlur`；此处 onFocus/onBlur 边界仅指 Round225 当轮）。
 - 未测 Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、n=1/更大值、emoji/组合字素/全角/零宽字符的计数、粘贴/剪切/输入法组合、清除/取消/失焦后多轮边界、外部值超限后删到上限以下再输入、动态 Option、长度限制与密码/其他表单集成、长文本布局/窄屏、动画。测试仅 Light390×80 默认字体、空初始值与外部预填 ASCII、一次 Unicode 4字混合 Type、0/-2 边界、一次清除后重输。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 234. Round 226：ant-mobile SearchBar 补齐 onFocus/onBlur（新 Option SearchBarOnFocus/SearchBarOnBlur(func())；FocusBind 让取消真正失焦并触发 OnBlur；清除 KeepFocus 不额外回调；无事件对象；autoFocus 未补）（2026-12-28，goal round 226）
+
+### 234.1 对照、真实发现
+
+- antd-mobile 5.43.0 `search-bar/search-bar.d.ts` 的 `SearchBarProps` 通过 `Pick<InputProps, onFocus | onBlur | onClear | onCompositionStart | onCompositionEnd | autoFocus>` 继承焦点回调；`search-bar.js:93-103` 的 Input onFocus 先 `setHasFocus(true)` 再调用 `mergedProps.onFocus`，onBlur 先 `setHasFocus(false)` 再调用 `mergedProps.onBlur`。`search-bar.js:60-66` 取消按钮在 clearOnCancel 时 `inputRef.current.clear()`，随后 `inputRef.current.blur()` 再 onCancel（按钮 onMouseDown 还 preventDefault）；所以取消点击会真实失焦并应触发 onBlur。清除按钮也阻止默认焦点转移，不额外 blur。
+- 本轮前本地 SearchBar 的 `field.OnFocus` 只在内部 `focus` 信号上做 `Set(true)`/延迟 `Set(false)`，没有用户回调；取消按钮 OnClick 只有内部 `focus.Set(false)`。只加回调的初版 probe 显示：点取消后 cancels=1、blurs 不增加、`tt.Focused("搜")` 仍 true；再 Focus 外部才触发 OnBlur（即取消路径与上游真实 blur 不一致）。根因是内部 `focus` 信号未绑定实际 field 焦点。修正：在 field 上 `FocusBind(focus, true)`，MyGo 绑定的零值 false 会 `setFocus(0,false)` 真正清焦点；修正后取消后 blurs 增加且 Focused=false，随后 Focus 外部不再重复 OnBlur。
+
+### 234.2 实现
+
+- `ant-mobile/input.go:352-353` `searchBarConfig` 增 `onFocus func()`、`onBlur func()`；`:383` 新 `SearchBarOnFocus(fn func()) SearchBarOption`、`:390` 新 `SearchBarOnBlur(fn func()) SearchBarOption`（对应上游继承 Input 的 onFocus/onBlur，本地无事件对象/参数）。`:512` 在 `field := ui.TextInputBase(query)` 后加 `field.FocusBind(focus, true)`，把内部 focus 信号与实际焦点双向绑定。`:535-551` field.OnFocus：in=true 时完成取消 focusOff 定时器、`focus.Set(true)` 后调用 `cfg.onFocus()`；in=false 时先调用 `cfg.onBlur()`，再保留原有 1ms 延迟把视觉 focus 信号清 false 的计时器（KeepFocus 按住清除/取消路径仍原样）。
+- 取消按钮 clearOnCancel 路径仍先清空/OnChange/OnCancel，并把原 `focus.Set(false)` 通过绑定变成真正失焦，现在会触发一次 OnBlur；清除按钮的 KeepFocus 不额外触发 OnBlur/OnFocus；外部焦点切换触发一次 OnBlur；取消后已失焦再 Focus 外部不重复触发。既有 OnChange/OnClear/OnCancel/OnSubmit/clearOnCancel/clearable/onlyShowClearWhenFocus/图标/聚焦边框/取消显示延迟不变。未实现 autoFocus/onCompositionStart/onCompositionEnd/onSearch/showCancelButton 函数等其它 SearchBar props。示例 `samples/mobile/demos_more.go:100` SearchBarDemo 显式加 `SearchBarOnFocus(nil)`、`SearchBarOnBlur(nil)`，覆盖导出且默认无回调/视觉不变。
+
+### 234.3 实测与验证
+
+- `ant-mobile/uiux_searchbar_focus_callbacks_test.go:10 TestUIUXMobileSearchBarFocusCallbacks`（Light、390×140、Column 内 SearchBar（query 初 "abc"、Placeholder "搜"、ShowCancel(true)、Clearable(true)、OnChange/OnClear/OnCancel/OnFocus/OnBlur 计数）与 Button "外部"）：
+  - Frame 两次初始：foci=0、blurs=0、`tt.Focused("搜")==false`。
+  - Focus("搜")、Frame：foci=1、blurs=0、Focused("搜")=true。
+  - Click(loc().Clear)、Frame：query=""、changes=1、clears=1、cancels=0；foci=1、blurs=0、Focused("搜") 仍 true（KeepFocus 不额外失焦）。
+  - Click("外部")、Frame：foci=1、blurs=1、Focused("搜")=false、Focused("外部")=true。再 Focus("搜")：foci=2、blurs=1、Focused("搜")=true。
+  - `q.Set("xy")`、Frame 后 Click(loc().CancelSearch)、Frame：query=""、changes=前值+1、cancels=1；foci=2、blurs=2、Focused("搜")=false（取消真实失焦并只触发一次 OnBlur）。`Advance(2ms)`+Frame 后 foci/blurs 仍2/2、未聚焦。
+  - 取消后显式 Focus("外部")：foci=2、blurs=2（不重复 OnBlur）、Focused("外部")=true；再 Focus("搜")：foci=3、blurs=2、Focused("搜")=true。
+- 新测 PASS `0.00s`，新测加既有 SearchBar/Input 相关测试 PASS `1.049s`（`.audit/r226-searchbar-focus-formal.log`；含 TestSearchBar/TestSearchBarHoldClearAndCancel/TestSearchBarClearAndCancelTriggerOnChange/TestSearchBarClearVisible/TestInputClearHold 等，按住50ms清除/取消、清除/取消数据回调、焦点延迟与输入均无回归）。完整 ant-mobile `14.999s` PASS、samples/mobile `1.508s` PASS；gofmt、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；apidiff 完整日志只有 Compatible changes（本轮 `SearchBarOnFocus: added`、`SearchBarOnBlur: added`，另含前轮未入基线项）、**无 Incompatible**；`TestSamplesCoverExportedAPI` PASS `6.800s`。golden 桌面1556/移动16不变，无 r226 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant25.828s、ant-mobile41.219s、samples44.663s、samples/mobile6.186s、docs/tutorial54.998s、habit-mobile17.144s、gallery10.498s、gallery-mobile6.596s、tools/docsite22.683s，其它包均ok）；第二次最终全仓全绿（ant23.691s、ant-mobile37.625s、samples39.837s、samples/mobile3.466s、docs/tutorial49.994s、habit-mobile12.503s、gallery7.748s、gallery-mobile2.226s、tools/docsite18.438s，其它包均ok）。
+
+### 234.4 边界
+
+- 只新增 `SearchBarOnFocus(func())`/`SearchBarOnBlur(func())` 两个无参回调（无事件对象）；OnFocus 在内部 focus.Set(true) 后触发，OnBlur 在 field 真实失焦事件触发（视觉取消隐藏仍走既有延迟计时器）。为使取消按钮的 `focus.Set(false)` 真失焦，新增 `field.FocusBind(focus,true)`：这是本轮行为修正（此前取消后字段仍 Focused），保留 KeepFocus 按住路径/清除不 blur/外部失焦一次/取消一次且不重复。未补 autoFocus、onCompositionStart、onCompositionEnd、onSearch( value )/showCancelButton 函数、input-without-icon 等其它 SearchBar props；不改 OnChange/OnClear/OnCancel/OnSubmit/clearOnCancel/clearable/onlyShowClearWhenFocus/图标/搜样式/MaxLength。
+- 未测 Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、多个 SearchBar 间直接 Focus 切换/重复 Focus 同一字段、clearOnCancel=false 下是否触发 OnBlur（只验证 clearOnCancel 默认 true 的取消）、clearable=false/onlyShowClearWhenFocus/showCancel(false) 组合、disabled（SearchBar 无该 Option）、按住取消50ms 时计数回调（既有 hold 测试未开 OnFocus/OnBlur）、输入法/窗口级失焦/Overlay/Form 中焦点、OnFocus/OnBlur 内修改信号或抛错重入、autoFocus、动态 Option、键盘/读屏焦点语义、动画中间帧。测试仅 Light390×140、一个 SearchBar 与外部 Button 的 Focus/清除/取消/外部焦点与 2ms Advance。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
