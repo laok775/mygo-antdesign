@@ -4560,3 +4560,31 @@
 
 - 本轮只新增 autoplayInterval（time.Duration）并修非loop边界续排；autoplay='reverse'未发布，reverse loop视觉回绕不自称完成。上游autoplay还依赖dragging状态暂停timer并在松手重启（swiper.js:242-247）；本地未接PageView拖动状态，手动滑动的暂停/重置节奏未做。未改loop有限页PageView架构/动画库、页指示器、手动翻页、SwiperOnChange初值语义或其它Swiper选项。
 - 实证仅Light390×200默认字体3页、正向loop自定义1.2s与默认回退3s、非loop500ms边界；未逐帧测页面实际位移曲线/速度，仅page/OnChange与timer；未测Dark/Compact/HighContrast/RTL/ReduceMotion、count0/1/大数量、动态interval/autoplay选项（构建期静态）、拖动中暂停与重启。旧backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体goal active。
+
+## 188. Round 180：ant-mobile PullToRefresh 补齐完成态与 completeDelay（默认500ms「刷新成功」→收起；新增 PullToRefreshCompleteDelay；旧false立即回弹无完成态）（2026-12-27，goal round 180）
+
+### 188.1 对照、真实发现
+
+- antd-mobile 5.43.0 `pull-to-refresh.js:13-18` defaultProps `completeDelay:500`、locale `completeText`（默认「刷新成功」）；`doRefresh()`（`:67-84`）：进入 `refreshing` 调 `await props.onRefresh()`，resolve后 `setStatus('complete')`，若 `completeDelay>0` 则 `await sleep(completeDelay)`，最后 `reset()`（`:54-65` 高度spring回0，onResolve才 status='pulling'）。因此刷新完成到收起之间应有可见完成态，默认停留500ms。
+- 本地旧 `PullToRefresh` 直接把外部 `refreshing` 交给 MyGo `ScrollView.PullToRefresh`；true时覆盖层显示 `Locale.PullLoading`，但 false 时 MyGo立刻开始回弹、覆盖层也立刻消失，从不显示已预留的 `Locale.PullDone`（刷新成功），也没有完成态时长可调。MyGo手势只暴露一个刷新布尔，不提供 complete阶段，所以需要本地桥接。
+
+### 188.2 实现
+
+- `ant-mobile/swipe.go:477-496` `ptrConfig` 增 `completeDelay time.Duration`；默认常量 `pullRefreshDefaultCompleteDelay=500ms`（:482-484）；新公开Option `PullToRefreshCompleteDelay(d time.Duration)`（:494，antd completeDelay；默认500ms，`<=0`立即收起）。`:507` 构造默认500ms。
+- `:523-565` 建立内部 `shown`（传给 MyGo原生手势/回弹）与 `completed`（完成态文案）信号；`beginComplete`：delay<=0直接清completed/shown，否则置completed=true并排 `c.After(cfg.completeDelay)`，到时清completed并置shown=false让原生指示器收起；完成期间再次刷新取消旧timer（stopComplete）。`ui.Watch(refreshing.Get, ...)`：外部true→false且shown仍true启动完成态；再次true取消timer/清完成态恢复shown=true。`ui.OnCleanup`取消timer。
+- `:574-584` MyGo `PullToRefresh`改接内部 `shown`；回调保留旧语义——先确保外部refreshing=true再调用 `cfg.onRefresh()`，若回调同步把外部置回false则立刻 `beginComplete()`（异步完成由Watch处理）。`:590-604` 覆盖层由 shown驱动：`completed`时显示 `loc().PullDone`，否则 `loc().PullLoading`，尺寸/位置/颜色/文案Locale不变。外部 `refreshing` 仍是应用可读写的完成信号，API签名不变；只有展示寿命与完成态改变（旧false立即消失，现默认先显示「刷新成功」500ms再收起，与上游一致）。
+- 示例 [samples/mobile/demos_extra.go:1118](<E:/Project2026/mygo-antdesign/samples/mobile/demos_extra.go#L1118>) 使用 `PullToRefreshCompleteDelay(500*time.Millisecond)` 默认值（基线不变、明确展示新Option，docs覆盖通过）；`ant-mobile/locale.go:44-52` 注释更新：PullDone完成态已接入，PullDown/PullRelease仍为原生手势预留兼容字段。
+
+### 188.3 正式回归与验证
+
+- 新增 `ant-mobile/uiux_pull_refresh_complete_test.go`：`:11 uiuxPullRefreshTester` Light390×300；`:34 TestUIUXMobilePullToRefreshCompleteDelay` 子测：
+  1. `default-500ms`：外部Set(true)→仅PullLoading；Set(false)→仅PullDone，NextTimer在(300ms,500ms]内（Tester帧步余量）；Advance300ms仍PullDone，再推进到timer到期后两种文案均消失。
+  2. `custom-delay-and-rerefresh-cancels`：Option1200ms，Set(false)后800ms仍完成态；此时Set(true)立即回PullLoading/PullDone消失，advance1500ms后仍Loading且 `Timers()==0`（旧完成timer已取消）。
+  3. `non-positive-delay-hides-immediately`：Option0，Set(false)后无PullDone/Loading。
+  既有 `TestPullToRefresh`/`TestPullToRefreshNilSignal` PASS；目标log `.audit/r190-pull-refresh-formal.log` 包1.365s。一次`demos_extra.go`未gofmt被门禁拦截，已gofmt并重跑静态门禁通过（不涉逻辑）。
+- 完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS36.898s、`go test ./samples/mobile -count=1 -timeout 300s` PASS2.648s；gofmt clean、git diff --check、go vet、go run ./internal/check、golangci-lint 0 issues、ant-mobile apidiff0（Compatible新增`PullToRefreshCompleteDelay`）、docsite覆盖PASS6.860s。未改静态截图，golden桌面1556/移动16不变；第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant23.863s、ant-mobile37.829s、samples46.134s、samples/mobile6.240s、docs/tutorial81.342s、habit-mobile9.175s、gallery8.888s、gallery-mobile10.269s，其它包均ok）；第二次最终全仓全绿（ant27.553s、ant-mobile48.852s、samples57.066s、samples/mobile7.497s、docs/tutorial66.185s、habit-mobile12.970s、gallery10.584s、gallery-mobile3.973s，其它包均ok）。
+
+### 188.4 边界
+
+- 本轮只补完成态显示时长与文案并让原生指示器延时收起；PullDown/PullRelease仍不生效（MyGo仅暴露on/off，没有pulling/canRelease阶段），上游pullingText/canReleaseText/completeText自定义props未新增本地选项（完成文案走已存在Locale.PullDone）。上游基于Promise的onRefresh resolve/reject与completeDelay只对成功路径等待、异常reset的契约未移植（本地是同步回调+外部refreshing信号）；本库没有Promise约定，不声称错误流已对齐。
+- 实证仅Light390×300默认字体通过直接驱动外部refreshing信号（与既有TestPullToRefresh一致），未用真实触摸下拉重测MyGo原生手势→回调→external true桥接（MyGo测试的overscroll设置非公开）；未测Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/原生spinner在完成态是否仍旋转（MyGo原生指示器代码未改，只延后shown=false）、不同DPR/多行内容。旧backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体goal active。

@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Round 180：ant-mobile PullToRefresh 补齐完成态与 completeDelay（默认500ms「刷新成功」→收起；新增 PullToRefreshCompleteDelay；旧false立即回弹无完成态）（2026-12-27，goal round 180）
+
+- **对照/发现**：上游`pull-to-refresh.js:13-18,54-84`默认completeDelay500，onRefresh resolve后status complete显示completeText，sleep500后才reset收起。本地旧直接把external refreshing交给MyGo，false立即回弹且从不显示Locale.PullDone(已预留)。
+- **实现**：`ant-mobile/swipe.go:478-604` ptrConfig加completeDelay默认500；新公开Option `PullToRefreshCompleteDelay(d time.Duration)`默认500、<=0立即。内部shown/completed信号桥接：external true→false时completed true并排timer，到期清completed并shown=false让MyGo收起；再刷新取消旧timer恢复loading；MyGo手势回调先确保external true再OnRefresh，同步false立刻beginComplete。overlay按completed显示Locale.PullDone「刷新成功」否则PullLoading。locale注释PullDone已接入；示例demos_extra.go:1118用默认500ms新Option供docs覆盖、基线不变。
+- **验证**：新增`uiux_pull_refresh_complete_test.go:34` default500 loading→done→timer后消失；自定义1200ms/800仍done、重新true取消timer且1500后仍loading/timers0；delay0立即无done。既有PullToRefresh两测PASS `.audit/r190-pull-refresh-formal.log`。完整ant-mobile PASS36.898s、samples/mobile PASS2.648s；apidiff0新增Compatible PullToRefreshCompleteDelay；go gates/lint0/docs覆盖6.860s过，golden不变。
+- **门禁/边界**：一次示例gofmt门禁失败已gofmt修复并重跑通过；第一次最终全仓全绿（ant23.863s、ant-mobile37.829s、samples46.134s、docs/tutorial81.342s、habit-mobile9.175s、gallery8.888s等），第二次最终全仓全绿（ant27.553s、ant-mobile48.852s、samples57.066s、docs/tutorial66.185s、habit-mobile12.970s等）。只补完成态时长/文案与延时收起，不改手势/几何/颜色/API既有签名；PullDown/PullRelease仍预留；Promise错误流/自定义pullingText等未做；原生spinner是否仍转未改；仅Light390×300直接驱动信号测试，真实触摸桥接未正式测，Dark/Compact/RM等未测；旧backlog保留，goal active，审计§188。
+
 ### Round 179：ant-mobile Swiper 自动播放补齐 autoplayInterval 并修复非loop末页永久停表（对齐 swiper.js runTimeSwiper；reverse评估后未发布）（2026-12-27，goal round 179）
 
 - **对照/发现**：上游`swiper.js:22-26,188-215,231-239`公开autoplayInterval默认3000ms；每timeout后无条件续排，非loop swipeTo边界夹住仅页不变、timer不死。旧本地swiper.go间隔写死3s；非loop越界直接return停表。旧探针page1→2→末页2后next0/okfalse/timers0，手动Set0后仍无timer，再等3s不前进。

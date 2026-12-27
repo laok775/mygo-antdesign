@@ -475,12 +475,24 @@ func SwipeAction(content func(), opts ...SwipeActionOption) ui.Element {
 type PullToRefreshOption func(*ptrConfig)
 
 type ptrConfig struct {
-	onRefresh func()
+	onRefresh     func()
+	completeDelay time.Duration
 }
+
+// pullRefreshDefaultCompleteDelay 刷新完成后保留完成态的默认时长
+// （antd-mobile PullToRefresh defaultProps completeDelay:500）。
+const pullRefreshDefaultCompleteDelay = 500 * time.Millisecond
 
 // PullToRefreshOnRefresh 下拉触发刷新回调（完成后由应用置 refreshing=false）。
 func PullToRefreshOnRefresh(fn func()) PullToRefreshOption {
 	return func(c *ptrConfig) { c.onRefresh = fn }
+}
+
+// PullToRefreshCompleteDelay 刷新完成（refreshing true→false）后保留
+// 「刷新成功」完成态的时长（antd-mobile completeDelay，默认500ms；
+// <=0 立即收起）。完成后到时才让 MyGo 指示器开始回弹收起。
+func PullToRefreshCompleteDelay(d time.Duration) PullToRefreshOption {
+	return func(c *ptrConfig) { c.completeDelay = d }
 }
 
 // PullToRefresh 受控下拉刷新容器（refreshing 信号驱动状态文案）：
@@ -492,7 +504,7 @@ func PullToRefresh(refreshing *ui.Signal[bool], content func(), opts ...PullToRe
 	if refreshing == nil {
 		panic("antmobile.PullToRefresh: refreshing signal must not be nil")
 	}
-	cfg := ptrConfig{}
+	cfg := ptrConfig{completeDelay: pullRefreshDefaultCompleteDelay}
 	for _, o := range opts {
 		if o != nil {
 			o(&cfg)
@@ -503,6 +515,48 @@ func PullToRefresh(refreshing *ui.Signal[bool], content func(), opts ...PullToRe
 	if tok == nil {
 		tok = fallbackToken
 	}
+	// MyGo 的原生 PullToRefresh 只认识一个refreshing布尔：它在拉到阈值时
+	// 置true再回调，false就立刻回弹。antd-mobile则是在 onRefresh Promise
+	// resolve后先进入complete、显示completeText并等待completeDelay再reset
+	// （pull-to-refresh.js:67-84）。这里用内部shown驱动原生手势/回弹，用
+	// external refreshing的true→false启动完成态，delay到后才让shown回落。
+	shown := ui.NewSignal(refreshing.Peek())
+	completed := ui.NewSignal(false)
+	var completeCancel func()
+	stopComplete := func() {
+		if completeCancel != nil {
+			completeCancel()
+			completeCancel = nil
+		}
+	}
+	ui.OnCleanup(stopComplete)
+	beginComplete := func() {
+		if !shown.Peek() || completed.Peek() {
+			return
+		}
+		if cfg.completeDelay <= 0 {
+			completed.Set(false)
+			shown.Set(false)
+			return
+		}
+		completed.Set(true)
+		completeCancel = c.After(cfg.completeDelay, func() {
+			completeCancel = nil
+			completed.Set(false)
+			shown.Set(false)
+		})
+	}
+	ui.Watch(refreshing.Get, func(on, was bool) {
+		if on {
+			stopComplete()
+			completed.Set(false)
+			shown.Set(true)
+			return
+		}
+		if was && shown.Peek() {
+			beginComplete()
+		}
+	})
 	// antd-mobile PullToRefresh：可滚动内容顶部下拉超过阈值（60px）后刷新；
 	// 刷新中 head 高 40px（文案「加载中...」）。手势 / 回弹由 MyGo
 	// ScrollView.PullToRefresh 提供（touchPull 阈值同为 60）。
@@ -517,18 +571,28 @@ func PullToRefresh(refreshing *ui.Signal[bool], content func(), opts ...PullToRe
 			s.Width(s.Fill),
 			s.Grow(1), s.Shrink(1),
 			s.AlignSelf(s.Stretch),
-		).PullToRefresh(refreshing, func() {
+		).PullToRefresh(shown, func() {
+			// 保留旧行为：原生拉到阈值时外部refreshing先被置true，再跑回调；
+			// 回调同步完成（立刻Set(false)）时直接进入完成态。
+			if !refreshing.Peek() {
+				refreshing.Set(true)
+			}
 			if cfg.onRefresh != nil {
 				cfg.onRefresh()
-			} else {
-				refreshing.Set(true)
+			}
+			if !refreshing.Peek() {
+				beginComplete()
 			}
 		})
 		scroll.Children(content)
 		// 下拉松手触发刷新期间显示状态文案（antd-mobile head 文案）。
 		ui.Dynamic(func() {
-			if !refreshing.Get() {
+			if !shown.Get() {
 				return
+			}
+			label := loc().PullLoading
+			if completed.Get() {
+				label = loc().PullDone
 			}
 			row := ui.Row().Style(
 				s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0),
@@ -537,7 +601,7 @@ func PullToRefresh(refreshing *ui.Signal[bool], content func(), opts ...PullToRe
 				s.PaddingTop(dip24),
 			).PassThrough(true)
 			row.Children(func() {
-				ui.Text(loc().PullLoading).Style(
+				ui.Text(label).Style(
 					s.TextColor(tok.Weak),
 					s.FontSize(tok.FontSizeMain),
 					s.SingleLine(true),

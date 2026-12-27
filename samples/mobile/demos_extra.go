@@ -1114,7 +1114,8 @@ func PullToRefreshDemo() {
 					{Title: "订单 #1005", Extra: "待发货"},
 					{Title: "订单 #1006", Extra: "已完成"},
 				}, antmobile.ListHeader("最近订单"))
-			}, antmobile.PullToRefreshOnRefresh(startRefresh))
+			}, antmobile.PullToRefreshOnRefresh(startRefresh),
+				antmobile.PullToRefreshCompleteDelay(500*time.Millisecond))
 		})
 		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
 			antmobile.Button("模拟刷新", antmobile.ButtonSize(antmobile.SizeSmall),

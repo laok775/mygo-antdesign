@@ -676,6 +676,12 @@
 - **验证**：`go test ./ant -run Progress -count=1`、`go test ./ant-mobile -count=1`（含 Progress success/渐变与 16 张 mobile golden）通过；gofmt、git diff --check 干净。docs20 §117、CHANGELOG Round109。无 golden/API/行为变化。
 - **仍保留**：Notification 600ms/200ms 容器高度、Menu 几何（本地无独立 Menu 状态）、ghost 退场内容子树、ReduceMotion 等旧 backlog 不变；整体 goal active。
 
+### Round 180（goal round 180，2026-12-27 17:xx）
+
+- **发现/实现**：上游PullToRefresh completeDelay500/completeText；旧本地external refreshing false立即回弹且从不显示PullDone。`swipe.go:478-604` ptrConfig completeDelay默认500常量，新Option `PullToRefreshCompleteDelay(d)`；内部shown/completed信号，Watch external true→false启动完成态，timer默认500后清completed并shown=false让MyGo收起；再刷新取消timer。MyGo回调先置external true再OnRefresh，同步false立刻complete。overlay完成显示Locale.PullDone「刷新成功」否则Loading；locale注释更新；示例demos_extra.go:1118默认500 option。
+- **验证**：`uiux_pull_refresh_complete_test.go:34` default500 loading→done→到期消失；custom1200 800仍done、再true取消timer仍loading1500 timers0；delay0立即无done。既有PTR两测PASS `.audit/r190-pull-refresh-formal.log`。完整ant-mobile36.898s PASS、samples/mobile2.648s PASS；apidiff新Compatible PullToRefreshCompleteDelay；gofmt一次sample失败已修，go gates/lint0/docs覆盖6.860s过，golden不变；第一次最终全仓全绿（ant23.863s、ant-mobile37.829s、samples46.134s、docs/tutorial81.342s、habit-mobile9.175s、gallery8.888s等），第二次最终全仓全绿（ant27.553s、ant-mobile48.852s、samples57.066s、docs/tutorial66.185s、habit-mobile12.970s等）。
+- **边界**：只补完成态及时长、不改手势几何颜色/既有API；PullDown/PullRelease预留；Promise错误流/自定义pullingText未做；原生spinner未改；仅Light390×300 direct signal测试，真实手势桥接未正式测，Dark/Compact/RM等未测；旧backlog保留，goal active，审计§188。
+
 ### Round 179（goal round 179，2026-12-27 16:xx）
 
 - **发现**：上游swiper公开autoplayInterval默认3000ms；runTimeSwiper每timeout无条件续排，非loop边界 swipeTo夹住页不变但timer继续。旧本地interval写死3s，且非loop越界return停表；探针page1→2末页后next0/okfalse/timers0，手动Set0后仍无timer再等3s不前进（`.audit/r189-swiper-autoplay-before.log`）。

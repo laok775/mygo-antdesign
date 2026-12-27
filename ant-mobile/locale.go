@@ -41,13 +41,15 @@ type Locale struct {
 	InfNoMore  string
 	InfFailed  string
 	InfRetry   string
-	// PullToRefresh 各状态文案。当前 MyGo PullToRefresh 只向组件暴露
-	// refreshing 布尔状态：仅 PullLoading 在刷新中显示；PullDown / PullRelease
-	// / PullDone 是保留的兼容字段（预留下拉 / 松手 / 完成阶段），暂不生效。
+	// PullToRefresh 各状态文案。MyGo 原生手势只暴露 refreshing 布尔状态；
+	// 本地刷新中显示 PullLoading，refreshing true→false 后的完成态显示
+	// PullDone（默认保留 completeDelay=500ms，可由
+	// PullToRefreshCompleteDelay 调整）。PullDown / PullRelease 仍是预留的
+	// 兼容字段（原生手势的下拉/松手阶段），暂不生效。
 	PullDown    string // 下拉（未达阈值）——预留，暂不生效
 	PullRelease string // 松手即刷新——预留，暂不生效
 	PullLoading string // 刷新中（已接入）
-	PullDone    string // 刷新完成——预留，暂不生效
+	PullDone    string // 刷新完成（完成态已接入）
 	// ToastDefaultOk 预留的 Toast 默认确认按钮文案；当前 Toast 没有默认操作
 	// 按钮（Action 由调用方显式添加），本字段暂不生效（保留兼容）。
 	ToastDefaultOk string
