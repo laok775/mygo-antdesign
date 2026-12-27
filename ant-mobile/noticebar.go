@@ -43,6 +43,7 @@ type noticeBarConfig struct {
 	color     s.Color
 	closable  bool
 	closeIcon string
+	extra     string
 	onClick   func()
 	onClose   func()
 	scroll    bool
@@ -67,6 +68,12 @@ func NoticeBarColor(c s.Color) NoticeBarOption { return func(cfg *noticeBarConfi
 
 // NoticeBarClosable 显示右侧关闭按钮。
 func NoticeBarClosable(b bool) NoticeBarOption { return func(c *noticeBarConfig) { c.closable = b } }
+
+// NoticeBarExtra 右侧附加文案（对应 antd-mobile extra，显示在关闭按钮左侧；
+// 本地只收字符串）。非空时即使未开启 Closable 也会创建右区；空串不显示。
+// 沿用当前公告栏前景色与 tok.FontSize7 字号、单行不收缩；不附加独立点击
+// 回调（点击该文案仍触发整条 OnClick），不改变关闭/隐藏/跑马灯行为。
+func NoticeBarExtra(text string) NoticeBarOption { return func(c *noticeBarConfig) { c.extra = text } }
 
 // NoticeBarOnClick 点击回调（整条公告栏）。
 func NoticeBarOnClick(fn func()) NoticeBarOption { return func(c *noticeBarConfig) { c.onClick = fn } }
@@ -258,34 +265,44 @@ func NoticeBar(content string, opts ...NoticeBarOption) ui.Element {
 						}
 					})
 				}
-				if cfg.closable {
+				if cfg.extra != "" || cfg.closable {
 					right := ui.Row().Style(s.Shrink(0), s.PaddingStart(dip12), s.Align(s.Center))
 					right.Children(func() {
-						closeBtn := ui.ButtonBase().Style(
-							s.Width(dip24), s.Height(dip24),
-							s.MarginEnd(-dip3),
-							s.Background(s.Transparent),
-							s.Align(s.Center), s.Justify(s.Center),
-						)
-						closeBtn.Label(loc().Close)
-						closeBtn.Children(func() {
-							icon := cfg.closeIcon
-							if icon == "" {
-								icon = IconCloseOutline
-							}
-							Icon(icon, IconColor(fg), IconSizeDIP(tok.FontSize10))
-						})
-						closeBtn.OnClick(func() {
-							if stopMarquee != nil {
-								stopMarquee()
-							}
-							visible.Set(false)
-							if cfg.onClose != nil {
-								cfg.onClose()
-							} else if cfg.onClick != nil {
-								cfg.onClick()
-							}
-						})
+						if cfg.extra != "" {
+							ui.Text(cfg.extra).Style(
+								s.TextColor(fg),
+								s.FontSize(tok.FontSize7),
+								s.Shrink(0),
+								s.SingleLine(true),
+							)
+						}
+						if cfg.closable {
+							closeBtn := ui.ButtonBase().Style(
+								s.Width(dip24), s.Height(dip24),
+								s.MarginEnd(-dip3),
+								s.Background(s.Transparent),
+								s.Align(s.Center), s.Justify(s.Center),
+							)
+							closeBtn.Label(loc().Close)
+							closeBtn.Children(func() {
+								icon := cfg.closeIcon
+								if icon == "" {
+									icon = IconCloseOutline
+								}
+								Icon(icon, IconColor(fg), IconSizeDIP(tok.FontSize10))
+							})
+							closeBtn.OnClick(func() {
+								if stopMarquee != nil {
+									stopMarquee()
+								}
+								visible.Set(false)
+								if cfg.onClose != nil {
+									cfg.onClose()
+								} else if cfg.onClick != nil {
+									cfg.onClick()
+								}
+							})
+						}
 					})
 				}
 			})

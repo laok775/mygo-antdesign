@@ -4915,5 +4915,33 @@
 
 ### 201.4 边界
 
-- 只新增 `NoticeBarCloseIcon(svg string)` 右侧关闭图标入口；不收 ReactNode/任意 Element/二进制图片、不改关闭按钮尺寸/背景/按压/边距/颜色/字号或位置，不加颜色/尺寸覆盖/独立关闭按钮 builder；`NoticeBarIcon` 左侧图标、`NoticeBarColor`、closable、OnClose/OnClick、scroll/wrap/delay/speed、其它未移植的 `extra`/shape/bordered/icon ReactNode 均不改。空串回落默认；无效 SVG 沿用 Icon fallback（未测）；自定义 SVG 需 currentColor 才继承 fg，固定 fill 不随主题/颜色变化。
+- 只新增 `NoticeBarCloseIcon(svg string)` 右侧关闭图标入口；不收 ReactNode/任意 Element/二进制图片、不改关闭按钮尺寸/背景/按压/边距/颜色/字号或位置，不加颜色/尺寸覆盖/独立关闭按钮 builder；`NoticeBarIcon` 左侧图标、`NoticeBarColor`、closable、OnClose/OnClick、scroll/wrap/delay/speed、其它未移植的 `extra`/shape/bordered/icon ReactNode 均不改（`extra` 已由后续 Round194 §202 补为字符串 `NoticeBarExtra(string)`；shape/bordered/icon ReactNode 仍未移植）。空串回落默认；无效 SVG 沿用 Icon fallback（未测）；自定义 SVG 需 currentColor 才继承 fg，固定 fill 不随主题/颜色变化。
 - 无新截图/golden；实证仅 Light360×120 默认字体、closable=true、一个 IconCheckOutline 与默认对比及空串回落；未测 Dark/Compact/HighContrast/自定义主题/RTL/RM/DPR、NoticeBarColor 组合、disabled/无 closable 传 closeIcon、wrap/scroll/长文本/窄屏、鼠标按住/键盘/读屏关闭、连续点击/隐藏后重开、无效 SVG、非24px图标溢出、图标本体点击区域与按钮命中差异、跑马灯关闭重启等。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 202. Round 194：ant-mobile NoticeBar 补齐 extra（新 Option NoticeBarExtra(text string)；显示在关闭按钮左侧；无 closable 也可单独显示；空串不显示；点击仍归整条 OnClick）（2026-12-27，goal round 194）
+
+### 202.1 对照、真实发现
+
+- antd-mobile 5.43.0 `notice-bar/notice-bar.d.ts:21-22` 公开 `extra?: ReactNode`（Additional operating area, displayed to the left of the close button）；`notice-bar.js:92-94` 右区 `<span class=adm-notice-bar-right>` 的出现条件是 `closeable || extra`，内容顺序为 extra 后接可关闭的 close div。`notice-bar.css:67-72` 右区 `display:flex;align-items:center;flex-shrink:0;margin-left:12px`；`:10-21` 根继承 font-size var(--font-size)=FontSize7(15px)/当前前景色。CSS 未给 extra 单独 gap/margin/颜色/尺寸规则，extra 由内容自身决定；即使没有关闭按钮，非空 extra 也会创建右区。
+- 本地 NoticeBar 此前只在 `cfg.closable` 时创建右侧 Row 并放关闭按钮，没有 extra 入口；调用方无法在公告内容右侧放「详情/更多」等可见附加文案，也不能在未开启关闭时仅显示右区。属于明确可见配置缺口（上游 extra 可为任意 ReactNode/自己绑定 Link 点击，这里只做本地字符串简化，shape/bordered/icon ReactNode 等仍不选）。
+
+### 202.2 实现
+
+- `ant-mobile/noticebar.go:46` `noticeBarConfig` 增 `extra string`；[noticebar.go:76](<E:/Project2026/mygo-antdesign/ant-mobile/noticebar.go#L76>) 新增 `NoticeBarExtra(text string) NoticeBarOption`（对应 antd-mobile extra，但本地只收字符串）。[noticebar.go:268](<E:/Project2026/mygo-antdesign/ant-mobile/noticebar.go#L268>) 右区条件改为 `cfg.extra != "" || cfg.closable`；`:271-278` 在关闭按钮之前，当 extra 非空时渲染 `ui.Text(cfg.extra).Style(TextColor(fg), FontSize(tok.FontSize7), Shrink(0), SingleLine(true))`，之后复用关闭按钮分支。
+- 右区既有 `Shrink(0)`、`PaddingStart(12)`、`Align(Center)` 不变（上游 margin-left12）；没有额外 `gap`（上游 CSS 也没有）。extra 用公告栏当前前景色 `fg`（含默认/NoticeBarColor 自定义色）与公告内容相同的15px字号，单行不收缩。空串不显示；仅 extra 无 closable 也会创建右区、但不显示关闭按钮；合并 closable 时关闭按钮仍位于最右、原24×24/边距/自定义 closeIcon/点击关闭/停止跑马灯/OnClose 回退 OnClick 全沿用。
+- extra 只是文案，不提供独立 OnClick/按键/角色/自绘节点；点击该文案仍由整条 NoticeBar 的 OnClick 接收（不会触发 OnClose）。不改变 NoticeBar 构造签名/剩余选项/内容布局/图标/颜色/滚动测量。示例 [demos_more.go:289](<E:/Project2026/mygo-antdesign/samples/mobile/demos_more.go#L289>) NoticeDemo 显式传 `NoticeBarExtra("")` 供导出覆盖且视觉不变。
+
+### 202.3 正式回归与验证
+
+- [uiux_noticebar_extra_test.go:11](<E:/Project2026/mygo-antdesign/ant-mobile/uiux_noticebar_extra_test.go#L11>) `TestUIUXMobileNoticeBarExtra`（Light360×120，NoticeBarScroll(false) 固定文本；公告内容“公告内容”）：
+  - 不传 vs `NoticeBarExtra("")` 整图 `bytes.Equal`；plain 可定位“公告内容”、不可定位“详情”。
+  - 仅 `NoticeBarExtra("详情")`、未 Closable：图像与 plain 不同；`Find("详情")` 存在且 X 在公告内容 Rect 右侧，`Find(loc().Close)` 不存在（右区单独因 extra 出现）。
+  - 与 Closable 合并：extra 非空时关闭按钮 `Find(loc().Close)` 的 X/Y/W/H 与仅 closable 的对照差 ≤0.05px；`Find("详情").X+W ≤ close.X+0.05`（位于关闭按钮左侧）。
+  - 带 OnClose/OnClick 计数时点击 extra 文案：`Click("详情")` 后整条 OnClick=1、OnClose=0，文案仍可定位（未关闭）。未把 extra 视为独立按钮（上游无默认角色/样式）。
+  - 新测与既有 `TestNoticeBar`/`TestNoticeBarCloseStopsMarqueeTimer`/`TestNoticeBarCloseButton`/`TestUIUXMobileNoticeBarCloseIcon`/`TestUIUXMobileNoticeBarScrollDurations`/`TestUIUXMobileNoticeBarResizeFollow`/`TestUIUXMobileNoticeBarResizeDuringAnimationStops`/`TestUIUXMobileNoticeBarDelaySpeedOptions` PASS，目标包 `1.253s` `.audit/r194-noticebar-extra-formal.log`。
+- 完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS15.958s、`go test ./samples/mobile -count=1 -timeout 300s` PASS1.831s；gofmt clean、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；`ant-mobile` apidiff 0 本轮新增仅 `NoticeBarExtra: added`（Compatible，日志另含前轮未入基线项）、无 Incompatible；`TestSamplesCoverExportedAPI` PASS5.181s；golden 桌面1556/移动16不变、无 r194 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant28.741s、ant-mobile40.781s、samples53.730s、samples/mobile5.341s、docs/tutorial68.313s、habit-mobile21.201s、gallery10.940s、gallery-mobile3.822s、tools/docsite30.217s，其它包均ok）；第二次最终全仓全绿（ant29.517s、ant-mobile42.193s、samples50.045s、samples/mobile10.691s、docs/tutorial67.197s、habit-mobile10.366s、gallery10.583s、gallery-mobile4.377s、tools/docsite28.494s，其它包均ok）。
+
+### 202.4 边界
+
+- 只新增 `NoticeBarExtra(text string)` 右侧字符串附加文案；不收 ReactNode/任意 Element/自定义 Link/Icon/按钮、不给 extra 独立 OnClick/OnClose/键盘激活/角色/边距/颜色/字号/尺寸/builder；不能自己阻止整条 OnClick（点击仅回退到整条），最多做纯展示。上游 extra 是任意 ReactNode 并可自带交互；本地单行15px、Shrink0、fg 文字色是有意简化。空串隐藏；无 closable 仍显示 extra；shape/bordered/icon ReactNode、独立的 extra 操作区等仍未移植。没有新增 gap，extra 与关闭按钮之间按上游 CSS 紧邻；关闭按钮自身有 MarginEnd -3。
+- 未测 Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、NoticeBarColor 组合、wrap=true/窄屏/长 extra 超宽截断或挤压内容、隐藏后重开、动态切换 extra/空串、跑马灯滚动与 extra 同开时的尺寸重算/动画、disabled/键盘/读屏遍历 extra、图标颜色固定 fill、同时关闭按钮与额外文案的完整整图像素对比（只比对 Rect/存在性和图像 diff）、触发整条 OnClick 后关闭回调顺序、与 NoticeBarIcon 自定义共同使用等。无新截图/golden；像素仅 Light360×120 默认字体、scroll=false、字符串“详情”与空串/不传；未新增 full-run 截图。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。

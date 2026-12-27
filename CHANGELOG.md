@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Round 194：ant-mobile NoticeBar 补齐 extra（新 Option NoticeBarExtra(text string)；关闭按钮左侧附加文案；无 closable 也可显示；空串不显示；点击仍归整条 OnClick）（2026-12-27，goal round 194）
+
+- **对照/发现**：上游`notice-bar.d.ts:21-22` extra?:ReactNode；`notice-bar.js:92-94`右区span出现条件closeable||extra，内容顺序extra后close；`notice-bar.css:67-72`右区flex align center shrink0 margin-left12，根继承font-size FontSize7（15px）与前景色；无额外extra样式/间隔。本地只有closable时创建右Row并放关闭按钮，无extra入口，未开关闭时也不能单独显示右区文案。
+- **实现**：`ant-mobile/noticebar.go:46` noticeBarConfig.extra string；`:76`新Option `NoticeBarExtra(text string)`；`:268`右区条件改cfg.extra!=""||cfg.closable，`:271-278`在close前渲染ui.Text(cfg.extra).Style(TextColor(fg),FontSize(tok.FontSize7),Shrink(0),SingleLine(true))，再复用关闭按钮。右区Shrink0/PaddingStart12/AlignCenter与关闭按钮盒/自定义closeIcon/OnClose/隐藏/停跑马灯均不改；空串隐藏，仅extra无close仍显示，extra不是独立按钮，点击归整条OnClick且不OnClose。示例demos_more.go:289 NoticeDemo显式NoticeBarExtra("")供docs覆盖、视觉不变。
+- **验证**：`uiux_noticebar_extra_test.go:11 TestUIUXMobileNoticeBarExtra` Light360×120 scroll=false：不传vs空串整图bytes.Equal；仅Extra详情无Closable图不同、Find详情存在且X在公告内容Rect右、loc.Close不存在；与Closable合并时close Rect X/Y/W/H差≤0.05、details X+W≤close.X+0.05；带回调点详情后OnClick1/OnClose0且详情仍可定位。新+既有NoticeBar/关闭/跑马灯测试PASS1.253s `.audit/r194-noticebar-extra-formal.log`。完整ant-mobile PASS15.958s、samples/mobile PASS1.831s；docs覆盖PASS5.181s；gofmt/diff-check/vet/internal check/lint0过；apidiff仅新增Compatible NoticeBarExtra无Incompatible；golden1556/16不变、无r194探针。
+- **门禁/边界**：第一次最终全仓全绿（ant28.741s、ant-mobile40.781s、samples53.730s、samples/mobile5.341s、docs/tutorial68.313s、habit-mobile21.201s、gallery10.940s、gallery-mobile3.822s等），第二次最终全仓全绿（ant29.517s、ant-mobile42.193s、samples50.045s、samples/mobile10.691s、docs/tutorial67.197s、habit-mobile10.366s、gallery10.583s、gallery-mobile4.377s等）。只加NoticeBarExtra(text string)右区字符串附加文案；不收ReactNode/Element/DOM Link/自定义交互，无独立OnClick/OnClose/键盘/角色/样式/尺寸/颜色/间距选项，不能自阻整条OnClick；单行15px/Shrink0/fg是本地简化；empty隐藏、无closable仍显示extra；不改左侧icon/颜色/closable/OnClose/OnClick/scroll/wrap/delay/speed，shape/bordered/ReactNode仍未移植。未测Dark/Compact/HighContrast/自定义主题/RTL/RM/DPR、NoticeBarColor组合、wrap/窄屏/长extra、隐藏重开/动态切换、滚动+extra尺寸重算、disabled/键盘/读屏、整图像素diff范围、与自定义NoticeBarIcon共用的所有组合。无新截图/golden；像素仅Light360×120默认字体scroll=false详情/空串。旧backlog保留，goal active，审计§202。
+
 ### Round 193：ant-mobile NoticeBar 补齐 closeIcon（新 Option NoticeBarCloseIcon(svg string)；空串回落 CloseOutline；自定义 SVG 继承关闭按钮前景色/字号；像素差异仅按钮盒内）（2026-12-27，goal round 193）
 
 - **对照/发现**：上游`notice-bar/notice-bar.d.ts:15-16` closeIcon?:ReactNode；`notice-bar.js:25-27`默认CloseOutline并合并component/props的closeIcon，`:94-102`关闭div阻止冒泡、隐藏整条并onClose；`notice-bar.css:73-81`关闭容器24×24、margin-right -3、居中、font-size var(--adm-font-size-10)。本地NoticeBar已有closable/OnClose/左侧NoticeBarIcon(svg)，但关闭按钮写死IconCloseOutline，无自定义入口。
