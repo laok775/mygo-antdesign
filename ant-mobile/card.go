@@ -22,6 +22,8 @@ type cardConfig struct {
 	footer   string
 	icon     string
 	onClick  func()
+	onHeader func()
+	onBody   func()
 	label    string
 	hasBg    bool
 	bg       s.Color
@@ -52,6 +54,15 @@ func CardIcon(svg string) CardOption { return func(c *cardConfig) { c.icon = svg
 // CardOnClick 点击回调（整卡可点；默认底色按压态变 Box，自定义 CardBackground
 // 时按压态按该底色压暗 8%）。
 func CardOnClick(fn func()) CardOption { return func(c *cardConfig) { c.onClick = fn } }
+
+// CardOnHeaderClick 标题行点击回调（对应 antd-mobile onHeaderClick）。仅有
+// 标题行时生效；若同时设 CardOnClick，点击标题行先回调本项再回调根一次
+// （MyGo OnClick 不冒泡，这里手动保持上游根卡片也收到点击）。
+func CardOnHeaderClick(fn func()) CardOption { return func(c *cardConfig) { c.onHeader = fn } }
+
+// CardOnBodyClick 正文区点击回调（对应 antd-mobile onBodyClick）。仅 body
+// 非 nil 时生效；若同时设 CardOnClick，点击正文先回调本项再回调根一次。
+func CardOnBodyClick(fn func()) CardOption { return func(c *cardConfig) { c.onBody = fn } }
 
 // CardAriaLabel 无障碍朗读名。
 func CardAriaLabel(label string) CardOption { return func(c *cardConfig) { c.label = label } }
@@ -159,6 +170,14 @@ func Card(body func(), opts ...CardOption) ui.Element {
 					)
 				}
 			})
+			if cfg.onHeader != nil {
+				header.OnClick(func() {
+					cfg.onHeader()
+					if cfg.onClick != nil {
+						cfg.onClick()
+					}
+				})
+			}
 		}
 		if body != nil {
 			section := ui.Box().Style(
@@ -169,6 +188,14 @@ func Card(body func(), opts ...CardOption) ui.Element {
 				section.Style(s.Padding(0))
 			}
 			section.Children(body)
+			if cfg.onBody != nil {
+				section.OnClick(func() {
+					cfg.onBody()
+					if cfg.onClick != nil {
+						cfg.onClick()
+					}
+				})
+			}
 		}
 		if cfg.footer != "" {
 			footer := ui.Box().Style(

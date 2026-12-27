@@ -4870,7 +4870,7 @@
 ### 200.1 对照、真实发现
 
 - antd-mobile 5.43.0 `card/card.d.ts` 的 `CardProps` 有 `icon?: ReactNode`；`card.js:7-20` renderHeader 只在 `title||extra` 时渲染，`:14-16` 在 `props.icon` 存在时于 `.adm-card-header-title` 之前插入 `div.adm-card-header-icon`，然后才是 title 和 extra；若仅传 icon 而无 title/extra，header 整个为 null。`card.css:6-13` header 是 `display:flex;justify-content:space-between;align-items:center;gap:8px`；主 `card.css` 对 `.adm-card-header-icon` 没有固定尺寸/颜色/外边距规则，`card.patch.css:15-17` 虽另有 `margin-right:8px`，但该 patch 文件在包内无任何 JS/package 引用且主 CSS 已用 gap8，不能叠加成16。上游 icon 尺寸/颜色由传入 ReactNode 自行决定。
-- 本地 Card 的标题行此前只有标题/副标题列 + extra 两段，没有图标槽，也没有 `CardIcon` 入口；上游 Card 的 icon 是可配置的标题前可见元素，属于明确缺项（CardOnClick/OnBodyClick/onHeaderClick 的独立点击语义更复杂，本轮不选）。
+- 本地 Card 的标题行此前只有标题/副标题列 + extra 两段，没有图标槽，也没有 `CardIcon` 入口；上游 Card 的 icon 是可配置的标题前可见元素，属于明确缺项（CardOnClick/OnBodyClick/onHeaderClick 的独立点击语义更复杂，本轮不选）。（注：Round218 §226 已新增 `CardOnHeaderClick`/`CardOnBodyClick`；此处“不选”仅指 Round205 当轮。）
 
 ### 200.2 实现
 
@@ -5503,3 +5503,29 @@
 
 - 只新增 `ImageUploaderDeleteIcon(svg string)` 替换角标内的移除图标；只收 SVG 源码字符串，不收任意 ReactNode/组件/元素/函数；空串或解析失败回落 IconCloseOutline；固定 TextLightSolid 色与8 DIP尺寸并限定既有角标内，不提供自定义颜色/尺寸/位置、不改角标底/圆角/大小或删除按钮显隐（deletable 在 Round215 §223 已有）。不改 OnRemove/Delatable/ImageFit/ShowUpload/上传/计数/遮罩。
 - 未测 Dark/Compact/HighContrast/自定义主题 token 变化、RTL/RM/DPR、其它图标/多元素/非方形SVG/更多解析异常、上传中/失败/空图与自定义图标叠加、不同角标/尺寸、禁用、多个 item、删除后信号更新、网络图加载。测试仅 Light 100×100、一个普通 Item 的80×40内联红蓝 SVG、默认/空串/无效/HeartFill 与一次删除点击。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 226. Round 218：ant-mobile Card 补齐 onHeaderClick 与 onBodyClick（新 Option CardOnHeaderClick/CardOnBodyClick；区域回调+手动根回调对齐上游冒泡；footer 只根；旧根行为不变）（2026-12-27，goal round 218）
+
+### 226.1 对照、真实发现
+
+- antd-mobile 5.43.0 `card/card.d.ts` 有 `onHeaderClick?: (event)=>void`、`onBodyClick?: (event)=>void`（另有 onHeaderStyle/bodyStyle 等）；`card.js` renderHeader 返回 `div onClick:props.onHeaderClick`（仅 `props.title || props.extra` 时；本地 header 还包括 subtitle），renderBody 返回 `div onClick:props.onBodyClick`（仅 `props.children`），根 div `onClick: props.onClick`。React 事件冒泡，所以点击 header/body 时区域回调与根 onClick 都触发。本轮前本地 `card.go` 只支持 `CardOnClick`，header 与 section 没有 OnClick，也无区域回调入口。
+- 实测 MyGo `OnClick` 不向父级冒泡：临时 probe（已删）中，带 OnClick 的子 Box 与父 Box；点子 Box 后 child=1、root=0。因此实现区域回调时必须显式模拟根回调，否则同时设置根回调会丢失点击。
+
+### 226.2 实现
+
+- `ant-mobile/card.go:25-26` cardConfig 增 `onHeader func()`、`onBody func()`；`:58-65` 新 Option `CardOnHeaderClick(fn func())`/`CardOnBodyClick(fn func())`（对应 antd-mobile onHeaderClick/onBodyClick；本地回调无 React event 参数）。`:173-180` 在 header.Children 后按 `cfg.onHeader != nil` 挂 `header.OnClick(func(){ cfg.onHeader(); if cfg.onClick != nil { cfg.onClick() } })`；`:191-198` 在 section.Children(body) 后按 `cfg.onBody != nil` 挂同样调用 `cfg.onBody()` 再根 `cfg.onClick()` 的 `section.OnClick`。区域 handler 和根 handler 各调用一次（手动模拟上游冒泡）。
+- 根 `CardOnClick` 的 Focusable/RoleButton/OnKey/OnClick/按压态逻辑保持原样；仅区域回调非 nil 时挂区域点击，nil/未传不挂。header 区域为标题行（title/subtitle/extra 任一非空，保持本地既有 header 条件），body 仅 `body != nil`；footer 无区域回调，点 footer 仅走根 `CardOnClick`。未改绘制/布局/圆角按压样式，未新增区域专属焦点/键盘/role/按压态；不改变既有 CardIcon/CardFlush/CardBackground/CardAriaLabel 等。示例 `samples/mobile/demos_more.go:314-315` CardDemo 显式加 `CardOnHeaderClick(nil)`、`CardOnBodyClick(nil)`，nil 不挂 handler，默认画面/交互不变。
+
+### 226.3 实测与验证
+
+- `ant-mobile/uiux_card_region_clicks_test.go:9 TestUIUXMobileCardRegionClicks`（Light、300×180；CardTitle("卡片标题")、CardFooter("页脚文字")、body `ui.Text("卡片正文")`、CardAriaLabel("测试卡")）。通过 `Find(可见文字)` 的 Rect 中心 ClickAt，分别点标题/正文/页脚：
+  - 区域回调 + 根 CardOnClick：标题 → `{header:1, root:1}`；正文 → `{header:1, body:1, root:2}`；页脚 → `{header:1, body:1, root:3}`（页脚只根）。
+  - 仅区域回调：标题 → header1；正文 → body1；页脚 → 计数不变（无根回调）。
+  - 仅根 CardOnClick（旧行为）：标题/正文/页脚依次只使 root 1/2/3，header/body 始终0。
+  - 探针显示标题可见文本 Rect 为 (12,12)–(288,33) 区域中心可命中，正文/页脚在各自区域；没有 CardOnClick 时 Find("卡片标题") 直接返回可见文本 Rect，有根回调且 root 自动标签取标题时 Find 返回整卡 button（测试通过 CardAriaLabel 区分）。
+- 新测与既有 `TestA11yCardKeyboard`/`TestCard`/`TestCardExtensions`/`TestCardFlushKeepsHeaderFooterPadding`/`TestCardFlushClipsFullBleedChild`/`TestCardCustomBackgroundPressedDoesNotFlashGray`/`TestUIUXMobileCardIcon` PASS `1.320s`（`.audit/r218-card-region-clicks-formal.log`）；完整 ant-mobile `14.794s` PASS、samples/mobile `1.647s` PASS；gofmt、diff-check、vet、internal check、lint **0 issues**；apidiff 完整日志只有 Compatible changes（本轮 `CardOnBodyClick`/`CardOnHeaderClick` both added，另含前轮未入基线项）、**无 Incompatible**；docsite 覆盖 `3.558s` PASS。golden 桌面1556/移动16不变，无 r218 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant25.461s、ant-mobile43.042s、samples51.450s、samples/mobile3.990s、docs/tutorial66.988s、habit-mobile18.002s、gallery9.997s、gallery-mobile4.618s、tools/docsite16.497s，其它包均ok）；第二次最终全仓全绿（ant29.362s、ant-mobile45.916s、samples51.369s、samples/mobile6.716s、docs/tutorial60.561s、habit-mobile16.073s、gallery9.908s、gallery-mobile2.601s、tools/docsite21.628s，其它包均ok）。
+
+### 226.4 边界
+
+- 只新增 `CardOnHeaderClick(func())`/`CardOnBodyClick(func())` 两个指针点击回调，回调不带 React 事件对象；不新增 headerStyle/bodyStyle/className 等其它 Card props；不改变根 CardOnClick 的键盘/role/按压态，也未给区域回调新增焦点/Role/按压态。MyGo OnClick 命中最近 handler 且不冒泡，区域 handler 内手动调用根一次仅为模拟上游 root 冒泡；body 内若含自有 OnClick 的按钮等子节点，其点击仍只命中最内层 handler，不会调用 onBodyClick 或根（本模型限制）；footer 不触发区域回调。
+- 未测 Dark/Compact/HighContrast/自定义主题 token 变化、RTL/RM/DPR、键盘/读屏对区域回调的支持、subtitle-only/extra-only/无 body/空 body/flush/自定义背景/圆角/描边组合、长标题/多行换行、连续多次点击、嵌套交互子控件、事件阻止/多次回调、pointer 按下/抬起状态。测试仅 Light 300×180、标准 Card（title/footer/body/aria），三组回调场景与标题/正文/页脚各一次点击。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。

@@ -311,6 +311,8 @@ func CardDemo() {
 		antmobile.CardExtra("查看"),
 		antmobile.CardIcon(""),
 		antmobile.CardFooter("更新时间 12:00"),
+		antmobile.CardOnHeaderClick(nil),
+		antmobile.CardOnBodyClick(nil),
 		antmobile.CardOnClick(func() { clicked.Set("点击了卡片") }),
 	)
 }
