@@ -468,7 +468,8 @@ func SelectorOfficial() {
 	ui.Column().Style(s.Gap(14), s.AlignSelf(s.Stretch)).Children(func() {
 		ui.Text("单选 · 杯型（Selector 三列网格）").Style(s.FontSize(13), s.FontWeight(600), s.TextColor(s.Palette.Text))
 		antmobile.Selector(size, sizes, antmobile.SelectorColumns(3),
-			antmobile.SelectorShowCheckMark(true))
+			antmobile.SelectorShowCheckMark(true),
+			antmobile.SelectorDescriptions([]string{"约 240ml", "约 360ml", "约 480ml"}))
 		ui.Text(func() string {
 			if size.Get() < 0 {
 				return "杯型：未选择"

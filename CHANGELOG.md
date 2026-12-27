@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Round 186：ant-mobile Selector 补齐 description 副文案（新 Option SelectorDescriptions([]string)；空/越界不显示；有描述卡片37→55.2px；FontSizeMain/Weak 居中第二行）（2026-12-27，goal round 186）
+
+- **对照/发现**：上游`selector.js:61-63`每个option可在标签下渲染`.adm-selector-item-description`，CSS `:40-43`用FontSizeMain/Weak；本地Round183只补showCheckMark，items仍纯[]string，固定37px且无副文案入口，无法展示主副两层信息。
+- **实现**：`ant-mobile/selector.go:194` config增descriptions；`:226`新Option `SelectorDescriptions(descriptions []string)`按items索引对齐、空/越界不显示。`:320-337`无描述保持H37/Padding(0,16)，有描述Padding(8,16)自然撑高；`:367-380`有描述用Column居中标签+Weak/FontSizeMain/LineHeight1.4/SingleLine描述，其余选中Wathet/主色标签/三角/禁用/点击/多选/可访问语义不变。示例demos_official.go:472原三列杯型加“约240/360/480ml”副文案供docs覆盖、无新增示例。
+- **验证**：`uiux_selector_descriptions_test.go:13 TestUIUXMobileSelectorDescriptions` Light390×120：无描述H37±0.05，有描述RoleListItem名“小杯 约 240ml”等、高55.2±0.15、等宽124.667三列；描述y29 h18.2紧接标签y8 h21，标签/描述/首项中心差≤0.1；点中杯selected迁移；空串/越界不显示且只有中杯55.2、其余37；SelectorMulti带描述显示/高≥55/点击set.Has(1)/Selected。新测与既有Selector/showCheckMark/a11y共9测PASS1.216s `.audit/r196-selector-desc-formal.log`。离屏图`.audit/r196-selector-descriptions.png`目检通过、r196探针已删。完整ant-mobile PASS21.956s、samples/mobile PASS1.604s；docs覆盖PASS5.566s；gofmt/diff-check/vet/internal check/lint0过；apidiff仅新增Compatible SelectorDescriptions无Incompatible；golden1556/16不变、无r196探针。
+- **门禁/边界**：第一次最终全仓全绿（ant36.484s、ant-mobile43.507s、samples53.671s、samples/mobile4.365s、docs/tutorial67.727s、habit-mobile18.252s、gallery8.403s、gallery-mobile3.525s等），第二次最终全仓全绿（ant30.588s、ant-mobile49.443s、samples62.328s、samples/mobile6.481s、docs/tutorial80.577s、habit-mobile17.926s、gallery8.070s、gallery-mobile3.447s等）。只新增索引对齐字符串副文案；默认37px/API签名不变；只支持string，不收ReactNode label/description/富文本、fieldNames、泛型值、自定义CheckMark；空串不占位、越界不显示、描述单行不支持多行/未验证超长截断；未新增动效。像素/Rect仅Light390×120默认字体中文三列与少量描述，多选只基本显示/高度/点击；Dark/Compact/HighContrast/自定义主题/RTL/RM/DPR/窄屏/极长文案/无列数换行/禁用选中+描述/动态更新等未另测；无独立golden；旧backlog保留，goal active，审计§194。
+
 ### Round 185：ant-mobile Tabs 补齐 stretch（上游默认true；页签按文字基数等分剩余宽度，TabsStretch(false)还原紧凑；墨条随拉伸居中/铺满；Resize重算）（2026-12-27，goal round 185）
 
 - **对照/发现**：上游`tabs.js:20,267`+`tabs.css:27-32`默认stretch=true，wrapper `flex:auto`等分剩余宽度（含左右12px）；本地旧Tabs仅内容宽（58/92/58总208@390），默认不拉伸。`ScrollView`横向无界无法靠Grow（探针测直接Grow/改Row+Overflow/嵌套Fill Row均失败），最终保留原ScrollView、测容器宽后显式等分。

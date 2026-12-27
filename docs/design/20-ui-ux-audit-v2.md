@@ -4660,7 +4660,7 @@
 ### 191.4 边界
 
 - 本轮只补 `showCheckMark` 布尔开关；不改 Selector/SelectorMulti 的既有签名、默认 true、37px 几何/底色/文字色/禁用、点击与取消/多选逻辑、可访问语义、网格/换行布局。仅隐藏右下角图形，不新增动画（上游该项为条件渲染，无 CSS transition）；选项名按上游 camelCase 转 Go 导出，无 `With`/Opt 后缀。
-- 仍不收上游 `description`/ReactNode label、`fieldNames` 自定义、任意 V 泛型值或自定义 CheckMark 图形/`icon` 渲染回调；仅支持本地既有 []string 字符串项。无独立 golden/截图；像素实证仅 Light300×120 默认字体单选（多选同一 makeItem 代码路径仅由既有功能测试覆盖，未另测像素）；未测 Dark/Compact/HighContrast/自定义主题或 Wathet/主色、RTL、ReduceMotion、禁用选中+隐藏组合、长文案换行/窄屏、不同 DPR 或 hover/focus 与隐藏的组合。
+- 仍不收上游 ReactNode label/description（Round186 §194 后续已支持字符串副文案 `SelectorDescriptions([]string)`，仍非任意节点）、`fieldNames` 自定义、任意 V 泛型值或自定义 CheckMark 图形/`icon` 渲染回调；仅支持本地既有 []string 字符串项。无独立 golden/截图；像素实证仅 Light300×120 默认字体单选（多选同一 makeItem 代码路径仅由既有功能测试覆盖，未另测像素）；未测 Dark/Compact/HighContrast/自定义主题或 Wathet/主色、RTL、ReduceMotion、禁用选中+隐藏组合、长文案换行/窄屏、不同 DPR 或 hover/focus 与隐藏的组合。
 - 旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
 
 ## 192. Round 184：ant-mobile Tabs 补齐 activeLineMode 墨条宽度模式（TabsActiveLineMode / Kind / Auto·Full·Fixed；默认auto不变；fixed固定30px居中）（2026-12-27，goal round 184）
@@ -4710,4 +4710,31 @@
 
 - 本轮只处理 Tabs 的 stretch；因为上游默认true，本地默认从紧凑变为等分撑满，属于有意的默认外观变更，`TabsStretch(false)` 提供兼容退路。未做 `direction`/RTL、`autoScroll`、CSS 变量/custom `--fixed-active-line-width`，也不改 CapsuleTabs/JumboTabs/ant.Tabs。未改页签颜色/字号/padding/点击/禁用/键盘/内容面板/滚动算法。手动等分以文字测量+24为基准并四舍五入由 MyGo 布局决定，不声称逐像素等同浏览器 flex 子像素；Size/Bounds 与窗口宽夹取的 Resize 逻辑在初次布局及 Tester.Resize 下验证，未覆盖嵌套父容器动态变宽等所有重排路径。
 - 无新截图/golden；实测仅 Light390×140 默认字体、2/4/2字中文标签、auto/full/fixed、紧凑/默认/显式true及 390→200→390 Resize。未测 Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、窄屏溢出点击横滑像素、英文/超长/单字/禁用选中/动态 items 数量、多级嵌套容器、连续快速Resize亚帧、`TabsStretch(false)` 下 full/fixed其它组合（旧模式回归已覆盖false四模式）。
+- 旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 194. Round 186：ant-mobile Selector 补齐 description 副文案（新 Option SelectorDescriptions([]string)；空/越界不显示；有描述卡片37→55.2px；FontSizeMain/Weak 居中第二行）（2026-12-27，goal round 186）
+
+### 194.1 对照、真实发现
+
+- antd-mobile 5.43.0 `components/selector/selector.js:61-63`：每个 `options` 项除 label 外可在选中/未选中时都渲染 `<div class="adm-selector-item-description">{option.description}</div>`；`selector.css:40-43` 指定 `font-size: var(--adm-font-size-main)`、`color: var(--adm-color-weak)`，位于标签下。`.adm-selector-item` padding 8px 16px/line-height1.4，单标签15px自然37px高；加主字号13px描述后为两行自然高55.2px。它是普通选择卡片的可见副说明，不是选中项独有提示。
+- 本地 Round183 只补了 showCheckMark；`Selector`/`SelectorMulti` 的 items 只有 []string 标签，卡片固定 `Height(dip37)` 且只渲染一个 ui.Text，没有副文案入口；调用方无法在选项中同时展示“小杯/容量”等主副两层信息。属于可见信息层级/配置面缺项。
+
+### 194.2 实现
+
+- `ant-mobile/selector.go:194` `selectorConfig` 增 `descriptions []string`；`:226` 新公开 Option `SelectorDescriptions(descriptions []string)`（对应上游 per-option `description`；按 items 索引对齐，nil Option 仍跳过）。单/多选共用 selectorOf/makeItem，因此 Selector 与 SelectorMulti 都生效。
+- `:320-337` makeItem 按索引取 description：`idx >= len` 或空串→不渲染副文案，沿用原 `Height(dip37), Padding(0,dip16)`，默认外观逐像素不变；非空→`Padding(dip8,dip16)`、不设固定高度，由两行内容自然撑高（上游 padding 8px 16px）。
+- `:367-380` 无描述时仍只建原单 `ui.Text(label)`；有描述时用 `ui.Column` Align/Justify Center 依次 render label 与 description。标签保留 FontSize7/LineHeight1.4/选中 Primary 否则 Text/SingleLine；描述新增 `FontSize(tok.FontSizeMain)`、`LineHeight(1.4)`、`TextColor(tok.Weak)`、`SingleLine(true)`。选中时 Wathet 底、主色标签、右下20×16勾选三角、禁用40%、点击/取消/多选、OnChange、RoleListItem/AccessSelected 全不变；描述在选中态仍保持弱色（上游 desc CSS 优先）。副文案进入控件可访问名称（实测 RoleListItem 名如「小杯 约 240ml」）。
+- 示例 [samples/mobile/demos_official.go:472](<E:/Project2026/mygo-antdesign/samples/mobile/demos_official.go#L472>) 给原有三列杯型 Selector 加 `SelectorDescriptions([]string{"约 240ml","约 360ml","约 480ml"})`：副文案真实可见并供 docs 覆盖，不改变示例注册数。
+
+### 194.3 正式回归、目检与验证
+
+- 新 `ant-mobile/uiux_selector_descriptions_test.go:13 TestUIUXMobileSelectorDescriptions`（Light390×120）。无描述对照：RoleListItem「小杯」Bounds.H=37（±0.05）；带三描述：可访问名「小杯 约 240ml」「中杯 约 360ml」「大杯 约 480ml」均为 RoleListItem、高55.2px（±0.15）、三列等宽124.667px并向右排列，仅首项Selected，三项标签/副文案存在。`Find` 位置：标签 y8/h21、描述 y29/h18.2，描述紧接标签底边（±0.1px），标签/描述中心与首项中心差≤0.1px；点击「中杯」后 signal=1、中杯项Selected=true、小杯项Selected=false。
+- 空/越界：`SelectorDescriptions([]string{"", "仅中杯有说明", "", "越界副文案"})` 三列时越界文本不出现、只有中杯显示描述且高55.2，小杯/大杯均保持37（±0.15）。SelectorMulti（SelectorColumns(2)）带全部描述时副文案显示、带描述项高≥55、点击中杯后 set.Has(1) 且 RoleListItem.Selected=true。既有 Selector/showCheckMark/a11y 8测＋新测共9测PASS，包1.216s `.audit/r196-selector-desc-formal.log`。
+- 临时 r196 探针保存 Light390×140 图 `.audit/r196-selector-descriptions.png`（gitignored）并目检：三列等宽，首项 Wathet 蓝底+主色标签、右下三角白勾，三项副文案为弱色第二行且水平居中；无文字重叠/裁切，探针已删、无r196文件。`.audit/r196-selector-desc-probe.log`记录 plain37/desc55.2/mixed37-55.2及文字 Rect。
+- 完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS21.956s、`go test ./samples/mobile -count=1 -timeout 300s` PASS1.604s；gofmt clean、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；ant-mobile apidiff 本轮新增仅兼容 `SelectorDescriptions: added`、无 Incompatible；`TestSamplesCoverExportedAPI` PASS5.566s；golden 桌面1556/移动16不变。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant36.484s、ant-mobile43.507s、samples53.671s、samples/mobile4.365s、docs/tutorial67.727s、habit-mobile18.252s、gallery8.403s、gallery-mobile3.525s、tools/docsite23.270s，其它包均ok）；第二次最终全仓全绿（ant30.588s、ant-mobile49.443s、samples62.328s、samples/mobile6.481s、docs/tutorial80.577s、habit-mobile17.926s、gallery8.070s、gallery-mobile3.447s、tools/docsite22.802s，其它包均ok）。
+
+### 194.4 边界
+
+- 本轮只新增按索引的字符串副文案；仍兼容原 Selector/SelectorMulti 构造签名和默认外观（无描述一律37px）。仅支持 string，不收上游 ReactNode label/description、任意元素/富文本、`fieldNames`、泛型值、自定义 CheckMark/icon 渲染；空串无法保留空占位行，越界不显示。描述 `SingleLine(true)`，超长内容的截断/换行表现未单独验证，也不支持多行描述；不是独立可选 option item 结构体 API。未新增动画/交互，上游该项也是条件渲染静态文本。
+- 无新截图/golden/基线图；像素与Rect实证仅 Light390×120 默认字体中文标签/三列网格/同一至三字描述、空串/越界与带描述单选点击，另有多选带描述的基本功能/高度/点击（未逐值测量其颜色/中心）。未测 Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、窄屏/多行/极长中英文副文案、无列数流式换行的长短混排、禁用选中+描述、动态更新 descriptions/items、全部取消等组合；颜色由 tok.Weak/FontSizeMain 路径保证但未逐主题像素断言。
 - 旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。

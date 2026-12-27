@@ -676,6 +676,12 @@
 - **验证**：`go test ./ant -run Progress -count=1`、`go test ./ant-mobile -count=1`（含 Progress success/渐变与 16 张 mobile golden）通过；gofmt、git diff --check 干净。docs20 §117、CHANGELOG Round109。无 golden/API/行为变化。
 - **仍保留**：Notification 600ms/200ms 容器高度、Menu 几何（本地无独立 Menu 状态）、ghost 退场内容子树、ReduceMotion 等旧 backlog 不变；整体 goal active。
 
+### Round 186（goal round 186，2026-12-27）
+
+- **发现/实现**：上游Selector每个option可在标签下渲染description（CSS FontSizeMain/Weak、卡片37→55.2）。本地此前仅纯string标签。`ant-mobile/selector.go:194,226` config.descriptions +新Option `SelectorDescriptions(descriptions []string)`索引对齐、空/越界不显示；`:320-337` 无描述原H37/Padding(0,16)，有描述Padding(8,16)自然撑高；`:367-380` Column居中标签+FontSizeMain/Weak/LineHeight1.4/SingleLine描述。Wathet底/主色标签/三角/禁用/点击/多选/可访问不变。示例demos_official.go:472原杯型三列加“约240/360/480ml”供docs覆盖，无新示例。
+- **验证**：`uiux_selector_descriptions_test.go:13 TestUIUXMobileSelectorDescriptions` Light390×120：无描述H37；有描述RoleListItem名“小杯 约 240ml”等H55.2、等宽124.667三列；描述y29 h18.2紧接标签y8 h21，居中误差≤0.1；点击选中迁移；空/越界不显示且仅中杯55.2其余37；SelectorMulti显示/高≥55/点击选中。新+既有Selector/showCheckMark/a11y共9测PASS1.216s `.audit/r196-selector-desc-formal.log`；离屏图`.audit/r196-selector-descriptions.png`目检、探针已删。完整ant-mobile21.956s PASS、samples/mobile1.604s PASS、docs覆盖5.566s；gofmt/vet/internal check/lint0/diff-check过；apidiff仅Compatible SelectorDescriptions、golden1556/16不变、无r196探针。第一次最终全仓全绿（ant36.484s、ant-mobile43.507s、samples53.671s、samples/mobile4.365s、docs/tutorial67.727s、habit-mobile18.252s、gallery8.403s、gallery-mobile3.525s等），第二次最终全仓全绿（ant30.588s、ant-mobile49.443s、samples62.328s、samples/mobile6.481s、docs/tutorial80.577s、habit-mobile17.926s、gallery8.070s、gallery-mobile3.447s等）。
+- **边界**：只新增索引对齐string副文案，默认37px/既有API不变；不收ReactNode/富文本/fieldNames/泛型/自定义CheckMark；空串不占位、越界不显示、描述单行不支持多行/未验超长截断；无新增动效。实证仅Light390×120默认字体中文三列，多选基本显示/高度/点击；Dark/Compact/HighContrast/自定义主题/RTL/RM/DPR/窄屏/极长文案/无列数换行/禁用选中+描述/动态更新未另测；无独立golden；旧backlog保留，goal active，审计§194。
+
 ### Round 185（goal round 185，2026-12-27）
 
 - **发现/实现**：上游Tabs默认stretch=true，wrapper flex:auto等分剩余宽度（持文字基数含左右12px）；本地旧只内容宽208@390。MyGo横向ScrollView无界，Grow/Grow to Row+Overflow/嵌套Fill Row探针均失败；保留原ScrollView，手动计算容器宽等分。`tabs.go:58 TabsStretch(bool)`，`:79`默认true（有意改默认外观，false还原紧凑可横滑）；`:109,140,153-163` stretchExtra信号+labelWidths+Dynamic宽度；`:298-325` win/row Size(0用Bounds并夹窗口宽)、extra=max(0,(viewW-baseTotal)/N)，Set后下一轮重排；溢出extra0原滚动不变；`:334-339` auto墨条按文字宽居中随拉伸、full/fixed随拉伸。上轮模式回归显式TabsStretch(false)隔离。TabsDemo主例true、动态墨条例false并改说明。

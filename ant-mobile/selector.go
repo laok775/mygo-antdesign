@@ -191,6 +191,7 @@ type selectorConfig struct {
 	onChange      func(index int)
 	disabled      []bool
 	showCheckMark bool
+	descriptions  []string
 }
 
 // SelectorMultiple 多选模式。SelectorMulti 默认已开启多选；仅在需要把
@@ -219,11 +220,19 @@ func SelectorShowCheckMark(b bool) SelectorOption {
 	return func(c *selectorConfig) { c.showCheckMark = b }
 }
 
+// SelectorDescriptions 为各选项设置可选副文案（按 items 索引对齐，越界或
+// 空串不显示；对应 antd-mobile option.description：FontSizeMain、Weak 色，
+// 位于标签下方居中，本项卡片自然增高；选中后描述仍为弱色）。
+func SelectorDescriptions(descriptions []string) SelectorOption {
+	return func(c *selectorConfig) { c.descriptions = descriptions }
+}
+
 // Selector 受控单选选择器（antd-mobile Selector 形态：FillContent 小卡片
 // padding 8px 16px、圆角 2px、字号 15px；选中 Wathet 底 + 主色字 + 右下角
 // 20×16 主色勾选三角；默认横向流式换行间距 12px，SelectorColumns 指定列数
 // 时按 8px 间距等宽网格；再次点击当前项取消选中，信号置 -1；
-// SelectorShowCheckMark(false) 可隐藏右下角勾选三角）：
+// SelectorShowCheckMark(false) 可隐藏右下角勾选三角；SelectorDescriptions
+// 可给每项加副文案）：
 //
 //	cur := ui.NewSignal(0)
 //	antmobile.Selector(cur, []string{"选项甲", "选项乙", "选项丙"})
@@ -308,9 +317,11 @@ func selectorOf(sig *ui.Signal[int], set *ui.Set[int], items []string, opts []Se
 	}
 	makeItem := func(idx int, grow bool) ui.Element {
 		disabled := idx < len(cfg.disabled) && cfg.disabled[idx]
+		description := ""
+		if idx < len(cfg.descriptions) {
+			description = cfg.descriptions[idx]
+		}
 		item := ui.ButtonBase().Style(
-			s.Height(dip37),
-			s.Padding(0, dip16),
 			s.Position(s.Relative),
 			s.Radius(dip2),
 			s.Overflow(s.Clip),
@@ -318,6 +329,12 @@ func selectorOf(sig *ui.Signal[int], set *ui.Set[int], items []string, opts []Se
 			s.Align(s.Center),
 			s.Justify(s.Center),
 		)
+		if description == "" {
+			item.Style(s.Height(dip37), s.Padding(0, dip16))
+		} else {
+			// 上游 padding: 8px 16px，标签 15px + 描述 13px 两行自然撑高。
+			item.Style(s.Padding(dip8, dip16))
+		}
 		if grow {
 			item.Style(s.Grow(1), s.Shrink(1), s.Basis(0), s.MinWidth(0))
 		}
@@ -334,17 +351,32 @@ func selectorOf(sig *ui.Signal[int], set *ui.Set[int], items []string, opts []Se
 			item.Style(s.Opacity(0.4))
 		}
 		item.Children(func() {
-			ui.Text(items[idx]).Style(
-				s.FontSize(tok.FontSize7),
-				s.LineHeight(1.4),
-				s.Dynamic(func() s.Attr {
-					if isActive(idx) {
-						return s.TextColor(tok.Primary)
-					}
-					return s.TextColor(tok.Text)
-				}),
-				s.SingleLine(true),
-			)
+			label := func() {
+				ui.Text(items[idx]).Style(
+					s.FontSize(tok.FontSize7),
+					s.LineHeight(1.4),
+					s.Dynamic(func() s.Attr {
+						if isActive(idx) {
+							return s.TextColor(tok.Primary)
+						}
+						return s.TextColor(tok.Text)
+					}),
+					s.SingleLine(true),
+				)
+			}
+			if description == "" {
+				label()
+				return
+			}
+			ui.Column().Style(s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				label()
+				ui.Text(description).Style(
+					s.FontSize(tok.FontSizeMain),
+					s.LineHeight(1.4),
+					s.TextColor(tok.Weak),
+					s.SingleLine(true),
+				)
+			})
 		})
 		// 右下角主色勾选三角 + 白色对勾（selector.css check-mark）。
 		item.Draw(func(p *ui.Painter, r ui.Rect) {
