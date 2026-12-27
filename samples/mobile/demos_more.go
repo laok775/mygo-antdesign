@@ -73,7 +73,18 @@ func inputDemo() sample.WidgetDemo {
 // InputBasicDemo 基础输入框：有值清除按钮。
 func InputBasicDemo() {
 	// 初始有值，聚焦后才显示清除按钮（Input 的默认 onlyShowClearWhenFocus）。
-	antmobile.Input(ui.NewSignal("可清除内容"), antmobile.InputPlaceholder("请输入内容"), antmobile.InputAllowClear(true))
+	cleared := ui.NewSignal(false)
+	ui.Column().Style(s.Gap(8)).Children(func() {
+		antmobile.Input(ui.NewSignal("可清除内容"), antmobile.InputPlaceholder("请输入内容"), antmobile.InputAllowClear(true),
+			antmobile.InputOnlyShowClearWhenFocus(true),
+			antmobile.InputOnClear(func() { cleared.Set(true) }))
+		ui.Text(func() string {
+			if cleared.Get() {
+				return "已清除（InputOnClear 已触发）"
+			}
+			return "聚焦输入框后点击清除按钮"
+		}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+	})
 }
 
 // /sample

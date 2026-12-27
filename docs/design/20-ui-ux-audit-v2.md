@@ -4738,3 +4738,28 @@
 - 本轮只新增按索引的字符串副文案；仍兼容原 Selector/SelectorMulti 构造签名和默认外观（无描述一律37px）。仅支持 string，不收上游 ReactNode label/description、任意元素/富文本、`fieldNames`、泛型值、自定义 CheckMark/icon 渲染；空串无法保留空占位行，越界不显示。描述 `SingleLine(true)`，超长内容的截断/换行表现未单独验证，也不支持多行描述；不是独立可选 option item 结构体 API。未新增动画/交互，上游该项也是条件渲染静态文本。
 - 无新截图/golden/基线图；像素与Rect实证仅 Light390×120 默认字体中文标签/三列网格/同一至三字描述、空串/越界与带描述单选点击，另有多选带描述的基本功能/高度/点击（未逐值测量其颜色/中心）。未测 Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、窄屏/多行/极长中英文副文案、无列数流式换行的长短混排、禁用选中+描述、动态更新 descriptions/items、全部取消等组合；颜色由 tok.Weak/FontSizeMain 路径保证但未逐主题像素断言。
 - 旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 195. Round 187：ant-mobile Input 补齐 onlyShowClearWhenFocus 与 onClear（默认true不变；false未聚焦也显示清除且不抢焦点；新 InputOnClear 在清空/onChange后触发）（2026-12-27，goal round 187）
+
+### 195.1 对照、真实发现
+
+- antd-mobile 5.43.0 `components/input/input.js:12-16` defaultProps `onlyShowClearWhenFocus:true`（`clearIcon` 默认 CloseCircleFill）；`:60-67 shouldShowClear`：`clearable && value非空 && !readOnly`，若 onlyShowClearWhenFocus 为 true 再要求 `hasFocus`，false 则有值即显示。清除按钮 `:127-143`：mousedown preventDefault、click 后 `setValue('')`→`onClear`；未给未聚焦输入框额外补 focus。`textarea.d.ts` 只有 onEnterPress，没有同族 clear props，故只涉及 Input。
+- 本地 `InputAllowClear(true)` 的 Dynamic 一直写死 `value=="" || !focus || readonly`，即等价于 onlyShowClearWhenFocus=true，但没有 false 入口；点击清除只触发现有 onChange，没有独立 onClear 回调；且无条件 `field.Focus()`，若未来允许未聚焦显示会抢焦点。SearchBar 在本轮之前已有 `SearchBarOnlyShowClearWhenFocus` 与上下文焦点，而 Input 缺失，形成同组件族内的不一致。
+
+### 195.2 实现
+
+- `ant-mobile/input.go:27-28` inputConfig 增 `onlyShowClearWhenFocus bool`、`onClear func()`；`:84` 默认 `inputConfig{onlyShowClearWhenFocus:true}`，所以不传 Option 的旧外观/行为不变。`:54 InputOnlyShowClearWhenFocus(b bool)`（对应 antd onlyShowClearWhenFocus：默认仅在聚焦时显示；false 时有值且非只读就显示）；`:60 InputOnClear(fn func())`（对应 antd onClear；nil 跳过）。仍然需 `InputAllowClear(true)` 才建清除按钮；Input 默认关闭 clearable 不变。
+- `:163` 清除显示条件改为 `value=="" || cfg.readonly || (cfg.onlyShowClearWhenFocus && !focus.Get())`，与上游 shouldShowClear 等价。`:181-190` 点击清除记录 `wasFocused := focus.Peek()`；先 `value.Set("")`，再既有 `cfg.onChange()`（若设），再新 `cfg.onClear()`（若设），最后仅在 wasFocused 时 `field.Focus()`。已聚焦仍通过既有 KeepFocus 保持焦点并继续输入；`onlyShowClearWhenFocus=false` 下未聚焦点击清除不会把焦点抢回输入框。程序 `value.Set("")` 不触发 onClear；图标/颜色/按压/只读/OnChange 语义/文本输入和解码均未改。
+- 示例 [samples/mobile/demos_more.go:78-83](<E:/Project2026/mygo-antdesign/samples/mobile/demos_more.go#L78-L83>) `InputBasicDemo` 显式传 `InputOnlyShowClearWhenFocus(true)` 与 `InputOnClear(func(){ cleared.Set(true) })`，下方文案由“聚焦输入框后点击清除按钮”切换为“已清除（InputOnClear 已触发）”；可见展示新回调，实际覆盖两导出，未改示例注册数。
+
+### 195.3 正式回归与验证
+
+- 新 `ant-mobile/uiux_input_clear_options_test.go:9 TestUIUXMobileInputOnlyShowClearWhenFocus`（Light300×100）：默认与显式 true 两子测都验有值 abc 未聚焦时 `Find(loc().Clear)` 不可见、Focus「输入」后可见。false 子路径：初始未聚焦仍可见清除、`Focused("输入")==false`；`holdClick(loc().Clear)` 后 value=""、按钮消失、Focused 仍 false；`value.Set("xy")` 无需聚焦按钮再次可见；Focus 后 holdClick 清空，Focused 仍 true 并 Type("ok") 得 "ok"；只读 abc + AllowClear + onlyShowClearWhenFocus(false) 仍无清除按钮。
+- `uiux_input_clear_options_test.go:105 TestUIUXMobileInputOnClear`：初始 changes=0/clears=0；未聚焦点击清除后 value=""、changes=1、clears=1、onClear 内读 value.Peek() 已为 ""；程序 Set("xyz")→Set("") 后 clears 仍1；重新 Focus/Type("d") 后 value="d"、changes=2、clears=1；再次聚焦点击清除后 value=""、changes=3、clears=2（既有 onChange 与新 onClear 均只按点击触发）。新旧 Input/SearchBar/TextArea/A11y 共12测（含新2测）PASS，最终目标包1.005s `.audit/r197-input-clear-formal.log`。
+- 完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS31.744s、`go test ./samples/mobile -count=1 -timeout 300s` PASS3.379s；gofmt clean、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；ant-mobile apidiff 0 本轮新增 `InputOnClear: added`、`InputOnlyShowClearWhenFocus: added`（Compatible，日志另含前轮未入基线项）、无 Incompatible；`TestSamplesCoverExportedAPI` PASS8.116s；golden 桌面1556/移动16不变、无 r197 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant23.428s、ant-mobile37.481s、samples45.997s、samples/mobile5.109s、docs/tutorial61.860s、habit-mobile14.552s、gallery8.376s、gallery-mobile6.915s、tools/docsite18.822s，其它包均ok）；第二次最终全仓全绿（ant25.532s、ant-mobile38.578s、samples44.255s、samples/mobile4.904s、docs/tutorial56.180s、habit-mobile10.765s、gallery7.325s、gallery-mobile2.371s、tools/docsite22.709s，其它包均ok）。
+
+### 195.4 边界
+
+- 本轮只新增 Input 的 onlyShowClearWhenFocus/onClear 两 Option，未新增 `clearIcon` 自定义图标、`enterKeyHint`、`onEnterPress`、`min/max` 数字约束、`clearable` 新别名或 InputRef `clear/focus/blur` 命令式 API；`InputAllowClear`/`InputOnChange`/`InputOnSubmit` 既有名称与语义保留，TextArea/SearchBar 原有清除实现未改。disabled 下清除按钮可见性/可点击性未单独核验；onlyShowClearWhenFocus=false 时点击清除保持/不抢焦点用 Tester 的 holdClick（按下50ms再释放）实证，不声称覆盖真实浏览器/移动端所有焦点路径。
+- 无独立截图/golden；实证仅 Light300×100 默认字体的 UNICODE/中文占位「输入」，未测 Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、密码/禁用/只读聚焦组合、长文本滚动、onClear 内修改 value/异常回调、onChange 与 onClear 同设时外部顺序再断言（只测计数与 onClear 值已空）、`InputOnlyShowClearWhenFocus(false)` 无 AllowClear 的显式组合；颜色/焦点环外观本项不改。
+- 旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。

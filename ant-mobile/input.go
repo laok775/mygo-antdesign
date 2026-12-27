@@ -19,15 +19,17 @@ import (
 type InputOption func(*inputConfig)
 
 type inputConfig struct {
-	placeholder string
-	disabled    bool
-	onChange    func()
-	onSubmit    func()
-	clear       bool
-	password    bool
-	readonly    bool
-	maxLen      int
-	label       string
+	placeholder            string
+	disabled               bool
+	onChange               func()
+	onSubmit               func()
+	clear                  bool
+	onlyShowClearWhenFocus bool
+	onClear                func()
+	password               bool
+	readonly               bool
+	maxLen                 int
+	label                  string
 }
 
 // InputPlaceholder 占位文案。
@@ -42,8 +44,22 @@ func InputOnChange(fn func()) InputOption { return func(c *inputConfig) { c.onCh
 // InputOnSubmit 键盘确认（Enter）。
 func InputOnSubmit(fn func()) InputOption { return func(c *inputConfig) { c.onSubmit = fn } }
 
-// InputAllowClear 显示清除按钮（有内容且聚焦时）。
+// InputAllowClear 显示清除按钮（默认有内容且聚焦时；可用
+// InputOnlyShowClearWhenFocus(false) 改为未聚焦也显示）。
 func InputAllowClear(b bool) InputOption { return func(c *inputConfig) { c.clear = b } }
+
+// InputOnlyShowClearWhenFocus 清除按钮是否仅在输入框聚焦时显示（对应
+// antd-mobile onlyShowClearWhenFocus，默认 true）。false 时只要允许清除、
+// 值非空且非只读就显示；未聚焦时点击清除不会把焦点抢回输入框。
+func InputOnlyShowClearWhenFocus(b bool) InputOption {
+	return func(c *inputConfig) { c.onlyShowClearWhenFocus = b }
+}
+
+// InputOnClear 点击清除按钮清空值后的回调（antd-mobile onClear；在既有
+// onChange 之后调用，此时 value 已为空）。
+func InputOnClear(fn func()) InputOption {
+	return func(c *inputConfig) { c.onClear = fn }
+}
 
 // InputPassword 密码模式。
 func InputPassword(b bool) InputOption { return func(c *inputConfig) { c.password = b } }
@@ -65,7 +81,7 @@ func Input(value *ui.Signal[string], opts ...InputOption) ui.Element {
 	if value == nil {
 		panic("antmobile.Input: value signal must not be nil")
 	}
-	cfg := inputConfig{}
+	cfg := inputConfig{onlyShowClearWhenFocus: true}
 	for _, o := range opts {
 		if o != nil {
 			o(&cfg)
@@ -144,7 +160,7 @@ func Input(value *ui.Signal[string], opts ...InputOption) ui.Element {
 			})
 			row.Children(func() {
 				ui.Dynamic(func() {
-					if value.Get() == "" || !focus.Get() || cfg.readonly {
+					if value.Get() == "" || cfg.readonly || (cfg.onlyShowClearWhenFocus && !focus.Get()) {
 						return
 					}
 					clear := ui.Box().Style(
@@ -162,11 +178,17 @@ func Input(value *ui.Signal[string], opts ...InputOption) ui.Element {
 						Icon(IconCloseCircleFill, IconSizeDIP(tok.FontSize(7)))
 					})
 					clear.OnClick(func() {
+						wasFocused := focus.Peek()
 						value.Set("")
 						if cfg.onChange != nil {
 							cfg.onChange()
 						}
-						field.Focus() // antd mousedown preventDefault：清除后保持输入焦点
+						if cfg.onClear != nil {
+							cfg.onClear()
+						}
+						if wasFocused {
+							field.Focus() // 原已聚焦：保持焦点；仅always-show时未聚焦点击不抢焦点
+						}
 					})
 				})
 			})

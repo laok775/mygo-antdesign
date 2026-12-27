@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Round 187：ant-mobile Input 补齐 onlyShowClearWhenFocus 与 onClear（默认true不变；false未聚焦也显示清除且不抢焦点；新 InputOnClear 在清空/onChange后触发）（2026-12-27，goal round 187）
+
+- **对照/发现**：上游input.js`:12-16`默认onlyShowClearWhenFocus:true；`:60-67` shouldShowClear=clearable&&value&&!readOnly，仅focus模式下再要求hasFocus；clear click：setValue→onClear（`:127-143`），无未聚焦时补focus。本地Input旧conditions写死focus-only、无onClear、且无条件field.Focus，SearchBar则已有同族焦点选项。
+- **实现**：`ant-mobile/input.go:27-28,84` config加onlyShowClearWhenFocus/onClear，默认onlyShowClearWhenFocus true；`:54 InputOnlyShowClearWhenFocus(b bool)`、`:60 InputOnClear(fn func())`；`:163`条件`value=="" || readonly || (onlyShowClearWhenFocus && !focus.Get())`；`:181-190`点击Clear记wasFocused，依次value.Set("")→onChange→onClear→wasFocused时field.Focus。保留InputAllowClear、默认无按钮、KeepFocus/清空后继续输入/程序Set不触发onClear。示例demos_more.go:78-83显式true+onClear回显已清除，无新示例。
+- **验证**：新`uiux_input_clear_options_test.go:9` Light300×100默认/显式true未聚焦隐藏聚焦显示；false未聚焦即显、未聚焦holdClick清空后按钮消失且Focused false、Set("xy")无需聚焦再显、已聚焦清除后仍Focused true并可输入"ok"、只读隐藏。`:105` onClear：初始0，未聚焦清除后value="" changes1 clears1且回调见空值；程序Set清空clears仍1；Focus/Type("d") changes2 clears1；再聚焦清除changes3 clears2。新旧Input/SearchBar/TextArea/A11y共12测PASS1.005s `.audit/r197-input-clear-formal.log`。完整ant-mobile PASS31.744s、samples/mobile PASS3.379s；docs覆盖PASS8.116s；gofmt/diff-check/vet/internal check/lint0过；apidiff新增InputOnClear/InputOnlyShowClearWhenFocus兼容项、无Incompatible；golden1556/16不变、无r197探针。
+- **门禁/边界**：第一次最终全仓全绿（ant23.428s、ant-mobile37.481s、samples45.997s、samples/mobile5.109s、docs/tutorial61.860s、habit-mobile14.552s、gallery8.376s、gallery-mobile6.915s等），第二次最终全仓全绿（ant25.532s、ant-mobile38.578s、samples44.255s、samples/mobile4.904s、docs/tutorial56.180s、habit-mobile10.765s、gallery7.325s、gallery-mobile2.371s等）。只加两Option；clearIcon/enterKeyHint/onEnterPress/min-max/clearable别名/命令式InputRef未做，TextArea/SearchBar未改；disabled可见性未核验；焦点用holdClick实证不声称覆盖真实所有路径。实证仅Light300×100默认字体，Dark/Compact/HighContrast/自定义主题/RTL/RM/DPR/密码/禁用/只读聚焦组合/长文本/回调改值/无AllowClear显式组合未另测；无截图/golden；旧backlog保留，goal active，审计§195。
+
 ### Round 186：ant-mobile Selector 补齐 description 副文案（新 Option SelectorDescriptions([]string)；空/越界不显示；有描述卡片37→55.2px；FontSizeMain/Weak 居中第二行）（2026-12-27，goal round 186）
 
 - **对照/发现**：上游`selector.js:61-63`每个option可在标签下渲染`.adm-selector-item-description`，CSS `:40-43`用FontSizeMain/Weak；本地Round183只补showCheckMark，items仍纯[]string，固定37px且无副文案入口，无法展示主副两层信息。
