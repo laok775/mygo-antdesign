@@ -75,6 +75,7 @@ type progressBarConfig struct {
 	color      s.Color
 	text       bool
 	textFormat *func(percent float32) string // pointer keeps config comparable
+	rounded    bool
 }
 
 // ProgressBarColor 覆盖进度色（默认主色）。
@@ -103,6 +104,12 @@ func ProgressBarTextFormat(fn func(percent float32) string) ProgressBarOption {
 	}
 }
 
+// ProgressBarRounded 控制轨道与填充是否圆角（antd-mobile rounded，默认 true）。
+// false 时两者均为直角；不改高度、颜色、文字、动画、文本格式或其它进度语义。
+func ProgressBarRounded(b bool) ProgressBarOption {
+	return func(cfg *progressBarConfig) { cfg.rounded = b }
+}
+
 // ProgressBar 受控线性进度条（值 0–100 由信号绑定）：
 //
 //	p := ui.NewSignal(60.0)
@@ -111,7 +118,7 @@ func ProgressBar(percent *ui.Signal[float32], opts ...ProgressBarOption) ui.Elem
 	if percent == nil {
 		panic("antmobile.ProgressBar: percent signal must not be nil")
 	}
-	cfg := progressBarConfig{}
+	cfg := progressBarConfig{rounded: true}
 	for _, o := range opts {
 		if o != nil {
 			o(&cfg)
@@ -139,11 +146,15 @@ func ProgressBar(percent *ui.Signal[float32], opts ...ProgressBarOption) ui.Elem
 		s.Align(s.Center),
 		s.AlignSelf(s.Stretch),
 	)
+	radius := barH // 默认 rounded: true
+	if !cfg.rounded {
+		radius = 0
+	}
 	row.Children(func() {
 		track := ui.Box().Style(
 			s.Grow(1), s.Shrink(1),
 			s.Height(barH),
-			s.Radius(barH), // 默认 rounded: true
+			s.Radius(radius),
 			s.Background(tok.Border),
 			s.Overflow(s.Clip),
 		)
@@ -163,7 +174,7 @@ func ProgressBar(percent *ui.Signal[float32], opts ...ProgressBarOption) ui.Elem
 			if color == (s.Color{}) {
 				color = tok.Primary
 			}
-			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: w, H: r.H}, color, barH)
+			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: w, H: r.H}, color, radius)
 		})
 		ui.Effect(func() {
 			anim.Get()

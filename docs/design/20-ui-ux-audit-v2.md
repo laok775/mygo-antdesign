@@ -5026,4 +5026,30 @@
 ### 205.4 边界
 
 - 只新增 `ProgressBarTextFormat(func(percent float32) string)`，不收 bool 之外的任意 ReactNode/Element/样式化富文本；返回 string，空串仍保留既有56px宽文本槽（未按上游 isNodeWithContent 折叠槽位），无独立文字颜色/宽度/字号选项；回调在 `ui.Dynamic` 中每次状态变化可重跑，应保持纯格式化/无一次性副作用；nil 关闭文本，`ProgressBarText(true)` 后恢复默认，与前序 format 协同时后传者生效。传给 fn 的是本地 shown 的有限0–100显示值（非上游原始 props.percent），非整数/浮点/超界值以格式化函数自身规则处理。`ProgressCircle` 无 text/textFormat，不受影响。
-- 未测 Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、ProgressBarColor/无圆角（上游 rounded 本地无选项）等组合、空串/空格/超长文案溢出、字号/文本盒挤压/窄屏、文本格式化与动画中间帧同步（读取的是 shown 非 anim）、非有限输入 NaN/+Inf/-Inf 回调值细节（只测150/-25）、formatter 调用次数/是否每次恰好一次、nil/panic、动态改为 nil/重新恢复、多个 text/format Option 交错之外组合、键盘/读屏（ProgressBar 本来无文字 role）。无新截图/golden；像素/字节实证仅 Light390×60 默认字体 p=72 及动态40/100/0文本定位。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+- 未测 Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、ProgressBarColor/圆角组合（rounded 已由后续 Round198 §206 补为 `ProgressBarRounded(bool)`）等组合、空串/空格/超长文案溢出、字号/文本盒挤压/窄屏、文本格式化与动画中间帧同步（读取的是 shown 非 anim）、非有限输入 NaN/+Inf/-Inf 回调值细节（只测150/-25）、formatter 调用次数/是否每次恰好一次、nil/panic、动态改为 nil/重新恢复、多个 text/format Option 交错之外组合、键盘/读屏（ProgressBar 本来无文字 role）。无新截图/golden；像素/字节实证仅 Light390×60 默认字体 p=72 及动态40/100/0文本定位。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 206. Round 198：ant-mobile ProgressBar 补齐 rounded 圆角开关（新 Option ProgressBarRounded(bool)，默认 true；false 时轨道与填充均直角；不改高度/颜色/文字/动画）（2026-12-27，goal round 198）
+
+### 206.1 对照、真实发现
+
+- antd-mobile 5.43.0 `progress-bar/progress-bar.d.ts` 公开 `rounded?: boolean`；`progress-bar.js:9` defaultProps `rounded:true`，`:27` 仅 `props.rounded` 为真才加 `adm-progress-bar-rounded` 类；`progress-bar.css:26-28` 该类给 trail 和 fill 同时 `border-radius:var(--track-width)`（track-width=8px，两端饱和为半圆）；false 时不设圆角，两者都是直角。即 rounded 是轨道和填充的整体形状开关，不改高度8px/颜色/文字/动画。
+- 本地 ProgressBar 之前固定 `s.Radius(barH)` 且 `p.Fill(..., barH)`，没有 rounded 入口，无法得到上游的直角进度条；`ProgressCircle` 上游无 rounded 属性，本项只针对 ProgressBar。
+
+### 206.2 实现
+
+- `ant-mobile/progress.go:78` `progressBarConfig` 增 `rounded bool`（仍保持可比，无需指针）；ProgressBar 构造 `:121` 初始化 `progressBarConfig{rounded: true}` 保留默认开档。`:109` 新增 `ProgressBarRounded(b bool) ProgressBarOption`，只写 cfg.rounded。`:149-152` 计算 `radius := barH`，仅 `!cfg.rounded` 时 `radius=0`；`:157` track Box `s.Radius(radius)`、`:177` `p.Fill(..., radius)` 使用同一 radius，因此 false 同时让轨道两端和填充右端都直角，true/默认仍完全圆角。
+- 不改高度8px、track/填充颜色、0.3s宽度动画、信号钳制、文字 Text/TextFormat、56px文本盒、圆角以外的绘制/布局。示例 [demos.go:293](<E:/Project2026/mygo-antdesign/samples/mobile/demos.go#L293>) ProgressDemo 在 TextFormat/Text 后显式传 `ProgressBarRounded(true)` 供覆盖、默认视觉不变（未新增可见示例）。
+
+### 206.3 正式回归与验证
+
+- [uiux_progress_rounded_test.go:10](<E:/Project2026/mygo-antdesign/ant-mobile/uiux_progress_rounded_test.go#L10>) `TestUIUXMobileProgressBarRounded`（Light390×60，无文本 shape 对照用 p=100 与 p=50；默认色主色/轨道色由像素取）：
+  - p=100：不传 vs `ProgressBarRounded(true)` 整图 `bytes.Equal`；`ProgressBarRounded(false)` 图不同。直角 `(0,0)/(0,7)/(389,0)/(389,7)` 均等于主色（实测22,119,255；由 fullSquare(4,4) 取色），默认圆角对应四角均不等于主色，中心 `(4,4)` 等于主色。
+  - p=50：不传 vs true 整图 `bytes.Equal`；false 图不同。直角填充左上 `(0,0)` 等于主色；直角轨道右端 `(389,0)/(389,7)` 等于轨道色（从(200,4)取，实测238,238,238），默认圆角对应右端不等于轨道色、默认左上不等于主色（圆角在轨道/填充端点生效）。
+  - `ProgressBarRounded(false)` + `ProgressBarText(true)` 时 `Find("100%")` 仍可定位（文字路径不被形状开关破坏）。
+  - 新测与既有 `TestProgressBar`/`TestProgressCircle`/`TestUIUXMobileProgressBarTextFormat` PASS，目标包 `1.241s` `.audit/r198-progress-rounded-formal.log`。
+- 完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS25.552s、`go test ./samples/mobile -count=1 -timeout 300s` PASS2.308s；gofmt clean、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；`ant-mobile` apidiff 0 且完整日志无 `Incompatible`，本轮新增仅 `ProgressBarRounded: added`（Compatible，日志另含前轮未入基线项）；`TestSamplesCoverExportedAPI` PASS4.902s；golden 桌面1556/移动16不变、无 r198 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant24.855s、ant-mobile37.294s、samples48.576s、samples/mobile3.979s、docs/tutorial60.257s、habit-mobile16.193s、gallery14.335s、gallery-mobile6.995s、tools/docsite24.040s，其它包均ok）；第二次最终全仓全绿（ant30.618s、ant-mobile40.541s、samples49.224s、samples/mobile4.224s、docs/tutorial71.881s、habit-mobile13.346s、gallery10.570s、gallery-mobile2.597s、tools/docsite24.869s，其它包均ok）。
+
+### 206.4 边界
+
+- 只新增 ProgressBar 的 `ProgressBarRounded(bool)`，默认 true；仅二值全圆角(radius=8px饱和)/直角(radius=0)，不收任意 radius、不改变 track-width/高度/颜色/文字/动画/信号；ProgressCircle 无 rounded；上游 rounded 默认 true 与本地构造初始化一致。`ProgressBarRounded(false)` 与 `ProgressBarTextFormat` 自定义 formatter 同用未单独测（仅测默认 Text true），颜色/暗色/紧凑/高对比/自定义主题等与圆角组合未测。
+- 无新截图/golden；实证仅 Light390×60 默认字体默认色、p=100/p=50 的4个角/端像素与整图 bytes.Equal/不等；未测 p=0/极小进度、动画中间帧（300ms 宽度动画时圆角边界是否始终一致）、非整数/NaN 百分比的圆角边界、深色/暗色/紧凑/高对比/自定义主题/自定义 ProgressBarColor/RTL/ReduceMotion/DPR、窄屏/长文本/文字格式与圆角交互、动态重建切换 rounded、连续 Option 覆盖、disabled/键盘/读屏（ProgressBar 本来无文字 role）、focus/pressed。纯 boolean 开关在配置重建前不会自动响应运行时切换。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。

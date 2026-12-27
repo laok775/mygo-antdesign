@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Round 198：ant-mobile ProgressBar 补齐 rounded 圆角开关（新 Option ProgressBarRounded(bool)，默认 true；false 时轨道与填充均直角；不改高度/颜色/文字/动画）（2026-12-27，goal round 198）
+
+- **对照/发现**：上游`progress-bar/progress-bar.d.ts` rounded?:boolean；`progress-bar.js:9`默认true、`:27`仅true加adm-progress-bar-rounded类；`progress-bar.css:26-28`类内trail/fill均border-radius var(--track-width)=8px，false无圆角；不改高度/颜色/文字/动画。本地固定s.Radius(barH)且p.Fill半径barH无入口，无法直角；ProgressCircle上游无rounded。
+- **实现**：`ant-mobile/progress.go:78` progressBarConfig.rounded bool；构造`:121`初始`progressBarConfig{rounded:true}`；`:109`新Option `ProgressBarRounded(b bool)`只写rounded；`:149-152` radius:=barH，!rounded时radius=0；`:157` track s.Radius(radius)、`:177` p.Fill(...,radius)同radius，故false轨道/填充都直角。8px高度/颜色/0.3s动画/信号钳制/文字TextFormat/56px盒均不改。示例demos.go:293 ProgressDemo显式ProgressBarRounded(true)覆盖、默认视觉不变。
+- **验证**：`uiux_progress_rounded_test.go:10 TestUIUXMobileProgressBarRounded` Light390×60 p100/p50：不传vs Rounded(true)整图bytes.Equal；Rounded(false)图不同。p100直角角(0,0)/(0,7)/(389,0)/(389,7)=主色(22,119,255)，默认圆角对应角≠主色、中心(4,4)=主色；p50直角填充左上=主色、轨道右端(389,0)/(389,7)=轨道色(238,238,238)，默认圆角对应端点≠轨道色/左上≠主色；Rounded(false)+Text(true)仍Find100%。新+既有ProgressBar/ProgressCircle/TextFormat测试PASS1.241s `.audit/r198-progress-rounded-formal.log`。完整ant-mobile25.552s PASS、samples/mobile2.308s PASS、docs覆盖4.902s；gofmt/diff-check/vet/internal check/lint0过；apidiff完整日志无Incompatible，仅新增Compatible ProgressBarRounded；golden1556/16不变、无r198探针。
+- **门禁/边界**：第一次最终全仓全绿（ant24.855s、ant-mobile37.294s、samples48.576s、samples/mobile3.979s、docs/tutorial60.257s、habit-mobile16.193s、gallery14.335s、gallery-mobile6.995s等），第二次最终全仓全绿（ant30.618s、ant-mobile40.541s、samples49.224s、samples/mobile4.224s、docs/tutorial71.881s、habit-mobile13.346s、gallery10.570s、gallery-mobile2.597s等）。只加ProgressBarRounded(bool)默认true；仅二值圆角8px饱和/直角，不收任意radius，不改track-width/高度/颜色/文字/动画/信号；ProgressCircle无rounded。无新截图/golden；仅Light390×60默认字体默认色p100/p50的角/端像素与整图；未测p0/极小值、动画中间帧圆角、非有限percent、暗色/紧凑/高对比/自定义主题/ProgressBarColor/RTL/RM/DPR、窄屏/长文/TextFormat交互、动态重建切换、Option覆盖、disabled/键盘/读屏/焦点按压。纯bool开关需重建响应运行时。旧backlog保留，goal active，审计§206。
+
 ### Round 197：ant-mobile ProgressBar 补齐自定义文字格式化（新 Option ProgressBarTextFormat(func(percent float32) string)；与 ProgressBarText(bool) 后传者生效；随信号更新；接收钳制后的显示值 0–100）（2026-12-27，goal round 197）
 
 - **对照/发现**：上游`progress-bar/progress-bar.d.ts` text?:boolean|ReactNode|((percent)=>ReactNode)；`progress-bar.js:7-10`默认percent0/text false，`:17-25` true→`${percent}%`、函数→props.text(props.percent)、其它原样；`:33-35`仅在textElement有内容时渲染adm-progress-bar-text。本地ProgressBar只有ProgressBarText(bool)，写死`Textf("%.0f%%", shown)`，不能自定义百分比文案；ProgressCircle无text。
