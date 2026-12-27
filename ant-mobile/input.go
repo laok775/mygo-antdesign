@@ -347,6 +347,7 @@ type searchBarConfig struct {
 	placeholder      string
 	onChange         func()
 	onSubmit         func()
+	onSearch         func(string)
 	onCancel         func()
 	onClear          func()
 	onFocus          func()
@@ -407,9 +408,19 @@ func SearchBarOnClear(fn func()) SearchBarOption {
 	return func(c *searchBarConfig) { c.onClear = fn }
 }
 
-// SearchBarOnSubmit 提交（Enter）。
+// SearchBarOnSubmit 无参提交回调（Enter；本地旧入口，不使输入框失焦）。
+// 与 SearchBarOnSearch 同槽，后传者生效。
 func SearchBarOnSubmit(fn func()) SearchBarOption {
-	return func(c *searchBarConfig) { c.onSubmit = fn }
+	return func(c *searchBarConfig) { c.onSubmit, c.onSearch = fn, nil }
+}
+
+// SearchBarOnSearch 搜索提交回调（对应 antd-mobile SearchBar onSearch(val)）。
+// 仅在用户按 Enter 提交时（输入法组合中的 Enter 由 MyGo 拦下，不提交）：先通过
+// 既有 FocusBind 让输入框真实失焦并触发 OnBlur，再以提交时的 query 值调用；
+// 不清空或改写 query。与 SearchBarOnSubmit 同槽，后传者生效；后传 nil 关闭
+// 提交回调。只读回调，不改变静态视觉或其它交互。
+func SearchBarOnSearch(fn func(value string)) SearchBarOption {
+	return func(c *searchBarConfig) { c.onSubmit, c.onSearch = nil, fn }
 }
 
 // SearchBarOnCancel 取消按钮回调（点击后先失焦并按 clearOnCancel 清空，随后调用）。
@@ -540,8 +551,16 @@ func SearchBar(query *ui.Signal[string], opts ...SearchBarOption) ui.Element {
 			if cfg.onChange != nil {
 				field.OnChange(cfg.onChange)
 			}
+			var searchAfterBlur bool
+			var searchValue string
 			field.OnSubmit(func() {
-				if cfg.onSubmit != nil {
+				if cfg.onSearch != nil {
+					// focus.Set 的失焦回调稍后派发：先记下提交值，等真实
+					// OnFocus(false) 先调用 OnBlur 后再回调 onSearch。
+					searchValue = query.Peek()
+					searchAfterBlur = true
+					focus.Set(false)
+				} else if cfg.onSubmit != nil {
 					cfg.onSubmit()
 				}
 			})
@@ -560,6 +579,10 @@ func SearchBar(query *ui.Signal[string], opts ...SearchBarOption) ui.Element {
 				}
 				if cfg.onBlur != nil {
 					cfg.onBlur()
+				}
+				if searchAfterBlur {
+					searchAfterBlur = false
+					cfg.onSearch(searchValue)
 				}
 				// 延迟隐藏取消 / 清除按钮，避免按下按钮时输入框先失焦
 				// 把按钮从树上移除而吞掉点击（antd 用 mousedown 阻止
