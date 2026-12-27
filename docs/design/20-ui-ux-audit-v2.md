@@ -286,7 +286,7 @@
 - `internal/motion.go` 缺 `EaseOutCirc(0.08,0.82,0.17,1)`、`EaseInQuint(0.755,0.05,0.855,0.06)`、`EaseInBack(0.71,-0.46,0.88,0.6)`；浮层 `/PopupPanel`/`PopupPanelSlide`/Tooltip 需 enter/exit 分曲线（zoom-big: enter EaseOutCirc / exit EaseInOutCirc 200ms；zoom-big-fast: 100ms；slide-up/down: enter EaseOutQuint / exit EaseInQuint 200ms；MyGo `ui.Transition` 支持 `ExitDuration/ExitEase/ExitDelay`）。
 - Modal/Confirm：mask 200ms linear；面板 enter 300ms EaseOutCirc / exit 200ms EaseInOutCirc、scale 0.2→1；Drawer：mask 300ms、面板 300ms CSS default ease、opacity .7→1；TimeInput 面板应 slide 而非 zoom（DateInput 用原生选择层，无自绘面板）；Radio 内点 300ms EaseInOutCirc scale 0→1+opacity；Collapse/Collapsible 箭头 300ms 旋转；Progress 轨道 300ms / active 条纹 2.4s、Checkbox box 300ms/勾 delay 100ms/exit 100ms EaseInBack、Carousel dot 300ms、Upload 列表项 300ms、Tour/Notification（200ms/600ms）。
 - **MyGo 能力边界**：`ui/transition.go` 支持 Exit（见源码 `:35-41`、`:61-73`、`:1204-1210`、`:1587-1600`），旧文档“关闭即卸载无退场”过时；DialogBase/PopoverBase 的真实 exit 中帧已在 Round 3 测试中验证（见 §9.8）。`ReduceMotion` 只让 Pose/Position/Size 直达，colors/opacity/radius/shadows 仍平滑，与 antd `genNoMotionStyle` 有差异（循环动画仍需控件自行判断）。
-- 已对齐不必动：Switch 200ms EaseInOutCSS、Segmented 300ms thumb/200ms item、Tabs 线型墨条 300ms EaseCSS、Collapse 内容 200ms、Skeleton 1.4s+ReduceMotion、Slider 200/300ms AnimateTo、Button 200ms EaseInOut、Rating 缩放 200ms。
+- 已对齐不必动：Switch 200ms EaseInOutCSS、Segmented 300ms thumb/200ms item、Tabs 线型墨条 300ms EaseCSS、Collapse 内容 200ms、Skeleton 1.4s+ReduceMotion、Slider 200/300ms AnimateTo、Button 200ms EaseInOut、Rating 缩放 200ms。（后续：其中 Skeleton 当轮只核对时长/ReduceMotion；逐周期 ease 曲线由 Round175 §183 补齐。）
 
 ### 9.8 动效落地结果（最终）
 
@@ -4448,3 +4448,27 @@
 
 - 本轮只改PasscodeInput错误抖动的关键帧段曲线与新增内部常量；不改错误抖动序列值/100ms×3/Repeat语义、PasscodeInput其它外观/焦点/输入/禁用/密码掩码/API，也不改OneTimeCodeInput自身caret blink/其它CSS动画（仍沿用MyGo实现）。`PasscodeError(true)`静态选项的行为不变。
 - 实证仅Light300×120默认字体、初始已error的构建时抖动；Dark/Compact/HighContrast、自定义主题、ReduceMotion、不同DPI、运行中动态触发错误（若将来支持）未另逐帧。MyGo关键帧曲线按CSS cubic-bezier(.42,0,.58,1)匹配，不声称带浏览器反锯齿逐像素相等。旧backlog（Notification容器、Menu inline、ghost退场内容子树、Tooltip离开延迟、TextInput长值滚动、其它未移植API等）与ImageViewer/PageView等未做项保留，整体goal active。
+
+## 183. Round 175：ant-mobile Skeleton 扫光逐周期对齐 CSS ease（1.4s infinite；旧为线性相位；像素重心回归）（2026-12-27，goal round 175）
+
+### 183.1 对照、真实发现
+
+- antd-mobile 5.43.0 `skeleton.css:11-14`：animated 背景 `linear-gradient(90deg, rgba(190,190,190,.2) 25%, rgba(129,129,129,.24) 37%, rgba(190,190,190,.2) 63%)`，`background-size:400% 100%`，`animation:adm-skeleton-loading 1.4s ease infinite`；`:32-39` 0% `background-position:100% 50%` → 100% `background-position:0 50%`。CSS `ease`=cubic-bezier(.25,.1,.25,1)，作用于每个1.4s周期，不是线性相位。
+- 本地 `skeleton.go:48-70` `skeletonBlock` 用 `phase=float32(p.Now().UnixMilli()%1400)/1400` 线性推进高光带：旧版1.4s总时长/周期、颜色、bandW=.8W、RepaintAfter16与ReduceMotion都正确，唯独相位缺少ease。Tester虚拟时钟Light300×100，在`ui.Box().Style(s.Width(260), s.Padding(12))`内放`skeletonBlock(100,18,true)`，块框`{12,12,236,18}`；在中行y=21扫描比底色242更暗的像素，以暗度加权求高亮重心X。
+- 同一raw相位（UnixMilli()%1400/1400）旧线性实测→新ease实测X：raw .0729: 24.13→21.79；.1886:42.49→59.42；.2464:53.52→106.00；.3043:69.90→162.32；.3621:89.85→197.85；.4200:115.00→216.18；.4779:143.00→227.19。新轨迹把高光更快推入/穿过块内，随后长时间在块外保留静态底色，符合ease前快后慢。
+- 为独立判定曲线而非只看“有像素变化”，测试按本地同一渐变几何构造预期重心（bandW=.8W、中心-0.4W→1.6W、alpha三角裁剪到块内）。旧线性实测与预测最大偏差0.36px（仅取可见帧）；改ease后实测对ease预测最大0.30px，对旧线性预测最大107.98px。正式log `.audit/r184-skeleton-motion-formal.log`: `samples ease=12 linear=12 maxErrEase=0.30px oldLinearErr=107.98px`。旧/新probe `.audit/r184-skeleton-motion-before.log`/after，临时`r184_skeleton_motion_probe_test.go`已删。
+
+### 183.2 实现
+
+- `ant-mobile/skeleton.go:54-57`：注释标skeleton.css:14 animation/ease；计算改 `phase := easeCSS(float32(p.Now().UnixMilli()%1400)/1400)`，复用既有包内`easeCSS=cubicBezier(.25,.1,.25,1)`（motion.go:55）。不改1400ms周期、Draw重绘16ms、颜色/渐变stop、band宽.8W、位置映射、ReduceMotion静态返回、占位度量/间距/API。
+
+### 183.3 回归与验证
+
+- 新增`ant-mobile/uiux_skeleton_motion_test.go`：`:16 uiuxSkeletonCentroid`实际像素暗度重心；`:40 uiuxSkeletonCentroidAt`几何模型；`:83 TestUIUXMobileSkeletonMotionEasing`采25帧（步进65ms，覆盖两个周期段），断言ease误差≤.6px且旧线性误差≥50px（防止恒真）。`:117 TestUIUXMobileSkeletonMotionPeriod`在1384ms Advance后虚拟时钟恰1400ms、整图逐字节回到首帧；`SetReduceMotion(true)`后350ms像素不变。
+- 既有`uiux_picker_family_loading_test.go:249-260`原固定“+200ms应变化”在ease后失败：该时刻可能正处高光扫出块外的静态底色区段（这是新曲线的正常行为，不是动画消失）。改为从before起最多18次65ms采样、任一像素变化即证明Skeleton仍在动，仍要求CascadeView loading是4行动画Skeleton；非放宽为恒通过。`TestSkeleton`、`TestCascadeViewLoadingSkeleton`、`TestCascaderLoadingSkeleton`及新2测全PASS（`.audit/r184-skeleton-motion-formal.log` 包1.035s）。
+- 完整`go test ./ant-mobile -count=1 -timeout 300s` PASS17.129s。gofmt clean、git diff --check、go vet、go run ./internal/check、golangci-lint 0 issues、ant/ant-mobile apidiff无本轮变化、docsite覆盖通过；未改示例/静态布局，golden桌面1556/移动16不变。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant29.790s、ant-mobile46.425s、samples61.523s、samples/mobile7.191s、docs/tutorial91.610s、habit-mobile13.903s、gallery13.395s、gallery-mobile3.795s，其它包均ok）；第二次最终全仓全绿（ant28.139s、ant-mobile43.178s、samples45.514s、samples/mobile7.514s、docs/tutorial63.769s、habit-mobile20.109s、gallery9.475s、gallery-mobile3.494s，其它包均ok）。
+
+### 183.4 边界
+
+- 本轮仅改Skeleton扫光（含Cascader/CascaderView loading共用的`skeletonBlock`）的逐周期ease相位；不改时长/颜色/几何/ReduceMotion；不改SpinLoading/DotLoading/Switch loading-rotate（已核对分别为linear/既定逻辑，不动）。未改其它CSS动画或API。
+- 实证仅Light300×100默认字体、直接单个titleless块，25个离散步采样（不声称逐浏览器像素/曲线每点）。Dark/Compact/HighContrast/自定义主题/RTL/自定义DPI、头像组合/长列表、动态主题切换未另逐帧；ReduceMotion仅测此块静止。旧backlog（Notification容器、Menu inline、ghost退场内容子树、Tooltip离开延迟、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、Mask/ScrollMask、其它未移植API等）保留，整体goal active。

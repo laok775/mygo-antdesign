@@ -246,8 +246,17 @@ func TestCascadeViewLoadingSkeleton(t *testing.T) {
 		}
 	}
 	before := append([]byte(nil), tt.Image().Pix...)
-	tt.Advance(200 * time.Millisecond)
-	if bytes.Equal(before, tt.Image().Pix) {
+	// Skeleton 每个1.4s周期用 CSS ease 扫光，高光移到块外时整块回到静态
+	// 底色；固定“+200ms”不保证落在可见扫光窗口，跨一个周期采样来证明动画。
+	changed := false
+	for i := 0; i < 18; i++ {
+		tt.Advance(65 * time.Millisecond)
+		if !bytes.Equal(before, tt.Image().Pix) {
+			changed = true
+			break
+		}
+	}
+	if !changed {
 		t.Error("CascaderView loading 的 Skeleton 扫光应改变像素")
 	}
 	tt.Close()

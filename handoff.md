@@ -676,6 +676,13 @@
 - **验证**：`go test ./ant -run Progress -count=1`、`go test ./ant-mobile -count=1`（含 Progress success/渐变与 16 张 mobile golden）通过；gofmt、git diff --check 干净。docs20 §117、CHANGELOG Round109。无 golden/API/行为变化。
 - **仍保留**：Notification 600ms/200ms 容器高度、Menu 几何（本地无独立 Menu 状态）、ghost 退场内容子树、ReduceMotion 等旧 backlog 不变；整体 goal active。
 
+### Round 175（goal round 175，2026-12-27 15:xx）
+
+- **发现**：antd `skeleton.css:11-14` `animation:adm-skeleton-loading 1.4s ease infinite`，keyframes background-position100%→0；本地skeleton.go:54旧phase=UnixMilli()%1400/1400线性推进，时长/ReduceMotion对但相位缺ease(.25,.1,.25,1)。实测同raw相位高光重心旧/新：.1886 42.49→59.42px；.2464 53.52→106.00；.3043 69.90→162.32；.3621 89.85→197.85；.4200 115.00→216.18。
+- **实现**：`skeleton.go:54-57`改`phase := easeCSS(float32(p.Now().UnixMilli()%1400)/1400)`，复用既有easeCSS；不改1400ms/渐变几何/颜色/ReduceMotion/API。
+- **验证**：新增`uiux_skeleton_motion_test.go:83 Test...Easing`（像素重心模型；`.audit/r184-skeleton-motion-formal.log`: ease12/linear12 maxErrEase0.30px oldLinearErr107.98px，阈值≤.6/≥50）；`:117 Test...Period`1.4s整周期像素回初态+ReduceMotion350ms静止。既有`uiux_picker_family_loading_test.go:249`固定+200ms在新曲线可能落静态段，改为18次65ms跨周期采样；全部Skeleton tests PASS。旧/新probe `.audit/r184-skeleton-motion-{before,after}.log`，r184 probe删。
+- **门禁/边界**：完整ant-mobile PASS17.129s；gofmt/vet/internal check/lint0/apidiff无变化/docsite覆盖过；golden1556+16预期不变；第一次最终全仓全绿（ant29.790s、ant-mobile46.425s、samples61.523s、docs/tutorial91.610s、habit-mobile13.903s、gallery13.395s等），第二次最终全仓全绿（ant28.139s、ant-mobile43.178s、samples45.514s、docs/tutorial63.769s、habit-mobile20.109s等）。仅Light300×100单titleless块；Dark/Compact/RM/DPI等未逐帧；不改其它动画/API；旧backlog、ImageViewer/PageView保留，goal active，审计§183。
+
 ### Round 174（goal round 174，2026-12-27 15:xx）
 
 - **发现**：antd `passcode-input.css:44` shake `100ms ease-in-out 0s 3`；本地misc.go关键帧只有At/Value、Ease nil→MyGo文档Linear，每10ms段是直线而非CSS每段ease-in-out(.42,0,.58,1)。Repeat:2=共3次；值/时长正确。

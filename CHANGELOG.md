@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Round 175：ant-mobile Skeleton 扫光逐周期对齐 CSS ease（1.4s infinite；旧为线性相位；像素重心回归）（2026-12-27，goal round 175）
+
+- **对照/发现**：antd `skeleton.css:11-14` animated背景`background-size:400% 100%`、`animation:adm-skeleton-loading 1.4s ease infinite`；`:32-39` background-position100%→0%，CSS ease(.25,.1,.25,1)每周期作用。本地`skeleton.go:54`旧`phase=UnixMilli()%1400/1400`线性推进高光带；1.4s周期/颜色/几何/ReduceMotion对，曲线错。Tester虚拟时钟Light300×100单块实测重心：raw.1886旧42.49px→新59.42px；raw.2464旧53.52→106.00；raw.3043旧69.90→162.32；raw.3621旧89.85→197.85；raw.4200旧115.00→216.18。
+- **实现**：`ant-mobile/skeleton.go:54-57`改`phase := easeCSS(float32(p.Now().UnixMilli()%1400)/1400)`并标skeleton.css:14；复用既有`easeCSS=cubicBezier(.25,.1,.25,1)`（motion.go:55）。不改1400ms、渐变/颜色/bandW=.8W、16ms重绘、ReduceMotion、间距/API。
+- **验证**：新增`uiux_skeleton_motion_test.go`:16/40像素重心与几何模型，`:83 TestUIUXMobileSkeletonMotionEasing`采25帧，正式log`.audit/r184-skeleton-motion-formal.log`: `samples ease=12 linear=12 maxErrEase=0.30px oldLinearErr=107.98px`（阈值≤.6px、旧linear≥50px）；`:117 Test...Period`整1.4s逐字节回初态+ReduceMotion350ms静止。既有`uiux_picker_family_loading_test.go:249-260`固定+200ms在新曲线落到块外静态段而失败，改为跨周期最多18次65ms采样遇像素变化即通过（仍证明CascadeView loading动画）。旧/新probe `.audit/r184-skeleton-motion-{before,after}.log`，r184 probe已删。
+- **门禁/边界**：既有TestSkeleton/CascadeViewLoadingSkeleton/CascaderLoadingSkeleton+新2测PASS；完整ant-mobile PASS17.129s；gofmt/vet/internal check/lint0/apidiff/docsite覆盖过；golden1556+16预期不变；第一次最终全仓全绿（ant29.790s、ant-mobile46.425s、samples61.523s、docs/tutorial91.610s、habit-mobile13.903s、gallery13.395s等），第二次最终全仓全绿（ant28.139s、ant-mobile43.178s、samples45.514s、docs/tutorial63.769s、habit-mobile20.109s等）。仅Light300×100单titleless块离散25帧；Dark/Compact/RM等未逐帧（RM此块静止已测）；不改其它动画/API；旧backlog、ImageViewer/PageView保留，goal active，审计§183。
+
 ### Round 174：ant-mobile PasscodeInput 错误抖动逐段对齐 CSS ease-in-out（旧MyGo关键帧默认Linear；3×100ms不变）（2026-12-27，goal round 174）
 
 - **对照/发现**：antd `passcode-input.css:44`（`:73`同）`animation:100ms ease-in-out 0s 3 ... adm-shake-horizontal`，关键帧0,-4,5,-1,8,0,-8,1,-5,4,0每10ms；本地misc.go shake.Play关键帧只有At/Value无Ease→MyGo文档`Ease nil=Linear`，每10ms段直线折线而非CSS每段ease-in-out(.42,0,.58,1)。Repeat:2=首发+2=3次100ms正确，值/时长没改。Tester虚拟时钟+outer.Bounds.X实物：旧Linear偏差1.065px。

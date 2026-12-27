@@ -51,7 +51,10 @@ func skeletonBlock(widthPercent, height float32, animated bool) ui.Element {
 			p.Fill(r, base, 2)
 			return
 		}
-		phase := float32(p.Now().UnixMilli()%1400) / 1400
+		// skeleton.css:14 `animation: adm-skeleton-loading 1.4s ease infinite`：
+		// CSS ease（cubic-bezier(0.25,0.1,0.25,1)）作用于每个 1.4s 周期，
+		// 不是把 background-position 线性推进。仍以同一 1400ms 取模后套曲线。
+		phase := easeCSS(float32(p.Now().UnixMilli()%1400) / 1400)
 		p.RepaintAfter(16 * time.Millisecond)
 		p.Clip(r, 2, func() {
 			p.Fill(r, base, 0)
