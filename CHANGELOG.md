@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Round 165：ant-mobile 补齐 Popover.Menu 菜单气泡（PopoverMenu / PopoverMenuItem / 全局 OnAction / maxCount 滚动）（2026-12-27，goal round 165）
+
+- **真源/缺口**：antd-mobile v5.43.0 `popover/index.d.ts`的静态子导出`Menu`及`popover-menu.d.ts`（Action含text/icon/disabled/key/onClick；props继承Popover另actions/maxCount/onAction）；`popover-menu.js:9-18,20-24,31-56`全局onAction→隐藏→item.onClick、disabled不响应、maxCount固定n×48且超限才scroll；`popover-menu.css`/`patch.css` padding0、list min120 overflow hidden、item padding-left20、icon20/pad-right8、text padding14/20/14/0+top1分隔线、disabled .4、:active背景border色(light#eee/dark#333)，dark .9黑底+patch #333。本地Popover旧仅content，无菜单入口。
+- **实现/API**：新`ant-mobile/popovermenu.go:12` `PopoverMenuItem{Text,Icon,Disabled,Key,OnClick}`；`:22 PopoverMenuOnAction(func(item PopoverMenuItem)) PopoverOption`；`:28 PopoverMenuMaxCount(n int) PopoverOption`；`:48 PopoverMenu(anchor,open,actions,opts ...PopoverOption)`复用Popover方向/箭头/深浅/关闭。`popover.go:36,122-136,166-171`菜单分支Padding0/MinWidth120、浅色阴影/原圆角，dark bg90%黑、border/active由darken(tok.Text,.78)默认得#333。`:66 renderPopoverMenu`绘制列表/图标/分隔/禁用40%/Pressed背景；选择顺序OnAction→closePop(onClose)→OnClick，disabled guard；maxCount超限用ScrollView+右padding2。
+- **验证**：正式`ant-mobile/uiux_popovermenu_test.go:37::TestUIUXMobilePopoverMenu`三子测PASS（Light390×320/Dark390×240）：浅色行x24 W120、首Y=锚点下12、项相接，图标墨迹；分隔RGB238仅文字起、hover白/按压238、禁用无事件不关闭、Release后关闭且events=`[action:share,close,click:share]`；dark blank(3,3,3)、seam/按压(51,51,51)；maxCount2高96、第三项初始bounds0、Scroll(0,120)后可见且不越界。探针`.audit/r174-popovermenu-probe{,2}.log`+PNG light/dark/maxcount目检，r174 probe已删。完整ant-mobile PASS6.221s、samples/mobile PASS2.039s（16移动golden不变）、docsite覆盖PASS。
+- **示例/边界**：`samples/mobile/demos_more.go:673,766-782`在PopoverDemo保留原气泡并新增操作菜单按钮（编辑/分享/禁用删除、MaxCount2、OnAction），更新描述。仅Text string/内置SVG icon string，Key string；不任意ReactNode/ui.Element/命令式ref；按压行未另绘::after整宽底线，滚动用MyGo原生条非WebKit4px；颜色走theme token；HighContrast/自定义主题未逐字节，暗色仅静态像素；旧backlog（其它ant-mobile未移植API等）保留，goal active。静态gates全过（gofmt clean/diff-check/vet/internal check/lint0 issues/ant apidiff无本轮变化/ant-mobile apidiff兼容新增4项/docsite覆盖），最终全仓`go test ./... -count=1 -timeout 300s`全绿；桌面1556+移动16 golden不变。
+
 ### Round 164：NumberInput 补齐 antd 组件 token handleVisible=true（NumberInputHandleVisible() 动作列常显）（2026-12-27，goal round 164）
 
 - **真源/缺口**：antd 6.7.2 `input-number/style/token.js:4,17-18` `handleVisible ?? 'auto'`；仅true时handleOpacity1、handleVisibleWidth=handleWidth=controlHeightSM-lineWidth×2=22；`style/token.d.ts:24`类型只有`'auto'|true`。`style/index.js:171-200`初始宽/透明度取token，hover/focus到22/1；`:210-213`disabled/readonly隐藏。本地默认auto已实现但无true入口，§167/§170保留组件token handleVisible配置面。

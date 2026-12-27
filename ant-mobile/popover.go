@@ -32,6 +32,11 @@ type popoverConfig struct {
 	arrow     bool
 	dark      bool
 	onClose   func()
+	// 以下字段由 PopoverMenu 使用；普通 Popover 的 content 分支不读取它们。
+	isMenu      bool
+	menuActions []PopoverMenuItem
+	maxCount    int
+	onAction    func(PopoverMenuItem)
 }
 
 // PopoverContent 气泡内容闭包。
@@ -114,6 +119,26 @@ func Popover(anchor ui.Element, open *ui.Signal[bool], opts ...PopoverOption) ui
 			s.TextColor(tok.TextLightSolid),
 		}
 	}
+	if cfg.isMenu {
+		// popover-menu.css：--content-padding:0、list min-width:120px；
+		// patch.css 覆盖菜单暗底为 rgba(0,0,0,.9)，边框/按压用 #333。
+		if cfg.dark {
+			bg = overlayBlack(0.9)
+		}
+		panelAttrs = []s.Attr{
+			s.Background(bg),
+			s.Radius(tok.RadiusM),
+			s.Padding(0),
+			s.MinWidth(dip120),
+			s.FontSize(tok.FontSize7),
+			s.TextColor(tok.Text),
+		}
+		if cfg.dark {
+			panelAttrs[len(panelAttrs)-1] = s.TextColor(tok.TextLightSolid)
+		} else {
+			panelAttrs = append(panelAttrs, s.Shadow(s.BoxShadow{Blur: 30, Color: popoverLightShadow}))
+		}
+	}
 	ui.Show(open, func() {
 		ui.AttachTo(anchor, ui.Placement{Side: side, Offset: 12}, func(panel ui.Element) {
 			panel.Style(panelAttrs...)
@@ -138,7 +163,13 @@ func Popover(anchor ui.Element, open *ui.Signal[bool], opts ...PopoverOption) ui
 					arrow.Style(s.Top(-dip4), s.Left(dip16))
 				}
 			}
-			if cfg.content != nil {
+			if cfg.isMenu {
+				menuBorder := tok.Border
+				if cfg.dark {
+					menuBorder = darken(tok.Text, 0.78)
+				}
+				renderPopoverMenu(&cfg, tok, menuBorder, closePop)
+			} else if cfg.content != nil {
 				cfg.content()
 			}
 		})

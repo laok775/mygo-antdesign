@@ -4163,3 +4163,33 @@
 
 - 本轮只新增 `NumberInputHandleVisible()` 无参兼容 Option 并让该 true 分支初始常显；不提供 `handleVisible=false`（antd类型无此值；隐藏由 `NumberInputControls(false)` / Disabled / InputReadOnly 既有路径负责），不新增组件级 Theme token 配置 API，不改 `NumberInputControls(bool)`/UpIcon/DownIcon 的签名或语义，不改默认 auto 的72↔51收展/200ms/颜色/高度/按压/步进/键盘/输入宽度常量或其它控件。
 - 逐帧尺寸/像素断言为 Light standard 360×180 同布局；Dark/Compact 由 `input-11` 四张新基线目检覆盖其静态常显外观，未另做暗/紧凑逐帧像素测量。旧 backlog（Notification 容器600+200ms、Menu固定inline、ghost、ReduceMotion其它属性、Tooltip离开100ms、TextInput长值滚动、ant-mobile未移植API等）保留，其中 NumberInput handleVisible 配置面已关闭；整体 goal active。静态门禁全过：gofmt clean、git diff --check、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues、ant apidiff 仅报兼容新增 `NumberInputHandleVisible: added` 及既有3项兼容项（`NumberInputControls / NumberInputDownIcon / NumberInputUpIcon added`）、ant-mobile无变化、docsite `TestSamplesCoverExportedAPI`；最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant 35.363s、samples 83.382s、gallery 11.003s、docs/tutorial 147.120s、tools 与 mobile 各包均 ok）。
+
+## 173. Round 165：ant-mobile 补齐 Popover.Menu 菜单气泡（PopoverMenu / PopoverMenuItem / 全局 OnAction / maxCount 滚动）（2026-12-27，goal round 165）
+
+### 173.1 对照与缺口
+
+- antd-mobile v5.43.0 的 `es/components/popover/index.d.ts` 把 `Menu` 作为 Popover 的静态子导出，并导出 `PopoverMenuProps` / `Action`；`popover-menu.d.ts`：Action 含 `text/icon/disabled/key/onClick`，PopoverMenuProps 继承 Popover 的 placement/visible/trigger/mode/dark等（Omit content），另有 `actions: Action[]`、`maxCount?`、`onAction?(item)`。
+- `popover-menu.js:9-18,20-24,31-56`：渲染来自 `actions` 的菜单项；`onClick` 先调用全局 `onAction(item)` 并隐藏 Popover，然后才调用 `action.onClick`；disabled 项直接 return（不回调、不关闭）。maxCount>0 时 list-inner 固定高 `maxCount*48`，仅 `actions.length>maxCount` 时加 scroll class。
+- `popover-menu.css` / `popover-menu.patch.css`：菜单 Popover `--content-padding:0`，list `min-width:120px;overflow:hidden`；item `display:flex;padding-left:20;align center;position:relative`；icon `flex:none;padding-right:8;font-size:20`；text `flex:auto;padding:14px 20px 14px 0;border-top:1px solid border`；disabled 子项 `opacity:.4;cursor:not-allowed`；可用项 `:active` 背景=`border-color`（light patch #eee=238、dark #333=51），无过渡；dark 覆盖 `--border-color:var(--adm-color-text)`、patch 暗底 `rgba(0,0,0,.9)`，文字padding border/active 用 #333。旧本地 `ant-mobile/popover.go` 只有 Popover 内容气泡，没有菜单项/全局动作/限高滚动的实现或导出。
+
+### 173.2 API 与实现
+
+- 新 `ant-mobile/popovermenu.go:12`：`PopoverMenuItem{Text string; Icon string; Disabled bool; Key string; OnClick func()}`；`:22 PopoverMenuOnAction(fn func(PopoverMenuItem)) PopoverOption`；`:28 PopoverMenuMaxCount(n int) PopoverOption`（仅 n>0 生效）；`:48 PopoverMenu(anchor ui.Element, open *ui.Signal[bool], actions []PopoverMenuItem, opts ...PopoverOption) ui.Element`。复用 `PopoverPlacementOf/PopoverDark/PopoverArrow/PopoverOnClose`；`open==nil` panic与Popover相同。菜单选择先 `OnAction(item)`，再 `closePop()`（open false 且调用 PopoverOnClose），最后 `item.OnClick()`；禁用项只显Disabled，不触发任何回调、不关闭。
+- `ant-mobile/popover.go:36` 增菜单私有字段；`:122-136` 建立菜单面板：Padding0、MinWidth120、保留Popover圆角/箭头/Esc/点外部关闭；浅色保留原30px柔光阴影，`PopoverDark(true)` 的菜单分支背景从普通Popover的75%黑覆为90%黑（`:126`），`:166-170` 依据主题派生暗色 #333（默认Dark下 `darken(tok.Text,.78)`=51）并交渲染器。
+- `popovermenu.go:66 renderPopoverMenu`：list MinWidth120+Overflow Clip；每项 ButtonBase 整行 `padding-left:20`、文本 `Grow/Shrink`、padding `14/20/14/0`，自第二项起 `border-top:1px`（首项按上游 inner margin-top:-1+overflow hidden 的效果省去顶线）；Icon 为20px SVG盒+右距8；可用行 `Pressed(Background(border))`，disabled 整行Opacity.4 + ButtonBase.Disabled + 回调guard；`maxCount>0` 固定高 `n*48`（与上游一致，即使项数不足也保留高度），项数超限时用 `ui.ScrollView` 纵向滚动、高固定、右padding2，否则普通Column Overflow Clip。
+- **近似边界**：本次只表达 Text string 与内置SVG字符串 Icon；不接受任意 ReactNode/自定义 ui.Element 图标；Key 为 string；无命令式 ref hide 接口（沿用受控 open 信号）。按压用整行同色背景，未额外伪造 antd `::after` 在按压行底部补的一条整宽1px线；maxCount 滚动用 MyGo 原生 ScrollView，未仿写 WebKit 4px #ddd 滚动条外观，仅保留2px右留白。明暗Border/按压色走主题token（默认Light/Dark像素匹配 #eee/#333；自定义主题随token派生），无裸色。
+- 示例 `samples/mobile/demos_more.go:673` 描述更新；`PopoverDemo` 原「更多」气泡和关闭/重开行为不变，新增「操作菜单」按钮+ `PopoverMenu`（编辑图标、分享、删除图标禁用三动作，`PopoverMenuMaxCount(2)`、`PopoverMenuOnAction`），并显示已打开/已选择状态（`:766-782`）。
+
+### 173.3 证据与验证
+
+- 正式 `ant-mobile/uiux_popovermenu_test.go:37::TestUIUXMobilePopoverMenu` 三子测全部 PASS（`.audit/r174-popovermenu-formal.log`，2.47s）；固定 Light/Dark 390×320/240、Column padding24 gap12：
+  - `light-interaction-and-press`：初始 Open=true，浅色三项 accessible buttons 编辑/删除/分享 均x24 W120，首项Y=anchor.Y+anchor.H+12（24+39.8+12=75.8），第二/三项与上一项底边紧接（首项H47.797、其后含1px顶线48.797）；仅删除.Disabled=true。编辑项左侧 icon 区 [x+20,x+40) 有深墨像素≥8（图标确实绘制）；分享项顶部文字区 x+100 为分隔线RGB(238,238,238)，x+8左padding为白255；普通背景与hover均255；PressButton 后整行背景238，Release后open=false。禁用项 pointer click 不改变open且events为空。事件精确顺序 `[action:share, close, click:share]`；关闭后编辑/删除/分享文本消失。
+  - `dark-menu-colors`：Apply(Dark()) + PopoverDark，普通菜单项空白背景 RGB(3,3,3)（0.9黑叠Dark底），第二项顶线 x+100/+119 为(51,51,51)（#333）、x+8仍panel(3,3,3)；按下背景(51,51,51)，松开恢复。
+  - `max-count-scroll`：Light 三项 + PopoverMenuMaxCount(2)：前两项可见宽118（Panel120减滚动区右2），第二项底边=first.Y+96；第三项初始accessible bounds W=0/H=0被裁；在列表内 tt.Scroll(0,120) 后第三项 W/H>0 且 bottom 不越界，证明确实可滚轮滚动，不只是隐藏。
+- 临时探针 `.audit/r174-popovermenu-probe{,2}.log` 与PNG（light/dark/maxcount）目检，探针 `ant-mobile/r174_popovermenu_probe_test.go` 已删除：浅色菜单白底/圆角柔光、图标+文字对齐、分隔线/禁用灰40%、按压整行#eee；暗色近黑3/3/3、文字白、分隔/按压51；maxCount图仅露前两项与分隔线，面板高96。无探针残留。
+- `go test ./ant-mobile -count=1 -timeout 300s` PASS（`.audit/r174-mobile-all.log`，6.221s），`go test ./samples/mobile -count=1 -timeout 300s` PASS（`.audit/r174-samples-mobile.log`，2.039s，现有 PopoverDemo 回归、库存与16张移动golden无变化）；docsite `TestSamplesCoverExportedAPI` PASS（`.audit/r174-docsite-coverage.log`，4.089s）。本轮无桌面控件/原有Popover视觉变化，桌面1556张与移动16张golden均保持不变（由最终全仓测试验证）。
+
+### 173.4 边界与收尾
+
+- 本轮新增的是 antd-mobile Popover 的静态菜单子导出等价物与基础样式/交互；不改原 `Popover(anchor, open, ...)` 的默认路径、几何、颜色、箭头形状或回调顺序，不改其它 ant-mobile 控件/桌面控件。未移植的其它 ant-mobile API仍保留为旧backlog；本次亦不实现任意ReactNode/元素图标、命令式ref、旧全量属性。
+- 近似如§173.2：按压行底部 ::after 线未单独绘制；滚动条外观为MyGo原生而非WebKit 4px；颜色走主题token。未做 HighContrast/自定义主题逐字节、暗色逐帧测试（暗色只有静态像素断言）。旧 backlog（Notification 容器600+200ms、Menu固定inline、ghost、ReduceMotion其它属性、Tooltip离开100ms、TextInput长值滚动、其它ant-mobile未移植API等）保留；整体 goal active。静态门禁全过：gofmt clean、git diff --check、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues、ant apidiff 无本轮新导出变化（既有兼容新增仍为 NumberInputControls / NumberInputDownIcon / NumberInputHandleVisible / NumberInputUpIcon）、ant-mobile apidiff 仅兼容新增 `PopoverMenu / PopoverMenuItem / PopoverMenuMaxCount / PopoverMenuOnAction: added`、docsite `TestSamplesCoverExportedAPI`；最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant 24.487s、ant-mobile 8.104s、samples 45.349s、gallery 10.940s、gallery-mobile 6.076s、docs/tutorial 49.403s、tools/mobile各包均 ok）。桌面1556张与移动16张golden均无变化。

@@ -670,7 +670,7 @@ func miscDemo() sample.WidgetDemo {
 			},
 			{
 				Title:       "气泡卡片",
-				Description: "Popover 浅色 / 深色气泡，点击外部或 Esc 关闭",
+				Description: "Popover 浅色 / 深色气泡；PopoverMenu 菜单项、禁用、限高滚动与选择回调，点击外部或 Esc 关闭",
 				Code:        sample.Extract(demosMoreSrc, "popoverDemo"),
 				View:        PopoverDemo,
 				Page:        "M-Popover",
@@ -747,6 +747,8 @@ func LoadingIndicators() {
 func PopoverDemo() {
 	open := ui.NewSignal(false)
 	closed := ui.NewSignal("")
+	menuOpen := ui.NewSignal(false)
+	menuChosen := ui.NewSignal("")
 	ui.Column().Style(s.Gap(10), s.AlignSelf(s.Stretch)).Children(func() {
 		btn := antmobile.Button("更多", antmobile.ButtonOnClick(func() { open.Set(!open.Peek()) }))
 		antmobile.Popover(btn, open, antmobile.PopoverContent(func() {
@@ -760,6 +762,24 @@ func PopoverDemo() {
 				return closed.Get()
 			}
 			return "点击「更多」打开气泡"
+		}).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+		menuBtn := antmobile.Button("操作菜单", antmobile.ButtonOnClick(func() { menuOpen.Set(!menuOpen.Peek()) }))
+		antmobile.PopoverMenu(menuBtn, menuOpen, []antmobile.PopoverMenuItem{
+			{Text: "编辑", Icon: antmobile.IconEditSOutline, Key: "edit"},
+			{Text: "分享", Key: "share"},
+			{Text: "删除", Icon: antmobile.IconDeleteOutline, Key: "delete", Disabled: true},
+		},
+			antmobile.PopoverMenuMaxCount(2),
+			antmobile.PopoverMenuOnAction(func(item antmobile.PopoverMenuItem) { menuChosen.Set(item.Text) }),
+		)
+		ui.Text(func() string {
+			if menuChosen.Get() != "" {
+				return "菜单已选择：" + menuChosen.Get()
+			}
+			if menuOpen.Get() {
+				return "菜单已打开，可滚动查看第三项"
+			}
+			return "点击「操作菜单」打开 PopoverMenu"
 		}).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 	})
 }

@@ -676,6 +676,13 @@
 - **验证**：`go test ./ant -run Progress -count=1`、`go test ./ant-mobile -count=1`（含 Progress success/渐变与 16 张 mobile golden）通过；gofmt、git diff --check 干净。docs20 §117、CHANGELOG Round109。无 golden/API/行为变化。
 - **仍保留**：Notification 600ms/200ms 容器高度、Menu 几何（本地无独立 Menu 状态）、ghost 退场内容子树、ReduceMotion 等旧 backlog 不变；整体 goal active。
 
+### Round 165（goal round 165，2026-12-27 10:xx）
+
+- **已实现**：ant-mobile 补齐 Popover.Menu 静态子导出，新 `ant-mobile/popovermenu.go`：`PopoverMenuItem{Text,Icon string,Disabled bool,Key string,OnClick func()}`(:12)、`PopoverMenuOnAction(func(item PopoverMenuItem)) PopoverOption`(:22)、`PopoverMenuMaxCount(n int) PopoverOption`(:28)、`PopoverMenu(anchor,open,actions,opts ...PopoverOption)`(:48)。真源 antd-mobile `popover-menu.d.ts/js`、css/patch：content padding0/list min120/item padding-left20/icon20+pad8/text pad14,20,14,0+top1 border/disabled.4/active背景light#eee dark#333/maxCount n×48超限scroll/dark .9黑底patch#333；点击顺序OnAction→关闭→OnClick、disabled不响应。`popover.go:36,122-136,166-171`复用Popover几何/箭头/开关/关闭；renderPopoverMenu(:66)整行按压/禁用/ScrollView；颜色走token（dark Border darken(tok.Text,.78)默认51）。
+- **验证**：正式`ant-mobile/uiux_popovermenu_test.go:37::TestUIUXMobilePopoverMenu`三子测PASS：浅色390×320行x24 W120/首Y锚点下12/项相接/图标墨迹，分隔RGB238仅文字区，hover白/按压238、disabled无事件、Release关闭且events `[action:share,close,click:share]`；Dark390×240背景(3,3,3)、分隔/按压(51,51,51)；maxCount2高96第三项裁0，Scroll(0,120)后可见。探针`.audit/r174-popovermenu-probe{,2}.log`+PNG light/dark/maxcount目检，r174 probe已删。
+- **回归/示例**：完整ant-mobile PASS6.221s、samples/mobile PASS2.039s（16移动golden不变）、docsite覆盖PASS4.089s。`samples/mobile/demos_more.go:673,766-782`在PopoverDemo保留原气泡及回归，新增操作菜单（编辑/分享/禁用删除、MaxCount2、OnAction）。预期桌面1556 golden不变。
+- **边界/收尾**：仅Text/内置SVG icon字符串与Key string，不支持任意ReactNode/自定义Element/命令式ref；按压未另绘::after整宽底线、ScrollView原生条非WebKit4px，HighContrast/自定义主题未逐字节；旧backlog（其它ant-mobile未移植API等）保留，goal active。docs20 §173；静态gates全过（gofmt clean/diff-check/vet/internal check/lint0 issues/ant apidiff无本轮变化/ant-mobile apidiff兼容新增4项/docsite覆盖），最终全仓`go test ./... -count=1 -timeout 300s`全绿；桌面1556+移动16 golden不变。
+
 ### Round 164（goal round 164，2026-12-27 10:xx）
 
 - **已实现**：NumberInput 补齐 antd 组件 token `handleVisible:true` 的常显语义。真源`es/input-number/style/token.js:4,17-18`（auto: opacity0/width0；true: opacity1/handleVisibleWidth=handleWidth=22）；`style/token.d.ts:24`只允许`'auto'|true`；`style/index.js:171-200,210-213`。`ant/control.go:68-70`私有`numHandleVisible`，`:131-138`兼容新增无参`NumberInputHandleVisible() ControlOption`（默认关→无参）。`ant/input.go:1089`改为`cfg.numHandleVisible || actionsHover.Get()`复用同槽宽/Opacity1，初始即最终态无展开动画；其它动效及Disabled/ReadOnly/controls=false排除不变。本地不新增组件Theme token API。
