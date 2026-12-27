@@ -219,6 +219,47 @@ func TestUIUXMobilePopoverMenu(t *testing.T) {
 		if third.Bounds.W != 0 || third.Bounds.H != 0 {
 			t.Fatalf("maxCount2第三项初始应被滚动裁剪为0可见 bounds=%+v", third.Bounds)
 		}
+		// antd popover-menu.css:4px圆角#ddd拇指，只悬停时由MyGo绘制。
+		x0 := int(first.Bounds.X+first.Bounds.W) - 2 // 118宽行x4..122，滚动条覆盖x120..123
+		pureDDD := func(x int) int {
+			n := 0
+			for y := int(first.Bounds.Y); y < int(second.Bounds.Y+second.Bounds.H); y++ {
+				p := tt.Image().RGBAAt(x, y)
+				if p.R == 221 && p.G == 221 && p.B == 221 {
+					n++
+				}
+			}
+			return n
+		}
+		for x := x0 - 2; x <= x0+5; x++ {
+			if n := pureDDD(x); n != 0 {
+				t.Fatalf("空闲时不应显示滚动条：x=%d #ddd像素=%d", x, n)
+			}
+		}
+		tt.MoveTo(ui.Point{X: first.Bounds.X + 40, Y: first.Bounds.Y + 20})
+		tt.Frame()
+		tt.Frame()
+		counts := []int{pureDDD(x0), pureDDD(x0 + 1), pureDDD(x0 + 2), pureDDD(x0 + 3)}
+		for i, n := range counts {
+			if n < 45 {
+				t.Fatalf("hover菜单后4px滚动条第%d列#ddd像素=%d，want>=45（整条拇指）", i, n)
+			}
+		}
+		for x := x0 - 2; x <= x0+5; x++ {
+			if x < x0 || x > x0+3 {
+				if n := pureDDD(x); n != 0 {
+					t.Fatalf("滚动条应恰4px宽：x=%d越界#ddd像素=%d", x, n)
+				}
+			}
+		}
+		// 4px圆角两端令外侧两列纯色长度短于内侧（探针为59,61,61,59）。
+		if counts[0] >= counts[1] || counts[3] >= counts[2] || counts[0] != counts[3] || counts[1] != counts[2] {
+			t.Fatalf("4px圆角拇指两端应使外列纯#ddd短于内列且对称：%v", counts)
+		}
+		firstNow, _ := tt.AccessByRole(ui.RoleButton, "第一项")
+		if firstNow.Bounds.W != 118 || firstNow.Bounds.H != first.Bounds.H {
+			t.Fatalf("滚动条不应改变菜单布局：before=%+v after=%+v", first.Bounds, firstNow.Bounds)
+		}
 		tt.Scroll(ui.Point{X: first.Bounds.X + first.Bounds.W/2, Y: first.Bounds.Y + 48}, 0, 120)
 		tt.Frame()
 		tt.Frame()

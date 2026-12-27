@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Round 168：ant-mobile PopoverMenu 限高滚动条对齐 antd 4px圆角 #ddd 拇指（MyGo悬停时绘制）（2026-12-27，goal round 168）
+
+- **真源/范围**：antd-mobile `popover-menu.css` `.list-scroll{padding-right:2;overflow-y:scroll}`；`::-webkit-scrollbar{width:4px}`、`::-webkit-scrollbar-thumb{border-radius:4px;background:#ddd}`，无轨道/hover变色。本地Round165滚动用MyGo默认6px主题色，§173/§174登记未仿写。本轮仅改菜单maxCount超限ScrollView的滚动条样式，不改布局/其它滚动区/全局主题。
+- **实现**：`ant-mobile/popovermenu.go:133-156`在超限ScrollView链`.ScrollbarStyle(ui.ScrollbarStyle{TrackWidth:dip4,ThumbWidth:dip4,Radius:dip4,Flush:true,Thumb/Hover/Active:thumb})`，Track留空透明；颜色token派生Light `darken(tok.Border,.07)` #eee→#ddd、Dark `darken(tok.Text,.039)` #e6→#ddd（不写裸Hex）；保留Height/Overflow Scroll/PaddingRight2/Children及行宽118/高度。
+- **验证**：临时探针`.audit/r177-scrollbar-probe.log`+PNG before-hover/hover-content/hover-right目检（r177 probe已删）：空闲右缘无#ddd；hover后x120..123恰4列纯RGB221含圆角端，列纯像素数59,61,61,59对称、外侧无221，行bounds仍W118，菜单高96。正式`uiux_popovermenu_test.go:222-257`在max-count-scroll补断言：hover前x118..125无221→hover后4列各≥45/边外0/外列<内列且对称/行W118 →原Scroll仍令第三项可见；TestUIUXMobilePopoverMenu PASS；完整ant-mobile PASS28.301s。无API变化/静态golden不变预期。
+- **边界**：仅PopoverMenu maxCount超限区，Light像素实测；Dark派生色/自定义/HighContrast未独立像素；MyGo仅hover或拖thumb时显示而WebKit常显、MinLength沿用24、未做惯性；按压::after整宽底线同旧其它滚动区/其它未移植API与旧backlog保留，goal active。静态gates全过（gofmt clean/diff-check/vet/internal check/lint0 issues/ant&ant-mobile apidiff无变化/docsite覆盖），最终全仓`go test ./... -count=1 -timeout 300s`全绿（ant31.444s、ant-mobile42.394s、samples59.381s）；PopoverMenu滚动样式仅hover绘制，桌面1556+移动16 golden不变。
+
 ### Round 167：ant-mobile FloatingBubble 拖动透明度补正式逐帧回归（0.8 CSS ease→松手回1；3px阈值/点击保持）（2026-12-27，goal round 167）
 
 - **真源/范围**：antd-mobile `floating-bubble.css:41` transition opacity ease .15s；`floating-bubble.js:35-39`初值1，`:81-84` active?0.8:1，`:90-92` filterTaps纯点击不进入拖动。本地`float.go:298`已用`ui.NewAnimated(1, Animation{Duration:150ms,Ease:easeCSS})`，`:348-356` dx/dy<3 return、越3px `opacity.Set(.8)`，`:383-389` release/cancel `Set(1)`且保留dragged抑制点击；§130.4此前明确未测 FloatingBubble 拖动opacity，本轮无生产源码/API修改。

@@ -4246,3 +4246,29 @@
 
 - 本轮仅补测试/证据，无生产源码、公共API、样式、布局或截图变化。正式像素断言只覆盖Light默认主色/bubble48/白底/单点采样；未逐帧量化Dark/Compact/自定义Primary/高对比、不同主题密度或其它采样点（圆边/图标），也未重测拖动偏移/spring/磁吸/边界（既有测试覆盖）。它验证opacity过渡真实有多中间帧且到精确0.8终态、松手回1，但不独立测量150ms墙钟时长或逐点easing曲线。
 - §130列出的Toast/Popup/Tabs等其它MyGo动画、Dropdown简化形态、桌面控件仍不在本轮范围；旧backlog（Notification容器600+200ms、Menu固定inline、ghost退场内容子树、ReduceMotion其它属性、Tooltip离开100ms、TextInput长值滚动、其它ant-mobile未移植API等）保留；整体 goal active。静态门禁全过：gofmt clean、git diff --check、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues、ant apidiff 无本轮变化、ant-mobile apidiff 无本轮变化、docsite `TestSamplesCoverExportedAPI`；最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant 33.383s、ant-mobile 36.178s、samples 110.479s、samples/mobile 5.935s、docs/tutorial 142.182s、gallery 12.534s、gallery-mobile 4.487s、tools/mobile各包均 ok）。仅新增测试，桌面1556张与移动16张golden均无变化。
+
+> **后续（Round168 §176）：** §173/§174 保留的 PopoverMenu maxCount 滚动条“原生外观”边界已部分关闭：超限滚动区改用antd 4px圆角#ddd拇指（仅悬停/拖动时由MyGo显示）；按压::after整宽底线及其它滚动区、其它未移植API仍保留。
+
+## 176. Round 168：ant-mobile PopoverMenu 限高滚动条对齐 antd 4px圆角 #ddd 拇指（MyGo悬停时绘制）（2026-12-27，goal round 168）
+
+### 176.1 对照与范围
+
+- antd-mobile v5.43.0 `es/components/popover/popover-menu.css`：`.adm-popover-menu-list-scroll { padding-right:2px; overflow-y:scroll; -webkit-overflow-scrolling:auto }`；`::-webkit-scrollbar { -webkit-appearance:none; width:4px }`；`::-webkit-scrollbar-thumb { border-radius:4px; background-color:#ddd }`。未声明轨道颜色/hover/active thumb 变色；#ddd=RGB(221,221,221)。
+- 本地 Round165 §173.2 已做 maxCount 超限时可纵向滚动的 `ui.ScrollView`（height=n×48、右padding2），但沿用MyGo默认滚动条（6px主题色）并登记“未仿写WebKit 4px #ddd外观”。Round168 只改菜单这个限高滚动区的滚动条样式，不动滚动/裁剪/项宽/悬停阈值；不改其它ScrollView或全局滚动条主题。
+
+### 176.2 实现
+
+- `ant-mobile/popovermenu.go:133-156`：仅当 `maxCount>0 && len(actions)>maxCount` 的超限 ScrollView 上链 `.ScrollbarStyle(ui.ScrollbarStyle{...})`；`TrackWidth:dip4, ThumbWidth:dip4, Radius:dip4, Flush:true`（4px整宽拇指、圆角4=半宽胶囊、Flush取消MyGo默认轨道两端2px留白），`Thumb/Hover/Active`同为`thumb`（antd未定义变色，保持常色）；`Track`未设=透明。`:139`颜色从主题token派生符合样式铁律：Light `darken(tok.Border,.07)`由#eee得#ddd；Dark用`darken(tok.Text,.039)`由#e6e6e6得#ddd（与antd dark未改thumb #ddd外观一致，未写裸Hex）。
+- 保留既有 `.Style(Height, Overflow(Scroll), PaddingRight(dip2))` 与 `.Children(renderRows)`；菜单宽120、可见行宽118、项高/滚动范围均不变。Scrollbar只影响MyGo滚动条自身绘制，不参与列宽布局。
+
+### 176.3 证据与验证
+
+- 临时探针 `.audit/r177-scrollbar-probe.log` + PNG（before-hover/hover-content/hover-right；`ant-mobile/r177_scrollbar_probe_test.go` 已删）：390×300 Light、默认Top顶部锚点翻到下方、x4，菜单行第一/二项 bounds仍 W118，maxCount2高度96。空闲时右缘 x120..123无#ddd；MoveTo进入列表第一项内容区后，连续4列 x120..123 为纯#ddd（正式断言另确认更外侧x118/119与x124/125无221），纯RGB221像素数按列`59,61,61,59`（两端圆角使外列略短且对称）；移动到右侧padding仍同。截图目检4px浅灰胶囊沿滚动区右缘、从顶到底可见、不遮文字/边框，整体更贴antd薄滚动条。
+- 正式 `ant-mobile/uiux_popovermenu_test.go:222-257` 在既有 `max-count-scroll` 子测补断言：hover前x118..125无221；MoveTo第一项→Frame后4列纯221且各≥45、外面两列/边外=0（恰4px）、外列长度<内列且左右对称（圆角端）、第一项bounds仍W118/H不变；随后原 `tt.Scroll(...,0,120)` 仍让第三项进入可见区。`go test ./ant-mobile -run '^TestUIUXMobilePopoverMenu$' -count=1 -v` PASS（`.audit/r177-popovermenu-formal.log`，三个子测，含新像素断言）。
+- 完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS（`.audit/r177-mobile-all.log`，28.301s）；无新增API/生产其它改动；静态门禁见收尾。
+- 截图：PopoverMenu 关闭态静态截图不包含展开菜单，本轮仅hover时显示的滚动条不影响静态基线；桌面1556与移动16 golden不变（全仓见收尾）。
+
+### 176.4 边界与收尾
+
+- 本轮仅覆盖 PopoverMenu 的 `maxCount` 超限滚动区（Light像素实测）；其它ScrollView保持MyGo主题滚动条；未对Dark maxCount的派生色做独立像素断言（仅代码路径同字段同token算法），未测自定义/HighContrast主题。MyGo滚动条只在指针悬停或拖动时绘制，而WebKit `overflow-y:scroll`通常常显——可见时机差异仍保留；未实现Chrome的滚动条最小长度/原生惯性叠加，`MinLength`沿用MyGo默认24。Thumb Hover/Active同色仅按antd CSS未定义变色对齐，轨迹未画。
+- 按压行 ::after 整宽底线边界仍保留（§173.2/§174.4）；旧backlog（Notification容器600+200ms、Menu固定inline、ghost退场内容子树、ReduceMotion其它属性、Tooltip离开100ms、TextInput长值滚动、其它ant-mobile未移植API等）保留；整体 goal active。静态门禁全过：gofmt clean、git diff --check、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues、ant apidiff 无本轮变化、ant-mobile apidiff 无本轮变化、docsite `TestSamplesCoverExportedAPI`；最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant 31.444s、ant-mobile 42.394s、samples 59.381s、samples/mobile 5.891s、docs/tutorial 66.080s、gallery 11.096s、gallery-mobile 3.825s、tools/mobile各包均 ok）。PopoverMenu滚动条只hover时绘制，桌面1556张与移动16张golden均无变化。

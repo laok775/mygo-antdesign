@@ -130,11 +130,30 @@ func renderPopoverMenu(cfg *popoverConfig, tok *MobileToken, border s.Color, clo
 			const itemHeight = float32(48)
 			height := float32(cfg.maxCount) * itemHeight
 			if len(cfg.menuActions) > cfg.maxCount {
+				// popover-menu.css: `.list-scroll::-webkit-scrollbar {width:4px}`
+				// `.list-scroll::-webkit-scrollbar-thumb {border-radius:4px;
+				// background:#ddd}`；无hover/active变色/轨道。MyGo默认滚动条
+				// 为6px主题色，超出会不一致；用主题token派生#ddd（Light:
+				// Border#eee×.93；Dark patch虽仍用#ddd，取Text#e6×.961），
+				// Flush去掉默认两端2px空隙，Hover/Active与Thumb同色。
+				thumb := darken(tok.Border, 0.07)
+				if cfg.dark {
+					thumb = darken(tok.Text, 0.039)
+				}
+				scrollbar := ui.ScrollbarStyle{
+					TrackWidth: dip4,
+					ThumbWidth: dip4,
+					Radius:     dip4,
+					Flush:      true,
+					Thumb:      thumb,
+					Hover:      thumb,
+					Active:     thumb,
+				}
 				ui.ScrollView().Style(
 					s.Height(height),
 					s.Overflow(s.Scroll),
 					s.PaddingRight(dip2),
-				).Children(renderRows)
+				).ScrollbarStyle(scrollbar).Children(renderRows)
 			} else {
 				ui.Column().Style(s.Height(height), s.Overflow(s.Clip)).Children(renderRows)
 			}

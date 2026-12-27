@@ -676,6 +676,12 @@
 - **验证**：`go test ./ant -run Progress -count=1`、`go test ./ant-mobile -count=1`（含 Progress success/渐变与 16 张 mobile golden）通过；gofmt、git diff --check 干净。docs20 §117、CHANGELOG Round109。无 golden/API/行为变化。
 - **仍保留**：Notification 600ms/200ms 容器高度、Menu 几何（本地无独立 Menu 状态）、ghost 退场内容子树、ReduceMotion 等旧 backlog 不变；整体 goal active。
 
+### Round 168（goal round 168，2026-12-27 10:xx）
+
+- **已实现**：PopoverMenu maxCount超限滚动区滚动条对齐antd `.list-scroll::-webkit-scrollbar{width:4px}`、thumb `border-radius:4px;background:#ddd`（无轨道/悬停变色）。`ant-mobile/popovermenu.go:133-156` 在ScrollView链`.ScrollbarStyle{TrackWidth:dip4,ThumbWidth:dip4,Radius:dip4,Flush:true,Thumb/Hover/Active:thumb}`；Light thumb `darken(tok.Border,.07)` #eee→#ddd，Dark `darken(tok.Text,.039)` #e6→#ddd；Track透明。其它样式/高度/paddingRight2/宽118不变。
+- **验证**：探针`.audit/r177-scrollbar-probe.log`+3 PNG目检（r177 probe已删）：空闲无#ddd，hover内容后x120..123恰4列纯221；列像素数59,61,61,59对称圆角端，外无221，行W118。正式`uiux_popovermenu_test.go:222-257` max-count-scroll补空闲无→hover4px圆角/对称/行不变→原Scroll仍让第三项可见；TestUIUXMobilePopoverMenu PASS，完整ant-mobile PASS28.301s。无API变化，golden预期不变。
+- **边界/收尾**：仅PopoverMenu maxCount区，Light像素实测；Dark派生色无独立像素；MyGo仅hover/拖thumb显示vs WebKit常显、MinLength默认24/无惯性；按压::after底线、旧其它滚动区/其它未移植API与旧backlog保留，goal active。docs20 §176并给§173/§174边界注记；静态gates全过（gofmt clean/diff-check/vet/internal check/lint0 issues/ant&ant-mobile apidiff无变化/docsite覆盖），最终全仓`go test ./... -count=1 -timeout 300s`全绿（ant31.444s、ant-mobile42.394s、samples59.381s）；PopoverMenu滚动样式仅hover绘制，桌面1556+移动16 golden不变。
+
 ### Round 167（goal round 167，2026-12-27 10:xx）
 
 - **范围**：仅补测试，无生产/API变化。antd-mobile `floating-bubble.css:41` opacity ease .15s、js `:35-39,:81-84` active0.8 else1、`:90-92` filterTaps；本地`float.go:298` NewAnimated150ms easeCSS，`:348-356` dx/dy<3 return、越3px Set(.8)，`:383-389` release Set1+dragged抑制点击。§130.4旧边界显式缺少 FloatingBubble 拖动opacity测试。
