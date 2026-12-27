@@ -16,6 +16,7 @@ type NavBarOption func(*navBarConfig)
 
 type navBarConfig struct {
 	back     bool
+	backIcon string
 	backText string
 	left     func()
 	right    func()
@@ -28,6 +29,14 @@ func NavBarBack(b bool) NavBarOption { return func(c *navBarConfig) { c.back = b
 
 // NavBarBackText 返回文案（如「返回」或上一页标题）。
 func NavBarBackText(text string) NavBarOption { return func(c *navBarConfig) { c.backText = text } }
+
+// NavBarBackIcon 自定义返回箭头图标（SVG 源码常量，对应 antd-mobile backIcon
+// 的 ReactNode 形态；空串回落默认 IconLeftOutline）。图标仍占既有24×24槽、
+// 使用 Text 色，不改返回按钮的点击/OnBack/朗读名/返回文案与间距；不收
+// bool/函数/任意 Element，也不提供独立隐藏箭头开关。
+func NavBarBackIcon(svg string) NavBarOption {
+	return func(c *navBarConfig) { c.backIcon = svg }
+}
 
 // NavBarLeft 左区内容闭包（有返回箭头时排在箭头之后）。
 func NavBarLeft(fn func()) NavBarOption { return func(c *navBarConfig) { c.left = fn } }
@@ -99,7 +108,11 @@ func NavBar(title string, opts ...NavBarOption) ui.Element {
 					back.Children(func() {
 						arrow := ui.Box().Style(s.Width(dip24), s.Height(dip24), s.MarginEnd(dip4), s.Align(s.Center), s.Justify(s.Center))
 						arrow.Children(func() {
-							Icon(IconLeftOutline, IconColor(tok.Text), IconSizeDIP(24))
+							icon := cfg.backIcon
+							if icon == "" {
+								icon = IconLeftOutline
+							}
+							Icon(icon, IconColor(tok.Text), IconSizeDIP(24))
 						})
 						if cfg.backText != "" {
 							ui.Text(cfg.backText).Style(

@@ -5146,3 +5146,26 @@
 
 - 只新增同步 bool 值回调 Option，不改旧 `SwitchOnChange(func())`，不收上游事件对象、不等待/接受 Promise 返回值，不实现 `beforeChange(nextChecked)` 异步门禁及 changing 互斥、受控 checked/defaultChecked props（仍用必填 *ui.Signal[bool]）或 loading 延迟。新旧回调同槽，不并存；后传覆盖规则与 nil 清除前回调是新值形态的明确语义，依赖旧回调的现有调用不传新项则完全不变。
 - 回调仅用户点击后同步一次，在信号 Set 之后；初始、程序化 Set、disabled/loading guard 不触发。未测初始 true、回调内再次 Set/触发点击的重入与 panic、正在200ms动画中快速连点、回调返回/异步行为、nil 与两回调更多交错、Locale 切英文、Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、键盘/Space 与读屏、动态重建换回调。无新截图/golden；像素只验证 nil 新项初始与默认整图相同，Light100×60初始false默认中文。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 211. Round 203：ant-mobile NavBar 补齐自定义返回图标（新 Option NavBarBackIcon(svg string)；空串回落 IconLeftOutline；保留24×24/Text色/返回文字与 OnBack）（2026-12-27，goal round 203）
+
+### 211.1 对照、真实发现
+
+- antd-mobile 5.43.0 `nav-bar/nav-bar.d.ts` 的 `backIcon?: boolean|ReactNode`、`backArrow?: boolean|ReactNode`；`nav-bar.js:8` 默认返回图标为 `LeftOutline`，`:19` 取组件配置或默认，`:20` 用 mergeProp 合并默认/配置/backArrow/backIcon，`:29-32` 真值时以 `.adm-nav-bar-back-arrow` span 渲染再放 aria-hidden 的返回文字；`nav-bar.css:28-31` 该图标字号24、margin-right4。
+- 本轮前本地 `ant-mobile/navbar.go:111-115` 的24×24返回槽固定 `Icon(IconLeftOutline, IconColor(tok.Text), IconSizeDIP(24))`，NavBarOption 只能切 Back(bool)、BackText、Left/Right/OnBack/SafeAreaTop，不能替换图标，属于可见配置缺口。默认24px/Text色/槽位与返回文字/点击路径已验收，不本轮改动。
+
+### 211.2 实现
+
+- `ant-mobile/navbar.go:19` `navBarConfig` 增 `backIcon string`；`:37` 新 Option `NavBarBackIcon(svg string)` 仅写该字段、后传生效；`:111-115` 渲染取 `icon := cfg.backIcon`，空串回落 `IconLeftOutline`，否则传给既有 `Icon(icon, IconColor(tok.Text), IconSizeDIP(24))`。
+- 只替换固定槽图形：24×24盒/Align Center/MarginEnd4、Text 色、IconSizeDIP(24)、返回按钮 Padding/点击/OnBack/默认朗读名、可选 BackText 与间距、标题/左右区/SafeArea 均不改；未开 `NavBarBack(true)` 时不渲染返回按钮或图标。不收 bool/任意 Element/函数，不提供独立隐藏箭头开关。示例 `samples/mobile/demos_more.go:394` NavBarDemo 在 Back(true) 后显式传 `NavBarBackIcon("")`，覆盖新导出且默认视觉不变。
+
+### 211.3 验证
+
+- 新增 `ant-mobile/uiux_navbar_back_icon_test.go:10 TestUIUXMobileNavBarBackIcon`：Light390×60、默认字体、标题「订单详情」、`NavBarBack(true)`+`NavBarBackText("返回")`。不传与 `NavBarBackIcon("")` 整图 bytes.Equal。
+- `NavBarBackIcon(IconRightOutline)` 与默认整图不同、标题 Rect 与“返回” Rect 完全相等；全图扫描所有差异 x12..39、y<45（临时探针140像素，bbox18,13–29,32），只动左返回箭头槽。Click「返回」后 OnBack 恰触发1次；先自定义再空串恢复默认整图，先空串再自定义与直接自定义整图一致；只传自定义项、不开 Back 时与无返回栏整图相同且 Find 不到返回按钮。
+- 新测与既有 `TestA11yNavBarBackKeyboard`/`TestA11yNavBarBackDefaultName`/`TestNavBarContent`/`TestNavBarBack` PASS，formal `1.235s`（`.audit/r203-navbar-back-icon-formal.log`）。完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS27.868s；`go test ./samples/mobile -count=1 -timeout 300s` PASS2.367s；gofmt、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；`ant-mobile` apidiff 完整日志只有 Compatible changes（本轮 `NavBarBackIcon: added`，另含前轮未入基线项）、无 Incompatible；`TestSamplesCoverExportedAPI` PASS5.451s。golden 桌面1556/移动16不变，无 r203 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant25.518s、ant-mobile41.308s、samples52.195s、samples/mobile3.578s、docs/tutorial70.016s、habit-mobile19.337s、gallery13.568s、gallery-mobile5.481s、tools/docsite25.980s，其它包均ok）；第二次最终全仓全绿（ant28.012s、ant-mobile44.790s、samples54.356s、samples/mobile4.837s、docs/tutorial71.220s、habit-mobile19.633s、gallery9.452s、gallery-mobile3.599s、tools/docsite26.010s，其它包均ok）。
+
+### 211.4 边界
+
+- 只新增全局 NavBar 的 `NavBarBackIcon(svg string)`，只收 SVG 源码字符串；不收 boolean/ReactNode/任意 Element，不实现隐藏箭头（空串是回落默认不是隐藏）、独立 backArrow/backIcon 两种 prop 优先级、全局 ConfigProvider/每项合并；不加入函数形态。自定义仍强制24×24槽、Text色、IconSizeDIP(24)、MarginEnd4与既有返回文案/点击/aria，不提供颜色/尺寸/间距/图标动画开关；不改标题/左右区/SafeArea。
+- 未测 Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、窄屏/长标题/长BackText、无BackText时自定义图标与默认朗读名组合、不同 Left/Right 内容/SafeArea、disabled 不存在、自定义图标键盘激活（默认图已有既有A11y）、无 disabled 属性、动态重建换 Option、任意/畸形SVG解析、其它图标/函数。无新截图/golden；像素/几何/点击仅 Light390×60 默认字体、标题订单详情、返回文案「返回」、IconRightOutline 一项。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。

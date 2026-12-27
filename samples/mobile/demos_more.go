@@ -391,7 +391,7 @@ func navDemo() sample.WidgetDemo {
 // sample:navBarDemo
 // NavBarDemo 导航栏。
 func NavBarDemo() {
-	antmobile.NavBar("订单详情", antmobile.NavBarBack(true), antmobile.NavBarBackText("返回"),
+	antmobile.NavBar("订单详情", antmobile.NavBarBack(true), antmobile.NavBarBackIcon(""), antmobile.NavBarBackText("返回"),
 		antmobile.NavBarRight(func() {
 			antmobile.Icon(antmobile.IconSearchOutline, antmobile.IconSizeDIP(22))
 		}))
