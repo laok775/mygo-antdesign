@@ -508,6 +508,7 @@ func SliderOfficial() {
 			antmobile.SliderRange(0, 100),
 			antmobile.SliderStep(5),
 			antmobile.SliderAriaLabel("音量"),
+			antmobile.SliderTicks(false),
 		)
 		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
 			antmobile.Button("静音", antmobile.ButtonSize(antmobile.SizeSmall), antmobile.ButtonFill(antmobile.FillOutline),

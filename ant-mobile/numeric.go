@@ -326,6 +326,7 @@ type sliderConfig struct {
 	disabled bool
 	onChange func()
 	label    string
+	ticks    bool
 }
 
 // SliderRange 滑块取值区间（默认 0–100）。
@@ -344,6 +345,11 @@ func SliderOnChange(fn func()) SliderOption { return func(c *sliderConfig) { c.o
 
 // SliderAriaLabel 无障碍朗读名。
 func SliderAriaLabel(label string) SliderOption { return func(c *sliderConfig) { c.label = label } }
+
+// SliderTicks 显示轨道刻度点（antd-mobile Slider ticks，默认 false）。
+// 点在区间内按步长含端点等距分布；≤当前值的点为 Primary，其余为 FillContent。
+// 仅在 step>0、区间有效且点数不超过1001时显示；不改变吸附/拖动/键盘/信号。
+func SliderTicks(b bool) SliderOption { return func(c *sliderConfig) { c.ticks = b } }
 
 // Slider 受控滑块（值由信号绑定，范围走 Option）：
 //
@@ -367,6 +373,21 @@ func Slider(value *ui.Signal[float64], opts ...SliderOption) ui.Element {
 	lo, hi := float64(0), float64(100)
 	if cfg.hasRange {
 		lo, hi = cfg.lo, cfg.hi
+	}
+	type sliderTick struct {
+		value float64
+		pos   float32
+	}
+	var ticks []sliderTick
+	if cfg.ticks && hi > lo && cfg.step > 0 && !math.IsNaN(hi) && !math.IsInf(hi, 0) && !math.IsNaN(lo) && !math.IsInf(lo, 0) {
+		count := math.Floor((hi-lo)/cfg.step + 1e-9)
+		if count >= 0 && count <= 1000 {
+			ticks = make([]sliderTick, 0, int(count)+1)
+			for i := 0; i <= int(count); i++ {
+				v := lo + float64(i)*cfg.step
+				ticks = append(ticks, sliderTick{value: v, pos: float32((v - lo) / (hi - lo))})
+			}
+		}
 	}
 	el := ui.SliderBase(value, lo, hi, ui.SliderOptions{Step: cfg.step})
 	el.Style(
@@ -396,6 +417,20 @@ func Slider(value *ui.Signal[float64], opts ...SliderOption) ui.Element {
 			p.Fill(fill, tok.Primary, 3)
 			if cfg.disabled {
 				p.Fill(fill, pureWhite.Alpha(0.6), 3)
+			}
+		}
+		// 刻度点：7×7 圆点中心与3px轨道中线对齐（antd-mobile ticks top:-2/margin-left:-3）。
+		for _, t := range ticks {
+			tcx := x0 + w*t.pos
+			tr := ui.Rect{X: tcx - 3.5, Y: trackY + trackH/2 - 3.5, W: 7, H: 7}
+			tc := tok.FillContent
+			active := t.value <= value.Peek()
+			if active {
+				tc = tok.Primary
+			}
+			p.Fill(tr, tc, 3.5)
+			if cfg.disabled && active {
+				p.Fill(tr, pureWhite.Alpha(0.6), 3.5)
 			}
 		}
 		cx := x0 + w*f

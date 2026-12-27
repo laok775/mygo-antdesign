@@ -5288,3 +5288,28 @@
 
 - 只新增 `ProgressCircleTrackColor(s.Color)` 与 `ProgressCircleTrackWidthDIP(float32)`（不是任意 CSS 变量/字符串/百分比/响应式单位）；不加 `--fill-color` 新入口（已有 ProgressCircleColor）、不改变 SizeDIP/颜色/动画/信号或 3px 默认；传零色回落 Border。线宽为裸浮点 DIP，未对0/负值/大于半径/超过尺寸的线宽作保护或夹取；不提供虚线/条纹/渐变/额外进度文字。自定义线宽与尺寸组合的半径边界未验。
 - 未测 Dark/Compact/HighContrast/自定义主题 token 变化、RTL/RM/DPR、透明轨道色、其它百分比/尺寸/线宽组合、350ms 动画中间帧在自定义线宽下的半径、动态重建、zero/negative/极大线宽、p100 圆头端点或 p0↔100 完整过渡；只测 Light60×60直径50、p0与p50、宽3/5、固定红/蓝、s.Color 零值、整图 equal与精确像素/bbox。无新截图/golden；旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 217. Round 209：ant-mobile Slider 补齐 ticks 刻度点（新 Option SliderTicks(bool)；默认 false 不变；7px 圆点按步长含端点、≤当前值 Primary 其余 FillContent；禁用淡化/交互不变）（2026-12-27，goal round 209）
+
+### 217.1 对照、真实发现
+
+- antd-mobile 5.43.0 `slider/slider.d.ts` 有 `ticks?: boolean`；`slider.js:14-19` 默认 min0/max100/step1/ticks false/range false/disabled false。`:77-89` pointList：有 marks 时取 marks 的键，否则 ticks 时从 min 开始每次加 step 直到 ≤max（含端点）；`:91-93` 注释并实现“显示了刻度点就只能移动到点上”；Ticks 收到 `lowerBound: sliderValue[0]`、`upperBound: sliderValue[1]`（`:178-183`），单值 Slider 的 sliderValue 为 `[min,value]`，所以激活点即 ≤当前值。`ticks.js` 位置 `abs(point-min)/range*100%`，激活判断 `point <= upperBound && point >= lowerBound`。
+- `slider.css` `.adm-slider-ticks` 宽100%/高3px透明绝对定位；`.adm-slider-tick` top -2、宽高7px、margin-left -3px、FillContent、圆角50%，`.adm-slider-tick-active` 用 fill-color；禁用时 `.adm-slider-disabled .adm-slider-tick-active::after` 叠 rgba(255,255,255,0.6)。轨道/填充高3px、thumb 在上层。本轮前本地 `ant-mobile/numeric.go` Slider 只有 Range/Step/Disabled/OnChange/AriaLabel，自绘轨道/填充/手柄/阴影，没有刻度点入口。
+
+### 217.2 实现
+
+- `ant-mobile/numeric.go:329` sliderConfig 增 `ticks bool`；`:352` 新 Option `SliderTicks(b bool)`，默认 false（未传/显式 false 整图不变）。`:377-386` 构建期预计算 tick（value 原值 + pos 归一化位置）：仅当 cfg.ticks、hi>lo、step>0、lo/hi 有限时才生成；count=floor((hi-lo)/step+1e-9)，0≤count≤1000 时取 lo+i*step 共至多1001点；不满足条件不显示刻度，避免 step≤0 死循环与极大点数。局部计数的 +1e-9 容忍浮点步长误差。
+- `ant-mobile/numeric.go:422-435` 在轨道/填充（含禁用白叠层）之后、thumb 之前绘制每个7×7圆点（圆角3.5），中心 x=x0+w*pos，y=trackY+trackH/2（对应 top:-2 的7px点与3px轨道中线对齐）。未激活 FillContent，`t.value <= value.Peek()` 激活为 Primary；disabled 且激活再叠 `pureWhite.Alpha(0.6)`，与既有 fill 禁用层一致。不改轨道/填充/手柄直径或阴影、12×12 thumb icon、`ui.SliderBase` 的 Step 吸附/拖动/键盘/读屏/信号；本地本来按正 Step 吸附，所以 ticks 只增加可见点，交互语义不变。示例 `samples/mobile/demos_official.go:511` SliderOfficial 显式加 `SliderTicks(false)` 覆盖导出且默认画面不变。
+
+### 217.3 实测与验证
+
+- `ant-mobile/uiux_slider_ticks_test.go:11 TestUIUXMobileSliderTicks`（Light、300×60、SliderRange(0,20)、SliderStep(5)、AriaLabel("刻度滑块")）：未传与 `SliderTicks(false)` 整图 `bytes.Equal`；`SliderTicks(true)` 与默认不同（探针差异121像素，非白bbox (14,1)-(285,32) 仍为原手柄范围）。
+- 刻度中心 x=14/82/150/218/286、y=12 位于3px轨道之外。值10：刻度0/5（14,12）/（82,12）为精确 Primary(22,119,255)，刻度15/20（218,12）/（286,12）为精确 FillContent(245,245,245)；值0仅刻度0 Primary且刻度5 FillContent；值20刻度5/15/20均 Primary。值10的刻度10在thumb之下（thumb x136..164）未单独断言。
+- 禁用值10：全图精确 Primary 像素数0；激活刻度中心（82,12）实测 `{162,201,255}` 提亮，未激活刻度（218,12）仍 FillContent。
+- 交互：ClickAt(250,18) 后信号10→15，刻度15中心变 Primary、刻度20仍 FillContent；Focus("刻度滑块") 后 KeyHome →0，刻度5回 FillContent；KeyRight →5，刻度5变 Primary、刻度15仍 FillContent，说明刻度随值更新且点击/键盘/信号未改。
+- 新测与既有 `TestSliderA11yKeyboard`/`TestSliderStepper`/`TestSliderNilSignal` PASS `1.222s`（`.audit/r209-slider-ticks-formal.log`）；完整 ant-mobile `18.135s` PASS、samples/mobile `2.864s` PASS；gofmt、diff-check、vet、internal check、lint **0 issues**；apidiff 完整日志只有 Compatible changes（本轮 `SliderTicks: added`，另含前轮未入基线项）、**无 Incompatible**；docsite 覆盖 `4.638s` PASS。golden 桌面1556/移动16不变，无 r209 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant27.660s、ant-mobile42.285s、samples50.262s、samples/mobile3.663s、docs/tutorial63.740s、habit-mobile15.573s、gallery11.941s、gallery-mobile6.963s、tools/docsite21.812s，其它包均ok）；第二次最终全仓全绿（ant29.372s、ant-mobile45.141s、samples58.125s、samples/mobile6.503s、docs/tutorial69.224s、habit-mobile16.454s、gallery9.214s、gallery-mobile4.833s、tools/docsite23.880s，其它包均ok）。
+
+### 217.4 边界
+
+- 只新增 `SliderTicks(bool)`；不新增 marks/文字标签、popover/residentPopover、icon、fill-color、onAfterChange，也不提供双柄 range 选择（本地 Slider 为单值信号）。ticks 只视觉显示，不改变本地既有 Step 吸附；step≤0、非有限/无效区间或超过1000段时静默不显示刻度。未对极密点数绘制性能、动态 Option 变化等做额外优化或测试。
+- 未测 Dark/Compact/HighContrast/自定义主题 token 变化、RTL/RM/DPR、其它区间/步长/小数步长/非有限或越界信号值、>1000段或不显示守卫分支、禁用后的点击键盘、连续拖动/键盘更多键、众多刻度重叠 thumb 的所有位置、其它宽度/字号/背景。测试仅 Light 300×60、Range(0,20)、Step5、值0/10/20 与一次禁用、一次点击及 Home/Right；无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
