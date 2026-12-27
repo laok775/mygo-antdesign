@@ -39,17 +39,20 @@ func marqueeDuration(distancePx, speedDIP float64) time.Duration {
 type NoticeBarOption func(*noticeBarConfig)
 
 type noticeBarConfig struct {
-	icon      string
-	color     s.Color
-	closable  bool
-	closeIcon string
-	extra     string
-	onClick   func()
-	onClose   func()
-	scroll    bool
-	wrap      bool
-	delay     time.Duration
-	speedDIP  float32
+	icon        string
+	color       s.Color
+	closable    bool
+	closeIcon   string
+	extra       string
+	onClick     func()
+	onClose     func()
+	scroll      bool
+	wrap        bool
+	shape       ShapeKind
+	bordered    bool
+	borderedSet bool
+	delay       time.Duration
+	speedDIP    float32
 }
 
 // NoticeBarIcon 覆盖左侧图标（默认 SoundOutline）。
@@ -101,6 +104,18 @@ func NoticeBarSpeedDIP(speed float32) NoticeBarOption {
 // NoticeBarWrap 多行换行显示（antd-mobile wrap）。
 func NoticeBarWrap(b bool) NoticeBarOption { return func(c *noticeBarConfig) { c.wrap = b } }
 
+// NoticeBarShape 公告栏形状（antd-mobile shape）：ShapeNeutral 为4px圆角，
+// ShapeRounded 为两端1000px胶囊，ShapeRectangular/ShapeDefault/零值/未知值
+// 保持直角矩形。只改公告栏圆角，不改颜色/边框/高度/内容布局。
+func NoticeBarShape(k ShapeKind) NoticeBarOption { return func(c *noticeBarConfig) { c.shape = k } }
+
+// NoticeBarBordered 边框可见范围（antd-mobile bordered）：零值默认 'block'
+// 只保留上下边框；true 四边都显示；false 去掉上下边框（左右仍无边框）。
+// 使用既有公告栏边框色/1px宽度，不改圆角/背景/布局。
+func NoticeBarBordered(b bool) NoticeBarOption {
+	return func(c *noticeBarConfig) { c.bordered, c.borderedSet = b, true }
+}
+
 // NoticeBar 公告栏：
 //
 //	antmobile.NoticeBar("活动倒计时 3 天")
@@ -145,15 +160,29 @@ func NoticeBar(content string, opts ...NoticeBarOption) ui.Element {
 					stopMarquee()
 				}
 			})
+			borderWidth := s.BorderWidth(1, 0, 1, 0)
+			if cfg.borderedSet {
+				if cfg.bordered {
+					borderWidth = s.BorderWidth(1)
+				} else {
+					borderWidth = s.BorderWidth(0)
+				}
+			}
 			bar := ui.Row().Style(
 				s.AlignSelf(s.Stretch),
 				s.Align(s.Center),
 				s.Justify(s.SpaceBetween),
 				s.Padding(0, dip12),
 				s.Background(bg),
-				s.BorderWidth(1, 0, 1, 0),
+				borderWidth,
 				s.BorderColor(border),
 			)
+			switch cfg.shape {
+			case ShapeNeutral:
+				bar.Style(s.Radius(dip4))
+			case ShapeRounded:
+				bar.Style(s.Radius(1000))
+			}
 			if cfg.wrap {
 				bar.Style(s.Height(s.Auto), s.Padding(dip8, dip12), s.Align(s.Start))
 			} else {

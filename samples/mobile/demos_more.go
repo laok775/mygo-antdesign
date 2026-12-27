@@ -287,6 +287,7 @@ func NoticeDemo() {
 		antmobile.NoticeBarClosable(true),
 		antmobile.NoticeBarCloseIcon(""),
 		antmobile.NoticeBarExtra(""),
+		antmobile.NoticeBarShape(antmobile.ShapeRectangular),
 		antmobile.NoticeBarDelay(2*time.Second),
 		antmobile.NoticeBarSpeedDIP(50))
 }

@@ -26,14 +26,17 @@ const (
 	FillNone    FillKind = "none"
 )
 
-// ShapeKind 是 antd-mobile 的 shape 属性（default / rounded / rectangular）。
-// 零值即 Default（组件级默认圆角）。
+// ShapeKind 是 antd-mobile 的 shape 属性（default / rounded / rectangular；
+// NoticeBar 另有 neutral）。零值即 Default（组件级默认圆角）。
 type ShapeKind string
 
 const (
 	ShapeDefault     ShapeKind = "default"
 	ShapeRounded     ShapeKind = "rounded"
 	ShapeRectangular ShapeKind = "rectangular"
+	// ShapeNeutral 是 antd-mobile NoticeBar 的 neutral 形状（4px 圆角）；
+	// 只支持 default/rounded/rectangular 的其它控件传入时按各自默认处理。
+	ShapeNeutral ShapeKind = "neutral"
 )
 
 // SizeKind 是 antd-mobile 的 size 属性（mini / small / middle / large）。

@@ -4915,7 +4915,7 @@
 
 ### 201.4 边界
 
-- 只新增 `NoticeBarCloseIcon(svg string)` 右侧关闭图标入口；不收 ReactNode/任意 Element/二进制图片、不改关闭按钮尺寸/背景/按压/边距/颜色/字号或位置，不加颜色/尺寸覆盖/独立关闭按钮 builder；`NoticeBarIcon` 左侧图标、`NoticeBarColor`、closable、OnClose/OnClick、scroll/wrap/delay/speed、其它未移植的 `extra`/shape/bordered/icon ReactNode 均不改（`extra` 已由后续 Round194 §202 补为字符串 `NoticeBarExtra(string)`；shape/bordered/icon ReactNode 仍未移植）。空串回落默认；无效 SVG 沿用 Icon fallback（未测）；自定义 SVG 需 currentColor 才继承 fg，固定 fill 不随主题/颜色变化。
+- 只新增 `NoticeBarCloseIcon(svg string)` 右侧关闭图标入口；不收 ReactNode/任意 Element/二进制图片、不改关闭按钮尺寸/背景/按压/边距/颜色/字号或位置，不加颜色/尺寸覆盖/独立关闭按钮 builder；`NoticeBarIcon` 左侧图标、`NoticeBarColor`、closable、OnClose/OnClick、scroll/wrap/delay/speed、其它未移植的 `extra`/shape/bordered/icon ReactNode 均不改（`extra` 已由后续 Round194 §202 补为字符串 `NoticeBarExtra(string)`；shape/bordered 已由后续 Round195 §203 补为 `NoticeBarShape(ShapeKind)`/`NoticeBarBordered(bool)`；icon ReactNode 仍未移植）。空串回落默认；无效 SVG 沿用 Icon fallback（未测）；自定义 SVG 需 currentColor 才继承 fg，固定 fill 不随主题/颜色变化。
 - 无新截图/golden；实证仅 Light360×120 默认字体、closable=true、一个 IconCheckOutline 与默认对比及空串回落；未测 Dark/Compact/HighContrast/自定义主题/RTL/RM/DPR、NoticeBarColor 组合、disabled/无 closable 传 closeIcon、wrap/scroll/长文本/窄屏、鼠标按住/键盘/读屏关闭、连续点击/隐藏后重开、无效 SVG、非24px图标溢出、图标本体点击区域与按钮命中差异、跑马灯关闭重启等。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
 
 ## 202. Round 194：ant-mobile NoticeBar 补齐 extra（新 Option NoticeBarExtra(text string)；显示在关闭按钮左侧；无 closable 也可单独显示；空串不显示；点击仍归整条 OnClick）（2026-12-27，goal round 194）
@@ -4943,5 +4943,33 @@
 
 ### 202.4 边界
 
-- 只新增 `NoticeBarExtra(text string)` 右侧字符串附加文案；不收 ReactNode/任意 Element/自定义 Link/Icon/按钮、不给 extra 独立 OnClick/OnClose/键盘激活/角色/边距/颜色/字号/尺寸/builder；不能自己阻止整条 OnClick（点击仅回退到整条），最多做纯展示。上游 extra 是任意 ReactNode 并可自带交互；本地单行15px、Shrink0、fg 文字色是有意简化。空串隐藏；无 closable 仍显示 extra；shape/bordered/icon ReactNode、独立的 extra 操作区等仍未移植。没有新增 gap，extra 与关闭按钮之间按上游 CSS 紧邻；关闭按钮自身有 MarginEnd -3。
+- 只新增 `NoticeBarExtra(text string)` 右侧字符串附加文案；不收 ReactNode/任意 Element/自定义 Link/Icon/按钮、不给 extra 独立 OnClick/OnClose/键盘激活/角色/边距/颜色/字号/尺寸/builder；不能自己阻止整条 OnClick（点击仅回退到整条），最多做纯展示。上游 extra 是任意 ReactNode 并可自带交互；本地单行15px、Shrink0、fg 文字色是有意简化。空串隐藏；无 closable 仍显示 extra；shape/bordered 已由后续 Round195 §203 补；icon ReactNode、独立的 extra 操作区等仍未移植。没有新增 gap，extra 与关闭按钮之间按上游 CSS 紧邻；关闭按钮自身有 MarginEnd -3。
 - 未测 Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、NoticeBarColor 组合、wrap=true/窄屏/长 extra 超宽截断或挤压内容、隐藏后重开、动态切换 extra/空串、跑马灯滚动与 extra 同开时的尺寸重算/动画、disabled/键盘/读屏遍历 extra、图标颜色固定 fill、同时关闭按钮与额外文案的完整整图像素对比（只比对 Rect/存在性和图像 diff）、触发整条 OnClick 后关闭回调顺序、与 NoticeBarIcon 自定义共同使用等。无新截图/golden；像素仅 Light360×120 默认字体、scroll=false、字符串“详情”与空串/不传；未新增 full-run 截图。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 203. Round 195：ant-mobile NoticeBar 补齐 shape 与 bordered（新 Option NoticeBarShape(ShapeKind) / NoticeBarBordered(bool) 与新常量 ShapeNeutral；neutral=4px、rounded=1000px；三态边框 block默认/true四边/false无边框；Bordered(true)内容右移1px）（2026-12-27，goal round 195）
+
+### 203.1 对照、真实发现
+
+- antd-mobile 5.43.0 `notice-bar/notice-bar.d.ts` 公开 `shape?: 'rectangular' | 'neutral' | 'rounded'` 与 `bordered?: 'block' | boolean`；`notice-bar.js:11-18` defaultProps `shape:'rectangular'`、`bordered:'block'`，`:74-77` 按 shape 加类，bordered===true 加 `adm-notice-bar-bordered`，bordered===false 加 `adm-notice-bar-without-border`。`notice-bar.css:10-21` 基础 border 上/下1px、左右0；`:89-93` neutral 为 `border-radius:4px`、rounded 为1000px；`:95-101` bordered 类把左右宽度设为1px，without-border 把上/下宽度设为0。
+- 本地 NoticeBar 之前固定 `BorderWidth(1,0,1,0)`（即上游默认 rectangular + block 的上下边框）且没有形状/边框 Option；`ShapeKind` 也只有 default/rounded/rectangular，没有 NoticeBar 所需 neutral。因此调用方不能得到4px圆角、胶囊、四边边框或无边框样式，属明确可见配置缺口（icon ReactNode 等其它未移植项保留）。
+
+### 203.2 实现
+
+- [control.go:39](<E:/Project2026/mygo-antdesign/ant-mobile/control.go#L39>) 新增共享常量 `ShapeNeutral ShapeKind = "neutral"` 并更新 ShapeKind 注释；`normalizeShapeKind` 仍只识别 rounded/rectangular，其它控件传 neutral 会归一为 ShapeDefault，因此 neutral 仅由 NoticeBar 用于4px圆角（不会让 Button 误用）。
+- `ant-mobile/noticebar.go:51-53` `noticeBarConfig` 增 `shape ShapeKind`、`bordered bool`、`borderedSet bool`（零值 borderedSet=false 即默认 block）。[noticebar.go:110](<E:/Project2026/mygo-antdesign/ant-mobile/noticebar.go#L110>) `NoticeBarShape(k ShapeKind)` 只写 cfg.shape；[noticebar.go:115](<E:/Project2026/mygo-antdesign/ant-mobile/noticebar.go#L115>) `NoticeBarBordered(b bool)` 写 cfg.bordered 与 borderedSet=true。
+- `:163-170` 边框宽度按语义选择：未设（默认 block）/其它情况用上1右0下1左0；borderedSet 且 true 用 `BorderWidth(1)` 四边1；borderedSet 且 false 用 `BorderWidth(0)` 全0（上下也去掉）。`:182-185` 圆角：ShapeNeutral→`Radius(dip4)`，ShapeRounded→`Radius(1000)`；ShapeRectangular/ShapeDefault/零值/未知值不设圆角（保持直角矩形）。不改原背景/边框色/内边距/高度/wrap/滚动/图标/文字/关闭/extra/颜色逻辑；默认路径仍是原 `BorderWidth(1,0,1,0)` 与无圆角。
+- 示例 [demos_more.go:290](<E:/Project2026/mygo-antdesign/samples/mobile/demos_more.go#L290>) NoticeDemo 显式传 `NoticeBarShape(ShapeRectangular)`（默认外观，不改 golden）；NoticeBarBordered 不加入可见示例以免改变现有 golden 画面，由正式回归覆盖。
+
+### 203.3 正式回归与验证
+
+- [uiux_noticebar_shape_border_test.go:14](<E:/Project2026/mygo-antdesign/ant-mobile/uiux_noticebar_shape_border_test.go#L14>) `TestUIUXMobileNoticeBarShapeBordered`（Light360×120，NoticeBarScroll(false)，NoticeBarColor(s.Hex("#1677ff")) 以区分12%背景/20%边框；测试色字面量允许）：
+  - 不传 vs `NoticeBarShape(ShapeRectangular)` vs `NoticeBarShape(ShapeDefault)` 整图 `bytes.Equal`；default/rectangular 左上角6×6非白像素实测36，neutral35，rounded0（`plain > neutral > rounded`，rounded全白）；neutral 在(0,0)为白、在(3,3)着色（4px圆角），rounded在6×6角区全白；neutral/rounded 的内容 Rect X/Y 与默认不变。
+  - 边框三态：不传 block、`NoticeBarBordered(true)`、`NoticeBarBordered(false)` 图像两两不同。取内部(180,20)为背景色、(180,0)为 block 边框色：plain 左(0,20)＝背景、top＝border；true 左/右(0,20)/(359,20)＝border、top/bottom＝border；false 左/top(180,0)/bottom(180,39)＝背景（证明无四边）。所有状态的内部像素为背景；内容 Y 不变。
+  - `Bordered(true)` 新增左右1px边框，在 border-box 下内容 X 从38→39（右移1px，属预期边界占位，非回归）；`Bordered(false)` 内容 X/Y 与默认相同。未把形状+边框组合作为单独断言。
+  - 新测与既有 `TestNoticeBar`/`TestNoticeBarCloseStopsMarqueeTimer`/`TestNoticeBarCloseButton`/`TestUIUXMobileNoticeBarCloseIcon`/`TestUIUXMobileNoticeBarExtra`/`TestUIUXMobileNoticeBarScrollDurations`/`TestUIUXMobileNoticeBarResizeFollow`/`TestUIUXMobileNoticeBarResizeDuringAnimationStops`/`TestUIUXMobileNoticeBarDelaySpeedOptions` PASS，目标包 `1.947s` `.audit/r195-noticebar-shape-formal.log`。
+- 完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS27.807s、`go test ./samples/mobile -count=1 -timeout 300s` PASS4.521s；gofmt clean、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；`ant-mobile` apidiff 0 本轮新增仅 `NoticeBarBordered: added`/`NoticeBarShape: added`/`ShapeNeutral: added`（Compatible，日志另含前轮未入基线项）、无 Incompatible；`TestSamplesCoverExportedAPI` PASS7.933s；golden 桌面1556/移动16不变、无 r195 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant28.604s、ant-mobile48.303s、samples66.486s、samples/mobile3.881s、docs/tutorial84.896s、habit-mobile23.422s、gallery15.090s、gallery-mobile9.187s、tools/docsite28.911s，其它包均ok）；第二次最终全仓全绿（ant46.911s、ant-mobile68.343s、samples85.454s、samples/mobile10.823s、docs/tutorial109.293s、habit-mobile41.820s、gallery10.377s、gallery-mobile5.707s、tools/docsite48.029s，其它包均ok）。
+
+### 203.4 边界
+
+- 只新增 NoticeBar 的 shape/bordered Option 与共享 ShapeKind 常量 ShapeNeutral；其它控件/Border/NoticeBarColor 等不新增 neutral 能力（Button 的 normalize 会把 ShapeNeutral 归 Default）。NoticeBarShape 不设颜色/尺寸/其它圆角数值覆盖，只支持4px/1000px/直角；未知 ShapeKind 值无告警并落直角（本地容忍）。NoticeBarBordered 零值默认 block；布尔 true/false 不能表达「显式 block」字符串（省略该 Option 即默认 block；若先用 false 之后想恢复 block 只能重建/省略）。`Bordered(true)` 会使内容起点右移1px且左右边框依赖现有边框色填充；默认 color 下背景与边框同 Weak，左右边框可能同色不可见（用 NoticeBarColor 才能如测试明显区分），也不为某些颜色新增对比度。
+- 无新截图/golden；实证仅 Light360×120、自定义蓝底、无 extra/closable/icon 改变、默认字体、scroll=false；未测 Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、wrap 多行/大圆角、窄屏/长文/滚动/宽度变化、形状+bordered 同时开启、extra/closable/自定义 icon 与四边/无边框组合、未知 ShapeKind、连续 Option 覆盖、disabled/键盘/读屏、默认色下四边像素可见性（只以自定义色测边框）、focus/按压态、动态改 shape/bordered、与 NoticeBarExtra/NoticeBarClosable 同时的整图。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
