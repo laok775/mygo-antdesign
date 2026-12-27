@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### Round 199：ant-mobile Collapse 补齐自定义箭头图标（新 Option CollapseArrowIcon(svg string)；空串回落默认；保留19px Light/禁用淡化/300ms ease −180°旋转）（2026-12-27，goal round 199）
+
+- **对照/发现**：上游`collapse/collapse.d.ts` 的 Collapse 与 CollapsePanel 均公开 `arrow?:ReactNode|((active:boolean)=>ReactNode)` 及同型`arrowIcon`；`collapse.js:162` mergeProp在默认DownOutline/全局/项级间合并，`:163-167`函数形态直接arrow(active)不套旋转wrapper，否则adm-collapse-arrow div+active类；`collapse.css:2-10` rotate(0)/transition all ease.3s、active rotate(-180deg)（方向见§181）。本轮前本地collapse.go箭头固定IconDownOutline/Light/19px且只有OnChange，无替换入口。
+- **实现**：`ant-mobile/collapse.go:31` collapseConfig.arrowIcon string；`:43`新Option `CollapseArrowIcon(svg string)`仅写该字段，连续传后传生效；`:141-145`空串回落IconDownOutline，否则以该SVG常量作Icon图形。原19×19盒/边距、Light色、禁用40%、展开-180°/300ms ease Pose、高度/内容/点击/OnChange/读屏均不改；只收SVG字符串（对应非函数ReactNode图标），函数形态与每项独立箭头未移植。示例demos_more.go:267 CollapseDemo显式CollapseArrowIcon("")覆盖且默认画面不变。
+- **验证/门禁/边界**：`uiux_collapse_arrow_icon_test.go:12 TestUIUXMobileCollapseArrowIcon` Light390×200：不传v空串整图bytes.Equal；IconUpOutline vs默认图不同、标题Rect相同、所有差异仅在右端箭头区x>=330,y<43（探针93像素，bbox360,20–376,29）；自定义→空串=默认图，空串→自定义=直接自定义图。IconRightOutline静止tipDelta+4、点击active0、8×16ms帧停稳后tipDelta−3.5、Find内容可见，证明仍-180°旋转。新+既有Collapse测试PASS1.430s `.audit/r199-collapse-arrow-formal.log`；完整ant-mobile22.984s PASS、samples/mobile2.232s PASS、docs覆盖5.919s；gofmt/vet/internal check/lint0/diff-check过；apidiff完整日志无Incompatible仅Compatible新增CollapseArrowIcon；golden1556/16不变、无r199探针。第一次最终全仓全绿（ant23.454s、ant-mobile38.948s、samples45.784s、samples/mobile4.104s、docs/tutorial65.060s、habit-mobile16.503s、gallery11.314s、gallery-mobile12.891s、tools/docsite19.567s等），第二次最终全仓全绿（ant32.009s、ant-mobile46.046s、samples50.932s、samples/mobile6.835s、docs/tutorial66.560s、habit-mobile15.993s、gallery7.950s、gallery-mobile2.715s、tools/docsite28.857s等）。只加全局CollapseArrowIcon(svg string)，不收函数/任意Element/每项箭头，不改颜色/尺寸/淡化/旋转时长；无新截图/golden，仅Light普通一项与Up/Right两图标；未测暗色/紧凑/高对比/自定义主题/RTL/RM/DPR、disabled+自定义淡化、长标题/多面板、畸形SVG、收起及中间帧自定义方向（默认已有§181）、重建换Option、键盘读屏。旧backlog保留，goal active，审计§207。
+
 ### Round 198：ant-mobile ProgressBar 补齐 rounded 圆角开关（新 Option ProgressBarRounded(bool)，默认 true；false 时轨道与填充均直角；不改高度/颜色/文字/动画）（2026-12-27，goal round 198）
 
 - **对照/发现**：上游`progress-bar/progress-bar.d.ts` rounded?:boolean；`progress-bar.js:9`默认true、`:27`仅true加adm-progress-bar-rounded类；`progress-bar.css:26-28`类内trail/fill均border-radius var(--track-width)=8px，false无圆角；不改高度/颜色/文字/动画。本地固定s.Radius(barH)且p.Fill半径barH无入口，无法直角；ProgressCircle上游无rounded。

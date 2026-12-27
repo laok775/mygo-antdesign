@@ -264,7 +264,7 @@ func CollapseDemo() {
 	antmobile.Collapse(active, []antmobile.CollapseItem{
 		{Title: "第一项", Content: func() { ui.Text("内容一") }},
 		{Title: "第二项", Content: func() { ui.Text("内容二") }},
-	})
+	}, antmobile.CollapseArrowIcon(""))
 }
 
 // /sample

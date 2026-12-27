@@ -5053,3 +5053,26 @@
 
 - 只新增 ProgressBar 的 `ProgressBarRounded(bool)`，默认 true；仅二值全圆角(radius=8px饱和)/直角(radius=0)，不收任意 radius、不改变 track-width/高度/颜色/文字/动画/信号；ProgressCircle 无 rounded；上游 rounded 默认 true 与本地构造初始化一致。`ProgressBarRounded(false)` 与 `ProgressBarTextFormat` 自定义 formatter 同用未单独测（仅测默认 Text true），颜色/暗色/紧凑/高对比/自定义主题等与圆角组合未测。
 - 无新截图/golden；实证仅 Light390×60 默认字体默认色、p=100/p=50 的4个角/端像素与整图 bytes.Equal/不等；未测 p=0/极小进度、动画中间帧（300ms 宽度动画时圆角边界是否始终一致）、非整数/NaN 百分比的圆角边界、深色/暗色/紧凑/高对比/自定义主题/自定义 ProgressBarColor/RTL/ReduceMotion/DPR、窄屏/长文本/文字格式与圆角交互、动态重建切换 rounded、连续 Option 覆盖、disabled/键盘/读屏（ProgressBar 本来无文字 role）、focus/pressed。纯 boolean 开关在配置重建前不会自动响应运行时切换。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 207. Round 199：ant-mobile Collapse 补齐自定义箭头图标（新 Option CollapseArrowIcon(svg string)；空串回落 DownOutline；保留19×19/Light/禁用40%/0.3s ease −180°旋转）（2026-12-27，goal round 199）
+
+### 207.1 对照、真实发现
+
+- antd-mobile 5.43.0 `collapse/collapse.d.ts` 的 Collapse 与 CollapsePanel 均公开 `arrow?: ReactNode | ((active:boolean)=>ReactNode)` 与同型的 `arrowIcon`；`collapse.js:162` 用 mergeProp 在默认 `DownOutline`、全局 arrow/arrowIcon、面板自身 arrow/arrowIcon 间合并；`:163-167` 若结果为函数则直接渲染 `arrow(active)`（不套 active 旋转 wrapper），否则放入 `adm-collapse-arrow` div，active 时加 `adm-collapse-arrow-active`。`collapse.css:2-10` 的 arrow 为 `rotate(0)`/`transition:all ease .3s`，active 为 `rotate(-180deg)`（方向已由 Round173 §181 对齐）。
+- 本轮前本地 `ant-mobile/collapse.go` 的箭头槽固定 `Icon(IconDownOutline, IconColor(tok.Light), IconSizeDIP(19))`，CollapseOption 仅有 OnChange，无法替换箭头图形，属于可见配置缺口。固定19px/Light 色/300ms ease Pose/展开 -180°与禁用0.4 是本地已验收外观，本轮保持不变。
+
+### 207.2 实现
+
+- `ant-mobile/collapse.go:31` `collapseConfig` 增 `arrowIcon string`；`:43` 新 Option `CollapseArrowIcon(svg string)` 仅写该字段（同设时后传生效）；`:141-145` 箭头构造时 `icon := cfg.arrowIcon` 为空回落 `IconDownOutline`，否则把该 SVG 源码传给既有 `Icon(..., IconColor(tok.Light), IconSizeDIP(19))`。
+- 只替换固定槽里的图形：19×19盒/边距/Shrink0、Light 色、禁用40%、展开 -180° Rotate 与300ms ease Pose、其它布局/内容高度/点击/OnChange/读屏全沿现有路径。本地“字符串 SVG”映射上游非函数 ReactNode 的图标形态，保留自动旋转 wrapper；函数形态/每项独立箭头不在本轮范围。示例 `samples/mobile/demos_more.go:267` CollapseDemo 显式加 `CollapseArrowIcon("")`，覆盖新导出且视觉不变。
+
+### 207.3 验证
+
+- 新增 `ant-mobile/uiux_collapse_arrow_icon_test.go:12 TestUIUXMobileCollapseArrowIcon`：Light390×200、Column Width Fill、一项标题「高级」/内容「内容」、active=-1。不传与 `CollapseArrowIcon("")` 整图 bytes.Equal；`CollapseArrowIcon(IconUpOutline)` 与默认整图不同、标题 Rect 相等，全图扫描所有改动都在右端箭头区 x>=330,y<43（临时探针实测93像素，bbox360,20–376,29）。先自定义再空串恢复默认整图，先空串再自定义与直接自定义整图一致，后传 Option 生效。
+- 同测试用不对称的 `IconRightOutline` 验证自定义图仍旋转：静止 `uiuxCollapseArrowScan` 为 w8/h15/tipDelta+4/middleRows10；Click「高级」后 active=0，逐16ms Frame 共8帧 Animating 结束，终态 w8/h14/tipDelta−3.5/middleRows12，且 Find「内容」可见。证明自定义图标沿用 -180°旋转而非只换静图。
+- 新测与既有 `TestCollapseToggle`/`TestCollapseNilSignal`/`TestCollapseExpandCollapseLocaleDescription`/`TestUIUXMobileCollapseArrowDirection` PASS，formal `1.430s`（`.audit/r199-collapse-arrow-formal.log`）。完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS22.984s；`go test ./samples/mobile -count=1 -timeout 300s` PASS2.232s；gofmt、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；`ant-mobile` apidiff 完整日志只有 Compatible changes（本轮 `CollapseArrowIcon: added`，日志另含前轮未入基线项）、无 Incompatible；`TestSamplesCoverExportedAPI` PASS5.919s。golden 桌面1556/移动16不变，无 r199 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant23.454s、ant-mobile38.948s、samples45.784s、samples/mobile4.104s、docs/tutorial65.060s、habit-mobile16.503s、gallery11.314s、gallery-mobile12.891s、tools/docsite19.567s，其它包均ok）；第二次最终全仓全绿（ant32.009s、ant-mobile46.046s、samples50.932s、samples/mobile6.835s、docs/tutorial66.560s、habit-mobile15.993s、gallery7.950s、gallery-mobile2.715s、tools/docsite28.857s，其它包均ok）。
+
+### 207.4 边界
+
+- 只新增全局 Collapse 的 `CollapseArrowIcon(svg string)`，仅收 SVG 源码字符串，不收 `func(active bool) ui.Element`/任意 Element/ReactNode/图片 URL；不提供每项独立 arrow/arrowIcon（CollapseItem 不变）或上游全局与项级选项的合并优先级；空串回落默认 DownOutline。自定义图仍强制19×19槽、Light 色、禁用0.4、自动 −180°/300ms，不提供颜色/尺寸/淡化/旋转/动画开关；不改变高度 spring、内容、点击、OnChange、键盘/读屏。
+- 未测 Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、disabled+自定义图标与淡化的逐像素、多面板/长标题/窄屏、非图标或畸形SVG的解析失败/回退（需用 Icon 常量或有效 SVG）、自定义图标展开后的收起及中间帧方向（默认图中间帧由 §181 既有回归覆盖）、动态重建换 Option、键盘/读屏对自定义箭头的表现。无新截图/golden；像素/几何/旋转仅 Light390×200 默认字体、IconUpOutline 与 IconRightOutline 一项普通面板。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。

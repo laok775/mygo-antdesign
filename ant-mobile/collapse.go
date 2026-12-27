@@ -27,12 +27,21 @@ type CollapseItem struct {
 type CollapseOption func(*collapseConfig)
 
 type collapseConfig struct {
-	onChange func(index int)
+	onChange  func(index int)
+	arrowIcon string
 }
 
 // CollapseOnChange 展开变化回调（参数为面板索引）。
 func CollapseOnChange(fn func(index int)) CollapseOption {
 	return func(c *collapseConfig) { c.onChange = fn }
+}
+
+// CollapseArrowIcon 自定义折叠箭头（SVG 源码常量，对应 antd-mobile arrowIcon
+// 的 ReactNode 形态；本地只收 SVG 字符串）。空串回落默认 IconDownOutline。
+// 图形仍占既有19×19槽、Light 色且展开自动旋转 -180°/0.3s 动画、禁用40%不变；
+// 不收按 active 生成节点的函数/每项独立箭头，不改展开/OnChange/读屏语义。
+func CollapseArrowIcon(svg string) CollapseOption {
+	return func(c *collapseConfig) { c.arrowIcon = svg }
 }
 
 // Collapse 受控折叠面板组（activeKey 由信号绑定；-1 = 全部收起）：
@@ -129,7 +138,11 @@ func Collapse(active *ui.Signal[int], items []CollapseItem, opts ...CollapseOpti
 							arrow.Style(s.Opacity(0.4))
 						}
 						arrow.Children(func() {
-							Icon(IconDownOutline, IconColor(tok.Light), IconSizeDIP(19))
+							icon := cfg.arrowIcon
+							if icon == "" {
+								icon = IconDownOutline
+							}
+							Icon(icon, IconColor(tok.Light), IconSizeDIP(19))
 						})
 					})
 				})
