@@ -571,6 +571,7 @@ func TabsDemo() {
 	ui.Column().Style(s.Gap(12), s.AlignSelf(s.Stretch)).Children(func() {
 		antmobile.Tabs(cur, []string{"全部", "待付款", "已完成", "已取消"},
 			antmobile.TabsDisabled([]bool{false, false, true, false}),
+			antmobile.TabsStretch(true),
 			antmobile.TabsOnChange(func(index int) {}),
 			antmobile.TabsContent(func(index int) {
 				switch index {
@@ -586,7 +587,7 @@ func TabsDemo() {
 				}
 			}),
 		)
-		ui.Text("底部墨条模式（auto / full / fixed，点击上方切换）").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+		ui.Text("底部墨条模式（auto / full / fixed，上方切换；下方为紧凑 stretch=false 示例）").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 		antmobile.Tabs(lineMode, []string{"auto", "full", "fixed"}, antmobile.TabsContentPadding(false))
 		ui.Dynamic(func() {
 			mode := []antmobile.TabsActiveLineModeKind{
@@ -596,6 +597,7 @@ func TabsDemo() {
 			}[lineMode.Get()]
 			antmobile.Tabs(lineTab, []string{"首页", "订单详情", "我的"},
 				antmobile.TabsContentPadding(false),
+				antmobile.TabsStretch(false),
 				antmobile.TabsActiveLineMode(mode))
 		})
 	})

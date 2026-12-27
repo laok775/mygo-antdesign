@@ -34,6 +34,7 @@ type tabsConfig struct {
 	contentPadding bool
 	content        func(index int)
 	activeLineMode TabsActiveLineModeKind
+	stretch        bool
 }
 
 // TabsDisabled 逐项禁用（长度不足时按 false）。
@@ -50,6 +51,12 @@ func TabsContentPadding(b bool) TabsOption { return func(c *tabsConfig) { c.cont
 // 语义；不提供时保持旧行为（仅页签行 + 可选 12px 占位，内容由应用自配）。
 func TabsContent(fn func(index int)) TabsOption {
 	return func(c *tabsConfig) { c.content = fn }
+}
+
+// TabsStretch 是否让页签等分撑满可用宽度（antd-mobile stretch，默认 true）；
+// false 时保留按文字+左右12px的紧凑宽度，超出容器仍可横向滚动。
+func TabsStretch(b bool) TabsOption {
+	return func(c *tabsConfig) { c.stretch = b }
 }
 
 // TabsActiveLineMode 设置底部墨条的宽度/对齐模式（antd-mobile
@@ -69,13 +76,14 @@ func Tabs(selected *ui.Signal[int], items []string, opts ...TabsOption) ui.Eleme
 	if selected == nil {
 		panic("antmobile.Tabs: selected signal must not be nil")
 	}
-	cfg := tabsConfig{contentPadding: true}
+	cfg := tabsConfig{contentPadding: true, stretch: true}
 	for _, o := range opts {
 		if o != nil {
 			o(&cfg)
 		}
 	}
 	c := ui.Current()
+	win := c.Size()
 	tok := tokenOf(c)
 	if tok == nil {
 		tok = fallbackToken
@@ -98,6 +106,7 @@ func Tabs(selected *ui.Signal[int], items []string, opts ...TabsOption) ui.Eleme
 	lineX := ui.NewAnimated(0, inkSpring)
 	lineW := ui.NewAnimated(0, inkSpring)
 	scrollState := ui.NewScrollState()
+	stretchExtra := ui.NewSignal[float32](0)
 
 	disabledAt := func(i int) bool { return i >= 0 && i < len(cfg.disabled) && cfg.disabled[i] }
 	nextEnabled := func(from, dir int) int {
@@ -127,6 +136,8 @@ func Tabs(selected *ui.Signal[int], items []string, opts ...TabsOption) ui.Eleme
 				s.AlignSelf(s.Stretch),
 			).TrackScroll(scrollState).Role(ui.RoleTabList)
 			tabs := make([]ui.Element, len(items))
+			labels := make([]ui.Element, len(items))
+			labelWidths := make([]float32, len(items))
 			row.Children(func() {
 				for i, label := range items {
 					idx := i
@@ -139,8 +150,19 @@ func Tabs(selected *ui.Signal[int], items []string, opts ...TabsOption) ui.Eleme
 						s.Align(s.Center),
 						s.Justify(s.Center),
 					)
+					if cfg.stretch {
+						// ScrollView 的横向内容无界，不能靠 Grow 分剩余空间；按上游
+						// flex:auto 的分配结果显式设宽：内容宽 + 等分剩余空间。
+						tab.Style(s.Dynamic(func() s.Attr {
+							extra := stretchExtra.Get()
+							if extra <= 0 {
+								return s.Attr{}
+							}
+							return s.Width(labelWidths[idx] + 2*padX + extra)
+						}))
+					}
 					tab.Children(func() {
-						ui.Text(label).Style(
+						labels[idx] = ui.Text(label).Style(
 							s.Dynamic(func() s.Attr {
 								if selected.Get() == idx {
 									return s.TextColor(tok.Primary)
@@ -267,18 +289,54 @@ func Tabs(selected *ui.Signal[int], items []string, opts ...TabsOption) ui.Eleme
 					if w > 0 {
 						widths[i] = w
 					}
+					labelWidths[i] = labels[i].Size().Get().Width
 					total += widths[i]
 				}
 				if total <= 0 {
 					return
+				}
+				windowWidth := win.Get().Width
+				sizeW := row.Size().Get().Width
+				viewW := row.Bounds().W
+				if sizeW > 0 {
+					viewW = sizeW
+				}
+				if windowWidth > 0 && viewW > windowWidth {
+					viewW = windowWidth
+				}
+				if viewW <= 0 {
+					viewW = windowWidth
+				}
+				if cfg.stretch {
+					baseTotal := float32(0)
+					for _, lw := range labelWidths {
+						baseTotal += lw + 2*padX
+					}
+					if baseTotal <= 0 || viewW <= 0 {
+						return
+					}
+					extra := float32(0)
+					if viewW > baseTotal {
+						extra = (viewW - baseTotal) / float32(len(items))
+					}
+					if stretchExtra.Peek() != extra {
+						stretchExtra.Set(extra)
+						return
+					}
 				}
 				idx := clampInt(selected.Get(), 0, len(items)-1)
 				start := float32(0)
 				for i := 0; i < idx; i++ {
 					start += widths[i]
 				}
-				tx := start + padX
-				tw := widths[idx] - 2*padX
+				// auto 只跟随文字宽并在页签（含stretch后的等分宽）内居中；
+				// 旧紧凑布局的 widths-padX*2 仍等于 labelWidths。
+				textW := labelWidths[idx]
+				if textW <= 0 {
+					textW = widths[idx] - 2*padX
+				}
+				tx := start + (widths[idx]-textW)/2
+				tw := textW
 				switch cfg.activeLineMode {
 				case TabsActiveLineFull:
 					tx = start
@@ -298,7 +356,6 @@ func Tabs(selected *ui.Signal[int], items []string, opts ...TabsOption) ui.Eleme
 					lineX.Set(tx)
 					lineW.Set(tw)
 				}
-				viewW := row.Size().Get().Width
 				if viewW > 0 {
 					maxScroll := total - viewW
 					if maxScroll < 0 {

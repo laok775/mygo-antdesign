@@ -9,7 +9,8 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// TestUIUXMobileTabsActiveLineModes 对照 antd-mobile tabs.js：auto 用选中
+// TestUIUXMobileTabsActiveLineModes 固定紧凑布局（TabsStretch(false)）隔离
+// 墨条模式，对照 antd-mobile tabs.js：auto 用选中
 // 文字宽，full 用整个页签宽，fixed 固定30px并居中；模式影响初始墨条和
 // 切换到更长标题后的动画终态，但不改变页签本身宽度/点击/内容。
 func TestUIUXMobileTabsActiveLineModes(t *testing.T) {
@@ -25,9 +26,9 @@ func TestUIUXMobileTabsActiveLineModes(t *testing.T) {
 		tt.SetLocale("zh-Hans")
 		return tt, selected
 	}
-	defaultTT, _ := build()
+	defaultTT, _ := build(TabsStretch(false))
 	defer defaultTT.Close()
-	autoTT, _ := build(TabsActiveLineMode(TabsActiveLineAuto))
+	autoTT, _ := build(TabsStretch(false), TabsActiveLineMode(TabsActiveLineAuto))
 	defer autoTT.Close()
 	if !bytes.Equal(defaultTT.Image().Pix, autoTT.Image().Pix) {
 		t.Fatal("不传 TabsActiveLineMode 应与显式 TabsActiveLineAuto 逐像素一致")
@@ -42,7 +43,7 @@ func TestUIUXMobileTabsActiveLineModes(t *testing.T) {
 		{"unknown-falls-back-auto", TabsActiveLineModeKind("unknown")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tt, selected := build(TabsActiveLineMode(tc.mode))
+			tt, selected := build(TabsStretch(false), TabsActiveLineMode(tc.mode))
 			defer tt.Close()
 			want := func(b ui.Rect) (float32, float32) {
 				switch tc.mode {

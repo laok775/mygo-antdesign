@@ -4683,6 +4683,31 @@
 
 ### 192.4 边界
 
-- 本轮只补 Tabs 的 activeLineMode（默认 auto）；不改默认值/既有 API 签名/页签尺寸与 padding/文字颜色/点击回传/禁用透明/方向键/内容面板/滚动渐隐/自动滚动算法，不把配置做成运行中可变信号（构建期 Option）。Tabs 的 `stretch`、`direction`/RTL、`autoScroll` 和 antd 的 `--fixed-active-line-width`/其它 CSS 变量仍未移植，capsule/jumbo/ant.Tabs 不在本轮范围；未知 Kind 本地回落 auto 属于容错，不声称上游支持非法值。
+- 本轮只补 Tabs 的 activeLineMode（默认 auto）；不改默认值/既有 API 签名/页签尺寸与 padding/文字颜色/点击回传/禁用透明/方向键/内容面板/滚动渐隐/自动滚动算法，不把配置做成运行中可变信号（构建期 Option）。Tabs 的 `direction`/RTL、`autoScroll` 和 antd 的 `--fixed-active-line-width`/其它 CSS 变量仍未移植（`stretch` 已由 Round185 §193 补齐并默认 true，新增 `TabsStretch(false)` 可还原本轮紧凑布局），capsule/jumbo/ant.Tabs 不在本轮范围；未知 Kind 本地回落 auto 属于容错，不声称上游支持非法值。
 - 无新截图/golden；像素与动画终态实证仅 Light390×140 默认字体的中文2/4字标签与 auto/full/fixed/unknown 四路径，不含 Dark/Compact/HighContrast/自定义主题/主色/RTL/ReduceMotion/不同 DPR/极窄或溢出滚动场景、更短/英文/单字标签、禁用选中、连续快速切换时的亚帧轨迹（沿用既有 clamped 动效测试）；也不验证 fixed 自定义宽度。
+- 旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 193. Round 185：ant-mobile Tabs 补齐 stretch（上游默认true；页签按文字基数等分剩余宽度，TabsStretch(false)还原紧凑；墨条随拉伸居中/铺满；Resize重算）（2026-12-27，goal round 185）
+
+### 193.1 对照、真实发现
+
+- antd-mobile 5.43.0 `components/tabs/tabs.js:20` defaultProps `stretch:true`；`:267` 给每个 tab-wrapper 加 `.adm-tabs-tab-wrapper-stretch`，`tabs.css:27-32` `flex:auto`（grow1/shrink1/basis auto，基础宽为文字+左右各12px）。因此默认在容器有剩余宽度时各 wrapper 等分剩余空间：字多者基础更宽、但增量相同；溢出时无自由空间、保持内容宽可横滑。本地旧 Tabs 页签是 `Shrink(0)` 的内容宽（58/92/58总208@390），从不撑满，默认布局与上游不一致。
+- 实现勘察发现 MyGo `ScrollView` 的横向内容主轴无界（`layout_fast.go:684` 对无界 Column 不 grow/shrink），`Grow(1)` 直接放 ButtonBase、改 `ui.Row()+Overflow(ScrollX)` 或嵌套 ScrollView+Width Fill Row 都不能得到390分配（临时 r195 探针实测仍58/92/58或13×3）；最终保留原 `ui.ScrollView()+Overflow(ScrollX)+TrackScroll`，在布局用 Size/Bounds 测得容器宽之后按上游 `flex:auto` 结果显式设宽。已删全部 r195 探针。
+
+### 193.2 实现
+
+- `ant-mobile/tabs.go:58 TabsStretch(b bool) TabsOption`（antd stretch；默认true；false保留旧紧凑宽并可横滑）；`tabsConfig` 增 `stretch bool`，`:79` 默认 `tabsConfig{contentPadding:true, stretch:true}`。这是有意校正默认视觉，所有既有 `Tabs` 调用方无 Option 时现在默认等分撑满容器；需要原紧凑外观可显式 `TabsStretch(false)`。其它 API 签名不变。
+- 手动等分：`:109` `stretchExtra := ui.NewSignal[float32](0)`；构建页签时保留每项 `labels`/`labelWidths`（:140等）；`:153-163` 仅 stretch=true 给 tab 挂 `s.Dynamic` 宽度，extra>0 时 `Width(labelWidths[idx]+2*padX+extra)`，extra<=0 返回空 Attr（沿用原内容宽）。`:298-309` 在既有 ui.Effect 中取得容器宽：读 `win := c.Size()`（builder 顶部）、`row.Size().Get().Width` 订阅重算，Size<=0 时用 `row.Bounds().W`；再以窗口内容宽夹取（`windowWidth>0 && viewW>windowWidth`），首帧 Size=0/Bounds=390 时也可初始化。`:310-325` `baseTotal=Σ(labelWidths+24)`；`extra=max(0,(viewW-baseTotal)/len(items))`；extra 与 `stretchExtra.Peek()` 不同就 Set 并 return 等下一轮重新布局后再初始化/动画墨条。溢出（extra0）不覆盖宽度，原横滑与clamped滚动保持。
+- auto 墨条同步适配拉伸：`:334-339` `textW=labelWidths[idx]`（≤0时回退widths−24），`tx=start+(widths[idx]-textW)/2`, `tw=textW`；full用拉伸后的`widths[idx]`整宽，fixed固定30px按拉伸后页签居中。上一轮 `uiux_tabs_active_line_mode_test.go` 改为显式 `TabsStretch(false)` 隔离墨条模式几何（该文件注释同步说明）。
+- 示例 `samples/mobile/demos_extra.go:574` 原内容Tabs显式 `TabsStretch(true)`；`:590` 文案说明下方为紧凑示例；`:600` 动态墨条演示Tabs传 `TabsStretch(false)`，让auto/full/fixed在紧凑页签宽度上切换，同时上方默认拉伸与模式选择器可见；实际覆盖 Option 的true/false，未改示例注册数。
+
+### 193.3 正式回归与验证
+
+- 新 `ant-mobile/uiux_tabs_stretch_test.go:15 TestUIUXMobileTabsStretch`：Light390×140，标签 `["首页","订单详情","我的"]`（2/4/2字）。不传 Option 与显式 `TabsStretch(true)` 整张 Image.Pix 逐字节相同；`TabsStretch(false)` 图像不同且仍紧凑。RoleTab bounds实测：紧凑58/92/58合计208；默认拉伸118.667/152.667/118.667合计390，各页签总增量60.667（`(390−208)/3`）一致、首尾相接；误差阈值0.25px。拉伸后 auto 墨条纯主色内芯宽32（文字几何宽34，沿用抗锯齿−2口径）且中心与拉伸页签中心差≤2px；full 墨条铺满整页签（实心117px，起止距页签边≤2px）；fixed 固定实心28px并在拉伸页签中居中。`Resize(200,140)` 等待重算后第1页签宽回到紧凑58，`Resize(390,140)` 后恢复118.667。测试 build 用6帧让 Size 信号传播；首帧 Size为0时以 Bounds 初始化，后续 Size/窗口信号更新会重算。
+- 新测试 PASS0.05s `.audit/r195-tabs-stretch-test.log`；Tabs 相关既有/上轮回归（ActiveLineModes四子测、InkClamped、ScrollClamped三形态、TabsSelect/NilSignal/ContentPanels/Keyboard、Jumbo/Capsule/焦点起点）PASS0.448s `.audit/r195-tabs-stretch-formal.log`。完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS20.989s、`go test ./samples/mobile -count=1 -timeout 300s` PASS2.063s；gofmt clean、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；`ant-mobile` apidiff 0 本轮新增仅 `TabsStretch: added`（Compatible；日志另含前轮未入基线项）、无 Incompatible；`TestSamplesCoverExportedAPI` PASS5.416s；golden 桌面1556/移动16不变、无 r195 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant24.115s、ant-mobile38.415s、samples50.337s、samples/mobile4.212s、docs/tutorial59.041s、habit-mobile12.930s、gallery9.359s、gallery-mobile8.419s、tools/docsite16.976s，其它包均ok）；第二次最终全仓全绿（ant22.949s、ant-mobile39.882s、samples45.672s、samples/mobile4.394s、docs/tutorial56.837s、habit-mobile13.848s、gallery9.581s、gallery-mobile3.793s、tools/docsite18.334s，其它包均ok）。
+
+### 193.4 边界
+
+- 本轮只处理 Tabs 的 stretch；因为上游默认true，本地默认从紧凑变为等分撑满，属于有意的默认外观变更，`TabsStretch(false)` 提供兼容退路。未做 `direction`/RTL、`autoScroll`、CSS 变量/custom `--fixed-active-line-width`，也不改 CapsuleTabs/JumboTabs/ant.Tabs。未改页签颜色/字号/padding/点击/禁用/键盘/内容面板/滚动算法。手动等分以文字测量+24为基准并四舍五入由 MyGo 布局决定，不声称逐像素等同浏览器 flex 子像素；Size/Bounds 与窗口宽夹取的 Resize 逻辑在初次布局及 Tester.Resize 下验证，未覆盖嵌套父容器动态变宽等所有重排路径。
+- 无新截图/golden；实测仅 Light390×140 默认字体、2/4/2字中文标签、auto/full/fixed、紧凑/默认/显式true及 390→200→390 Resize。未测 Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、窄屏溢出点击横滑像素、英文/超长/单字/禁用选中/动态 items 数量、多级嵌套容器、连续快速Resize亚帧、`TabsStretch(false)` 下 full/fixed其它组合（旧模式回归已覆盖false四模式）。
 - 旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。

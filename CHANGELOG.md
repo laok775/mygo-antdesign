@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Round 185：ant-mobile Tabs 补齐 stretch（上游默认true；页签按文字基数等分剩余宽度，TabsStretch(false)还原紧凑；墨条随拉伸居中/铺满；Resize重算）（2026-12-27，goal round 185）
+
+- **对照/发现**：上游`tabs.js:20,267`+`tabs.css:27-32`默认stretch=true，wrapper `flex:auto`等分剩余宽度（含左右12px）；本地旧Tabs仅内容宽（58/92/58总208@390），默认不拉伸。`ScrollView`横向无界无法靠Grow（探针测直接Grow/改Row+Overflow/嵌套Fill Row均失败），最终保留原ScrollView、测容器宽后显式等分。
+- **实现**：`ant-mobile/tabs.go:58 TabsStretch(b bool) TabsOption`；`:79`默认stretch true（有意校正默认外观，false恢复旧紧凑可横滑）；`:109,140,153-163` stretchExtra信号+labelWidths+Dynamic宽度`labelW+24+extra`；`:298-325`读win/row Size(0时Bounds)并夹取窗口宽，`extra=max(0,(viewW−Σ(labelW+24))/N)`，变化时Set并下一轮重排；溢出extra0原横滑保留。`:334-339` auto墨条改按文字宽居中（full/fixed随拉伸后页签）；上轮模式回归显式TabsStretch(false)隔离。示例TabsDemo主例传true、动态墨条演示传false并更新说明，覆盖Option两值。
+- **验证**：新`ant-mobile/uiux_tabs_stretch_test.go:15 TestUIUXMobileTabsStretch` Light390×140：默认与显式true逐字节同、false图不同；bounds紧凑58/92/58=208，默认118.667/152.667/118.667=390、每项增量60.667且连续；auto内芯32居中、full实心117铺满、fixed实心28居中；Resize(200)回紧凑58、(390)恢复118.667。PASS0.05s `.audit/r195-tabs-stretch-test.log`；Tabs相关回归PASS0.448s `.audit/r195-tabs-stretch-formal.log`。完整ant-mobile PASS20.989s、samples/mobile PASS2.063s；gofmt/vet/internal check/lint0/diff-check过；apidiff本轮新增仅Compatible `TabsStretch: added`、无Incompatible；docs覆盖PASS5.416s；golden1556/16不变、无r195探针。
+- **门禁/边界**：第一次最终全仓全绿（ant24.115s、ant-mobile38.415s、samples50.337s、samples/mobile4.212s、docs/tutorial59.041s、habit-mobile12.930s、gallery9.359s、gallery-mobile8.419s等），第二次最终全仓全绿（ant22.949s、ant-mobile39.882s、samples45.672s、samples/mobile4.394s、docs/tutorial56.837s、habit-mobile13.848s、gallery9.581s、gallery-mobile3.793s等）。只补Tabs stretch并有意将默认外观改为上游默认拉伸；TabsStretch(false)可还原紧凑；不改颜色/字号/padding/点击/键盘/禁用/内容/滚动算法；direction RTL/autoScroll/自定义线宽CSS变量、Capsule/Jumbo/ant.Tabs未做。手动等分按文字宽+24为基准，不声称等同浏览器flex亚像素；实测仅Light390×140默认字体2/4/2字中文标签和390→200→390 Resize，未测Dark/Compact/HighContrast/自定义主题/RTL/RM/DPR/窄屏横滑像素/英文超长单字/禁用选中/动态items/嵌套容器动态resize/连续亚帧/false下full/fixed其它组合；无截图/golden；旧backlog保留，goal active，审计§193。
+
 ### Round 184：ant-mobile Tabs 补齐 activeLineMode 墨条宽度模式（TabsActiveLineMode / Kind / Auto·Full·Fixed；默认auto不变；fixed固定30px居中）（2026-12-27，goal round 184）
 
 - **对照/发现**：上游`tabs.js:19,107-118,261` activeLineMode默认auto：auto=内部tab文字宽/left，full=外层wrapper宽/left（含左右各12px），fixed=30px居中；本地旧tabs.go总按start+12、宽-24算，等同auto却无配置入口，无法铺满整页签或固定30px，是可见指示器几何缺项。

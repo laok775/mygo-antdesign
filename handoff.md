@@ -676,6 +676,12 @@
 - **验证**：`go test ./ant -run Progress -count=1`、`go test ./ant-mobile -count=1`（含 Progress success/渐变与 16 张 mobile golden）通过；gofmt、git diff --check 干净。docs20 §117、CHANGELOG Round109。无 golden/API/行为变化。
 - **仍保留**：Notification 600ms/200ms 容器高度、Menu 几何（本地无独立 Menu 状态）、ghost 退场内容子树、ReduceMotion 等旧 backlog 不变；整体 goal active。
 
+### Round 185（goal round 185，2026-12-27）
+
+- **发现/实现**：上游Tabs默认stretch=true，wrapper flex:auto等分剩余宽度（持文字基数含左右12px）；本地旧只内容宽208@390。MyGo横向ScrollView无界，Grow/Grow to Row+Overflow/嵌套Fill Row探针均失败；保留原ScrollView，手动计算容器宽等分。`tabs.go:58 TabsStretch(bool)`，`:79`默认true（有意改默认外观，false还原紧凑可横滑）；`:109,140,153-163` stretchExtra信号+labelWidths+Dynamic宽度；`:298-325` win/row Size(0用Bounds并夹窗口宽)、extra=max(0,(viewW-baseTotal)/N)，Set后下一轮重排；溢出extra0原滚动不变；`:334-339` auto墨条按文字宽居中随拉伸、full/fixed随拉伸。上轮模式回归显式TabsStretch(false)隔离。TabsDemo主例true、动态墨条例false并改说明。
+- **验证**：`ant-mobile/uiux_tabs_stretch_test.go:15 TestUIUXMobileTabsStretch` Light390×140：默认与true逐字节同/false图不同；紧凑bounds58/92/58=208；默认118.667/152.667/118.667=390，各项+60.667连续；auto内芯32居中/full117铺满/fixed28居中；Resize200回紧凑58、390恢复118.667。PASS0.05s `.audit/r195-tabs-stretch-test.log`；Tabs相关回归0.448s `.audit/r195-tabs-stretch-formal.log`；完整ant-mobile20.989s PASS、samples/mobile2.063s PASS；gofmt/vet/internal check/lint0/diff-check过；apidiff本轮仅新增Compatible TabsStretch无Incompatible；docs覆盖5.416s；golden1556/16不变、无r195探针。第一次最终全仓全绿（ant24.115s、ant-mobile38.415s、samples50.337s、samples/mobile4.212s、docs/tutorial59.041s、habit-mobile12.930s、gallery9.359s、gallery-mobile8.419s等），第二次最终全仓全绿（ant22.949s、ant-mobile39.882s、samples45.672s、samples/mobile4.394s、docs/tutorial56.837s、habit-mobile13.848s、gallery9.581s、gallery-mobile3.793s等）。
+- **边界**：只补Tabs stretch；默认改上游true拉伸（行为变更，TabsStretch(false)可还原）；不改颜色/字号/padding/点击/键盘/禁用/内容/滚动算法；direction RTL/autoScroll/自定义线宽CSS变量、Capsule/Jumbo/ant.Tabs未做。手动等分按文字+24基准，不声称等同browser flex亚像素。实测仅Light390×140默认字体2/4/2字中文标签与390→200→390 Resize；Dark/Compact/HighContrast/自定义主题/RTL/RM/DPR/窄屏横滑像素/英文超长/单字/禁用选中/动态items/嵌套容器动态resize/连续亚帧/false下full/fixed其它组合未另测；无截图/golden；旧backlog保留，goal active，审计§193。
+
 ### Round 184（goal round 184，2026-12-27）
 
 - **发现/实现**：上游Tabs activeLineMode默认auto（内部tab文字宽），full=wrapper整宽（含左右12px），fixed=30px居中。本地原公式等同auto但无入口。`ant-mobile/tabs.go:20,23-25,36,59` 新Kind、常量Auto/Full/Fixed、config字段、Option `TabsActiveLineMode(mode)`；`:282-286` 墨条Effect按模式算tx/tw，Full=start/整宽，Fixed=dip30居中，未知回落auto；保留Jump/clamped inkSpring/滚动及其它Tabs行为。`demos_extra.go:567 TabsDemo`保留原例并追加模式选择Tabs+Dynamic演示三档，实际用Kind/常量/Option，未改示例注册数。
