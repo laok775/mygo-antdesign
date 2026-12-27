@@ -5554,5 +5554,33 @@
 
 ### 227.4 边界
 
-- 只新增 `PopupShowMask(b bool)` 遮罩显隐开关（默认 true）；false 不创建 Mask，去掉遮罩绘制/淡入淡出/遮罩点击，保留弹层本体、位置、圆角、进场/退场、关闭图标、OnClose/closeOnMaskFn/CloseOnSwipe 与既有实现；不改共享 Mask/MaskColor/MaskOpacity。不新增 afterClose/afterShow/bodyStyle/bodyClassName/destroyOnClose/disableBodyScroll/forceRender/getContainer/maskStyle/maskClassName/onMaskClick/stopPropagation/closeIcon/onClick 等其它 PopupBase props。false 不是关闭弹层，也不是切换到非模态：Overlay/Modal/焦点管线未改，但本轮未复测 false 下的焦点陷阱、背景阻断或读屏顺序；只验证原遮罩区点击不关闭、关闭图标与正文按钮可用。
+- 只新增 `PopupShowMask(b bool)` 遮罩显隐开关（默认 true）；false 不创建 Mask，去掉遮罩绘制/淡入淡出/遮罩点击，保留弹层本体、位置、圆角、进场/退场、关闭图标、OnClose/closeOnMaskFn/CloseOnSwipe 与既有实现；不改共享 Mask/MaskColor/MaskOpacity。不新增 afterClose/afterShow/bodyStyle/bodyClassName/destroyOnClose/disableBodyScroll/forceRender/getContainer/maskStyle/maskClassName/onMaskClick/stopPropagation/closeIcon/onClick 等其它 PopupBase props（注：Round220 §228 已新增 PopupCloseIcon(svg string)；此处 closeIcon 边界仅指 Round219 当轮）。false 不是关闭弹层，也不是切换到非模态：Overlay/Modal/焦点管线未改，但本轮未复测 false 下的焦点陷阱、背景阻断或读屏顺序；只验证原遮罩区点击不关闭、关闭图标与正文按钮可用。
 - 未测 Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、Top/Left/Right 方向和不同窗口尺寸、不同内容高度/滚动/安全区；CenterPopup 仅验证 false 的内容/左上白底/点击不关闭，未测其默认与 true 的整图相等、关闭图标或 false+图标组合；未测遮罩/弹层动画中间帧、退场中重开/快速反复开关、closeOnSwipe 与 showMask 组合、多弹层、MaskColor/MaskOpacity 与 false 组合、键盘/Esc/读屏焦点、背景控件点击阻断、动态 Option 修改。测试仅 Light 390×240、底部80高文字正文与一次内容按钮点击、false 下关闭图标一次、CenterPopup false 一组。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 228. Round 220：ant-mobile Popup 补齐 closeIcon（新 Option PopupCloseIcon(svg string)；空串/解析失败回落 IconCloseOutline；18DIP Weak、26×26命中区/定位/关闭不变；底部与 Center 生效）（2026-12-28，goal round 220）
+
+### 228.1 对照、真实发现
+
+- antd-mobile 5.43.0 `popup/popup-base-props.d.ts:11` 有 `closeIcon?: ReactNode`、`:22` `showCloseButton?: boolean`；`popup-base-props.js:2` 引入 `CloseOutline`，`:5` 默认 `closeIcon: React.createElement(CloseOutline, null)`、`:11` `showCloseButton: false`。`popup.js:114-122` 在 `props.showCloseButton` 为真时渲染带 `adm-popup-close-icon` 类的 anchor，其子节点就是 `props.closeIcon`。所以 closeIcon 只控制关闭按钮内的图形，且仅在显示关闭按钮时出现。
+- 本轮前本地已有 `PopupShowCloseIcon(bool)`，但 `popupCloseIcon` 内固定 `Icon(IconCloseOutline, IconColor(tok.Weak), IconSizeDIP(18))`，没有自定义入口。该共享 helper 被 Bottom/Top/Left/Right 与 CenterPopup 两处调用；Round219 §227.4 边界列出 closeIcon 尚未新增，本轮补上并在该旧边界加指针。
+
+### 228.2 实现
+
+- `ant-mobile/popup.go:37` `popupConfig` 增 `closeIcon string`；`:67-71` 在 `PopupShowCloseIcon` 后新增 `PopupCloseIcon(svg string) PopupOption { return func(c *popupConfig) { c.closeIcon = svg } }`（对应上游 closeIcon，本地只收 SVG 源码字符串）。`:392-396` 在共享 `popupCloseIcon` 的 icon.Children 内取 `closeIcon := cfg.closeIcon`，经 `parseSVG` 校验，空串/解析失败回落 `IconCloseOutline`，仍用 `Icon(closeIcon, IconColor(tok.Weak), IconSizeDIP(18))`。
+- 只替换关闭按钮的内部图形：既有 26×26 命中区（18DIP 图标 + sp4 padding）、距角 8 DIP（Bottom/Top 右下/右上，Left 内侧右上，Right 内侧左上，Center 右上）、Weak 前景色、Label `loc().Close`、点击令 open=false 并调用 OnClose 都不变。`popupCloseIcon` 只在 `cfg.showCloseIcon` 为真时调用，故单独设 `PopupCloseIcon` 不会显示图标；CenterPopup 共用 helper，`PopupCloseIcon` 经其 PopupOption 透传即生效。不改 PopupShowMask/Mask 等其它逻辑。
+- `samples/mobile/demos.go:334` PopupDemo 底部 Popup 在 `PopupShowCloseIcon(true)` 后显式加 `antmobile.PopupCloseIcon("")`，覆盖新导出、空串回落，默认画面/交互不变。
+
+### 228.3 实测与验证
+
+- `ant-mobile/uiux_popup_close_icon_test.go:11 TestUIUXMobilePopupCloseIcon`（Light、390×240；PopupBottom 内容为 Width Fill/Height80 居中 `ui.Text("弹层内容")`；均开 PopupShowCloseIcon(true)，OnClose 计数）：
+  - 未传、`PopupCloseIcon("")`、`PopupCloseIcon("not svg")` 三者整图 `bytes.Equal`（回落 CloseOutline）；`PopupCloseIcon(IconHeartFill)` 与默认不同。默认与自定义 `Find(loc().Close)` 都为 `{X:356,Y:168,W:26,H:26}`（390-8-26=356、底部正文 y=160 时 160+8=168）。
+  - 默认 vs HeartFill 逐像素差异 `n=193`、bbox `(361,173)–(376,188)`，在26×26命中区扣4px padding的内容区 `(360..377,172..189)` 内，仅图标笔画变化，不碰按钮底/其它内容。自定义 HeartFill 中心 `(370,184)` 为 `{153,153,153,255}`（Light Weak），默认 CloseOutline 同点是空心白 `{255,255,255,255}`；按钮/外边采样 `(356,168)/(360,172)/(381,193)/(389,193)/(370,239)` 两图相等。
+  - 自定义图标仍有 `AccessByRole(ui.RoleButton, loc().Close)`，`Click(loc().Close)` 成功，Frame 后 open=false、OnClose=1。
+  - 未显示关闭图标（默认 false）时，未传与 `PopupCloseIcon(IconHeartFill)` 整图 `bytes.Equal`；两者 `AccessByRole(RoleButton, Close)` 都不存在，证明该 Option 不自行显示按钮。
+  - CenterPopup 共用 helper：默认与 HeartFill 的关闭按钮 Rect 都是 `{X:301,Y:88,W:26,H:26}`；差异 `n=193`、bbox `(306,93)–(321,108)` 仅在图标内部；点击自定义图标后 open=false、OnClose=1。
+- 新测 PASS `0.03s`，新测加既有 Popup 相关测试 PASS `4.871s`（`.audit/r220-popup-close-icon-formal.log`）；完整 ant-mobile `21.266s` PASS、samples/mobile `2.422s` PASS；gofmt、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；apidiff 完整日志只有 Compatible changes（本轮 `PopupCloseIcon: added`，另含前轮未入基线项）、**无 Incompatible**；`TestSamplesCoverExportedAPI` PASS `5.693s`。golden 桌面1556/移动16不变，无 r220 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant26.130s、ant-mobile42.936s、samples53.605s、samples/mobile8.308s、docs/tutorial71.841s、habit-mobile17.876s、gallery9.714s、gallery-mobile5.177s、tools/docsite27.273s，其它包均ok）；第二次最终全仓全绿（ant28.418s、ant-mobile44.007s、samples62.298s、samples/mobile9.084s、docs/tutorial89.286s、habit-mobile25.733s、gallery6.262s、gallery-mobile9.005s、tools/docsite41.517s，其它包均ok）。
+
+### 228.4 边界
+
+- 只新增 `PopupCloseIcon(svg string)` 替换关闭按钮内的图形；只收 SVG 源码字符串，不收任意 ReactNode/组件/元素/函数；空串或解析失败回落 IconCloseOutline；固定 Weak 色与 18DIP、沿用既有26×26命中区与位置，不提供颜色/尺寸/位置覆盖或自定义点击/关闭回调；不新增 afterClose/afterShow/bodyStyle/bodyClassName/destroyOnClose/disableBodyScroll/forceRender/getContainer/maskStyle/maskClassName/onMaskClick/stopPropagation/onClick 等其它 PopupBase props。仅 `PopupShowCloseIcon(true)` 时渲染，不改显隐默认/false语义；不改变 PopupShowMask/Mask、圆角、位置、进场退场、正文、关闭回调或 CenterPopup 共享路径。
+- 未测 Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、Top/Left/Right 方向与不同窗口尺寸/内容高度/滚动/安全区/关闭图标与内容重叠；未测与 PopupShowMask(false)、closeOnSwipe、Dialog/Modal、动画中间帧/退场重开/多弹层/连续点击组合，键盘/读屏焦点激活，以及空串/无效SVG/非方形/多元素/更多解析异常之外的自定义图形。测试仅 Light 390×240 的 Bottom 与 CenterPopup 默认/HeartFill（193像素差异、Weak 色、命中区、点击关闭）及未显示时整图一致。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。

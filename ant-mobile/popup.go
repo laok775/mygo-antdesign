@@ -34,6 +34,7 @@ type popupConfig struct {
 	position      PopupPosition
 	closeOnMask   bool
 	showCloseIcon bool
+	closeIcon     string
 	onClose       func()
 	topRadius     float32 // Picker / Cascader 弹层顶部 8px 圆角
 	closeOnMaskFn func()
@@ -62,6 +63,12 @@ func PopupCloseOnSwipe(b bool) PopupOption { return func(c *popupConfig) { c.clo
 
 // PopupShowCloseIcon 显示右上 / 内侧关闭图标（默认关）。
 func PopupShowCloseIcon(b bool) PopupOption { return func(c *popupConfig) { c.showCloseIcon = b } }
+
+// PopupCloseIcon 自定义关闭图标（SVG 源码字符串；对应 antd-mobile closeIcon，
+// 但本地只收 SVG 字符串）。空串或解析失败回落 IconCloseOutline；不改变既有
+// 26×26 命中区、距角 8 DIP、Weak 色与 18 DIP 尺寸，仅在 PopupShowCloseIcon(true)
+// 时渲染。
+func PopupCloseIcon(svg string) PopupOption { return func(c *popupConfig) { c.closeIcon = svg } }
 
 // PopupOnClose 用户交互关闭回调（遮罩点击 / 关闭图标 / 启用后的轻扫均触发；
 // 仅应用侧 Set(false) 不触发），与 antd-mobile 的 onClose 一致。
@@ -382,7 +389,11 @@ func popupCloseIcon(body ui.Element, tok *MobileToken, spot closeSpot, open *ui.
 		icon := ui.ButtonBase().Style(attrs...)
 		icon.Label(loc().Close)
 		icon.Children(func() {
-			Icon(IconCloseOutline, IconColor(tok.Weak), IconSizeDIP(18))
+			closeIcon := cfg.closeIcon
+			if _, ok := parseSVG(closeIcon); !ok {
+				closeIcon = IconCloseOutline
+			}
+			Icon(closeIcon, IconColor(tok.Weak), IconSizeDIP(18))
 		})
 		icon.OnClick(func() {
 			if open != nil {

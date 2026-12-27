@@ -331,7 +331,7 @@ func PopupDemo() {
 				ui.Text("向下轻扫可关闭")
 			})
 		}, antmobile.PopupPositionOf(antmobile.PopupBottom),
-			antmobile.PopupShowCloseIcon(true), antmobile.PopupCloseOnMaskClick(true),
+			antmobile.PopupShowCloseIcon(true), antmobile.PopupCloseIcon(""), antmobile.PopupCloseOnMaskClick(true),
 			antmobile.PopupShowMask(true), antmobile.PopupCloseOnSwipe(true))
 		antmobile.Button("居中弹出", antmobile.ButtonOnClick(func() { centerOpen.Set(true) }))
 		antmobile.CenterPopup(centerOpen, func() {
