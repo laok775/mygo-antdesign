@@ -21,6 +21,9 @@ type CollapseItem struct {
 	Content func()
 	// Disabled 禁用面板（不可展开）。
 	Disabled bool
+	// ArrowIcon 该项自定义箭头（SVG 源码常量）；非空覆盖组级 CollapseArrowIcon，
+	// 空串沿用组级或默认 IconDownOutline，仍使用固定槽/颜色/旋转/禁用淡化。
+	ArrowIcon string
 }
 
 // CollapseOption 定制折叠面板组。
@@ -138,7 +141,10 @@ func Collapse(active *ui.Signal[int], items []CollapseItem, opts ...CollapseOpti
 							arrow.Style(s.Opacity(0.4))
 						}
 						arrow.Children(func() {
-							icon := cfg.arrowIcon
+							icon := item.ArrowIcon
+							if icon == "" {
+								icon = cfg.arrowIcon
+							}
 							if icon == "" {
 								icon = IconDownOutline
 							}

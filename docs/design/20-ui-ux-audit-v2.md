@@ -5064,7 +5064,7 @@
 ### 207.2 实现
 
 - `ant-mobile/collapse.go:31` `collapseConfig` 增 `arrowIcon string`；`:43` 新 Option `CollapseArrowIcon(svg string)` 仅写该字段（同设时后传生效）；`:141-145` 箭头构造时 `icon := cfg.arrowIcon` 为空回落 `IconDownOutline`，否则把该 SVG 源码传给既有 `Icon(..., IconColor(tok.Light), IconSizeDIP(19))`。
-- 只替换固定槽里的图形：19×19盒/边距/Shrink0、Light 色、禁用40%、展开 -180° Rotate 与300ms ease Pose、其它布局/内容高度/点击/OnChange/读屏全沿现有路径。本地“字符串 SVG”映射上游非函数 ReactNode 的图标形态，保留自动旋转 wrapper；函数形态/每项独立箭头不在本轮范围。示例 `samples/mobile/demos_more.go:267` CollapseDemo 显式加 `CollapseArrowIcon("")`，覆盖新导出且视觉不变。
+- 只替换固定槽里的图形：19×19盒/边距/Shrink0、Light 色、禁用40%、展开 -180° Rotate 与300ms ease Pose、其它布局/内容高度/点击/OnChange/读屏全沿现有路径。本地“字符串 SVG”映射上游非函数 ReactNode 的图标形态，保留自动旋转 wrapper；函数形态/每项独立箭头不在本轮范围（项级箭头已由后续 Round204 §212 以 CollapseItem.ArrowIcon 字符串补齐；函数形态仍未移植）。示例 `samples/mobile/demos_more.go:267` CollapseDemo 显式加 `CollapseArrowIcon("")`，覆盖新导出且视觉不变。
 
 ### 207.3 验证
 
@@ -5074,7 +5074,7 @@
 
 ### 207.4 边界
 
-- 只新增全局 Collapse 的 `CollapseArrowIcon(svg string)`，仅收 SVG 源码字符串，不收 `func(active bool) ui.Element`/任意 Element/ReactNode/图片 URL；不提供每项独立 arrow/arrowIcon（CollapseItem 不变）或上游全局与项级选项的合并优先级；空串回落默认 DownOutline。自定义图仍强制19×19槽、Light 色、禁用0.4、自动 −180°/300ms，不提供颜色/尺寸/淡化/旋转/动画开关；不改变高度 spring、内容、点击、OnChange、键盘/读屏。
+- 只新增全局 Collapse 的 `CollapseArrowIcon(svg string)`，仅收 SVG 源码字符串，不收 `func(active bool) ui.Element`/任意 Element/ReactNode/图片 URL；本轮不提供每项独立 arrow/arrowIcon（CollapseItem 不变）或上游全局与项级选项的合并优先级（项级 arrowIcon 已由后续 Round204 §212 以 CollapseItem.ArrowIcon 字符串补齐，非空覆盖组级，仍非任意节点/函数）；空串回落默认 DownOutline。自定义图仍强制19×19槽、Light 色、禁用0.4、自动 −180°/300ms，不提供颜色/尺寸/淡化/旋转/动画开关；不改变高度 spring、内容、点击、OnChange、键盘/读屏。
 - 未测 Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、disabled+自定义图标与淡化的逐像素、多面板/长标题/窄屏、非图标或畸形SVG的解析失败/回退（需用 Icon 常量或有效 SVG）、自定义图标展开后的收起及中间帧方向（默认图中间帧由 §181 既有回归覆盖）、动态重建换 Option、键盘/读屏对自定义箭头的表现。无新截图/golden；像素/几何/旋转仅 Light390×200 默认字体、IconUpOutline 与 IconRightOutline 一项普通面板。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
 
 ## 208. Round 200：ant-mobile Ellipsis 补齐 defaultExpanded 与 onExpand（新 Option EllipsisDefaultExpanded(bool) / EllipsisOnExpand(func(expanded bool))；默认 false/nil 不改视觉；初始化不回调）（2026-12-27，goal round 200）
@@ -5168,4 +5168,28 @@
 ### 211.4 边界
 
 - 只新增全局 NavBar 的 `NavBarBackIcon(svg string)`，只收 SVG 源码字符串；不收 boolean/ReactNode/任意 Element，不实现隐藏箭头（空串是回落默认不是隐藏）、独立 backArrow/backIcon 两种 prop 优先级、全局 ConfigProvider/每项合并；不加入函数形态。自定义仍强制24×24槽、Text色、IconSizeDIP(24)、MarginEnd4与既有返回文案/点击/aria，不提供颜色/尺寸/间距/图标动画开关；不改标题/左右区/SafeArea。
-- 未测 Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、窄屏/长标题/长BackText、无BackText时自定义图标与默认朗读名组合、不同 Left/Right 内容/SafeArea、disabled 不存在、自定义图标键盘激活（默认图已有既有A11y）、无 disabled 属性、动态重建换 Option、任意/畸形SVG解析、其它图标/函数。无新截图/golden；像素/几何/点击仅 Light390×60 默认字体、标题订单详情、返回文案「返回」、IconRightOutline 一项。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+- 未测 Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、窄屏/长标题/长BackText、无BackText时自定义图标与默认朗读名组合、不同 Left/Right 内容/SafeArea、自定义图标键盘激活（默认图已有既有A11y）、无 disabled 属性、动态重建换 Option、任意/畸形SVG解析、其它图标/函数。无新截图/golden；像素/几何/点击仅 Light390×60 默认字体、标题订单详情、返回文案「返回」、IconRightOutline 一项。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 212. Round 204：ant-mobile Collapse 补齐每项自定义箭头（CollapseItem.ArrowIcon string；非空覆盖组级 CollapseArrowIcon，空串沿用组级/默认；保留槽/色/旋转/禁用淡化）（2026-12-27，goal round 204）
+
+### 212.1 对照、真实发现
+
+- antd-mobile 5.43.0 `collapse/collapse.d.ts` 的 CollapsePanelProps 有 `arrow?: ReactNode|((active:boolean)=>ReactNode)` 与同型 `arrowIcon`（CollapseProps 组级也有）；`collapse.js:162` 调用 `mergeProp(DownOutline, mergedProps.arrow, mergedProps.arrowIcon, panel.props.arrow, panel.props.arrowIcon)`。`utils/with-default-props.js:19-25` 的 mergeProp 从参数末尾向前找第一个非 undefined：项级 arrowIcon 最高，其次项级 arrow、组级 arrowIcon、组级 arrow，最后默认 DownOutline。
+- Round199 只补了组级 `CollapseArrowIcon(svg string)`，本地 CollapseItem 仍只有 Title/Content/Disabled；不能给不同面板设置不同箭头，属于项级配置缺口。该项级字符串形态与上游 ReactNode/函数仍有类型边界，不能冒充函数形态已移植。
+
+### 212.2 实现
+
+- `ant-mobile/collapse.go:24-26` `CollapseItem` 末尾新增导出字段 `ArrowIcon string`（零值空串表示未设）；`:144-151` 箭头选择顺序改为 `item.ArrowIcon` 非空优先，否则 `cfg.arrowIcon`，仍为空则 `IconDownOutline`。即项级非空字符串覆盖组级字符串，空串沿用组级，再回落默认；未新增函数 Option。
+- 仍只替换既有箭头槽里的图形：19×19盒、Shrink0/MarginStart4、Light 色、IconSizeDIP(19)、禁用0.4、-180° Rotate/300ms ease Pose、标题/正文/高度/点击/OnChange/aria 全沿用。示例 `samples/mobile/demos_more.go:265` CollapseDemo 初始 active=0 的第一项显式 `ArrowIcon: IconDownOutline`（与默认同图）覆盖新字段且视觉不变。
+
+### 212.3 验证
+
+- 新增 `ant-mobile/uiux_collapse_item_arrow_icon_test.go:12 TestUIUXMobileCollapseItemArrowIcon`：Light390×200、Column Width Fill、标题「高级」等、active=-1。单项 `ArrowIcon:IconUpOutline` 与默认图不同、标题 Rect 相等，像素改动仅右端箭头区 x>=330,y<43（探针93像素，bbox360,20–376,29）。
+- 项级空串+组级 Up 整图等于项级 Up 无组级图；项级 Right+组级 Up 整图等于纯项级 Right 图，证明空串继承组级、非空覆盖组级。两项组级 Up 时仅第二项 ArrowIcon Right：第二项标题 Rect 不变，差异只落第二项标题行垂直范围与右端 x>=330（探针81像素，bbox360,68–376,84），第一项保持不变。
+- 项级 Right 单项静止 `uiuxCollapseArrowScan` tipDelta>1；Click「高级」active=0，逐16ms Frame 旋转动画启动并停稳，终态 tipDelta<-1，证明项级自定义图仍套既有 -180°/300ms 路径。新测与既有 Collapse 五测 PASS，formal `1.383s`（`.audit/r204-collapse-item-arrow-formal.log`）。
+- 完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS14.077s；`go test ./samples/mobile -count=1 -timeout 300s` PASS1.863s；gofmt、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；`ant-mobile` apidiff 完整日志只有 Compatible changes（本轮 `CollapseItem.ArrowIcon: added`，另含前轮未入基线项）、无 Incompatible；`TestSamplesCoverExportedAPI` PASS5.722s。golden 桌面1556/移动16不变，无 r204 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant24.060s、ant-mobile36.510s、samples48.187s、samples/mobile3.125s、docs/tutorial70.037s、habit-mobile12.226s、gallery15.297s、gallery-mobile4.608s、tools/docsite24.760s，其它包均ok）；第二次最终全仓全绿（ant29.336s、ant-mobile44.337s、samples50.649s、samples/mobile7.244s、docs/tutorial72.013s、habit-mobile11.766s、gallery12.013s、gallery-mobile3.321s、tools/docsite30.589s，其它包均ok）。
+
+### 212.4 边界
+
+- 只给 CollapseItem 新增 `ArrowIcon string` 字段，不收 `func(active bool) ui.Element`/任意 Element/ReactNode/图片 URL，不提供每项独立 `arrow` 与 `arrowIcon` 两种 prop，不接收 nil/undefined 区分；空串作为未设，因此不能用空串覆盖掉组级箭头为隐藏/默认。项级字符串非空覆盖组级字符串，不实现上游 ReactNode/函数形态，也不新增颜色/尺寸/禁用淡化/旋转/动画开关；仍固定19×19/Light/禁用0.4/自动 -180°300ms。
+- 该新增导出字段被 apidiff 判 Compatible（原结构仍可比）；本仓所有 CollapseItem 字面量均 keyed。Go 源兼容上外部若有未命名/位置字面量需补上新字段，建议 keyed。未测 Dark/Compact/HighContrast/自定义主题/RTL/RM/DPR、disabled+自定义箭头的淡化像素、多于2项/长标题/窄屏、组级与项级边界更多交错、初始 active=0 展开态自定义箭头（仅测 -1→点击展开）、收起过程自定义图中间帧方向（组级已在§207）、运行时变更 ArrowIcon 需重建、畸形/任意SVG、键盘/读屏对自定义图、动态 Option。无新截图/golden；像素/几何仅 Light390×200 默认字体、UpOutline/RightOutline 父子组合与两项。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
