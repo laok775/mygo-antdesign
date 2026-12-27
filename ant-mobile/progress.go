@@ -72,8 +72,9 @@ func Empty(opts ...EmptyOption) ui.Element {
 type ProgressBarOption func(*progressBarConfig)
 
 type progressBarConfig struct {
-	color s.Color
-	text  bool
+	color      s.Color
+	text       bool
+	textFormat *func(percent float32) string // pointer keeps config comparable
 }
 
 // ProgressBarColor 覆盖进度色（默认主色）。
@@ -81,8 +82,26 @@ func ProgressBarColor(c s.Color) ProgressBarOption {
 	return func(cfg *progressBarConfig) { cfg.color = c }
 }
 
-// ProgressBarText 显示百分比文字。
-func ProgressBarText(b bool) ProgressBarOption { return func(cfg *progressBarConfig) { cfg.text = b } }
+// ProgressBarText 显示默认百分比文字（覆盖前先清空 ProgressBarTextFormat）。
+func ProgressBarText(b bool) ProgressBarOption {
+	return func(cfg *progressBarConfig) { cfg.text, cfg.textFormat = b, nil }
+}
+
+// ProgressBarTextFormat 自定义百分比文字（对应 antd-mobile ProgressBar text 的
+// 函数形态）。fn 接收显示用、已归到 0–100 的 percent（与默认文本相同的 shown
+// 值，不是宽度动画中间值）并返回字符串；在 ui.Dynamic 中读取信号，percent
+// 变化后文字随之更新。nil 等同于不显示文本。文本盒宽度/颜色/字号/行高沿用
+// 默认文本；不改变进度绘制/动画/圆角/颜色。与 ProgressBarText 同设时后传者生效。
+func ProgressBarTextFormat(fn func(percent float32) string) ProgressBarOption {
+	return func(cfg *progressBarConfig) {
+		if fn == nil {
+			cfg.textFormat, cfg.text = nil, false
+			return
+		}
+		f := fn
+		cfg.textFormat, cfg.text = &f, true
+	}
+}
 
 // ProgressBar 受控线性进度条（值 0–100 由信号绑定）：
 //
@@ -159,6 +178,17 @@ func ProgressBar(percent *ui.Signal[float32], opts ...ProgressBarOption) ui.Elem
 				s.Justify(s.Center),
 			)
 			textBox.Children(func() {
+				if cfg.textFormat != nil {
+					fn := *cfg.textFormat
+					ui.Dynamic(func() {
+						ui.Text(fn(shown.Get())).Style(
+							s.TextColor(tok.Weak),
+							s.FontSize(tok.FontSizeMain),
+							s.LineHeight(1.5),
+						)
+					})
+					return
+				}
 				ui.Textf("%.0f%%", shown).Style(
 					s.TextColor(tok.Weak),
 					s.FontSize(tok.FontSizeMain),

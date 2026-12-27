@@ -5000,3 +5000,30 @@
 
 - 只新增 Button 的 `ButtonLoadingIcon(func() ui.Element)`；不收字符串/ReactNode/图片 URL，不改变 `ButtonContent` 与默认 loading 图、loadingText、颜色/位置/尺寸/Row高度、Button 40%与点击拦截、aria。builder 只有 loading=true 才调用；返回任意元素时不自动颜色/尺寸/0.6不透明度/居中误差，也不强制是单个元素或非 nil/非 panic；不含 `loading:'auto'` 异步自动状态（本地 ButtonLoading 仍只收静态 bool，上游 auto 未移植）。无独立视觉示例（sample只传 nil 保留默认）。
 - 无新截图/golden；像素/几何仅 Light320×100、primary、默认字体、一个红18×18 Box 与 loadingText；未测 Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、SpinLoading 动画/定时器/循环帧、SVG Icon/其它元素/多元素/返回零值/panic、loading=false→true 动态切换与重建、disabled+loading、各 size/color/fill/shape/block/无 loadingText、文本宽度变化/窄屏、输入/键盘/读屏对自定义 label 暴露、builder 调用次数恰一次/重入、hover/pressed 过渡、LoadingText为空时布局、异步 onClick。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 205. Round 197：ant-mobile ProgressBar 补齐自定义文字格式化（新 Option ProgressBarTextFormat(func(percent float32) string)；与 ProgressBarText(bool) 后传者生效；随信号更新；接收钳制后的显示值 0–100）（2026-12-27，goal round 197）
+
+### 205.1 对照、真实发现
+
+- antd-mobile 5.43.0 `progress-bar/progress-bar.d.ts` 的 `ProgressBarProps.text` 为 `boolean | ReactNode | ((percent:number)=>ReactNode)`；`progress-bar.js:7-10` defaultProps percent0/text false；`:17-25` text===true 返回 `${props.percent}%`，typeof text==='function' 返回 `props.text(props.percent)`，否则原样返回 text；`:33-35` 用 isNodeWithContent(textElement) 决定渲染 `.adm-progress-bar-text`。即 text 不只是开关，还能按当前百分比生成自定义文案。
+- 本地 `ProgressBar` 只有 `ProgressBarText(b bool)`，显示时固定 `ui.Textf("%.0f%%", shown)`，不能显示「72 分」等自定义等级/单位文案，属于可见配置缺口。`ProgressCircle` 上游没有 text/textFormat，本项只针对 ProgressBar；本地 `ProgressBarText(true)` 原有默认文本仍保留。
+
+### 205.2 实现
+
+- `ant-mobile/progress.go:74-77` `progressBarConfig` 增 `textFormat *func(percent float32) string`（**指针保持配置结构 comparable**）。`ProgressBarText(b bool)` 改为同时清空 `textFormat`，即后传的布尔选项恢复默认显示/关闭；[progress.go:95](<E:/Project2026/mygo-antdesign/ant-mobile/progress.go#L95>) 新增 `ProgressBarTextFormat(fn func(percent float32) string) ProgressBarOption`：fn 为 nil 时清空 formatter 并关闭文本；非 nil 时对局部 f 取地址存入并令 text=true。
+- [progress.go:181–184](<E:/Project2026/mygo-antdesign/ant-mobile/progress.go#L181-L184>) 文本渲染在有 formatter 时解引用 fn，在 `ui.Dynamic` 中用 `shown.Get()` 调 fn 并 `ui.Text(...)`；无 formatter 时仍走原 `ui.Textf("%.0f%%", shown)` 路径（默认像素不变）。文本盒仍为56px宽/PaddingStart8/对齐、TextColor(tok.Weak)/FontSizeMain/LineHeight1.5；进度绘制、颜色、8px track、圆角、0.3s动画、信号钳制均不改。`shown` 是本地显示用、已归到0–100的有限值（与默认文本相同），不是宽度动画中间值；custom 回调在 Dynamic 里随信号重跑。
+- 关键 API 修复：首次直接加 `textFormat func(...)` 字段使旧 `progressBarConfig` 从 comparable 变 non-comparable，apidiff 报 `Incompatible changes: progressBarConfig: old is comparable, new is not`（即使进程 exit0 仍属不兼容，必须修）。改为指向函数的指针后配置保持 comparable，最终 apidiff 只有 Compatible changes 的 `ProgressBarTextFormat: added`，无 Incompatible。示例 [samples/mobile/demos.go:293](<E:/Project2026/mygo-antdesign/samples/mobile/demos.go#L293>) ProgressDemo 先传 `ProgressBarTextFormat(nil)` 再传 `ProgressBarText(true)`，覆盖新导出且最终默认文本不变。
+
+### 205.3 正式回归与验证
+
+- [uiux_progress_text_format_test.go:11](<E:/Project2026/mygo-antdesign/ant-mobile/uiux_progress_text_format_test.go#L11>) `TestUIUXMobileProgressBarTextFormat`（Light390×60，p=72）：
+  - 无文本默认 `Find("72%")` 不存在；`ProgressBarText(true)` 存在“72%”；`ProgressBarTextFormat(nil)` 后接 `ProgressBarText(true)` 整图 `bytes.Equal` 默认文本（示例路径）；仅 `ProgressBarTextFormat(nil)` 整图 `bytes.Equal` 无文本。
+  - `ProgressBarTextFormat(func(v) fmt.Sprintf("%.0f 分",v))` 仅传 formatter 即显示“72 分”且不再显示“72%”；先 `ProgressBarText(true)` 再 format 得到相同自定义整图；先 format 再 `ProgressBarText(true)` 整图与默认“72%”一致且 Find72%存在；再 `ProgressBarText(false)` 整图与无文本一致。
+  - 动态信号：初值72 自定义 `%.0f` 找“72”、回调 got=72；Set40→找“40”/got40；Set150→找“100”/got100；Set-25→找“0”/got0（与默认文本相同的钳制显示值，非原始150/-25）。
+  - 与既有 `TestProgressBar`/`TestProgressCircle` PASS，最终 formal `0.481s` `.audit/r197-progress-text-formal.log`（此前同测1.232s，修指针后重跑0.481s）。
+- 修正可比性后的最终门禁：完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS22.107s、`go test ./samples/mobile -count=1 -timeout 300s` PASS2.203s；gofmt clean、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；`ant-mobile` apidiff 最终只有 Compatible changes，新增 `ProgressBarTextFormat: added`（日志另含前轮未入基线项）、**无 Incompatible**（初版 raw func 字段的不兼容已由指针修复）；`TestSamplesCoverExportedAPI` PASS6.119s；golden 桌面1556/移动16不变、无 r197 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant21.876s、ant-mobile37.953s、samples47.483s、samples/mobile5.510s、docs/tutorial69.526s、habit-mobile15.790s、gallery8.861s、gallery-mobile4.123s、tools/docsite21.518s，其它包均ok）；第二次最终全仓全绿（ant26.022s、ant-mobile40.106s、samples48.451s、samples/mobile6.948s、docs/tutorial65.777s、habit-mobile11.648s、gallery10.846s、gallery-mobile4.277s、tools/docsite21.353s，其它包均ok）。
+
+### 205.4 边界
+
+- 只新增 `ProgressBarTextFormat(func(percent float32) string)`，不收 bool 之外的任意 ReactNode/Element/样式化富文本；返回 string，空串仍保留既有56px宽文本槽（未按上游 isNodeWithContent 折叠槽位），无独立文字颜色/宽度/字号选项；回调在 `ui.Dynamic` 中每次状态变化可重跑，应保持纯格式化/无一次性副作用；nil 关闭文本，`ProgressBarText(true)` 后恢复默认，与前序 format 协同时后传者生效。传给 fn 的是本地 shown 的有限0–100显示值（非上游原始 props.percent），非整数/浮点/超界值以格式化函数自身规则处理。`ProgressCircle` 无 text/textFormat，不受影响。
+- 未测 Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、ProgressBarColor/无圆角（上游 rounded 本地无选项）等组合、空串/空格/超长文案溢出、字号/文本盒挤压/窄屏、文本格式化与动画中间帧同步（读取的是 shown 非 anim）、非有限输入 NaN/+Inf/-Inf 回调值细节（只测150/-25）、formatter 调用次数/是否每次恰好一次、nil/panic、动态改为 nil/重新恢复、多个 text/format Option 交错之外组合、键盘/读屏（ProgressBar 本来无文字 role）。无新截图/golden；像素/字节实证仅 Light390×60 默认字体 p=72 及动态40/100/0文本定位。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
