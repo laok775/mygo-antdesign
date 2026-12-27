@@ -676,6 +676,12 @@
 - **验证**：`go test ./ant -run Progress -count=1`、`go test ./ant-mobile -count=1`（含 Progress success/渐变与 16 张 mobile golden）通过；gofmt、git diff --check 干净。docs20 §117、CHANGELOG Round109。无 golden/API/行为变化。
 - **仍保留**：Notification 600ms/200ms 容器高度、Menu 几何（本地无独立 Menu 状态）、ghost 退场内容子树、ReduceMotion 等旧 backlog 不变；整体 goal active。
 
+### Round 189（goal round 189，2026-12-27）
+
+- **发现/实现**：上游CheckboxGroup `group.d.ts`有disabled?:boolean，group.js:5-18默认false放context，checkbox.js:25,48有效disabled=props.disabled||context.disabled；本地只有逐项CheckboxGroupDisabled([]bool)，缺整组总开关。`ant-mobile/checkbox.go:193,211,256` config.disabledAll bool默认false +新Option `CheckboxGroupDisabledAll(bool)`，有效disabled=disabledAll||slice[idx]，true走原checkRow禁用/40%淡化/不挂钩事件，已选Checked保留、不切换不回调；false仍逐项切片。示例demos_official.go:433原通知方式组显式传false供docs覆盖、视觉不变。
+- **验证**：`uiux_checkbox_group_disabled_test.go:10 TestUIUXMobileCheckboxGroupDisabledAll` Light420×120，甲乙丙初始set{0}：默认与显式false整图bytes.Equal且全Disabled false，ClickAt乙后Has1/changes1；true+逐项全false时全Disabled、仅甲Checked、点乙甲后set{0}/changes0；false+逐项{false,true,false}仅乙Disabled，点乙无变化，点甲取消/点丙选中→set{2}/changes2。新+既有Checkbox/Radio测试PASS1.117s `.audit/r199-checkbox-group-disabled-formal.log`。完整ant-mobile23.578s PASS、samples/mobile1.996s PASS、docs覆盖5.888s；gofmt/vet/internal check/lint0/diff-check过；apidiff仅新增Compatible CheckboxGroupDisabledAll无Incompatible；golden1556/16不变、无r199探针。第一次最终全仓全绿（ant43.867s、ant-mobile72.241s、samples77.322s、samples/mobile5.998s、docs/tutorial88.077s、habit-mobile19.260s、gallery9.684s、gallery-mobile3.263s等），第二次最终全仓全绿（ant24.989s、ant-mobile39.468s、samples61.516s、samples/mobile9.451s、docs/tutorial81.744s、habit-mobile23.667s、gallery6.982s、gallery-mobile6.951s等）。
+- **边界**：只加CheckboxGroup整组bool禁用，不改构造签名/逐项切片/垂直布局/OnChange/AriaLabel，不传播组外Checkbox，RadioGroup仍用RadioDisabled(true)；未加maxCheckbox/allCheckbox。无截图/golden；未逐像素验证40%淡化/图标、键盘禁用（未挂事件但未另按）、聚焦/读屏、Dark/Compact/HighContrast/自定义主题/RTL/RM/DPR、动态items/切片长度/混合禁用外观。旧backlog保留，goal active，审计§197。
+
 ### Round 188（goal round 188，2026-12-27）
 
 - **发现/实现**：上游Input公开clearIcon ReactNode，input.js:14默认CloseCircleFill、`:127-143`清除按钮渲染；本地清除图标写死IconCloseCircleFill无入口。`ant-mobile/input.go:29,68,186-190` config.clearIcon string +新Option `InputClearIcon(svg string)`，空串回落IconCloseCircleFill，否则既有Icon(icon, IconSizeDIP(tok.FontSize(7)))；沿用tok.Light/Pressed Weak/Margin8/Padding4/KeepFocus/角色/文案与清除条件/onClear，不改行为。示例demos_more.go:81传默认IconCloseCircleFill供docs覆盖，视觉不变。

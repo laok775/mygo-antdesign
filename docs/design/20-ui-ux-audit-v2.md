@@ -4785,3 +4785,31 @@
 
 - 只支持以 SVG源码字符串替换清除图形（constant 如 Icon 系列）；不接收任意 ReactNode、*ui.Bitmap、自定义颜色/尺寸或独立按压效果。SVG 需使用 currentColor 才能继承清除按钮 token 文字色；自带固定 fill 的 SVG 可能不随主题/按压态变化。空串/未传才回落默认；传入无效 SVG 的绘制结果未验证。无新 API 别名，`clearIcon` 在本地未暴露为 other控件共享 Option。
 - 不改原有清除/焦点/onChange/onClear/清零；不新增截图或 golden。像素实证仅 Light300×100 默认字体、一个 outline/check 自定义 SVG 与默认 CloseCircleFill 的对比；未测 Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、其他复杂/有色/带渐变/尺寸异常 SVG、密码/禁用/只读组合、长文本或窄屏、拖动/键盘/多点触控。目标包与全仓之外的旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 197. Round 189：ant-mobile CheckboxGroup 补齐 disabled 整组禁用（新 Option CheckboxGroupDisabledAll(bool)；默认 false；与逐项 []bool 取或；已选保留但点击不切换/不回调）（2026-12-27，goal round 189）
+
+### 197.1 对照、真实发现
+
+- antd-mobile 5.43.0 `checkbox/group.d.ts` `CheckboxGroupProps.disabled?: boolean`；`group.js:5-18` defaultProps `disabled:false` 并把 `props.disabled` 放入 GroupContext；`checkbox.js:25,48` 每个子项的有效 disabled = `props.disabled || groupContext.disabled`（另 `:76,83` 加禁用样式/原生 disabled）。即组的布尔开关统一禁用全部子项，且与单项禁用取或；与组内勾选值是否保留无关。
+- 本地 `CheckboxGroup` 仅有 `CheckboxGroupDisabled([]bool)` 逐项禁用，没有整个组的单一开关；要一组全禁用必须针对 items 构造全 true 切片，items 动态变化时调用方还需同步长度，属于配置面缺项。RadioGroup 已有 `RadioDisabled(true)` 可统一传给各 Radio，不受影响；本轮只针对 CheckboxGroup。
+
+### 197.2 实现
+
+- `ant-mobile/checkbox.go:193` `checkboxGroupConfig` 增 `disabledAll bool`（零值 false 默认不变）；`:211 CheckboxGroupDisabledAll(b bool) CheckboxGroupOption`（对应 Checkbox.Group disabled；同时保留逐项切片）。`:256` 有效条件改为 `cfg.disabledAll || (idx<len(cfg.disabled) && cfg.disabled[idx])`，与上游 `props.disabled || group.disabled` 的取或一致。
+- 当整组 true，makeItem/checkRow 原禁用路径生效：标签文字 Opacity0.4、图标禁用态、行 Access Disabled=true，并不挂钩 OnClick/OnKey（Enter/Space）所以不会切换 set；原 `AccessSelected/Checked` 已选值保留，颜色/图标/排版/GroupOnChange 只在可切换时原样。false 时仍按切片工作；不改变禁用样式、Checkbox 单项/CheckboxMulti/Stats 等。无新依赖。
+- 示例 [samples/mobile/demos_official.go:433](<E:/Project2026/mygo-antdesign/samples/mobile/demos_official.go#L433>) 在原“通知方式”CheckboxGroup 上显式传 `CheckboxGroupDisabledAll(false)`（与默认一致、视觉不变，供 docs 覆盖），未新增示例数。
+
+### 197.3 正式回归与验证
+
+- 新 `ant-mobile/uiux_checkbox_group_disabled_test.go:10 TestUIUXMobileCheckboxGroupDisabledAll`（Light420×120，items 选项甲/乙/丙，初始 set={0}，用 RoleCheckBox Bounds 中心 ClickAt 点击，OnChange 计数）：
+  - 不传 Option 与显式 `CheckboxGroupDisabledAll(false)` 整张 Image.Pix `bytes.Equal`（默认逐像素不变）；各项 Access Disabled=false；点乙后 set.Has(1) 且 changes=1。
+  - `CheckboxGroupDisabledAll(true)` 同时给逐项切片全 false：三项 Access Disabled 全 true、仅甲 Checked=true；点乙再点甲后 set 仍 {0}、changes 仍0（已选保留、点击不切换也不回调）。
+  - `CheckboxGroupDisabledAll(false)` + 逐项切片 `{false,true,false}`：只有乙 Disabled=true；点乙 set 不变/changes0；点甲→取消0，点丙→选中2；最终 set={2}, changes=2，证明 false 不覆盖逐项切片且其余项仍可操作。
+  - 新测与既有 `TestCheckboxGroup`/`TestCheckboxToggle`/`TestCheckboxIndeterminateExposesMixed`/`TestRadioGroup`/`TestRadioGroupNilSignalEvenWhenEmpty` PASS，目标包1.117s `.audit/r199-checkbox-group-disabled-formal.log`。
+- 完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS23.578s、`go test ./samples/mobile -count=1 -timeout 300s` PASS1.996s；gofmt clean、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；`ant-mobile` apidiff 0 本轮新增仅 `CheckboxGroupDisabledAll: added`（Compatible，日志另含前轮未入基线项）、无 Incompatible；`TestSamplesCoverExportedAPI` PASS5.888s；golden 桌面1556/移动16不变、无 r199 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant43.867s、ant-mobile72.241s、samples77.322s、samples/mobile5.998s、docs/tutorial88.077s、habit-mobile19.260s、gallery9.684s、gallery-mobile3.263s、tools/docsite30.591s，其它包均ok）；第二次最终全仓全绿（ant24.989s、ant-mobile39.468s、samples61.516s、samples/mobile9.451s、docs/tutorial81.744s、habit-mobile23.667s、gallery6.982s、gallery-mobile6.951s、tools/docsite30.090s，其它包均ok）。
+
+### 197.4 边界
+
+- 本轮只新增 CheckboxGroup 的布尔整组禁用；不改 CheckboxGroup 构造签名/逐项切片/CheckboxGroupVertical/OnChange/AriaLabel，也不把 disabled 传播到组外任意 Checkbox 子项（本地是数据驱动的 []string items，不是上游 context 子节点组合）。未新增 maxCheckbox/allCheckbox/fieldNames 等（上游 group.d.ts 无 maxCheckbox）；RadioGroup 不改，其统一禁用仍用已有 `RadioDisabled(true)`。
+- 无新截图/golden；断言的是 Access Disabled/Checked、点击不改 set、OnChange 不触发与图像默认等价；未逐像素验证禁用后的40%淡化颜色/图标、键盘 Enter/Space（禁用行不挂钩，代码保证，但本轮未另发键）、聚焦/读屏遍历、Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、动态 items/切片长度变化或混合禁用组外观。
+- 旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。

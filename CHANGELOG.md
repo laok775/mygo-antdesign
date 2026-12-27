@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Round 189：ant-mobile CheckboxGroup 补齐 disabled 整组禁用（新 Option CheckboxGroupDisabledAll(bool)；默认 false；与逐项 []bool 取或；已选保留但点击不切换/不回调）（2026-12-27，goal round 189）
+
+- **对照/发现**：上游`checkbox/group.d.ts`有disabled?:boolean，`group.js:5-18`默认false放GroupContext，`checkbox.js:25,48`有效disabled=props.disabled||context.disabled；本地CheckboxGroup只有CheckboxGroupDisabled([]bool)逐项切片，缺一个整组禁用开关，动态items需自己补全true切片。RadioGroup可用RadioDisabled(true)不受影响。
+- **实现**：`ant-mobile/checkbox.go:193` config加disabledAll bool默认false；`:211`新Option `CheckboxGroupDisabledAll(b bool)`；`:256` disabled=cfg.disabledAll || (idx<len(cfg.disabled)&&cfg.disabled[idx])。true走原checkRow禁用（40%淡化、Disabled、不挂钩点击/键盘），已选Checked保留、点击不改set/不回调；false仍逐项切片生效。示例demos_official.go:433原“通知方式”CheckboxGroup显式传false供docs覆盖、视觉不变。
+- **验证**：新`uiux_checkbox_group_disabled_test.go:10 TestUIUXMobileCheckboxGroupDisabledAll` Light420×120，items甲乙丙初始set{0}：默认与显式false整图bytes.Equal、所有Disabled false，ClickAt乙后set.Has1/changes1；true且逐项全false时三项Disabled、仅甲Checked true，点乙/甲后set仍{0}/changes0；false+逐项{false,true,false}时仅乙Disabled，点乙无变化，点甲取消、点丙选中→set{2}/changes2。新+既有Checkbox/Radio测试PASS1.117s `.audit/r199-checkbox-group-disabled-formal.log`。完整ant-mobile PASS23.578s、samples/mobile PASS1.996s；docs覆盖PASS5.888s；gofmt/diff-check/vet/internal check/lint0过；apidiff仅新增Compatible CheckboxGroupDisabledAll无Incompatible；golden1556/16不变、无r199探针。
+- **门禁/边界**：第一次最终全仓全绿（ant43.867s、ant-mobile72.241s、samples77.322s、samples/mobile5.998s、docs/tutorial88.077s、habit-mobile19.260s、gallery9.684s、gallery-mobile3.263s等），第二次最终全仓全绿（ant24.989s、ant-mobile39.468s、samples61.516s、samples/mobile9.451s、docs/tutorial81.744s、habit-mobile23.667s、gallery6.982s、gallery-mobile6.951s等）。只加CheckboxGroup整组bool禁用，不改构造签名/逐项切片/垂直布局/OnChange/AriaLabel，不传播到组外Checkbox，RadioGroup不改；未加maxCheckbox/allCheckbox等。无新截图/golden；未逐像素验证禁用40%淡化/图标、键盘禁用（代码未挂钩但未另按键）、聚焦/读屏遍历、Dark/Compact/HighContrast/自定义主题/RTL/RM/DPR、动态items/切片长度/混合禁用外观。旧backlog保留，goal active，审计§197。
+
 ### Round 188：ant-mobile Input 补齐 clearIcon（新 Option InputClearIcon(svg string)；空串回落 CloseCircleFill；自定义 SVG 同 Token 颜色/尺寸；像素差异仅图标盒内）（2026-12-27，goal round 188）
 
 - **对照/发现**：上游input.d.ts公开clearIcon:ReactNode，input.js:14默认CloseCircleFill，`:127-143`清除按钮渲染mergedProps.clearIcon。本地Input清除图标写死`IconCloseCircleFill`，无自定义入口，无法换Outline等SVG，是可见配置缺项。

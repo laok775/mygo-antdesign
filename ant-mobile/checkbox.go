@@ -188,10 +188,11 @@ func Checkbox(checked *ui.Signal[bool], label string, opts ...CheckboxOption) ui
 type CheckboxGroupOption func(*checkboxGroupConfig)
 
 type checkboxGroupConfig struct {
-	vertical bool
-	disabled []bool
-	onChange func(index int)
-	label    string
+	vertical    bool
+	disabled    []bool
+	disabledAll bool
+	onChange    func(index int)
+	label       string
 }
 
 // CheckboxGroupVertical 纵向排列（默认横向流式换行）。
@@ -202,6 +203,13 @@ func CheckboxGroupVertical(b bool) CheckboxGroupOption {
 // CheckboxGroupDisabled 逐项禁用（按索引）。
 func CheckboxGroupDisabled(disabled []bool) CheckboxGroupOption {
 	return func(c *checkboxGroupConfig) { c.disabled = disabled }
+}
+
+// CheckboxGroupDisabledAll 整组统一禁用（antd-mobile Checkbox.Group disabled，
+// 默认 false）。与逐项 CheckboxGroupDisabled 取或：任一开关禁用即禁用该行
+// （内容40%淡化，点击/键盘都不触发变更）；false 时仍按逐项切片生效。
+func CheckboxGroupDisabledAll(b bool) CheckboxGroupOption {
+	return func(c *checkboxGroupConfig) { c.disabledAll = b }
 }
 
 // CheckboxGroupOnChange 勾选变化回调（参数为索引）。
@@ -245,7 +253,7 @@ func CheckboxGroup(selected *ui.Set[int], items []string, opts ...CheckboxGroupO
 	root.Children(func() {
 		for i := range items {
 			idx := i
-			disabled := idx < len(cfg.disabled) && cfg.disabled[idx]
+			disabled := cfg.disabledAll || (idx < len(cfg.disabled) && cfg.disabled[idx])
 			checkRow(tok, items[idx], "", ui.RoleCheckBox,
 				func() bool { return selected.Has(idx) }, disabled, false, func() ui.Element {
 					return checkIconBox(tok,
