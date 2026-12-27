@@ -275,7 +275,7 @@ func ActionSheetDemo() {
 func ToastDemo() {
 	ui.Row().Style(s.Gap(8)).Children(func() {
 		antmobile.Button("成功提示", antmobile.ButtonColor(antmobile.ColorSuccess), antmobile.ButtonOnClick(func() {
-			antmobile.Toast("已保存", antmobile.ToastIcon(antmobile.ToastSuccess))
+			antmobile.Toast("已保存", antmobile.ToastIcon(antmobile.ToastSuccess), antmobile.ToastMaskClickable(true))
 		}))
 		antmobile.Button("加载提示", antmobile.ButtonOnClick(func() {
 			antmobile.Toast("加载中…", antmobile.ToastIcon(antmobile.ToastLoading))

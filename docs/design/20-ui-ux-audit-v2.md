@@ -5944,3 +5944,31 @@
 
 - 只新增 `CheckboxOnClick(func())` 与 `RadioOnClick(func())` 两个无参无事件对象回调（默认 nil 不改视觉/行为）。本地确定顺序：在有效点击或键盘 Enter/Space 的激活中最先调用用户回调（此时信号仍是旧值），随后 Checkbox 切换/OnChange 或 Radio 判等后切换/OnChange；可在回调中观察到旧值，但未测回调内改信号/二次点击/panic 重入。Radio 重复点已选项与 keyboard Enter/Space 已选项只触发 OnClick 不触发 OnChange；Checkbox 每次有效激活都同时增 OnClick 与 OnChange。disabled 行 `checkbox.go:126-137` 不挂 handler，点击/键盘都不回调、状态不变；上游 label 透传 onClick 在浏览器 disabled 下的 click 细节未实测，不宣称该禁用态与上游完全一致。上游 label 的 onClick 与 native input change 的浏览器先后顺序未做实测，不宣称事件顺序完全等同于 React；本地顺序以本段与测试为准。
 - 未新增 Event 对象/鼠标按钮/坐标/源元素信息，不新增 controlled `visible`/`checked` 属性的其它模型，不改 CheckboxGroup/RadioGroup 独立选项、OnChange、OnMouseDown/Up、键盘其它按键、读屏 Checked/Mixed、禁用穿插、动画、焦点环/主题 token/颜色/布局；不新增 onClick 到 CheckboxGroup/RadioGroup 根层（只通过 RadioOnClick 逐项共享）。未测 Dark/Compact/HighContrast/自定义主题、RTL/RM/DPR、长标签/窄宽换行、Block/Indeterminate/RadioBlock+RadioOnClick 组合、CheckboxGroupDisabledAll/Group disabled/动态 Option/动态 items、Form/Dialog/Overlay、按住/拖出取消、双键同按、真实键盘读屏、真实指针坐标/触控、动画中间帧与多实例互扰；测试仅 Light 上述三块。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 243. Round 235：ant-mobile Toast 补齐 maskClickable（新 Option ToastMaskClickable(bool)，默认 true 保持穿透；false 用透明全屏拦截层阻止背后点击，保留卡片外观/位置/动画/读屏 RoleStatus，随 Toast 到期/消失恢复；无事件对象）（2026-12-28，goal round 235）
+
+### 243.1 对照、真实发现
+
+- antd-mobile 5.43.0 `toast/toast.d.ts:9,14` 的 ToastProps 有 `maskClickable?: boolean`；`toast/toast.js:9-12` 默认 true；`:51-62` 始终渲染 Mask（opacity 0），其 style `pointerEvents: maskClickable ? 'none' : 'auto'`，并在 `disableBodyScroll: !maskClickable` 时锁定滚动；`toast/toast.css:9-23` 的 toast main 自带 `pointer-events: all`。默认 true 表示点击穿透到背后页面；false 则全屏遮罩拦截点击。本地 `ant-mobile/toast.go` 之前把所有 Toast 卡片硬写 `IgnoreInput(true)`（注释也写默认 maskClickable=true），无公开开关，用户无法选择阻挡交互反馈。
+- MyGo `ui.ToastViewportBase` 的视口自身 `.PassThrough(true)` 只让视口容器穿透，子节点仍按命中规则接收（MyGo `ui/inputmore.go:114-148`）。Toaster 在视口列的内建 OnHover 用 `ts.hover` 暂停 Toast 计时（MyGo `ui/toast.go:127-129,354-373`）；本地 Toast 无 ActionButton/CloseButton 且默认卡片 `IgnoreInput(true)`，原本不会触发暂停；新增全屏可命中层会让 hover 出现并暂停 duration。为对齐上游 Toast 固定 `setTimeout`（`toast/methods.js:34-40`）且保证 false 能按期自动关闭，本轮把该视口暂停回调替换为无操作。
+
+### 243.2 实现
+
+- `ant-mobile/toast.go:44-54` toastConfig 增 `maskClickable bool`（bool 仍可比，编译期守卫/既有可比测试保留）；`:77-83` 新增 `ToastMaskClickable(b bool) ToastOption`（默认 true）。`:301` `Toast()` 初始化明确设 `maskClickable: true`，避免零值 bool 把默认 Toast 误变为阻断。
+- 传输：`toast.go:94-125` 保持 `toastTypeEncode` 的「position|kind」不变，新增 `toastTypeEncodeWithMask`：true 原编码、false 追加 `|block`；`toastMaskClickableFromType` 按后缀读出开关；`toastTypeDecode` 先 TrimSuffix 再按原规则拆 position/kind，旧「只写 kind」路径仍为 center+kind+可穿透；`:328` `Toast()` 写 Type。
+- viewport：`:155-171` 在既有 `.PassThrough(true)` 后 `viewport.OnHover(func(bool) {})` 覆盖 MyGo 的暂停回调（代码注释写明理由）。`:181` 解码 maskClickable；`:260-267` true 走原路径 root card+`IgnoreInput(true)`；`:269-288` false 时把原 `msg.Root` 变透明全屏 wrapper：`RoleNone`/空 Label/空 OnClick（MyGo 需要交互属性才参与命中），`Width(Fill)+Height(Fill)+Align(Center)+Justify(Center)`，原 animAttrs 放外层承接淡入淡出；内层新建 `Column().Role(RoleStatus).Label(msg.Title)`，复用原 `cardAttrs`（黑底70%、radius8、maxWidth204、padding/icon、Dynamic Top 位置偏移）与 content 子树。全屏层是 Toast 自身根，没有额外全局状态，随 ghost/卸载消失；视觉卡片与 RoleStatus 边界保持原样。
+
+### 243.3 实测与验证
+
+- 新增 `ant-mobile/uiux_toast_mask_clickable_test.go:12 TestUIUXMobileToastMaskClickableTruePassesPointer` Light390×300：`ToastMaskClickable(true)` 显式 true，默认 duration0 位于中心的 Toast 盖住背后按钮中心，仍 Click 背后成功 clicks=1，HasText 保留。既有无 Option 的 `TestToastMaskClickablePassesPointer` 也保持 PASS。
+- `:64 TestUIUXMobileToastMaskClickableFalseBlocksPointer` Light390×300，`ToastMaskClickable(false)+ToastDuration(2s)+ToastOnClose`：稳定后 `Find("阻隔提示")` 是卡片 84×46.5（<390×300），`AccessByRole(RoleStatus,"阻隔提示").Bounds` 与卡片矩形差<0.01；背后按钮中心在卡片内；基线(5,5) 与开启后相同（全屏层不染色），卡片左内边距采样点与基线不同（内层深色卡片仍画）；Click 背后被挡 err≠nil、clicks0；Advance 2s 等待动画结束后 ToastOnClose=1，再 Click 背后成功 clicks1（遮罩随 Toast 消失恢复；该路径也验证 hover 下 2s duration 仍会到期）。
+- `:154 TestUIUXMobileToastMaskClickableFalsePositions` Light390×300，maskClickable=false 的纯文字 Toast 在 top/center/bottom 的 Find 矩形中心Y=60/150/240（tol1.5）且矩形仍非全屏，证明 wrapper 把原 Top 动态偏移正确放到内层卡片。
+- `:199 TestUIUXMobileToastMaskTypeEncoding`：mask=true 编码与原 `toastTypeEncode` 完全一致；false 为 `plain+"|block"`；两者 decode 得到同一 position/kind 且 mask flag 正确；无分隔符旧 kind Type 按 true 兼容。
+- 新测单独 PASS `0.02s`/`0.02s`/`0.01s`/`0.00s`（包1.269s）；组合回归（新测+既有 Toast/A11y）PASS `1.493s`；samples/mobile `2.609s`、完整 ant-mobile `22.344s` PASS；gofmt、diff-check、vet、internal check、lint0 全过；apidiff 完整日志100行仅 Compatible 新增 ToastMaskClickable，无 Incompatible；docs 覆盖 `5.431s`；golden1556/16不变、无r235探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant26.059s、ant-mobile44.281s、samples55.581s、samples/mobile6.234s、docs/tutorial73.432s、habit-mobile17.288s、gallery10.761s、gallery-mobile4.514s、tools/docsite25.748s，其它包均ok）；第二次最终全仓全绿（ant26.576s、ant-mobile43.700s、samples48.151s、samples/mobile3.394s、docs/tutorial67.908s、habit-mobile9.595s、gallery7.549s、gallery-mobile2.775s、tools/docsite24.875s，其它包均ok）。
+
+### 243.4 边界
+
+- 仅新增 `ToastMaskClickable(bool)` 默认 true（无事件对象/坐标）；true 路径行为/视觉/透传/读屏保持；false 仅加透明全屏命中层拦截背后指针点击，保留原 Toast 卡片外观/位置/动画/RoleStatus/文案与固定 duration（不受 hover 暂停）。未改变 ToastIcon/ToastPositionOf/ToastDuration/ToastOnClose 或默认 Toast 透传。false 的更大选择范围是在 `toast.go` 的 Toast 自身根，随到期或被清除的 ghost 生命周期出现消失；未新增 ToastClear 按钮/键盘关闭/点击遮罩关闭等交互。
+- 上游 maskClickable=false 的 Mask 还 `disableBodyScroll:true`，MyGo 无 DOM body scroll 概念；本轮只实现并验证指针点击拦截，未验证/不声称完整滚动锁定（嵌套 ScrollView/wheel/touch 滚动另属引擎边界）；也未实现 maskStyle、maskClassName、stopPropagation 配置。
+- 为避免全屏命中层导致 MyGo 内建“指针在视口内暂停 Toast 时间”的新暂停，viewport 的 OnHover 暂停回调改为无操作（只影响 antmobile 安装的自绘 Toast 宿主；该宿主无 ActionButton/CloseButton，默认卡片 IgnoreInput=true 旧路径本就不能 hover 暂停）；未提供 ActionButton/CloseButton 或通用 ui.ToastViewportBase 的其它能力。
+- 未测 Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、带 Icon/Loading/description 的 false Toast（测试仅纯文字）、窄宽/长文案/换行/maxHeight overflow、top/bottom 位置下多文本、ToastClear 强制关闭 false、多个 Toast 并存/不同 key/覆盖同一 key、嵌套 ScrollView/wheel/touch 滚动锁定、真实窗口/多窗口/真实指针与触摸、键盘 Tab/Escape/读屏遍历、ReduceMotion、入场退场中间帧/ghost 移除时序、连续重建/多实例。测试仅 Light390×300，无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。

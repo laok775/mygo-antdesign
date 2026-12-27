@@ -42,11 +42,12 @@ const (
 type ToastOption func(*toastConfig)
 
 type toastConfig struct {
-	kind        ToastKind
-	position    ToastPosition
-	duration    time.Duration // 默认 2s；显式 0 表示不自动关闭（antd-mobile duration: 0）
-	durationSet bool
-	key         string
+	kind          ToastKind
+	maskClickable bool
+	position      ToastPosition
+	duration      time.Duration // 默认 2s；显式 0 表示不自动关闭（antd-mobile duration: 0）
+	durationSet   bool
+	key           string
 	// hooks 用指针承载回调：toastConfig 是 ToastOption 签名里出现的非导出
 	// 类型，必须保持可比（apidiff 对旧基线不能报 toastConfig incompatible）。
 	hooks *toastHooks
@@ -73,6 +74,14 @@ func ToastOnClose(fn func()) ToastOption {
 // ToastIcon 设置图标类型（success / fail / loading）。
 func ToastIcon(k ToastKind) ToastOption { return func(c *toastConfig) { c.kind = k } }
 
+// ToastMaskClickable 设置 Toast 显示期间背后指针是否可点击穿透（对应
+// antd-mobile maskClickable，默认 true）。true 保持现有默认：整张提示不拦截
+// 背后指针；false 时显示透明全屏遮罩，提示存在期间拦截背后点击，消失后恢复。
+// 不改变提示外观、位置、动画与读屏 RoleStatus。
+func ToastMaskClickable(b bool) ToastOption {
+	return func(c *toastConfig) { c.maskClickable = b }
+}
+
 // ToastPositionOf 设置显示位置（top / center / bottom，默认 center）。
 func ToastPositionOf(p ToastPosition) ToastOption { return func(c *toastConfig) { c.position = p } }
 
@@ -82,6 +91,8 @@ func ToastDuration(d time.Duration) ToastOption {
 	return func(c *toastConfig) { c.duration, c.durationSet = d, true }
 }
 
+const toastMaskBlockedSuffix = "|block"
+
 // toastTypeEncode / toastTypeDecode 把位置与图标类型打包进 MyGo
 // ui.Toast.Type 字符串传递（"position|kind"）：MyGo 的 Toast 只有一个自由
 // 字符串字段，视口渲染时需要同时拿到两者。编码格式只在本包内成对使用，
@@ -90,7 +101,22 @@ func toastTypeEncode(pos ToastPosition, kind ToastKind) string {
 	return string(pos) + "|" + string(kind)
 }
 
+// toastTypeEncodeWithMask 在默认两段编码后追加 "|block" 表示 maskClickable=false；
+// true 时保持原编码不变，旧 UI.Toast.Type 只写 kind 的兼容路径不变。
+func toastTypeEncodeWithMask(pos ToastPosition, kind ToastKind, maskClickable bool) string {
+	s := toastTypeEncode(pos, kind)
+	if !maskClickable {
+		return s + toastMaskBlockedSuffix
+	}
+	return s
+}
+
+func toastMaskClickableFromType(typ string) bool {
+	return !strings.HasSuffix(typ, toastMaskBlockedSuffix)
+}
+
 func toastTypeDecode(typ string) (ToastPosition, ToastKind) {
+	typ = strings.TrimSuffix(typ, toastMaskBlockedSuffix)
 	if i := strings.IndexByte(typ, '|'); i >= 0 {
 		return ToastPosition(typ[:i]), ToastKind(typ[i+1:])
 	}
@@ -137,27 +163,37 @@ func installToastViewport() {
 			s.Align(s.Center),
 			s.Justify(s.Center),
 		).PassThrough(true)
+		// 本地 Toast 无 ActionButton/CloseButton；默认卡片 IgnoreInput(true)
+		// 下本来不会产生 hover。maskClickable=false 的全屏拦截根会出现在
+		// 指针下，触发 MyGo 视口内建的 hover 暂停计时；antd-mobile Toast 的
+		// duration 是固定 setTimeout，不会因悬停暂停。这里把视口暂停回调
+		// 替换为无操作，保持自动关闭语义（默认穿透路径不变）。
+		viewport.OnHover(func(bool) {})
 	}, func(msg ui.ToastParts) {
 		c := ui.Current()
 		tok := tokenOf(c)
 		if tok == nil {
 			tok = fallbackToken
 		}
-		// Type 编码 "position|kind"（由 Toast() 经 toastTypeEncode 写入）。
+		// Type 编码 "position|kind[|block]"（由 Toast() 经
+		// toastTypeEncodeWithMask 写入；block 表示 maskClickable=false）。
 		pos, kind := toastTypeDecode(msg.Type)
+		maskClickable := toastMaskClickableFromType(msg.Type)
 		sizeReader := c.Size()
 		bg := overlayBlack(0.7)
 		fg := pureWhite
 		hasIcon := kind == ToastSuccess || kind == ToastFail || kind == ToastLoading
 
 		root := msg.Root
-		attrs := []s.Attr{
+		cardAttrs := []s.Attr{
 			s.Position(s.Relative),
 			s.Background(bg),
 			s.Radius(dip8),
 			s.MaxWidth(dip204),
 			s.Shrink(0),
 			s.Overflow(s.Clip),
+		}
+		animAttrs := []s.Attr{
 			// antd-mobile 5.43.0 toast.js 经 Mask 的 react-spring opacity
 			// （mass 1 / tension 250 / friction 30 / precision .01）淡入淡出，
 			// rest 后才 destroyOnClose。maskSpring 与 Mask/Popup 同参；
@@ -167,17 +203,17 @@ func installToastViewport() {
 			s.Exit(s.Opacity(0)),
 		}
 		if hasIcon {
-			attrs = append(attrs,
+			cardAttrs = append(cardAttrs,
 				s.Direction(s.Vertical),
 				s.Align(s.Center),
 				s.Padding(dip35, dip12),
 				s.MinWidth(dip150),
 			)
 		} else {
-			attrs = append(attrs, s.Padding(dip12), s.MinWidth(0))
+			cardAttrs = append(cardAttrs, s.Padding(dip12), s.MinWidth(0))
 		}
 		// 位置：视口垂直居中，按 20% / 80% 相对偏移（antd top 20%/80% + translateY(-50%)）。
-		attrs = append(attrs, s.Dynamic(func() s.Attr {
+		cardAttrs = append(cardAttrs, s.Dynamic(func() s.Attr {
 			h := sizeReader.Get().Height
 			switch pos {
 			case ToastPositionTop:
@@ -187,12 +223,7 @@ func installToastViewport() {
 			}
 			return s.Top(0)
 		}))
-		root.Style(attrs...)
-		// antd-mobile Toast 默认 maskClickable=true：遮罩 pointer-events:none，
-		// 整张提示不拦截背后点击（仍保留 RoleStatus 给读屏朗读）。IgnoreInput
-		// 让卡片及其文字一起透传指针；只为视觉的 Toast 不承载可交互按钮。
-		root.IgnoreInput(true)
-		root.Children(func() {
+		content := func() {
 			switch kind {
 			case ToastSuccess:
 				iconBox := ui.Box().Style(s.MarginBottom(dip8), s.Align(s.Center), s.Justify(s.Center))
@@ -226,6 +257,35 @@ func installToastViewport() {
 					s.TextAlign(s.Center),
 				)
 			}
+		}
+		if maskClickable {
+			root.Style(append(cardAttrs, animAttrs...)...)
+			// antd-mobile Toast 默认 maskClickable=true：遮罩 pointer-events:none，
+			// 整张提示不拦截背后点击（仍保留 RoleStatus 给读屏朗读）。IgnoreInput
+			// 让卡片及其文字一起透传指针；只为视觉的 Toast 不承载可交互按钮。
+			root.IgnoreInput(true)
+			root.Children(content)
+			return
+		}
+		// maskClickable=false：上游 Mask 为全屏透明 pointer-events:auto 拦截层
+		// （toast.js:51-62）。MyGo 视口自身 PassThrough(true)，故须让本 Toast
+		// 的根铺满窗口吃掉背后指针；内部卡片复用原视觉属性并保留原 RoleStatus，
+		// 根改为 RoleNone 免读屏把全屏拦截层当成 status。全屏层随 Toast 的
+		// 入场/退场与卸载一起出现、消失，不保存额外全局状态。
+		// MyGo 只把带交互属性的元素当作命中目标；空 OnClick 让透明根吃掉
+		// 背后指针（RoleNone 保持读屏树只见内层卡片，不产生读屏节点）。
+		root.Role(ui.RoleNone).Label("").OnClick(func() {})
+		root.Style(append([]s.Attr{
+			s.Position(s.Relative),
+			s.Width(s.Fill),
+			s.Height(s.Fill),
+			s.Align(s.Center),
+			s.Justify(s.Center),
+		}, animAttrs...)...)
+		root.Children(func() {
+			card := ui.Column().Role(ui.RoleStatus).Label(msg.Title)
+			card.Style(cardAttrs...)
+			card.Children(content)
 		})
 	})
 }
@@ -238,7 +298,7 @@ func installToastViewport() {
 // duration 到时自动消失；ToastClear 关闭全部。未调用 Apply 时惰性安装默认
 // 宿主（首次 Toast 前补装）。
 func Toast(title string, opts ...ToastOption) {
-	cfg := toastConfig{duration: 2 * time.Second, position: ToastPositionCenter}
+	cfg := toastConfig{duration: 2 * time.Second, position: ToastPositionCenter, maskClickable: true}
 	for _, o := range opts {
 		if o != nil {
 			o(&cfg)
@@ -265,7 +325,7 @@ func Toast(title string, opts ...ToastOption) {
 	c.AddToast(ui.Toast{
 		ID:      key,
 		Title:   title,
-		Type:    toastTypeEncode(cfg.position, cfg.kind),
+		Type:    toastTypeEncodeWithMask(cfg.position, cfg.kind, cfg.maskClickable),
 		Timeout: timeout,
 		OnClose: onClose,
 	})
