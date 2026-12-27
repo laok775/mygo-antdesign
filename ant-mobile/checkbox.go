@@ -71,6 +71,23 @@ func checkIconBox(tok *MobileToken, state func() (checked, indeterminate bool), 
 	return box
 }
 
+// checkIcon selects the default 22px check/radio box or a custom icon builder.
+// The custom builder runs inside ui.Dynamic so its checked/indeterminate
+// arguments follow the same state the default icon renders from.
+func checkIcon(tok *MobileToken, state func() (checked, indeterminate bool), disabled func() bool, custom func(checked, indeterminate bool) ui.Element) ui.Element {
+	if custom == nil {
+		return checkIconBox(tok, state, disabled)
+	}
+	box := ui.Box().Style(s.FontSize(checkboxSize))
+	box.Children(func() {
+		ui.Dynamic(func() {
+			checked, ind := state()
+			custom(checked, ind)
+		})
+	})
+	return box
+}
+
 // checkRow 构造勾选/单选行（图标 + 文字）。row 本身是可聚焦的复选框 / 单选
 // 按钮语义（Role + Checked + 键盘 Enter/Space 激活），不只靠父容器代理点击；
 // 读屏名称默认取子文本，显式 AriaLabel 时覆盖。
@@ -129,6 +146,7 @@ type checkConfig struct {
 	label         string
 	indeterminate bool
 	block         bool
+	icon          func(checked, indeterminate bool) ui.Element
 }
 
 // CheckboxDisabled 禁用。
@@ -144,6 +162,15 @@ func CheckboxIndeterminate(b bool) CheckboxOption {
 
 // CheckboxBlock 块级显示（撑满行宽）。
 func CheckboxBlock(b bool) CheckboxOption { return func(c *checkConfig) { c.block = b } }
+
+// CheckboxIcon 自定义图标（对应 antd-mobile Checkbox icon；builder 接收
+// checked 与 indeterminate，在 ui.Dynamic 中调用随二者更新）。nil builder
+// 回落默认 22px 圆框/勾/半选图标；自定义时仅替换图标槽，容器设 22px
+// font-size，不自动套默认图标的主色/灰化样式（文字禁用40%仍保留），
+// 不改变 label/间距/Role/Checked/AccessMixed/点击/回调。
+func CheckboxIcon(fn func(checked, indeterminate bool) ui.Element) CheckboxOption {
+	return func(c *checkConfig) { c.icon = fn }
+}
 
 // CheckboxAriaLabel 无障碍朗读名。
 func CheckboxAriaLabel(label string) CheckboxOption { return func(c *checkConfig) { c.label = label } }
@@ -169,9 +196,10 @@ func Checkbox(checked *ui.Signal[bool], label string, opts ...CheckboxOption) ui
 	}
 	el := checkRow(tok, label, cfg.label, ui.RoleCheckBox,
 		func() bool { return checked.Get() }, cfg.disabled, cfg.block, func() ui.Element {
-			return checkIconBox(tok,
+			return checkIcon(tok,
 				func() (bool, bool) { return checked.Get(), cfg.indeterminate },
 				func() bool { return cfg.disabled },
+				cfg.icon,
 			)
 		}, func() {
 			checked.Set(!checked.Get())

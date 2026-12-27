@@ -30,6 +30,21 @@ func RadioAriaLabel(label string) RadioOption { return func(c *checkConfig) { c.
 // 紧凑排布，不承诺让每项占满整行。
 func RadioBlock(b bool) RadioOption { return func(c *checkConfig) { c.block = b } }
 
+// RadioIcon 自定义图标（对应 antd-mobile Radio icon；builder 接收 checked，
+// 在 ui.Dynamic 中调用随选中状态更新）。nil builder 回落默认 22px 圆框/
+// 主色勾图标；自定义时仅替换图标槽，容器设 22px font-size，不自动套默认
+// 图标的主色/灰化样式（文字禁用40%仍保留），不改变 label/间距/Role/
+// Checked/点击/回调。
+func RadioIcon(fn func(checked bool) ui.Element) RadioOption {
+	return func(c *checkConfig) {
+		if fn == nil {
+			c.icon = nil
+			return
+		}
+		c.icon = func(checked, _ bool) ui.Element { return fn(checked) }
+	}
+}
+
 // Radio 受控单选项（与 Checkbox 同形态；选中值由 int 信号给出，本项是否
 // 选中由 checked 参数判断）：
 //
@@ -52,9 +67,10 @@ func Radio(selected *ui.Signal[int], value int, label string, opts ...RadioOptio
 	}
 	return checkRow(tok, label, cfg.label, ui.RoleRadio,
 		func() bool { return selected.Get() == value }, cfg.disabled, cfg.block, func() ui.Element {
-			return checkIconBox(tok,
+			return checkIcon(tok,
 				func() (bool, bool) { return selected.Get() == value, false },
 				func() bool { return cfg.disabled },
+				cfg.icon,
 			)
 		}, func() {
 			if selected.Get() == value {
