@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Round 176：ant-mobile NoticeBar 每段跑马灯时长取整到整秒对齐 notice-bar.js（旧精确线速小数秒；定时器回归）（2026-12-27，goal round 176）
+
+- **对照/发现**：antd `notice-bar.js:13-14`默认delay2000ms/speed50px/s；`:46-53`首轮distance=text.offsetWidth、后续container.offsetWidth+text.offsetWidth；`:55` `transitionDuration=${Math.round(distance/speed)}s`→每段整秒，`:56`滚到-textWidth，CSS linear。本地默认/距离/方向/linear已对但用精确线速小数秒。NextTimer探针：repeat12首轮32.368s→应32s、后续39.168→39s；plain首轮13.768→14s、后续20.584→21s，偏差-0.368～+0.416s。
+- **实现**：`ant-mobile/noticebar.go:24-31`新增内部`marqueeDuration(distancePx)`：`time.Duration(math.Round(distancePx/(marqueeSpeedPxPerMs*1000)))*time.Second`，加`math`导入；`:173-177`用同一distance算`dur:=marqueeDuration(dist)`。不改2s延迟、50px/s基准、首轮/后续瞬移起点终点、linear、循环、RM、关闭清理/外观/API。
+- **验证**：新增`uiux_noticebar_motion_test.go:21 TestUIUXMobileNoticeBarScrollDurations`表驱动repeat12/plain，读NextTimer首轮约32/14s、后两轮各约39/21s；Tester剩余量给±100ms帧步余量（旧偏368/232ms仍红）。红灯`.audit/r186-noticebar-formal-before.log`；修复后新测+既有TestNoticeBar/CloseStopsMarqueeTimer/CloseButton全PASS（`.audit/r186-noticebar-formal.log`）。r185/r186临时probe已删。
+- **门禁/边界**：完整ant-mobile PASS26.649s；gofmt/vet/internal check/lint0/apidiff/docsite覆盖过；golden1556+16预期不变；第一次最终全仓全绿（ant27.835s、ant-mobile50.902s、samples64.969s、docs/tutorial83.762s、habit-mobile21.331s、gallery9.240s等），第二次最终全仓全绿（ant31.910s、ant-mobile49.526s、samples64.343s、docs/tutorial88.135s、habit-mobile14.481s等）。仅Light390×120默认字体两条长中文公告定时器；不改文本测量/运行时resize-mutation/新增delay-speed选项/API；Dark/Compact/RM等未逐帧。另复核未改Passcode caret(MyGo原生)、Mask clamp(过冲0.000081不可见/像素384ms量化)、Notification共享容器600+200ms；旧backlog保留，goal active，审计§184。
+
 ### Round 175：ant-mobile Skeleton 扫光逐周期对齐 CSS ease（1.4s infinite；旧为线性相位；像素重心回归）（2026-12-27，goal round 175）
 
 - **对照/发现**：antd `skeleton.css:11-14` animated背景`background-size:400% 100%`、`animation:adm-skeleton-loading 1.4s ease infinite`；`:32-39` background-position100%→0%，CSS ease(.25,.1,.25,1)每周期作用。本地`skeleton.go:54`旧`phase=UnixMilli()%1400/1400`线性推进高光带；1.4s周期/颜色/几何/ReduceMotion对，曲线错。Tester虚拟时钟Light300×100单块实测重心：raw.1886旧42.49px→新59.42px；raw.2464旧53.52→106.00；raw.3043旧69.90→162.32；raw.3621旧89.85→197.85；raw.4200旧115.00→216.18。

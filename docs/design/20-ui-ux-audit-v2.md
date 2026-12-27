@@ -4472,3 +4472,24 @@
 
 - 本轮仅改Skeleton扫光（含Cascader/CascaderView loading共用的`skeletonBlock`）的逐周期ease相位；不改时长/颜色/几何/ReduceMotion；不改SpinLoading/DotLoading/Switch loading-rotate（已核对分别为linear/既定逻辑，不动）。未改其它CSS动画或API。
 - 实证仅Light300×100默认字体、直接单个titleless块，25个离散步采样（不声称逐浏览器像素/曲线每点）。Dark/Compact/HighContrast/自定义主题/RTL/自定义DPI、头像组合/长列表、动态主题切换未另逐帧；ReduceMotion仅测此块静止。旧backlog（Notification容器、Menu inline、ghost退场内容子树、Tooltip离开延迟、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、Mask/ScrollMask、其它未移植API等）保留，整体goal active。
+
+## 184. Round 176：ant-mobile NoticeBar 每段跑马灯时长取整到整秒对齐 notice-bar.js（旧精确线速小数秒；定时器回归）（2026-12-27，goal round 176）
+
+### 184.1 对照、真实发现
+
+- antd-mobile 5.43.0 `notice-bar.js:13-14` 默认 `delay:2000`、`speed:50`；`start()` 中 `initial` 首轮瞬移到 `translateX(0)`、后续瞬移到 `translateX(container.offsetWidth)`（`:46-52`），`distance = initial ? text.offsetWidth : container.offsetWidth + text.offsetWidth`（`:53`），`:55` 设置 `transitionDuration = Math.round(distance / speed) + 's'`，再滚到 `translateX(-text.offsetWidth)`（`:56`）；`notice-bar.css:61` 保持 linear。即每段时长**四舍五入到整秒**，不是按精确小数秒匀速；首轮 distance 只算文本宽，后续才加容器宽。
+- 本地 `noticebar.go` 原先默认2s延迟、线速50px/s、首轮/后续距离、方向、linear与循环都已对齐，但 `dur = dist / marqueeSpeedPxPerMs * ms` 保留分数秒。Tester.NextTimer 探针（Light390×120默认字体，读取帧步剩余的下一轮定时器）：`strings.Repeat("很长的活动公告内容",12)` 首轮32.368s、后续39.168s，上游整秒应32s/39s；另一条368字左右的长公告首轮13.768s、后续20.584s，上游应14s/21s。偏差约−0.368s～+0.416s，属于每段动画时长偏差，不是速度曲线或循环中断。
+
+### 184.2 实现
+
+- `ant-mobile/noticebar.go:24-31` 新增内部 `marqueeDuration(distancePx float64) time.Duration`：`time.Duration(math.Round(distancePx/(marqueeSpeedPxPerMs*1000)))*time.Second`，直接对应 `notice-bar.js:55` 的 `Math.round(distance/speed)` 秒；新增 `math` import。`:173-177` 仍以首轮 `tw`、后续 `float64(bw)+float64(tw)` 为distance，再 `dur := marqueeDuration(dist)`。不改默认2s延迟、50px/s基准、瞬移动画起点/终点、linear、循环调度、关闭定时器清理、ReduceMotion、wrap/颜色/图标/API。
+
+### 184.3 回归与验证
+
+- 新增 `ant-mobile/uiux_noticebar_motion_test.go:21 TestUIUXMobileNoticeBarScrollDurations`，表驱动两条长公告，读取 `tt.NextTimer()`：首轮应约32s/14s，后续两轮各约39s/21s；因 Tester 帧步进后读到的是剩余量，断言给±100ms时钟余量（旧值偏368/232ms仍红，非恒真）。修复前红灯日志 `.audit/r186-noticebar-formal-before.log`: `首轮 transitionDuration=32.368s want上游整秒32s`、`13.768s want14s`；修复后同测PASS（31.984s/13.984s等16ms帧步余量内）。既有 `TestNoticeBar`、`TestNoticeBarCloseStopsMarqueeTimer`、`TestNoticeBarCloseButton` 全PASS；`.audit/r186-noticebar-formal.log`。临时 `r186_noticebar_motion_probe_test.go` 与 `r185_mask_spring_probe_test.go` 已删。
+- 完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS26.649s。gofmt clean、git diff --check、go vet、go run ./internal/check、golangci-lint 0 issues、ant/ant-mobile apidiff无本轮变化、docsite覆盖通过；未改示例/静态布局，golden桌面1556/移动16不变。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant27.835s、ant-mobile50.902s、samples64.969s、samples/mobile9.123s、docs/tutorial83.762s、habit-mobile21.331s、gallery9.240s、gallery-mobile7.718s，其它包均ok）；第二次最终全仓全绿（ant31.910s、ant-mobile49.526s、samples64.343s、samples/mobile3.673s、docs/tutorial88.135s、habit-mobile14.481s、gallery9.074s、gallery-mobile3.396s，其它包均ok）。
+
+### 184.4 边界
+
+- 本轮仅改滚动 NoticeBar 每段 transition 时长的秒级取整；不改文本测量/子像素宽度处理（上游 offsetWidth 为整数DOM测量，本地保留自身实测浮点宽作为distance输入）、不实现运行时 resize/mutation 后重新启动（既有挂载时一次决定边界）、不新增上游 delay/speed/speed自定义。实证仅Light390×120默认字体两条长中文公告的定时器读数，未逐帧测滚动像素位置/速度；Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/极窄容器下四舍五入为0s等未另测。`scroll=false`、wrap、关闭行为及API不变。
+- 本轮另行复核但未改：Passcode caret-blink是MyGo文本编辑器原生530ms切换/30s后常亮，不可在本地不改上游下替换；Mask `clamp:true` 的裸spring最大数值过冲约0.000081（Popup/Toast等250/30）或近无过冲（Tabs默认170/26），且Popup遮罩像素在约384ms已量化到背景静态，可见收益不足未改（`.audit/r185-mask-spring-probe.log`、`.audit/r185-popup-mask-pixels.log`）；桌面Notification list-content 600ms+200ms delay需要共享容器架构，本地每卡独立自算绝对位置，未做。上述与旧backlog（Notification容器、Menu inline、ghost退场内容子树、Tooltip离开延迟、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体goal active。

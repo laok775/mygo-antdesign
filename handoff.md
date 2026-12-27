@@ -676,6 +676,13 @@
 - **验证**：`go test ./ant -run Progress -count=1`、`go test ./ant-mobile -count=1`（含 Progress success/渐变与 16 张 mobile golden）通过；gofmt、git diff --check 干净。docs20 §117、CHANGELOG Round109。无 golden/API/行为变化。
 - **仍保留**：Notification 600ms/200ms 容器高度、Menu 几何（本地无独立 Menu 状态）、ghost 退场内容子树、ReduceMotion 等旧 backlog 不变；整体 goal active。
 
+### Round 176（goal round 176，2026-12-27 15:xx）
+
+- **发现**：上游`notice-bar.js:53-56`每段时长`Math.round(distance/speed)s`整秒，首轮distance=text宽、后续=container+text宽；本地noticebar.go用精确线速小数秒。NextTimer探针repeat12首轮32.368s/后续39.168s vs整秒32/39，plain13.768/20.584 vs14/21（帧步剩余读数）。
+- **实现**：`noticebar.go:24-31`新增内部`marqueeDuration`：`math.Round(distancePx/(marqueeSpeedPxPerMs*1000))*time.Second`，加math import；`:173-177`调用。默认2s/50px/s/首轮后续距离/方向/linear/循环/RM/关闭清理/API不变。
+- **验证**：新增`uiux_noticebar_motion_test.go:21 TestUIUXMobileNoticeBarScrollDurations`，NextTimer断言首轮32/14s、后两轮39/21s，±100ms容差；旧红灯`.audit/r186-noticebar-formal-before.log`，修复后+既有NoticeBar三测PASS `.audit/r186-noticebar-formal.log`。r185/r186探针已删。
+- **门禁/边界**：完整ant-mobile PASS26.649s；gofmt/vet/internal check/lint0/apidiff无变化/docsite覆盖过；golden1556+16预期不变；第一次最终全仓全绿（ant27.835s、ant-mobile50.902s、samples64.969s、docs/tutorial83.762s、habit-mobile21.331s、gallery9.240s等），第二次最终全仓全绿（ant31.910s、ant-mobile49.526s、samples64.343s、docs/tutorial88.135s、habit-mobile14.481s等）。仅Light390×120默认字体两条长公告定时器；未做resize/新增delay-speed选项/文本宽整数化；Dark/Compact/RM等未逐帧。另复核未改caret(MyGo原生)、Mask clamp(数值过冲0.000081不可见)、Notification 600+200容器(需共享容器)；旧backlog保留，goal active，审计§184。
+
 ### Round 175（goal round 175，2026-12-27 15:xx）
 
 - **发现**：antd `skeleton.css:11-14` `animation:adm-skeleton-loading 1.4s ease infinite`，keyframes background-position100%→0；本地skeleton.go:54旧phase=UnixMilli()%1400/1400线性推进，时长/ReduceMotion对但相位缺ease(.25,.1,.25,1)。实测同raw相位高光重心旧/新：.1886 42.49→59.42px；.2464 53.52→106.00；.3043 69.90→162.32；.3621 89.85→197.85；.4200 115.00→216.18。

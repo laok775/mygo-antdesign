@@ -1,6 +1,7 @@
 package antmobile
 
 import (
+	"math"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -19,6 +20,15 @@ import (
 // marqueeSpeedPxPerMs 跑马灯线速 50px/s（notice-bar.css 滚动动画的节拍，
 // antd-mobile 用 content 滚动速度折算），单位 px/ms。
 const marqueeSpeedPxPerMs = float64(0.05)
+
+// marqueeDuration 对齐 notice-bar.js:55 的
+// `transitionDuration = Math.round(distance / speed) + 's'`（speed 默认
+// 50px/s）：每段时长四舍五入到整秒。首轮 distance=文本宽，后续为
+// 容器宽+文本宽（:46-56）；本地原先用精确线速得到带小数秒的时长。
+func marqueeDuration(distancePx float64) time.Duration {
+	speedPxPerSecond := marqueeSpeedPxPerMs * 1000
+	return time.Duration(math.Round(distancePx/speedPxPerSecond)) * time.Second
+}
 
 // NoticeBarOption 定制公告栏。
 type NoticeBarOption func(*noticeBarConfig)
@@ -162,9 +172,9 @@ func NoticeBar(content string, opts ...NoticeBarOption) ui.Element {
 								}
 								dist := float64(tw)
 								if fromRight {
-									dist = float64(bw + tw)
+									dist = float64(bw) + float64(tw)
 								}
-								dur := time.Duration(dist / marqueeSpeedPxPerMs * float64(time.Millisecond))
+								dur := marqueeDuration(dist)
 								slide.Animate(-tw, ui.Animation{Duration: dur, Ease: ui.Linear})
 								cycle(true, dur)
 							})
