@@ -319,14 +319,15 @@ func rateOf[T rateValue](value *ui.Signal[T], opts ...RateOption) ui.Element {
 type SliderOption func(*sliderConfig)
 
 type sliderConfig struct {
-	lo       float64
-	hi       float64
-	hasRange bool
-	step     float64
-	disabled bool
-	onChange func()
-	label    string
-	ticks    bool
+	lo        float64
+	hi        float64
+	hasRange  bool
+	step      float64
+	disabled  bool
+	onChange  func()
+	label     string
+	ticks     bool
+	fillColor s.Color
 }
 
 // SliderRange 滑块取值区间（默认 0–100）。
@@ -347,9 +348,13 @@ func SliderOnChange(fn func()) SliderOption { return func(c *sliderConfig) { c.o
 func SliderAriaLabel(label string) SliderOption { return func(c *sliderConfig) { c.label = label } }
 
 // SliderTicks 显示轨道刻度点（antd-mobile Slider ticks，默认 false）。
-// 点在区间内按步长含端点等距分布；≤当前值的点为 Primary，其余为 FillContent。
+// 点在区间内按步长含端点等距分布；≤当前值的点为 fill 色（默认 Primary），其余为 FillContent。
 // 仅在 step>0、区间有效且点数不超过1001时显示；不改变吸附/拖动/键盘/信号。
 func SliderTicks(b bool) SliderOption { return func(c *sliderConfig) { c.ticks = b } }
+
+// SliderFillColor 覆盖填充/激活刻度/thumb 图标色（antd-mobile Slider --fill-color，
+// 默认主题 Primary）。零值回落默认；轨道与未激活刻度仍用 FillContent。
+func SliderFillColor(c s.Color) SliderOption { return func(cfg *sliderConfig) { cfg.fillColor = c } }
 
 // Slider 受控滑块（值由信号绑定，范围走 Option）：
 //
@@ -369,6 +374,10 @@ func Slider(value *ui.Signal[float64], opts ...SliderOption) ui.Element {
 	tok := tokenOf(c)
 	if tok == nil {
 		tok = fallbackToken
+	}
+	fillColor := cfg.fillColor
+	if fillColor == (s.Color{}) {
+		fillColor = tok.Primary
 	}
 	lo, hi := float64(0), float64(100)
 	if cfg.hasRange {
@@ -414,7 +423,7 @@ func Slider(value *ui.Signal[float64], opts ...SliderOption) ui.Element {
 		fillW := w * f
 		if fillW > 0 {
 			fill := ui.Rect{X: x0, Y: trackY, W: fillW, H: trackH}
-			p.Fill(fill, tok.Primary, 3)
+			p.Fill(fill, fillColor, 3)
 			if cfg.disabled {
 				p.Fill(fill, pureWhite.Alpha(0.6), 3)
 			}
@@ -426,7 +435,7 @@ func Slider(value *ui.Signal[float64], opts ...SliderOption) ui.Element {
 			tc := tok.FillContent
 			active := t.value <= value.Peek()
 			if active {
-				tc = tok.Primary
+				tc = fillColor
 			}
 			p.Fill(tr, tc, 3.5)
 			if cfg.disabled && active {
@@ -443,9 +452,9 @@ func Slider(value *ui.Signal[float64], opts ...SliderOption) ui.Element {
 		p.Shadow(thumb, 14, 0, 2, 5, 0, overlayBlack(shadowAlpha))
 		p.Fill(thumb, tok.TextLightSolid, 14)
 		// 12×12 ThumbIcon（24 viewBox：三根圆角竖条，scale 0.5）。
-		iconColor := tok.Primary
+		iconColor := fillColor
 		if cfg.disabled {
-			iconColor = tok.Primary.Alpha(0.4)
+			iconColor = fillColor.Alpha(0.4)
 		}
 		ix, iy := cx-6, cy-6
 		p.Fill(ui.Rect{X: ix + 5, Y: iy, W: 2, H: 12}, iconColor, 1)

@@ -5311,5 +5311,32 @@
 
 ### 217.4 边界
 
-- 只新增 `SliderTicks(bool)`；不新增 marks/文字标签、popover/residentPopover、icon、fill-color、onAfterChange，也不提供双柄 range 选择（本地 Slider 为单值信号）。ticks 只视觉显示，不改变本地既有 Step 吸附；step≤0、非有限/无效区间或超过1000段时静默不显示刻度。未对极密点数绘制性能、动态 Option 变化等做额外优化或测试。
+- 只新增 `SliderTicks(bool)`；不新增 marks/文字标签、popover/residentPopover、icon、fill-color、onAfterChange，也不提供双柄 range 选择（本地 Slider 为单值信号）。ticks 只视觉显示，不改变本地既有 Step 吸附；step≤0、非有限/无效区间或超过1000段时静默不显示刻度。未对极密点数绘制性能、动态 Option 变化等做额外优化或测试。（注：Round210 §218 已新增 `SliderFillColor(s.Color)`，激活刻度改用 fill 色；此处 fill-color/icon 边界仅指 Round209 当轮。）
 - 未测 Dark/Compact/HighContrast/自定义主题 token 变化、RTL/RM/DPR、其它区间/步长/小数步长/非有限或越界信号值、>1000段或不显示守卫分支、禁用后的点击键盘、连续拖动/键盘更多键、众多刻度重叠 thumb 的所有位置、其它宽度/字号/背景。测试仅 Light 300×60、Range(0,20)、Step5、值0/10/20 与一次禁用、一次点击及 Home/Right；无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 218. Round 210：ant-mobile Slider 补齐 fill-color（新 Option SliderFillColor(s.Color)；默认 Primary；同步填充/激活刻度/thumb 图标；零色回落；禁用叠层/几何/交互不变）（2026-12-27，goal round 210）
+
+### 218.1 对照、真实发现
+
+- antd-mobile 5.43.0 `slider/slider.css:2` 根级 `--fill-color: var(--adm-color-primary)`；`:23` `.adm-slider-fill` 背景 fill-color；`:41` `.adm-slider-tick-active` 背景 fill-color；`:52` `.adm-slider-thumb` 的 `color: var(--fill-color)`，而 `thumb-icon.js` 的 `<g fill="currentColor">` 使用当前色（`thumb.js:48-53` 默认 ThumbIcon），因此 fill、激活刻度与默认 thumb 图标三处均随 `--fill-color`。`:45-55` 的填充/图标几何、禁用白叠层（fill/active tick 的 ::after rgba(255,255,255,0.6)、thumb-icon opacity .4）与 7×7 刻度等均已有本地基准。
+- 本轮前本地 `ant-mobile/numeric.go` 的 fill（`:426` 旧行）、激活刻度（`:438` 旧行）、thumb icon（`:455-457` 旧行）三处均用 `tok.Primary`，没有颜色入口；上一轮 §217 补了 ticks 并把 fill-color 记为待补。本轮只补这个独立颜色缺口。
+
+### 218.2 实现
+
+- `ant-mobile/numeric.go:330` sliderConfig 增 `fillColor s.Color`；`:355-357` 新 Option `SliderFillColor(c s.Color)`（对应 antd-mobile Slider `--fill-color`；零值/未传回落主题 Primary）。`:378-381` 在 tok 回退后计算 `fillColor := cfg.fillColor`，等于零值时用 `tok.Primary`；最后一次传入生效。
+- `ant-mobile/numeric.go:426` 填充用 fillColor；`:438` 激活刻度用 fillColor；`:455-457` thumb 12×12 图标用 fillColor，禁用时 `fillColor.Alpha(0.4)`。轨道与未激活刻度仍 `tok.FillContent`；disabled 的既有白 .6 叠层（填充/激活刻度）与其后的 thumb 阴影/图标 alpha 计算保持不变。几何、3px轨道、7×7刻度、thumb 28px、ticks 生成守卫、Step 吸附/拖动/键盘/读屏/信号均不改。示例 `samples/mobile/demos_official.go:511` SliderOfficial 显式加 `SliderFillColor(antmobile.Light().Primary)`（下一行仍 SliderTicks(false)），覆盖导出且默认整图不变。
+
+### 218.3 实测与验证
+
+- `ant-mobile/uiux_slider_fill_color_test.go:11 TestUIUXMobileSliderFillColor`（Light、300×60、Range(0,20)、Step5、Ticks(true)、值10）：未传、`SliderFillColor(Light().Primary)`、`SliderFillColor(s.Color{})` 三者整图 `bytes.Equal`；默认精确 Primary 像素426。
+- 红色 `s.RGB(255,0,0)`：全图精确 Primary=0，精确 red=426（与默认 Primary 数相同，等量替换）；填充中心(30,14)、激活刻度(82,12)、thumb 图标(150,10) 均为精确红；未激活刻度(218,12)/(286,12) 仍 FillContent。探针另记 (150,12) 红，部分抗锯齿边 (150,9)/(150,20) 为 {255,53,53}。
+- 无 ticks 仅红填充：精确 Primary=0、red=393；fill(30,14)/icon(150,10) 红，(82,12) 无红刻度（probe 为白）。
+- 红后蓝：精确 red=0、blue=426，fill(30,14)/tick(82,12)/icon(150,10) 均精确蓝，后传生效。
+- 红色+禁用+Ticks：精确 red=0、Primary=0；fill(30,14)、激活刻度(82,12)、icon(150,10) 均为白叠层/alpha 后的精确 `(255,153,153)`，未激活刻度(218,12) 仍 FillContent。
+- 交互：红色值10 ClickAt(250,18) 后信号15，刻度15中心(218,12) 变精确红、刻度20(286,12) 仍 FillContent，说明自定义 fill 随值/交互更新。
+- 新测与既有 `TestUIUXMobileSliderTicks`/`TestSliderA11yKeyboard`/`TestSliderStepper`/`TestSliderNilSignal` PASS `1.951s`（`.audit/r210-slider-fill-color-formal.log`）；完整 ant-mobile `38.267s` PASS、samples/mobile `3.957s` PASS；gofmt、diff-check、vet、internal check、lint **0 issues**；apidiff 完整日志只有 Compatible changes（本轮 `SliderFillColor: added`，另含前轮未入基线项）、**无 Incompatible**；docsite 覆盖 `7.790s` PASS。golden 桌面1556/移动16不变，无 r210 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant29.165s、ant-mobile50.768s、samples77.131s、samples/mobile4.484s、docs/tutorial88.459s、habit-mobile19.065s、gallery13.907s、gallery-mobile7.660s、tools/docsite28.725s，其它包均ok）；第二次最终全仓全绿（ant30.726s、ant-mobile45.461s、samples49.168s、samples/mobile4.662s、docs/tutorial75.969s、habit-mobile18.742s、gallery9.335s、gallery-mobile2.834s、tools/docsite29.390s，其它包均ok）。
+
+### 218.4 边界
+
+- 只新增 `SliderFillColor(s.Color)`，只替换本地固有的 `tok.Primary`：填充、激活刻度、thumb 图标。不新增 `icon` 自定义 thumb 图形、popover/residentPopover、marks/文字、onAfterChange、双柄 range，也不改轨道/未激活刻度/禁用叠层。零值回落 Primary、后传生效；不收 CSS 字符串/渐变、不单独校验颜色 alpha（带 alpha 的 color 与禁用 Alpha(.4)/白叠层叠加效果未测）。
+- 未测 Dark/Compact/HighContrast/自定义主题 token/Palette 未解析色、RTL/RM/DPR、其他颜色/带 alpha 色、其它宽度/区间/步长/值、无 ticks 的点击键盘、禁用后的输入、连续拖动/更多键盘、动态主题切换。测试仅 Light 300×60、Range(0,20)、Step5、值10、红/蓝/主题 Primary/零色、一次禁用红、一次点击。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
