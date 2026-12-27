@@ -5076,3 +5076,27 @@
 
 - 只新增全局 Collapse 的 `CollapseArrowIcon(svg string)`，仅收 SVG 源码字符串，不收 `func(active bool) ui.Element`/任意 Element/ReactNode/图片 URL；不提供每项独立 arrow/arrowIcon（CollapseItem 不变）或上游全局与项级选项的合并优先级；空串回落默认 DownOutline。自定义图仍强制19×19槽、Light 色、禁用0.4、自动 −180°/300ms，不提供颜色/尺寸/淡化/旋转/动画开关；不改变高度 spring、内容、点击、OnChange、键盘/读屏。
 - 未测 Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、disabled+自定义图标与淡化的逐像素、多面板/长标题/窄屏、非图标或畸形SVG的解析失败/回退（需用 Icon 常量或有效 SVG）、自定义图标展开后的收起及中间帧方向（默认图中间帧由 §181 既有回归覆盖）、动态重建换 Option、键盘/读屏对自定义箭头的表现。无新截图/golden；像素/几何/旋转仅 Light390×200 默认字体、IconUpOutline 与 IconRightOutline 一项普通面板。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 208. Round 200：ant-mobile Ellipsis 补齐 defaultExpanded 与 onExpand（新 Option EllipsisDefaultExpanded(bool) / EllipsisOnExpand(func(expanded bool))；默认 false/nil 不改视觉；初始化不回调）（2026-12-27，goal round 200）
+
+### 208.1 对照、真实发现
+
+- antd-mobile 5.43.0 `ellipsis/ellipsis.d.ts` 公开 `defaultExpanded?: boolean` 与 `onExpand?: (expanded:boolean, info:{event:MouseEvent<HTMLAnchorElement>})=>void`；`ellipsis.js:8-17` defaultExpanded 默认 false，`:33` 用 `useState(defaultExpanded)` 初始化 expanded；`:34-51` 点展开/收起节点时先 setExpanded(true/false)，再调用 `onExpand(true/false,{event})`。`useMeasure.js:79-82` 见 `expanded` 为真直接返回全文（`status===NO_ELLIPSIS` 也全文），故 defaultExpanded 可独立于按钮显示全文。
+- 本轮前本地 `ant-mobile/ellipsis.go` 固定 `expanded := ui.NewSignal(false)`；rows 的全文分支还受 `cfg.expandable` 门控，切换处理器只 `expanded.Set(!expanded.Get())`，不能初始展开或观察展开状态变化，属于交互配置缺口。默认收起、单按钮/文案/Locale、OnClick/AriaLabel 与省略布局已是本地验收外观。
+
+### 208.2 实现
+
+- `ant-mobile/ellipsis.go:24,26` `ellipsisConfig` 增 `onExpand func(expanded bool)`、`defaultExpanded bool`；`:38` 新 Option `EllipsisDefaultExpanded(bool)`；`:58` 新 Option `EllipsisOnExpand(fn func(expanded bool))`（nil 无操作）。`:94` 内部 `expanded` 信号改由 `cfg.defaultExpanded` 初始化；`:105` 全文分支仅看 `expanded.Get()`，去掉 expandable 门控，对齐上游 expanded 状态不受按钮存在影响的语义，默认 false 时原行为不变。
+- `:148-154` 点击切换先取反、Set 新状态，再在 `cfg.onExpand != nil` 时以新 bool 调用；defaultExpanded 初始化不回调。仅补 bool，不携带上游事件对象。行的 MaxLines/SingleLine、根 Gap/Overflow/LineHeight、按钮 Show 逻辑与展开/收起 Locale 文本、文本 OnClick/AriaLabel 均不改。示例 `samples/mobile/demos_more.go:325` EllipsisDemo 显式传 `EllipsisDefaultExpanded(false)`、`EllipsisOnExpand(nil)`，覆盖新导出且默认视觉不变。
+
+### 208.3 验证
+
+- 新增 `ant-mobile/uiux_ellipsis_expand_options_test.go:11 TestUIUXMobileEllipsisDefaultExpandedAndOnExpand`：Light390×160、Rows2、Expandable(true)、默认字体的长中文内容。默认只有“展开”按钮；显式 `DefaultExpanded(false)+OnExpand(nil)` 与未传新项整图 bytes.Equal。
+- `DefaultExpanded(true)+onExpand` 初始回调为空、显示“收起”且不显示“展开”，初始图与默认收起整图不同（为全文）；Click「收起」后 Frame：回调恰为 `[false]`，恢复“展开”按钮，整图与默认收起整图 bytes.Equal；再 Click「展开」：回调 `[false true]`，整图回到初始全文图的保存副本。
+- 连续 `DefaultExpanded(true)→false` 整图等于默认收起图、`false→true` 等于全文图；`OnExpand` 两次传参时前一个回调未被调用、后一个收到 `[true]`。无 Expandable 时 false 与默认整图一致，true 与收起整图不同且无“展开/收起”按钮，证明全文分支独立于按钮。新测与既有 `TestEllipsisExpand` PASS，formal `1.399s`（`.audit/r200-ellipsis-expand-formal.log`）。
+- 完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS24.358s；`go test ./samples/mobile -count=1 -timeout 300s` PASS2.192s；gofmt、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；`ant-mobile` apidiff 完整日志只有 Compatible changes（本轮 `EllipsisDefaultExpanded: added`、`EllipsisOnExpand: added`，另含前轮未入基线项）、无 Incompatible；`TestSamplesCoverExportedAPI` PASS5.965s。golden 桌面1556/移动16不变，无 r200 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant21.458s、ant-mobile38.858s、samples48.366s、samples/mobile7.617s、docs/tutorial69.441s、habit-mobile19.822s、gallery8.291s、gallery-mobile2.875s、tools/docsite21.697s，其它包均ok）；第二次最终全仓全绿（ant24.963s、ant-mobile40.250s、samples49.558s、samples/mobile4.432s、docs/tutorial75.036s、habit-mobile14.540s、gallery6.298s、gallery-mobile2.508s、tools/docsite23.383s，其它包均ok）。
+
+### 208.4 边界
+
+- 只新增 `EllipsisDefaultExpanded(bool)` 与 `EllipsisOnExpand(func(expanded bool))`；不收上游事件 info、不实现 stopPropagationForActionButtons、direction=start/middle、onContentClick 事件参数或上游 expandText/collapseText 独立显隐规则。保持本地单切换按钮+Locale 文案；onExpand 仅在用户点该按钮后同步调用一次，初始化、点正文或内部信号变化不触发。展开态仍是内部信号，不接受外部受控状态，只提供初始值与回调；运行时改默认值需重建。
+- `DefaultExpanded(true)` 且 `Expandable(false)` 会全文且无收起入口（对应上游 expanded 状态独立于按钮）；是否应提供限制由调用方决定。未测短文本无省略、Rows1/其它行数/0、其它长中英文/表情/空白/窄屏、按钮快速连点与回调内重入/panic、回调内改 UI 信号、Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/DPR、键盘/读屏或动态主题切换。无新截图/golden；像素/文案实证仅 Light390×160 默认字体长中文一项、Rows2+Expandable、Locales 默认中文。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。

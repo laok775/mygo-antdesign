@@ -16,12 +16,14 @@ import (
 type EllipsisOption func(*ellipsisConfig)
 
 type ellipsisConfig struct {
-	rows         int
-	expandable   bool
-	expandText   string
-	collapseText string
-	onClick      func()
-	label        string
+	rows            int
+	expandable      bool
+	expandText      string
+	collapseText    string
+	onClick         func()
+	onExpand        func(expanded bool)
+	label           string
+	defaultExpanded bool
 }
 
 // EllipsisRows 收起时显示的行数（默认 1；多行超出以「…」截断）。
@@ -29,6 +31,13 @@ func EllipsisRows(n int) EllipsisOption { return func(c *ellipsisConfig) { c.row
 
 // EllipsisExpandable 显示展开 / 收起切换（默认收起）。
 func EllipsisExpandable(b bool) EllipsisOption { return func(c *ellipsisConfig) { c.expandable = b } }
+
+// EllipsisDefaultExpanded 初始是否展开（对应 antd-mobile defaultExpanded，默认
+// false）。true 时首次绘制即显示全文，不受 EllipsisExpandable 影响；可展开时
+// 初始按钮为「收起」且点击可收起。默认 false 完全保留原展开/收起行为。
+func EllipsisDefaultExpanded(b bool) EllipsisOption {
+	return func(c *ellipsisConfig) { c.defaultExpanded = b }
+}
 
 // EllipsisExpandText 展开按钮文案（默认 Locale「展开」）。
 func EllipsisExpandText(text string) EllipsisOption {
@@ -42,6 +51,13 @@ func EllipsisCollapseText(text string) EllipsisOption {
 
 // EllipsisOnClick 文本点击回调。
 func EllipsisOnClick(fn func()) EllipsisOption { return func(c *ellipsisConfig) { c.onClick = fn } }
+
+// EllipsisOnExpand 展开状态切换回调（对应 antd-mobile onExpand）。仅用户点击
+// 展开/收起按钮后以新状态调用（true=展开，false=收起）；初始
+// EllipsisDefaultExpanded 不触发，nil 无操作。只收 bool，不携带上游事件对象。
+func EllipsisOnExpand(fn func(expanded bool)) EllipsisOption {
+	return func(c *ellipsisConfig) { c.onExpand = fn }
+}
 
 // EllipsisAriaLabel 无障碍朗读名。
 func EllipsisAriaLabel(label string) EllipsisOption {
@@ -75,7 +91,7 @@ func Ellipsis(content string, opts ...EllipsisOption) ui.Element {
 	}
 	sp := tok.Spacing
 
-	expanded := ui.NewSignal(false)
+	expanded := ui.NewSignal(cfg.defaultExpanded)
 	root := ui.Column().Style(
 		s.AlignSelf(s.Stretch),
 		s.Shrink(1),
@@ -86,7 +102,7 @@ func Ellipsis(content string, opts ...EllipsisOption) ui.Element {
 	root.Children(func() {
 		ui.Dynamic(func() {
 			rows := cfg.rows
-			if cfg.expandable && expanded.Get() {
+			if expanded.Get() {
 				rows = 0 // 展开：不限行数
 			}
 			text := ui.Text(content)
@@ -130,7 +146,11 @@ func Ellipsis(content string, opts ...EllipsisOption) ui.Element {
 				)
 			})
 			toggle.OnClick(func() {
-				expanded.Set(!expanded.Get())
+				next := !expanded.Get()
+				expanded.Set(next)
+				if cfg.onExpand != nil {
+					cfg.onExpand(next)
+				}
 			})
 		}
 	})

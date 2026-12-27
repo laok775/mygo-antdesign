@@ -321,7 +321,8 @@ func EllipsisDemo() {
 	ui.Column().Style(s.Gap(12)).Children(func() {
 		antmobile.Ellipsis("单行省略：这是一段很长很长的描述文字，超出宽度后以省略号截断。")
 		antmobile.Ellipsis("多行省略：这是一段很长很长的描述文字，用于演示多行截断与展开收起交互。",
-			antmobile.EllipsisRows(2), antmobile.EllipsisExpandable(true))
+			antmobile.EllipsisRows(2), antmobile.EllipsisExpandable(true),
+			antmobile.EllipsisDefaultExpanded(false), antmobile.EllipsisOnExpand(nil))
 	})
 }
 
