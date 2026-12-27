@@ -110,7 +110,8 @@ func Collapse(active *ui.Signal[int], items []CollapseItem, opts ...CollapseOpti
 								s.SingleLine(true),
 							)
 						})
-						// 箭头：19px Light 色，展开旋转 180°（0.3s 过渡）。
+						// 箭头：19px Light 色，展开旋转 -180°（antd collapse.css 的
+						// rotate(-180deg)，MyGo 正角顺时针，故负号才逆时针，0.3s 过渡）。
 						arrow := ui.Box().Style(
 							s.Shrink(0),
 							s.MarginStart(dip4),
@@ -118,7 +119,7 @@ func Collapse(active *ui.Signal[int], items []CollapseItem, opts ...CollapseOpti
 							s.Align(s.Center), s.Justify(s.Center),
 							s.Pose(func() s.Transform {
 								if active.Get() == idx {
-									return s.Transform{Rotate: 180}
+									return s.Transform{Rotate: -180}
 								}
 								return s.Transform{}
 							}),

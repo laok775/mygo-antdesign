@@ -676,6 +676,13 @@
 - **验证**：`go test ./ant -run Progress -count=1`、`go test ./ant-mobile -count=1`（含 Progress success/渐变与 16 张 mobile golden）通过；gofmt、git diff --check 干净。docs20 §117、CHANGELOG Round109。无 golden/API/行为变化。
 - **仍保留**：Notification 600ms/200ms 容器高度、Menu 几何（本地无独立 Menu 状态）、ghost 退场内容子树、ReduceMotion 等旧 backlog 不变；整体 goal active。
 
+### Round 173（goal round 173，2026-12-27 15:xx）
+
+- **发现**：antd collapse.css箭头0→active rotate(-180deg)，transition all ease .3s；MyGo Rotate正角顺时针，本地+180中途镜像。探针Light390×200右端箭头像素不计#eee底线：旧+180近90°帧tipDelta=-3.27/-3.56（左尖）。
+- **实现**：`collapse.go:122` Rotate180→-180，`:113-114`注释antd负角/MyGo顺时针；其余300ms easeCSS/尺寸/布局/终态/交互/API未改。高度spring没缺可见clamp：MyGo transition.go:590夹propCollapse[0,1]，红盒探针展开0→22→60→90→109→120、收起120→96→58→28→9→0不越界。ImageViewer slides tension250 clamp vs PageView ui.Snappy无侵入替换，登记未做。
+- **验证**：新增`uiux_collapse_arrow_motion_test.go:22 scan/77 TestUIUXMobileCollapseArrowDirection`：展开/收起各选近90°横置帧（高>宽且差最大），tipDelta>1右尖；改后+3.03/+3.56、收起+4.02/+3.11/+2.90；收起终态对称tipDelta≈0。旧/新log`.audit/r182-collapse-arrow-*`、高度log`.audit/r182-collapse-motion-probe.log`；r182探针删。新测0.02s+既有Toggle/MotionActivation PASS；完整ant-mobile PASS20.314s。
+- **门禁/边界**：gofmt/vet/internal check/lint0/apidiff/docsite覆盖过；golden预期1556+16不变；第一次最终全仓全绿（ant24.818s、ant-mobile38.977s、samples48.892s、docs/tutorial50.977s、habit-mobile13.240s等），第二次最终全仓全绿（ant29.375s、ant-mobile51.866s、samples55.739s、docs/tutorial66.573s、habit-mobile16.836s等）。只Light390默认字体/中点方向；Dark/Compact/RM/DPI未逐帧；ImageViewer PageView/Mask未做；旧backlog保留，goal active，审计§181。
+
 ### Round 172（goal round 172，2026-12-27 15:xx）
 
 - **发现**：antd JumboTabs经`utils/use-tab-list-scroll.js:7-15` `{tension300,clamp:true}`；与Capsule同，但Round171只改了Capsule/Tabs。探针Light390×180十项Title+Desc“说明”，选第7项：初始选项九X548，终态307.5；旧raw spring最低300.882（多滚6.6px）→302.935→307.676→307.5。

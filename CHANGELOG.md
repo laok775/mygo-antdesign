@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Round 173：ant-mobile Collapse 箭头旋转方向对齐 antd rotate(-180deg)（由+180改逆时针；中点方向像素回归）（2026-12-27，goal round 173）
+
+- **对照/发现**：antd `collapse.css:2-10`箭头 `transform:rotate(0)`→active `rotate(-180deg)`，`transition:all ease .3s`；MyGo Rotate正角顺时针。本地`collapse.go`旧`Rotate:180`导致展开/收起中间帧与antd镜像，终态±180重合静态截屏看不出。探针Light390×200箭头Light像素、排除#eee底线：旧+180近90°帧tipDelta=-3.27/-3.56（左尖）；高度spring另核实：MyGo transition.go:590把propCollapse夹[0,1]，红盒探针展开0→22→60→90→109→120、收起120→96→58→28→9→0无越界，故不改高度spring。ImageViewer slides.js tension250 clamp vs PageView ui.Snappy无侵入替换，登记未做。
+- **实现**：`collapse.go:122` `Rotate:180`改为`Rotate:-180`；`:113-114`注释标antd rotate(-180deg)与MyGo正角顺时针。不改300ms easeCSS、尺寸/颜色/布局/终态/交互/API。
+- **验证**：新增`uiux_collapse_arrow_motion_test.go:22 uiuxCollapseArrowScan`（仅右端箭头，tipDelta=中行AvgX-上下行AvgX）；`:77 TestUIUXMobileCollapseArrowDirection`展开/收起各逐帧取近90°（高>宽且差最大）帧，tipDelta>1（右尖逆时针），中间active0/-1、收起终态回对称tipDelta≈0。改后中点+3.03/+3.56、收起+4.02/+3.11/+2.90；旧/新log`.audit/r182-collapse-arrow-{before,after}.log`，高度log`.audit/r182-collapse-motion-probe.log`，r182探针已删。正式新测0.02s+既有CollapseToggle/StateMotionActivation PASS；完整ant-mobile PASS20.314s。
+- **门禁/边界**：gofmt/diff-check/vet/internal check/lint0/apidiff无变化/docsite覆盖均过；golden预期1556+16不变；第一次最终全仓全绿（ant24.818s、ant-mobile38.977s、samples48.892s、docs/tutorial50.977s、habit-mobile13.240s等），第二次最终全仓全绿（ant29.375s、ant-mobile51.866s、samples55.739s、docs/tutorial66.573s、habit-mobile16.836s等）。仅Light390默认字体/300ms中点方向；不改高度/终态/曲线细节；Dark/Compact/RM等未逐帧；ImageViewer PageView、Mask未做，旧backlog保留，goal active，审计§181。
+
 ### Round 172：ant-mobile JumboTabs 自动横向滚动补齐 use-tab-list-scroll 的 clamp（无过冲）（2026-12-27，goal round 172）
 
 - **对照/发现**：antd `jumbo-tabs.js:41-47`调用`utils/use-tab-list-scroll.js:7-15`（scrollLeft useSpring `{tension:300,clamp:true}`，默认mass1/friction26），与Capsule共用；Jumbo无墨条，仅ScrollMask+自动滚动。Round171留下Jumbo未改；Round172探针Light390×180十项Title+Desc“说明”，切第7项：初始选项九X548，终态307.5；旧raw spring最低300.882（多滚约6.618px）→302.935→307.676回弹→307.5（frame21）。

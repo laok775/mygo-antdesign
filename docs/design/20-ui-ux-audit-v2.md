@@ -3146,6 +3146,7 @@
 > **后续（Round170 §178）：** Popup/CenterPopup 的 react-spring 入场/退场两拍生命周期已补齐正式动效回归（Bottom滑动、Center缩放/opacity且无回弹、退场ghost与焦点归还）；Tabs、Dropdown等其它动画仍留原范围。
 > **后续（Round171 §179）：** Tabs 的墨条x/width及Tabs/CapsuleTabs自动滚动spring也已套用同一clamp语义并固化无过冲回归；Tabs遮罩及其它未列动效仍留原范围。
 > **后续（Round172 §180）：** JumboTabs经同一 `use-tab-list-scroll` 的自动滚动也已套clamp并纳入无过冲正式回归；其Mask与其它未列动效仍留原范围。
+> **后续（Round173 §181）：** §130.1/Collapse 虽然已有300ms ease旋转，但中途方向与antd相反；本轮把箭头旋转由 +180改为 antd collapse.css 的 -180（逆时针）并加中点像素方向回归。Collapse高度仍沿用原spring（MyGo已把collapsed进度夹在[0,1]）。
 - 无生产源码/API/几何/文案改动；旧 backlog（Notification 600ms/200ms 容器高度、Menu 几何、ghost 退场内容子树、ReduceMotion 等）不变；整体 goal 保持 active。
 
 ## 131. Round 123：复核并固化桌面 Button 的 antd 3px 焦点环几何（2026-12-27，goal round 123）
@@ -4395,3 +4396,30 @@
 - 本轮只改JumboTabs自动横向滚动spring（同一clamp采样）；不改Tabs/Capsule墨条与scroll（沿用Round171）、不改任何Mask、JumboTab静态外观/内容/交互、滚动用户拖动/边界目标夹取、TabBar或其它控件。无新API。
 - 仍为Duration+Easing clamp采样，不是react-spring内部Clamp；中途再次选中/滚动会从当前值按Duration过渡，不保留原弹簧速度；停稳后再推进一帧不再移动的既有正式断言保留。实证仅Light390×180默认字体JumboTabs（Tabs/Capsule同表）；Dark/Compact/HighContrast/自定义主题/RTL/ReduceMotion/自动滚动关闭等未另逐帧。
 - 旧backlog（Notification容器、Menu固定inline、ghost退场内容子树、Tooltip离开延迟、TextInput长值滚动、其它未移植API等）保留，整体goal active。
+
+## 181. Round 173：ant-mobile Collapse 箭头旋转方向对齐 antd `rotate(-180deg)`（由 +180 改逆时针；300ms ease中点方向回归）（2026-12-27，goal round 173）
+
+### 181.1 对照、真实发现
+
+- antd-mobile 5.43.0 `collapse.css:2-10`：`.adm-collapse-arrow { transform:rotate(0deg); transition:all ease .3s }`；active `.adm-collapse-arrow-active { transform:rotate(-180deg) }`。即向下箭头展开时逆时针转180°，收起反向；终态都朝上/下，但中间帧路径方向不同。
+- MyGo `style.Transform` godoc明确：“Rotate degrees, clockwise”。本地 `collapse.go`旧值是 `s.Transform{Rotate: 180}`——初始朝下箭头顺时针转，展开中途与antd镜像；终态因±180重合，静态截图发现不了。Round173用边框外像素探针（Light390×200，一项标题“高级”；只扫右端箭头Light色像素、排除#eee底线）逐帧测：
+  - 初始向下箭头左右对称（bbox361..375×21..29，tipDelta0，tipDelta定义见181.3）。
+  - 旧+180在近90°横置帧：bbox365..375×17..29 `tipDelta=-3.27`、365..374×20..33 `tipDelta=-3.56`，为左尖“<”（顺时针）；与antd逆时针右尖相反。
+  - 改-180后镜像帧：bbox361..371×17..29 `tipDelta=+3.03`、362..371×20..33 `tipDelta=+3.56`，为右尖“>”；收起过程近90°帧 `tipDelta=+4.02/+3.11/+2.90`，最终回到向下对称箭头（tipDelta0）。
+- 同时核实Collapse高度并非新缺口：antd `collapse.js:25-38`高度spring `precision.01/mass1/tension200/friction25/clamp:true`，本地 `collapse.go:167-171`参数相同但未套clamp。MyGo `transition.go:590`对`propCollapse`进度已 `min(max(v,0),1)`夹取；Round173红底盒探针（120px高）可见高度 展开`0→22→60→90→109→120`、收起`120→96→58→28→9→0`，没有越过120/0或回摆。因此本轮不改高度spring（不声称改了clamp）。
+- 另勘察到antd `image-viewer/slides.js:10-27` 用 `tension:250, clamp:true` 做翻页位移；本地 `overlay.go:191`用 `mobile.PageView`，其 `ui.Snappy`（Duration+Bounce.15）settle并非该spring，且MyGo未暴露可替换transition，本轮不重做PageView，登记为剩余边界。
+
+### 181.2 实现
+
+- `ant-mobile/collapse.go:122`：`s.Transform{Rotate: 180}` 改为 `s.Transform{Rotate: -180}`。同步更新`:113-114`注释，标明antd `rotate(-180deg)`与MyGo正角顺时针，负号才逆时针。未改动画Duration300ms/easeCSS、颜色/尺寸/布局、终态、交互、API。
+
+### 181.3 验证
+
+- 新增 `ant-mobile/uiux_collapse_arrow_motion_test.go`：`:22 uiuxCollapseArrowScan`仅扫右端箭头像素，按行重心定义 `tipDelta = 中行平均X - 上下开口行平均X`；`:77 TestUIUXMobileCollapseArrowDirection`：Light390×200一项Collapse，展开与收起各循环逐帧扫箭头，取“高>宽且高-宽最大”的近90°帧，断言不是细长帧则失败、tipDelta>1（右尖逆时针）；还断言中间active值0/-1、终态收起回tipDelta≈0的对称下箭头。
+- 正式 `.audit/r182-collapse-arrow-formal.log`：新测试0.02sPASS、既有`TestCollapseToggle`PASS、`TestUIUXMobileStateMotionActivation`五子测仍PASS。前后探针日志`.audit/r182-collapse-arrow-before.log`/`-after.log`；高度探针`.audit/r182-collapse-motion-probe.log`；临时`r182_collapse_motion_probe_test.go`、`r182_collapse_arrow_probe_test.go`已删。
+- 完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS20.314s。静态门禁全过：gofmt clean、git diff --check、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues、ant/ant-mobile apidiff无本轮变化、docsite `TestSamplesCoverExportedAPI`。未改示例/静态布局，桌面1556张与移动16张golden预期不变。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant24.818s、ant-mobile38.977s、samples48.892s、samples/mobile7.744s、docs/tutorial50.977s、habit-mobile13.240s、gallery10.638s、gallery-mobile3.652s，其它包均ok）；第二次最终全仓全绿（ant29.375s、ant-mobile51.866s、samples55.739s、samples/mobile3.941s、docs/tutorial66.573s、habit-mobile16.836s、gallery8.688s、gallery-mobile3.584s，其它包均ok）。
+
+### 181.4 边界
+
+- 本轮只改Collapse箭头旋转路径方向（及注释）；不改旋转时长/缓动、终态、尺寸/颜色/字重、高度展开收起（已验证无可见clamp偏差）、禁用/键盘/内容/API。实证仅Light standard390宽、标题“高级”、默认字体与300ms；Dark/Compact/高对比、自定义主题、ReduceMotion、不同DPI未另逐帧，也不声称逐帧角度/整条曲线与浏览器像素一致（只测中点方向）。
+- 仍开放的勘察项：ImageViewer的mobile.PageView使用MyGo `ui.Snappy`（非antd slides tension250 clamp），本轮未改；Collapse原spring未套clamp但MyGo对collapse进度已夹取；Mask/ScrollMask clamp、其它旧backlog（Notification容器、Menu inline、ghost退场内容子树、Tooltip离开延迟、TextInput长值滚动、其它未移植API等）保留，整体goal active。
