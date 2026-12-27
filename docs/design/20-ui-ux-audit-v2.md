@@ -5241,3 +5241,27 @@
 
 - 只新增 `MaskColor(s.Color)`；不收任意 CSS 颜色字符串/渐变/滤镜（可用 s.Color 表示主题/固定色，白遮罩可传 s.RGB(255,255,255)，颜色 alpha 会乘 MaskOpacity），不新增 default/thin/thick 命名枚举 API（已有 MaskOpacity 数值可表达 .55/.35/.75），不改默认黑/覆盖范围/点击拦截/MaskOnClick/opacitySet 语义。Mask 仍是静态铺层；Mask 的 visible/入场退场/afterShow/afterClose/children/destroyOnClose 与 Popup/Dialog 的遮罩颜色集成均未在本轮新增。
 - 未测 Dark/Compact/HighContrast/自定义主题 token/Palette 未解析色、RTL/RM/DPR、不同底色/图片背景上的混合色、白遮罩单独视觉、非整数透明度/极值 alpha、连续多色中间覆盖之外的组合、多个遮罩叠加、Popup/Dialog 内 MaskColor 使用、键盘/读屏（Mask 原本非按钮）。无新截图/golden；像素只覆盖默认白底200×200中心(50,50)的红/黑/半透明色与0.2/0.275/0参考、整图相等和一次指针点击。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 215. Round 207：ant-mobile Rate 补齐自定义 character 图形（新 Option RateIcon(svg string)；空串/无效SVG回落默认星；24×24居中、保留半星/颜色/300ms动效/交互）（2026-12-27，goal round 207）
+
+### 215.1 对照、真实发现
+
+- antd-mobile 5.43.0 `rate/rate.d.ts` 有 `character?: ReactNode`；`rate.js:11-14` 默认 count5、allowHalf false、`character:<Star/>`、defaultValue0；`:22-33` 每颗渲染 props.character；`rate.css` `.adm-rate-star` padding .125em、line-height/font-size24、inactive 色、transition all .3s，active 为黄色，`.adm-rate-star-half` width50% absolute left/top并padding-right0。也就是说 character 是独立于默认星形的可见自定义图形入口。
+- 本轮前本地 `ant-mobile/numeric.go` 固定 `rateStarSVG`（42×40 原形星）、`rateStarSize=24`、`rateStarPad=3`、内容宽25.2、星盒31.2、半星layer宽15.6；选项只有 Count/AllowHalf/Clearable/Disabled/OnChange/AriaLabel，不能换图形，属于可见配置缺口。默认星形、颜色动画与半星管线已验收，不改。
+
+### 215.2 实现
+
+- `ant-mobile/numeric.go:38` `rateConfig` 增 `icon string`；`:63` 新 Option `RateIcon(svg string)`（对应 antd-mobile Rate character，本地只收SVG源码字符串）。`:116-122` opts后先取默认 `starSVG=parseSVG(rateStarSVG)`、`starImgW=rateStarImgW(25.2)`、`starPadX=3`；若 cfg.icon 非空且 `parseSVG(cfg.icon)` 成功则换为该SVG，并令内容宽 `rateStarSize=24`、水平pad `(rateStarBoxW-rateStarSize)/2=3.6`；空串或解析失败保留默认星。
+- `:281-295` 半星layer仍宽15.6并左侧裁剪，用 `Padding(top3,right0,bottom3,left starPadX)`；整星layer `Padding(3, starPadX)`；`ui.Image(starSVG)`样式改 `Width(starImgW) × Height(24)`。默认 starPadX=3、starImgW=25.2，和原默认一致；自定义方形图标24×24水平居中于既有31.2星盒（左右各3.6、上下各3），半星裁剪在15.6处可见左侧3.6..15.6=12px，正好半图标。仍用选中 Yellow/未选 Border、Colors 300ms动画、原计数/半星裁剪/根156×30布局/点击/键盘/读屏；未加 inactiveIcon 或颜色/尺寸选项。示例 `samples/mobile/demos_official.go:560` 整星 Rate 加 `RateIcon("")` 覆盖且默认整图不变。
+
+### 215.3 验证
+
+- 新增 `ant-mobile/uiux_rate_icon_test.go:11 TestUIUXMobileRateIcon`：Light、200×60、Count5。默认 vs `RateIcon("")` 整图 bytes.Equal；`RateIcon("not svg")` 也整图等于默认（解析失败回落）。`RateIcon(IconHeartFill)` 与默认不同，临时探针差异1124像素 bbox3,3–152,26，全部落在既有5星156×30区（未扩布局）。
+- int3 自定义图 exact Yellow 与 Border 像素均>0；int0 Yellow=0、Border=1230；int5 Yellow=1230、Border=0（探针精确色计数），证明选中/未选状态色沿用。RateFloat(2.5, AllowHalf, IconHeartFill) 第三颗左区 x66..78/y3..27 有 Yellow像素、右区 x79..90 有 Border且 Yellow=0（探针左Yellow123、右Border107）；证明半星裁剪与颜色层仍生效。
+- 自定义 int0 Rate 在(7,15) ClickAt 后信号0→1，交互命中仍有效。新测+既有 `TestRateA11yKeyboard`/`TestRateIntAllowHalfNoPhantomOnChange`/`TestRateDefaultAriaLabelFromLocale`/`TestRate`/`TestRateHalf`/`TestUIUXMobileStateMotionActivation`（含Rate 300ms颜色动效）PASS，formal `0.384s`（`.audit/r207-rate-icon-formal.log`）。
+- 完整 `go test ./ant-mobile -count=1 -timeout 300s` PASS24.883s；`go test ./samples/mobile -count=1 -timeout 300s` PASS2.283s；gofmt、`git diff --check`、`go vet ./...`、`go run ./internal/check`、`golangci-lint run ./...` 0 issues 全过；`ant-mobile` apidiff 完整日志只有 Compatible changes（本轮 `RateIcon: added`，另含前轮未入基线项）、无 Incompatible；`TestSamplesCoverExportedAPI` PASS5.840s。golden 桌面1556/移动16不变，无 r207 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant29.399s、ant-mobile39.812s、samples54.004s、samples/mobile4.024s、docs/tutorial71.983s、habit-mobile19.409s、gallery13.545s、gallery-mobile8.180s、tools/docsite26.466s，其它包均ok）；第二次最终全仓全绿（ant24.929s、ant-mobile40.882s、samples45.118s、samples/mobile6.335s、docs/tutorial56.261s、habit-mobile12.491s、gallery9.073s、gallery-mobile3.064s、tools/docsite22.751s，其它包均ok）。
+
+### 215.4 边界
+
+- 只新增 `RateIcon(svg string)`；仅收SVG源码字符串（智能图标常量/方形图），不收任意 ReactNode/Element/文字/emoji/多元素 character，不提供 inactiveIcon 或单独颜色/尺寸/间距/CSS变量选项，也不补 readOnly 等其它上游 props。空串/解析失败回落默认星；自定义图固定24×24内容、水平居中于既有31.2星盒，仍用状态色/半星裁剪/动画/点击/键盘与固定5星布局；非方形SVG的缩放未验证，不声称任意character宽高比。
+- 未测 Dark/Compact/HighContrast/自定义主题/Yellow或Border token变化、RTL/RM/DPR、Count非5/0、整星与半星的更多分值组合、自定义图标动态切换（Option静态）、AllowHalf下自定义图点击/键盘/clearable以外的交互、自定义 disabled 像素、中间帧颜色、其它图标/多元素/非方形SVG/无效源码之外的解析异常。无新截图/golden；像素/颜色仅 Light200×60默认字体、5颗、IconHeartFill的0/3/5分与2.5半星、一次点击。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。

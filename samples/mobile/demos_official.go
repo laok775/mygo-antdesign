@@ -557,7 +557,7 @@ func RateOfficial() {
 		ui.Text("整星评分（Rate）").Style(s.FontSize(13), s.FontWeight(600), s.TextColor(s.Palette.Text))
 		ui.Row().Style(s.Gap(10), s.Align(s.Center), s.Wrap(true)).Children(func() {
 			antmobile.Rate(stars, antmobile.RateCount(5), antmobile.RateClearable(true),
-				antmobile.RateAriaLabel("整星评分"))
+				antmobile.RateAriaLabel("整星评分"), antmobile.RateIcon(""))
 			ui.Text(func() string {
 				if stars.Get() == 0 {
 					return "当前评分：未评分"

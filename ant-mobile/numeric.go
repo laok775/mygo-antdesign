@@ -35,6 +35,7 @@ type rateConfig struct {
 	disabled  bool
 	onChange  func()
 	label     string
+	icon      string
 }
 
 // RateCount 星标个数（默认 5）。
@@ -54,6 +55,14 @@ func RateOnChange(fn func()) RateOption { return func(c *rateConfig) { c.onChang
 
 // RateAriaLabel 无障碍朗读名。
 func RateAriaLabel(label string) RateOption { return func(c *rateConfig) { c.label = label } }
+
+// RateIcon 自定义评分图形（SVG 源码常量，对应 antd-mobile Rate character，但
+// 本地只收 SVG 字符串）。空串或解析失败回落默认星形；非空按24×24等内容居中
+// 放入既有星盒，保留选中 Yellow/未选 Border 色、半星裁剪、300ms 颜色动画、
+// 点击/键盘/读屏与整体布局尺寸；不提供 inactiveIcon 或单独颜色/尺寸开关。
+func RateIcon(svg string) RateOption {
+	return func(c *rateConfig) { c.icon = svg }
+}
 
 // rateValue 是 Rate 值信号的元素类型：int 用于整星，float64 可保存半星。
 type rateValue interface {
@@ -104,6 +113,15 @@ func rateOf[T rateValue](value *ui.Signal[T], opts ...RateOption) ui.Element {
 		tok = fallbackToken
 	}
 	starSVG, _ := parseSVG(rateStarSVG)
+	starImgW := rateStarImgW
+	starPadX := rateStarPad
+	if cfg.icon != "" {
+		if svg, ok := parseSVG(cfg.icon); ok {
+			starSVG = svg
+			starImgW = rateStarSize
+			starPadX = (rateStarBoxW - rateStarSize) / 2
+		}
+	}
 	get := func() float64 { return float64(value.Get()) }
 	apply := func(v float64) {
 		v = math.Max(0, math.Min(float64(cfg.max), v))
@@ -260,13 +278,13 @@ func rateOf[T rateValue](value *ui.Signal[T], opts ...RateOption) ui.Element {
 							s.Position(s.Absolute),
 							s.Left(0), s.Top(0),
 							s.Width(rateStarBoxW*0.5), s.Height(rateStarBoxH),
-							s.Padding(rateStarPad, 0, rateStarPad, rateStarPad),
+							s.Padding(rateStarPad, 0, rateStarPad, starPadX),
 							s.Overflow(s.Clip),
 						)
 					} else {
 						layer = ui.Box().Style(
 							s.Width(rateStarBoxW), s.Height(rateStarBoxH),
-							s.Padding(rateStarPad),
+							s.Padding(rateStarPad, starPadX),
 						)
 					}
 					layer.Children(func() {
@@ -274,7 +292,7 @@ func rateOf[T rateValue](value *ui.Signal[T], opts ...RateOption) ui.Element {
 							return
 						}
 						ui.Image(starSVG).Style(
-							s.Width(rateStarImgW), s.Height(rateStarSize),
+							s.Width(starImgW), s.Height(rateStarSize),
 							s.Dynamic(func() s.Attr {
 								if active() {
 									return s.TextColor(colorFor(true))
