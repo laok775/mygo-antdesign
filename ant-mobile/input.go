@@ -351,6 +351,7 @@ type searchBarConfig struct {
 	showCancel       bool
 	clearable        bool
 	showClearOnFocus bool
+	searchIcon       string
 }
 
 // SearchBarPlaceholder 占位文案。
@@ -388,6 +389,13 @@ func SearchBarClearable(b bool) SearchBarOption {
 // SearchBar 默认 false：有内容即显示；底层 Input 的默认才是 true）。
 func SearchBarOnlyShowClearWhenFocus(b bool) SearchBarOption {
 	return func(c *searchBarConfig) { c.showClearOnFocus = b }
+}
+
+// SearchBarSearchIcon 自定义搜索图标（SVG 源码常量；对应 antd-mobile searchIcon，
+// 但本地只收 SVG 字符串）。空串或解析失败回落内置 IconSearchOutline；仍用
+// 既有 Light 色与 FontSize(8) 尺寸、放在输入框左侧，不改清除/取消/输入行为。
+func SearchBarSearchIcon(svg string) SearchBarOption {
+	return func(c *searchBarConfig) { c.searchIcon = svg }
 }
 
 // loc 返回当前文案（Locale 的短名）。
@@ -445,7 +453,11 @@ func SearchBar(query *ui.Signal[string], opts ...SearchBarOption) ui.Element {
 			}),
 		)
 		box.Children(func() {
-			Icon(IconSearchOutline, IconColor(tok.Light), IconSizeDIP(tok.FontSize(8)))
+			searchIcon := cfg.searchIcon
+			if _, ok := parseSVG(searchIcon); !ok {
+				searchIcon = IconSearchOutline
+			}
+			Icon(searchIcon, IconColor(tok.Light), IconSizeDIP(tok.FontSize(8)))
 			field := ui.TextInputBase(query)
 			field.Placeholder(loc().Search)
 			if cfg.placeholder != "" {

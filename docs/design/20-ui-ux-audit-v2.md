@@ -5340,3 +5340,28 @@
 
 - 只新增 `SliderFillColor(s.Color)`，只替换本地固有的 `tok.Primary`：填充、激活刻度、thumb 图标。不新增 `icon` 自定义 thumb 图形、popover/residentPopover、marks/文字、onAfterChange、双柄 range，也不改轨道/未激活刻度/禁用叠层。零值回落 Primary、后传生效；不收 CSS 字符串/渐变、不单独校验颜色 alpha（带 alpha 的 color 与禁用 Alpha(.4)/白叠层叠加效果未测）。
 - 未测 Dark/Compact/HighContrast/自定义主题 token/Palette 未解析色、RTL/RM/DPR、其他颜色/带 alpha 色、其它宽度/区间/步长/值、无 ticks 的点击键盘、禁用后的输入、连续拖动/更多键盘、动态主题切换。测试仅 Light 300×60、Range(0,20)、Step5、值10、红/蓝/主题 Primary/零色、一次禁用红、一次点击。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 219. Round 211：ant-mobile SearchBar 补齐自定义搜索图标（新 Option SearchBarSearchIcon(svg string)；空串/解析失败回落 IconSearchOutline；仍 Light 色/FontSize(8) 尺寸与左侧位置；清除/取消/输入不变）（2026-12-27，goal round 211）
+
+### 219.1 对照、真实发现
+
+- antd-mobile 5.43.0 `search-bar/search-bar.d.ts` 有 `searchIcon?: ReactNode`（`icon` 为已弃用别名）；`search-bar.js:1` import SearchOutline，`:14-16` 默认 showCancelButton false/clearOnCancel true，`:24` cancelText 默认 locale.common.cancel，`:26` `mergeProp(React.createElement(SearchOutline,null), componentConfig.searchIcon, props.icon, props.searchIcon)`；`:79-81` 用 `.adm-search-bar-input-box-icon` 包裹 searchIcon，`:84` 无图标时加 input-without-icon。`search-bar.css:23-26` 图标容器 `flex:none; color: var(--adm-color-light); font-size: var(--adm-font-size-8)`，即自定义搜索图标仍在输入框左侧并继承 Light 色与字号8尺寸。
+- 本轮前本地 `ant-mobile/input.go` SearchBar 固定 `Icon(IconSearchOutline, IconColor(tok.Light), IconSizeDIP(tok.FontSize(8)))`（旧行448），选项仅 Placeholder/OnChange/OnSubmit/OnCancel/ShowCancel/Clearable/OnlyShowClearWhenFocus，无自定义搜索图标入口。
+
+### 219.2 实现
+
+- `ant-mobile/input.go:354` searchBarConfig 增 `searchIcon string`；`:394-399` 新 Option `SearchBarSearchIcon(svg string)`（对应 antd-mobile searchIcon，本地只收 SVG 源码字符串）。`:456-460` 绘制前取 cfg.searchIcon，用 `parseSVG` 校验：空串或解析失败回落内置 `IconSearchOutline`，成功则替换；随后仍调用 `Icon(searchIcon, IconColor(tok.Light), IconSizeDIP(tok.FontSize(8)))`，沿用原 Light 色、FontSize(8) 尺寸及输入框左侧位置。
+- 未改 SearchBar 的 32px 高度、圆角/边框/焦点色、内边距、输入 field、清除按钮、取消按钮、焦点/延迟隐藏逻辑、query/onChange/onSubmit/onCancel/clear 回调或读屏；本地在空串时仍显示内置搜索图标（不实现上游 input-without-icon 隐藏分支）。示例 `samples/mobile/demos_more.go:96-97` SearchBarDemo 显式加 `SearchBarSearchIcon("")`，覆盖导出且默认整图不变。
+
+### 219.3 实测与验证
+
+- `ant-mobile/uiux_searchbar_search_icon_test.go:11 TestUIUXMobileSearchBarSearchIcon`（Light、300×60、查询 "hello"、Placeholder("搜索商品")）：未传、`SearchBarSearchIcon("")`、`SearchBarSearchIcon("not svg")` 三者整图 `bytes.Equal`；`SearchBarSearchIcon(IconHeartFill)` 与默认不同。
+- 自定义 HeartFill 与默认差异161像素，bbox `(10,9)-(23,22)`；测试断言全部差异限于左侧图标区（x≤32、y≤31），未移动输入文字/清除按钮；(50,16)/(250,16) 两图均仍 FillContent。
+- 图标区 x0..35/y0..32 的精确 Light 像素：默认1、自定义94（探针 `(16,12)` 默认 FillContent `{245,245,245}`，自定义 Light `{204,204,204}`）；测试断言自定义比默认多>60 且 `(16,12)` 为 Light，继续使用主题 Light 色。
+- 自定义图标下 `Click(loc().Clear)` 成功，查询 "hello"→空且整图改变，清除按钮仍可点击；既有取消/焦点/清除可见测试另验。
+- 新测与既有 `TestSearchBarClearAndCancelTriggerOnChange`/`TestSearchBar`/`TestSearchBarHoldClearAndCancel`/`TestSearchBarClearVisible` PASS `1.264s`（`.audit/r211-searchbar-search-icon-formal.log`）；完整 ant-mobile `26.257s` PASS、samples/mobile `2.194s` PASS；gofmt、diff-check、vet、internal check、lint **0 issues**；apidiff 完整日志只有 Compatible changes（本轮 `SearchBarSearchIcon: added`，另含前轮未入基线项）、**无 Incompatible**；docsite 覆盖 `5.947s` PASS。golden 桌面1556/移动16不变，无 r211 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant25.931s、ant-mobile43.458s、samples48.444s、samples/mobile6.340s、docs/tutorial73.040s、habit-mobile17.079s、gallery10.297s、gallery-mobile4.667s、tools/docsite25.671s，其它包均ok）；第二次最终全仓全绿（ant29.031s、ant-mobile42.929s、samples51.731s、samples/mobile7.168s、docs/tutorial73.637s、habit-mobile19.514s、gallery10.338s、gallery-mobile4.607s、tools/docsite29.122s，其它包均ok）。
+
+### 219.4 边界
+
+- 只新增 `SearchBarSearchIcon(svg string)` 替换左侧搜索图标；只收 SVG 源码字符串，不收任意 ReactNode/组件/函数，不提供隐藏图标（空串仍回落默认）或输入框无图标左内边距分支；不新增图标颜色/尺寸覆盖、cancelText、clearOnCancel、showCancelButton 函数、maxLength、onSearch 等其它 SearchBar props，也未接入 InputClearIcon 以外的其它控件。
+- 未测 Dark/Compact/HighContrast/自定义主题 token/Palette 未解析色、RTL/RM/DPR、不同 placeholder/查询宽度、显示取消按钮/聚焦/失焦/禁用等状态、长文本裁切、其它图标/动画 SVG/解析异常、隐藏图标场景。测试仅 Light 300×60、查询 "hello"、无取消按钮、HeartFill 与两类回退、一次清除点击。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
