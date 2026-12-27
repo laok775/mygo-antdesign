@@ -37,6 +37,7 @@ type uploaderConfig struct {
 	source   ImageUploadSource
 	onRemove func(item ImageUploadItem)
 	onChange func(items []ImageUploadItem)
+	imageFit ImageFitKind
 }
 
 // ImageUploaderMaxCount 最大张数（默认 9）。
@@ -64,6 +65,12 @@ func ImageUploaderOnChange(fn func(items []ImageUploadItem)) ImageUploaderOption
 	return func(c *uploaderConfig) { c.onChange = fn }
 }
 
+// ImageUploaderImageFit 覆盖缩略图填充方式（antd-mobile imageFit，对应
+// ImageFitKind；默认 ImageFitCover）。空串回落 Cover；不改上传/移除/计数。
+func ImageUploaderImageFit(k ImageFitKind) ImageUploaderOption {
+	return func(c *uploaderConfig) { c.imageFit = k }
+}
+
 // uploaderCell 图片格边长（组件基准；antd-mobile 约 80px）。
 const uploaderCell = float32(80)
 
@@ -77,7 +84,7 @@ func ImageUploader(items *ui.Signal[[]ImageUploadItem], opts ...ImageUploaderOpt
 	if items == nil {
 		panic("antmobile.ImageUploader: items signal must not be nil")
 	}
-	cfg := uploaderConfig{maxCount: 9, columns: 3}
+	cfg := uploaderConfig{maxCount: 9, columns: 3, imageFit: ImageFitCover}
 	for _, o := range opts {
 		if o != nil {
 			o(&cfg)
@@ -85,6 +92,9 @@ func ImageUploader(items *ui.Signal[[]ImageUploadItem], opts ...ImageUploaderOpt
 	}
 	if cfg.columns < 1 {
 		cfg.columns = 3
+	}
+	if cfg.imageFit == "" {
+		cfg.imageFit = ImageFitCover
 	}
 	c := ui.Current()
 	tok := tokenOf(c)
@@ -162,7 +172,7 @@ func uploaderCellBox(item ImageUploadItem, cfg uploaderConfig, tok *MobileToken)
 		el.Style(s.BorderWidth(1), s.BorderColor(uploaderFailBorder))
 	}
 	el.Children(func() {
-		Image(item.URL, ImageFit(ImageFitCover)).Style(
+		Image(item.URL, ImageFit(cfg.imageFit)).Style(
 			s.Width(uploaderCell), s.Height(uploaderCell),
 		)
 		// 移除角标：右上 14×14 黑 70% 底、左下 12px 圆角。

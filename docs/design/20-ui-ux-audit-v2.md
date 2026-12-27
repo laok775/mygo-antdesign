@@ -5411,3 +5411,25 @@
 
 - 只新增 `SearchBarCancelText(string)` 可见文案入口；空串回落当前 Locale 的 CancelSearch，不能强制真正空白文案；不改按钮颜色/字号/内边距/单行、清空/失焦/回调时机、clearOnCancel/清除按钮/搜索图标的行为。不新增 cancelText 之外的 maxLength、onSearch、showCancelButton 函数等其它 SearchBar props，也未接入其它控件；自定义文案不随运行中 Locale 切换自动更新（构建时取值）。
 - 未测 Dark/Compact/HighContrast/自定义主题 token 变化、RTL/RM/DPR、自定义 Locale（非默认文案）、长文案/窄宽下的裁切或换行、空空白文案、自定义文案下 clearOnCancel=false/禁用/焦点失焦/按住取消、多次点击、不同宽度或语言。测试仅 Light 390×80、q "abc"、ShowCancel(true)、Focus("搜")、默认/空串/默认值整图相等、"返回" 差异与一次清除点击。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 222. Round 214：ant-mobile ImageUploader 补齐 imageFit（新 Option ImageUploaderImageFit(ImageFitKind)；默认 Cover 保持不变；空串回落 Cover；只改缩略图填充；上传/移除/计数/遮罩不变）（2026-12-27，goal round 214）
+
+### 222.1 对照、真实发现
+
+- antd-mobile 5.43.0 `image-uploader/image-uploader.d.ts` 有 `imageFit?: ImageProps['fit']`；`image-uploader.js:23-28` 默认 maxCount 0/defaultValue []/accept 'image/*'/preview true/showFailed true/`imageFit:'cover'`；`:170-177` 每个 PreviewItem 传 `imageFit: props.imageFit`；`preview-item.js:55` 把 fit:imageFit 传给 Image。本轮前本地 `uploader.go` 的 `uploaderCellBox` 固定 `Image(item.URL, ImageFit(ImageFitCover))`（旧行165），`uploaderConfig` 只有 maxCount/columns/source/onRemove/onChange，无 imageFit 入口；本地已具备 ImageFitKind 的五种值（含 Round201 ImageFitNone）。
+
+### 222.2 实现
+
+- `ant-mobile/uploader.go:40` uploaderConfig 增 `imageFit ImageFitKind`；`:68-72` 新 Option `ImageUploaderImageFit(k ImageFitKind)`（对应 antd-mobile imageFit，默认 ImageFitCover）。`:87` 初始化 `uploaderConfig{maxCount: 9, columns: 3, imageFit: ImageFitCover}`；`:96-98` 若为空串回落 Cover。`:175` 缩略图由 `Image(item.URL, ImageFit(cfg.imageFit))` 绘制（原来是常量 ImageFitCover）。只改缩略图填充方式；80×80 单元格、圆角/背景/裁切、移除角标与关闭图标、上传中遮罩/SpinLoading/文案、maxCount/columns/延迟选图守卫/source/onRemove/onChange 均不改。示例 `samples/mobile/demos_extra.go:934` ImageUploaderDemo 在 OnChange 后显式加 `ImageUploaderImageFit(antmobile.ImageFitCover)`，覆盖导出且默认整图不变。
+
+### 222.3 实测与验证
+
+- `ant-mobile/uiux_imageuploader_image_fit_test.go:11 TestUIUXMobileImageUploaderImageFit`（Light、100×100、一个 ImageUploadItem，内联 SVG 80×40：上半 #ff0000 红、下半 #0000ff 蓝）：未传、`ImageUploaderImageFit("")`、`ImageUploaderImageFit(ImageFitCover)` 三者整图 `bytes.Equal`。
+- 默认/Cover：精确红像素 3019、蓝像素 3184，红蓝铺满 80×80 缩略图；采样 `(40,5)/(40,35)` 红，`(40,45)/(40,75)` 蓝（探针值；测试已断言这四处）。
+- `ImageUploaderImageFit(ImageFitContain)`：与默认整图不同；精确红 1600、蓝 1600；y0..19 与 y60..79 的 `(40,5)/(40,15)/(40,65)/(40,75)` 为精确 `light.FillContent`（245,245,245），不是红/蓝；(40,20)/(40,25)/(40,35) 红、(40,45)/(40,55) 蓝，完整 80×40 图垂直居中于 80×80。测试断言计数差大于1000且全部采样。此半红半蓝的对称 SVG 下 Fill 与 Cover 像素相同，未另行区分 Fill；无新截图。
+- 新测与既有 `TestImageUploader`/`TestImageUploaderNilSignal`/`TestImageUploaderButtonAccessibleNames`/`TestImageUploaderLatePickCannotExceedMaxCount` PASS `1.361s`（`.audit/r214-imageuploader-image-fit-formal.log`）；完整 ant-mobile `22.144s` PASS、samples/mobile `1.998s` PASS；gofmt、diff-check、vet、internal check、lint **0 issues**；apidiff 完整日志只有 Compatible changes（本轮 `ImageUploaderImageFit: added`，另含前轮未入基线项）、**无 Incompatible**；docsite 覆盖 `5.193s` PASS。golden 桌面1556/移动16不变，无 r214 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant22.195s、ant-mobile41.466s、samples49.907s、samples/mobile6.014s、docs/tutorial65.329s、habit-mobile19.362s、gallery8.560s、gallery-mobile3.832s、tools/docsite22.982s，其它包均ok）；第二次最终全仓全绿（ant23.114s、ant-mobile38.520s、samples44.677s、samples/mobile5.519s、docs/tutorial59.378s、habit-mobile13.700s、gallery8.626s、gallery-mobile3.955s、tools/docsite18.738s，其它包均ok）。
+
+### 222.4 边界
+
+- 只新增 `ImageUploaderImageFit(ImageFitKind)` 设置所选格缩略图的 fit；默认 Cover、空串回落 Cover，未知枚举依赖 Image 既有 fallback（未测）。不新增 preview/showUpload/deletable/deleteIcon/multiple/accept/capture/beforeUpload/onDelete/onUploadQueueChange/renderItem/showFailed 等其它 image-uploader props；不改上传/移除/计数/遮罩/读屏/单元格尺寸或布局。
+- 未测 Dark/Compact/HighContrast/自定义主题 token 变化、RTL/RM/DPR、其它宽高比图片与全部 fit 值的像素差异、上传中/失败/移除角标下的 Contain 叠加、多列/多行/不同格子尺寸/maxCount、远程图片/缓存加载与异步 fade、其它内联 SVG/无颜色图、pixel compare beyond inline fixture。测试仅 Light 100×100、单个 80×40 内联红蓝 SVG、默认/空串/Cover/Contain 与像素采样。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。

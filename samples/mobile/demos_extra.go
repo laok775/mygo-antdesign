@@ -931,6 +931,7 @@ func ImageUploaderDemo() {
 				items.Set(next)
 			}),
 			antmobile.ImageUploaderOnChange(func(list []antmobile.ImageUploadItem) {}),
+			antmobile.ImageUploaderImageFit(antmobile.ImageFitCover),
 		)
 		ui.Text(func() string {
 			return "已选 " + strconv.Itoa(len(items.Get())) + " / 4 张：点加号追加，点右上角移除"
