@@ -32,13 +32,14 @@ type ImageUploadSource func(pick func(url string))
 type ImageUploaderOption func(*uploaderConfig)
 
 type uploaderConfig struct {
-	maxCount  int
-	columns   int
-	source    ImageUploadSource
-	onRemove  func(item ImageUploadItem)
-	onChange  func(items []ImageUploadItem)
-	imageFit  ImageFitKind
-	deletable bool
+	maxCount   int
+	columns    int
+	source     ImageUploadSource
+	onRemove   func(item ImageUploadItem)
+	onChange   func(items []ImageUploadItem)
+	imageFit   ImageFitKind
+	deletable  bool
+	showUpload bool
 }
 
 // ImageUploaderMaxCount 最大张数（默认 9）。
@@ -78,6 +79,12 @@ func ImageUploaderDeletable(b bool) ImageUploaderOption {
 	return func(c *uploaderConfig) { c.deletable = b }
 }
 
+// ImageUploaderShowUpload 是否显示添加图片格（antd-mobile showUpload，默认 true）。
+// false 时即使未满 maxCount 也不渲染添加格/读屏按钮；已选图/移除/上传状态不变。
+func ImageUploaderShowUpload(b bool) ImageUploaderOption {
+	return func(c *uploaderConfig) { c.showUpload = b }
+}
+
 // uploaderCell 图片格边长（组件基准；antd-mobile 约 80px）。
 const uploaderCell = float32(80)
 
@@ -91,7 +98,7 @@ func ImageUploader(items *ui.Signal[[]ImageUploadItem], opts ...ImageUploaderOpt
 	if items == nil {
 		panic("antmobile.ImageUploader: items signal must not be nil")
 	}
-	cfg := uploaderConfig{maxCount: 9, columns: 3, imageFit: ImageFitCover, deletable: true}
+	cfg := uploaderConfig{maxCount: 9, columns: 3, imageFit: ImageFitCover, deletable: true, showUpload: true}
 	for _, o := range opts {
 		if o != nil {
 			o(&cfg)
@@ -114,10 +121,11 @@ func ImageUploader(items *ui.Signal[[]ImageUploadItem], opts ...ImageUploaderOpt
 	root.Children(func() {
 		ui.Dynamic(func() {
 			list := items.Get()
-			for r := 0; r*cfg.columns < len(list)+1; r++ {
-				if (r*cfg.columns) >= len(list) && len(list) >= cfg.maxCount {
-					break
-				}
+			slots := len(list)
+			if cfg.showUpload && len(list) < cfg.maxCount {
+				slots++
+			}
+			for r := 0; r*cfg.columns < slots; r++ {
 				row := ui.Row().Style(s.Gap(gap), s.AlignSelf(s.Stretch))
 				row.Children(func() {
 					for cc := 0; cc < cfg.columns; cc++ {
@@ -125,7 +133,7 @@ func ImageUploader(items *ui.Signal[[]ImageUploadItem], opts ...ImageUploaderOpt
 						if i < len(list) {
 							item := list[i]
 							uploaderCellBox(item, cfg, tok)
-						} else if i == len(list) && len(list) < cfg.maxCount {
+						} else if cfg.showUpload && i == len(list) && len(list) < cfg.maxCount {
 							add := ui.ButtonBase().Style(
 								s.Width(uploaderCell), s.Height(uploaderCell),
 								s.Background(tok.Box),

@@ -5431,7 +5431,7 @@
 
 ### 222.4 边界
 
-- 只新增 `ImageUploaderImageFit(ImageFitKind)` 设置所选格缩略图的 fit；默认 Cover、空串回落 Cover，未知枚举依赖 Image 既有 fallback（未测）。不新增 preview/showUpload/deletable/deleteIcon/multiple/accept/capture/beforeUpload/onDelete/onUploadQueueChange/renderItem/showFailed 等其它 image-uploader props；不改上传/移除/计数/遮罩/读屏/单元格尺寸或布局。（注：Round215 §223 已新增 `ImageUploaderDeletable(bool)`；此处 deletable 边界仅指 Round214 当轮。）
+- 只新增 `ImageUploaderImageFit(ImageFitKind)` 设置所选格缩略图的 fit；默认 Cover、空串回落 Cover，未知枚举依赖 Image 既有 fallback（未测）。不新增 preview/showUpload/deletable/deleteIcon/multiple/accept/capture/beforeUpload/onDelete/onUploadQueueChange/renderItem/showFailed 等其它 image-uploader props；不改上传/移除/计数/遮罩/读屏/单元格尺寸或布局。（注：Round215 §223 已新增 `ImageUploaderDeletable(bool)`；Round216 §224 已新增 `ImageUploaderShowUpload(bool)`；此处 deletable/showUpload 边界仅指 Round214 当轮。）
 - 未测 Dark/Compact/HighContrast/自定义主题 token 变化、RTL/RM/DPR、其它宽高比图片与全部 fit 值的像素差异、上传中/失败/移除角标下的 Contain 叠加、多列/多行/不同格子尺寸/maxCount、远程图片/缓存加载与异步 fade、其它内联 SVG/无颜色图、pixel compare beyond inline fixture。测试仅 Light 100×100、单个 80×40 内联红蓝 SVG、默认/空串/Cover/Contain 与像素采样。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
 
 ## 223. Round 215：ant-mobile ImageUploader 补齐 deletable（新 Option ImageUploaderDeletable(bool)；默认 true；false 不渲染/不可点右上移除角标；onRemove/上传/计数/其它不变）（2026-12-27，goal round 215）
@@ -5454,5 +5454,29 @@
 
 ### 223.4 边界
 
-- 只新增 `ImageUploaderDeletable(bool)`（默认 true）；false 仅隐藏右上移除角标及其点击/读屏节点，不会自动删除 item、不触发 onRemove/onChange；不改上传/计数/遮罩/添加按钮/ImageFit/块几何。不新增 showUpload、preview、deleteIcon、multiple、accept、capture、beforeUpload、onDelete、onUploadQueueChange、renderItem、showFailed 等其它 image-uploader props。
+- 只新增 `ImageUploaderDeletable(bool)`（默认 true）；false 仅隐藏右上移除角标及其点击/读屏节点，不会自动删除 item、不触发 onRemove/onChange；不改上传/计数/遮罩/添加按钮/ImageFit/块几何。不新增 showUpload、preview、deleteIcon、multiple、accept、capture、beforeUpload、onDelete、onUploadQueueChange、renderItem、showFailed 等其它 image-uploader props。（注：Round216 §224 已新增 `ImageUploaderShowUpload(bool)`；此处 showUpload 边界仅指 Round215 当轮。）
 - 未测 Dark/Compact/HighContrast/自定义主题 token 变化、RTL/RM/DPR、上传中/失败格在 false 下叠加遮罩、多个 item 逐个隐藏、false 下 add 流程/maxCount/source、onRemove 修改信号、角标其他状态、禁用态、网络图加载。测试仅 Light 100×100、单个普通 Item 的80×40内联红蓝 SVG、默认/true整图相等、false 差异 bbox/像素、无障碍和一次删除点击。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 224. Round 216：ant-mobile ImageUploader 补齐 showUpload（新 Option ImageUploaderShowUpload(bool)；默认 true；false 隐藏未满 maxCount 的添加格/Add 读屏按钮；已选图/删除/遮罩不变）（2026-12-27，goal round 216）
+
+### 224.1 对照、真实发现
+
+- antd-mobile 5.43.0 `image-uploader/image-uploader.d.ts` 有 `showUpload?: boolean`；`image-uploader.js:15-29` 默认 showUpload true 等；`:168` `const showUpload = props.showUpload && (maxCount === 0 || value.length + finalTasks.length < maxCount)`；`:209-214` upload-button-wrap 在 `showUpload` 为 false 时 `style:{display:'none'}`，其内是 `role:"button"`、`aria-label: locale.ImageUploader.upload` 的 span 与 AddOutline。本轮前本地 `uploader.go` 循环固定 `for r:=0; r*columns < len(list)+1; r++`（旧117行）并在旧128行 `i == len(list) && len(list) < cfg.maxCount` 画添加格，没有 showUpload 入口。
+
+### 224.2 实现
+
+- `ant-mobile/uploader.go:42` uploaderConfig 增 `showUpload bool`；`:82-86` 新 Option `ImageUploaderShowUpload(b bool)`（对应 antd-mobile showUpload，默认 true）；`:101` 默认初始化增 `showUpload: true`。`:124-128` 在 Dynamic 中计算 `slots := len(list)`，仅 `cfg.showUpload && len(list) < cfg.maxCount` 时 `slots++`，循环改为 `r*columns < slots`（旧的 len+1 与 maxCount break 由 slots 统一表达，避免 false 时空行/gap）；`:136` 添加格分支增 `cfg.showUpload &&` 门禁。
+- false 且未满 maxCount 时不生成添加 ButtonBase/IconAddOutline/Add 读屏 Label/点击 Source 路径；已满 maxCount 时与默认整图一致。已选图缩略图/ImageFit、移除角标/Deletable、上传中遮罩/失败描边、计数/删除/延迟选图守卫/source/onRemove/onChange 均不改。示例 `samples/mobile/demos_extra.go:936` ImageUploaderDemo 在 ImageUploaderDeletable(true) 后显式加 `ImageUploaderShowUpload(true)`，覆盖导出且默认画面/行为不变。
+
+### 224.3 实测与验证
+
+- `ant-mobile/uiux_imageuploader_show_upload_test.go:10 TestUIUXMobileImageUploaderShowUpload`（Light、100×100 空列表；220×100 一图；300×100 满 maxCount3；内联 SVG 80×40 上红下蓝、每格80×80、列 gap12）：
+  - 空列表：默认与 `ImageUploaderShowUpload(true)` 整图 `bytes.Equal`；false 与默认不同；默认添加格中心 (40,40) 非白（探针 `{153,153,153}`），false `(40,40)` 纯白 `{255,255,255}`；`AccessByRole(RoleButton, ImageUploaderAdd)` 默认有、false 无；默认 Click(Add) 调用 Source 一次（sourceCalls=1），false Click 报无按钮（probe: no element labeled "添加图片" among []）且 sourceCalls=0。
+  - 一个 Item：false 与默认不同，探针差异6396像素、bbox `(92,0)-(171,79)` 恰为第二格 80×80 添加格（第一格 x0..79 + gap12）；测试断言全部差异限于 x92..171/y0..79。默认添加格中心 (136,40) 非白（探针 `{153,153,153}`），false 白；首图像素 (40,5)/(40,40)/(40,50)、gap (90,40)/(80,40)、空白 (200,40) 两图相等；Add 角色默认有/false无；false 下 ImageUploaderDelete 角色仍在。
+  - 满 maxCount3：默认与 `ImageUploaderShowUpload(false)` 整图 `bytes.Equal`（两者均无添加格/Add 角色），说明 false 不破坏满额状态。
+  - 新测与既有 `TestImageUploader`/`TestImageUploaderNilSignal`/`TestImageUploaderButtonAccessibleNames`/`TestImageUploaderLatePickCannotExceedMaxCount`/`TestUIUXMobileImageUploaderDeletable`/`TestUIUXMobileImageUploaderImageFit` PASS `1.241s`（`.audit/r216-imageuploader-show-upload-formal.log`）；完整 ant-mobile `22.108s` PASS、samples/mobile `2.129s` PASS；gofmt、diff-check、vet、internal check、lint **0 issues**；apidiff 完整日志只有 Compatible changes（本轮 `ImageUploaderShowUpload: added`，另含前轮未入基线项）、**无 Incompatible**；docsite 覆盖 `5.484s` PASS。golden 桌面1556/移动16不变，无 r216 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant20.703s、ant-mobile38.006s、samples44.718s、samples/mobile4.053s、docs/tutorial68.134s、habit-mobile11.915s、gallery6.801s、gallery-mobile2.715s、tools/docsite16.620s，其它包均ok）；第二次最终全仓全绿（ant27.673s、ant-mobile42.391s、samples47.197s、samples/mobile4.051s、docs/tutorial65.064s、habit-mobile17.978s、gallery7.679s、gallery-mobile2.515s、tools/docsite23.878s，其它包均ok）。
+
+### 224.4 边界
+
+- 只新增 `ImageUploaderShowUpload(bool)`（默认 true）：false 仅隐藏未满 maxCount 时的添加格及其读屏/点击路径，不删除已选图、不改 maxCount/columns/删除/上传/遮罩/ImageFit；已满额与默认一致。不新增 preview、deleteIcon、multiple、accept、capture、beforeUpload、onDelete、onUploadQueueChange、renderItem、showFailed、disableUpload 等 props，也不提供 upload 函数式自定义内容。
+- 未测 Dark/Compact/HighContrast/自定义主题 token 变化、RTL/RM/DPR、上传中/失败格与 false 叠加、多行超一行的 slots 计算（仅空列表/单行一图/满3图）、动态修改 Option、false 下 Source 回调经由其它入口、禁用/其他列数/不同格子尺寸、Source 点选后追加的完整流程、网络图加载。测试仅 Light 100/220/300 宽、同一内联红蓝 SVG、空列表/一图/满 maxCount、默认/显式 true 相等、false 差异与角色/Source 计数。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
