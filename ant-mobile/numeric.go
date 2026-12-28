@@ -3,6 +3,7 @@ package antmobile
 import (
 	"fmt"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -330,16 +331,20 @@ func rateOf[T rateValue](value *ui.Signal[T], opts ...RateOption) ui.Element {
 type SliderOption func(*sliderConfig)
 
 type sliderConfig struct {
-	lo        float64
-	hi        float64
-	hasRange  bool
-	step      float64
-	disabled  bool
-	onChange  func()
-	onAfter   func()
-	label     string
-	ticks     bool
-	fillColor s.Color
+	lo              float64
+	hi              float64
+	hasRange        bool
+	step            float64
+	disabled        bool
+	onChange        func()
+	onAfter         func()
+	label           string
+	ticks           bool
+	fillColor       s.Color
+	marks           map[float64]string
+	popover         bool
+	residentPopover bool
+	popoverFormat   func(value float64) string
 }
 
 // SliderRange 滑块取值区间（默认 0–100）。
@@ -377,6 +382,99 @@ func SliderTicks(b bool) SliderOption { return func(c *sliderConfig) { c.ticks =
 // 默认主题 Primary）。零值回落默认；轨道与未激活刻度仍用 FillContent。
 func SliderFillColor(c s.Color) SliderOption { return func(cfg *sliderConfig) { cfg.fillColor = c } }
 
+// sliderMarksMax 是 SliderMarks 每次绘制保留的标注上限（按键值升序取前
+// sliderMarksMax 个），避免极大 map 拖慢绘制；超出上限的高值标注被省略。
+const sliderMarksMax = 100
+
+// sliderMark 是一个已校验、排序好的标注绘制项；pos 为 [0,1] 区间比例。
+type sliderMark struct {
+	value float64
+	pos   float32
+	text  string
+}
+
+// sliderMarksFor 过滤并规范化 marks：忽略空文案、NaN/±Inf 与区间外键值，
+// 按键值升序排序，最多保留 sliderMarksMax 个。区间无效（hi<=lo 或非有限）
+// 时返回 nil。
+func sliderMarksFor(marks map[float64]string, lo, hi float64) []sliderMark {
+	if len(marks) == 0 || !(hi > lo) || math.IsNaN(lo) || math.IsInf(lo, 0) || math.IsNaN(hi) || math.IsInf(hi, 0) {
+		return nil
+	}
+	keys := make([]float64, 0, len(marks))
+	for v, text := range marks {
+		if text == "" || math.IsNaN(v) || math.IsInf(v, 0) || v < lo || v > hi {
+			continue
+		}
+		keys = append(keys, v)
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	sort.Float64s(keys)
+	if len(keys) > sliderMarksMax {
+		keys = keys[:sliderMarksMax]
+	}
+	out := make([]sliderMark, len(keys))
+	for i, v := range keys {
+		out[i] = sliderMark{value: v, pos: float32((v - lo) / (hi - lo)), text: marks[v]}
+	}
+	return out
+}
+
+// SliderMarks 在轨道下方绘制关键刻度文字（对应 antd-mobile Slider marks）：
+// 键为取值、值为文案；文字按区间比例居中对齐到轨道，再水平夹在轨道内
+// （两端不溢出控件），过长文案单行省略。区间外键值、空文案与 NaN/±Inf
+// 键忽略；0 个有效标注时不占高度、不绘制。激活态（当前值 >= 标注值）用
+// 填充色（同 SliderTicks，受 SliderFillColor 覆盖），其余用主题 Text；
+// 禁用时整行文字按上游透明度 0.4 绘制。为容纳文字行，存在有效 marks 时
+// 控件高度由 29 增至 50，无 marks 时保持旧高度。
+//
+// 与 SliderTicks 同时使用时两者都画：刻度点仍在轨道上（原步长分布），
+// 标注文字在下方独立一行，互不遮挡。marks 只负责绘制：不改变拖动/点按/
+// 键盘/读屏取值语义，也不新增交互；与上游不同（上游有 marks 时会把吸附
+// 点替换为 marks 键），本地仍遵守 SliderStep 的吸附与步进。读屏不暴露
+// 这些自绘标注。极大 map 最多保留 100 个（按键值升序），见 sliderMarksMax。
+// 不提供自定义标注文字颜色；上游 marks.js 的 -text-active 类在发布 CSS
+// 中没有对应规则，本地按激活态填充色呈现（若需完全无色差可视为本地增强）。
+func SliderMarks(marks map[float64]string) SliderOption {
+	return func(c *sliderConfig) { c.marks = marks }
+}
+
+// SliderPopover 控制拖动/点按数值气泡（对应 antd-mobile Slider popover，
+// 上游默认 false，本地同样默认 false 以保持旧画面）。true 时主指针按下
+// 或拖动期间在 thumb 上方显示当前值气泡，释放或 PointerCancel 隐藏；
+// 在轨道上点按（按下）同样显示，松手隐藏。气泡只在拖动/按下期间出现，
+// 键盘步进与程序 Set 不显示（常驻显示用 SliderResidentPopover）。禁用时
+// 不显示且不改变交互。气泡位于深色（rgba(0,0,0,.75)）圆角 RadiusM + 白字
+// + 8px 箭头、无阴影（上游 Slider 的 mode='dark'），水平跟随 thumb 并夹
+// 在控件左右边界内，垂直在 thumb/轨道上方 12px（加 8px 箭头）；纯绘制，
+// 不参与布局、不拦截指针、不改值/事件/OnChange/OnAfterChange，无动画与
+// timer。注意：气泡画在控件自身布局盒上方，需要父容器不设 Overflow Clip
+// 并留有上方空间，否则会被父容器裁切（本地不为气泡撑高布局，故不预留）。
+// 气泡文字默认同 Stepper 数值格式（整数省略小数位、小数用最短十进制），
+// 可用 SliderPopoverFormat 覆盖；不支持返回 ui.Element 的节点内容。
+func SliderPopover(b bool) SliderOption {
+	return func(c *sliderConfig) { c.popover = b }
+}
+
+// SliderResidentPopover 让数值气泡常驻显示（对应 antd-mobile Slider
+// residentPopover，上游默认 false）。true 时无论是否交互都显示当前值气泡，
+// 初始渲染、值变化、键盘步进与程序 Set 都跟随 thumb；禁用时仍显示（同上游
+// visible = residentPopover || dragging）。本地 true 隐含启用气泡（即使未传
+// SliderPopover(true) 或传了 false）；上游还需 popover 为真才有内容节点。
+// 同样纯绘制、无布局占位、不拦截指针、无动画/timer。
+func SliderResidentPopover(b bool) SliderOption {
+	return func(c *sliderConfig) { c.residentPopover = b }
+}
+
+// SliderPopoverFormat 覆盖气泡文字格式（对应 antd-mobile popover 函数形式，
+// 本地收 float64 -> string，不支持返回节点）。仅影响气泡文字；nil 恢复默认
+// 格式（同 Stepper：整数省略小数、小数用最短十进制）。返回空串时仍按气泡
+// 最小宽度绘制空白；过长文字单行省略以不超出控件。
+func SliderPopoverFormat(fn func(value float64) string) SliderOption {
+	return func(c *sliderConfig) { c.popoverFormat = fn }
+}
+
 // Slider 受控滑块（值由信号绑定，范围走 Option）：
 //
 //	v := ui.NewSignal(50.0)
@@ -408,6 +506,7 @@ func Slider(value *ui.Signal[float64], opts ...SliderOption) ui.Element {
 		value float64
 		pos   float32
 	}
+	marks := sliderMarksFor(cfg.marks, lo, hi)
 	var ticks []sliderTick
 	if cfg.ticks && hi > lo && cfg.step > 0 && !math.IsNaN(hi) && !math.IsInf(hi, 0) && !math.IsNaN(lo) && !math.IsInf(lo, 0) {
 		count := math.Floor((hi-lo)/cfg.step + 1e-9)
@@ -420,12 +519,21 @@ func Slider(value *ui.Signal[float64], opts ...SliderOption) ui.Element {
 		}
 	}
 	el := ui.SliderBase(value, lo, hi, ui.SliderOptions{Step: cfg.step})
+	height := dip29
+	if len(marks) > 0 {
+		// 上游 mark 行：margin-top 10px + 高 11px；轨道容器底部 8、容器
+		// 下内边距 5 保持不变，故总高 29 + 10 + 11 = 50。
+		height = dip29 + dip10 + dip11
+	}
 	el.Style(
-		s.Height(dip29),
+		s.Height(height),
 		s.AlignSelf(s.Stretch),
 		s.Shrink(1),
 		s.Padding(dip5, dip14),
 	)
+	// pressing 只记录主指针在本控件上的按下/拖动（用于 SliderPopover）；
+	// 释放/Cancel 清零，不消费事件、不写信号、不启 timer。
+	pressing := false
 	el.Draw(func(p *ui.Painter, r ui.Rect) {
 		// 内容区：padding 5px 14px 内，轨道容器上下 8px，轨道高 3px。
 		x0 := r.X + 14
@@ -463,6 +571,28 @@ func Slider(value *ui.Signal[float64], opts ...SliderOption) ui.Element {
 				p.Fill(tr, pureWhite.Alpha(0.6), 3.5)
 			}
 		}
+		// 标注文字：轨道容器下方另起一行（margin-top 10、高 11），按区间
+		// 比例居中后夹在轨道范围内；单行省略避免超宽。激活用填充色，非激活
+		// 用主题 Text，禁用按上游整行 0.4 透明度。
+		if len(marks) > 0 {
+			markY := trackY + trackH + dip8 + dip10
+			markStyle := s.Of(s.FontSize(tok.FontSize(3)), s.MaxLines(1))
+			for _, m := range marks {
+				line := p.ShapeText(m.text, markStyle, w)
+				if line == nil {
+					continue
+				}
+				mx := clampFinite(x0+w*m.pos-line.Width/2, x0, x0+w-line.Width)
+				mc := tok.Text
+				if m.value <= value.Peek() {
+					mc = fillColor
+				}
+				if cfg.disabled {
+					mc = mc.Alpha(0.4)
+				}
+				p.Text(line, mx, markY, mc)
+			}
+		}
 		cx := x0 + w*f
 		cy := trackY + trackH/2
 		thumb := ui.Rect{X: cx - 14, Y: cy - 14, W: 28, H: 28}
@@ -481,6 +611,50 @@ func Slider(value *ui.Signal[float64], opts ...SliderOption) ui.Element {
 		p.Fill(ui.Rect{X: ix + 5, Y: iy, W: 2, H: 12}, iconColor, 1)
 		p.Fill(ui.Rect{X: ix, Y: iy + 2, W: 2, H: 8}, iconColor, 1)
 		p.Fill(ui.Rect{X: ix + 10, Y: iy + 2, W: 2, H: 8}, iconColor, 1)
+		// 数值气泡：常驻，或 popover 且主指针按下/拖动期间。跟随 thumb
+		// 水平中心并夹在控件左右边界内；气泡底边在 thumb 顶上方 12px，
+		// 8px 箭头向下指向 thumb（同上游 Popover placement=top、offset 12、
+		// mode=dark、arrow-size 8）。纯绘制，不改布局/命中。
+		if cfg.residentPopover || (cfg.popover && pressing && !cfg.disabled) {
+			text := formatStepper(value.Peek())
+			if cfg.popoverFormat != nil {
+				text = cfg.popoverFormat(value.Peek())
+			}
+			padX, padY := dip12, dip8
+			innerLimit := r.W - 2*padX
+			if innerLimit < 1 {
+				innerLimit = 1
+			}
+			line := p.ShapeText(text, s.Of(s.FontSize(tok.FontSize(7)), s.MaxLines(1)), innerLimit)
+			textW, textH := float32(0), tok.FontSize(7)
+			if line != nil {
+				textW = line.Width
+				if line.Height > 0 {
+					textH = line.Height
+				}
+			}
+			bubbleW := textW + 2*padX
+			if bubbleW < dip32 {
+				bubbleW = dip32
+			}
+			if bubbleW > r.W {
+				bubbleW = r.W
+			}
+			bubbleH := textH + 2*padY
+			fc := clampFinite(f, 0, 1)
+			anchorX := x0 + w*fc
+			bubbleX := clampFinite(anchorX-bubbleW/2, r.X, r.X+r.W-bubbleW)
+			bubbleY := cy - 14 - dip12 - bubbleH
+			bubble := ui.Rect{X: bubbleX, Y: bubbleY, W: bubbleW, H: bubbleH}
+			popBG := overlayBlack(0.75)
+			p.Fill(bubble, popBG, tok.RadiusM)
+			// 箭头同 antd-mobile arrow.js 外形（0.5 倍），沿 thumb 中心夹在
+			// 气泡边内 12px，与上游 Arrow middleware padding 12 一致。
+			drawMobilePopoverArrow(p, bubble, ui.Rect{X: anchorX - 14, Y: cy - 14, W: 28, H: 28}, ui.SideTop, popBG)
+			if line != nil {
+				p.Text(line, bubble.X+(bubble.W-textW)/2, bubble.Y+(bubble.H-textH)/2, tok.TextLightSolid)
+			}
+		}
 	})
 	ui.Effect(func() {
 		value.Get()
@@ -509,6 +683,25 @@ func Slider(value *ui.Signal[float64], opts ...SliderOption) ui.Element {
 				}
 			case ui.PointerCancel:
 				active = false
+			}
+		})
+	}
+	if cfg.popover && !cfg.residentPopover {
+		el.OnPointer(func(ev ui.PointerEvent) {
+			if cfg.disabled {
+				return
+			}
+			switch ev.Kind {
+			case ui.PointerPress:
+				if ev.Button == 0 && !pressing {
+					pressing = true
+					el.Repaint()
+				}
+			case ui.PointerRelease, ui.PointerCancel:
+				if pressing {
+					pressing = false
+					el.Repaint()
+				}
 			}
 		})
 	}
