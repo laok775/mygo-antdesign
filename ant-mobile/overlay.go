@@ -166,7 +166,12 @@ func ImageViewer(open *ui.Signal[bool], page *ui.Signal[int], count int, build f
 	}
 	// 受控查看层的两个内置关闭手势都自己清 open（与 Popup/Dialog 一致），
 	// 不能只回调 onClose：否则按 godoc 示例没传 OnClose 时永远关不掉。
+	// open 已是 false 时不再回调：退场 ghost 仍保留关闭按钮 / Esc 快捷键，
+	// 且单击定时器可能尚未清理，重复关闭不应重复触发 OnClose。
 	closeViewer := func() {
+		if !open.Peek() {
+			return
+		}
 		open.Set(false)
 		if cfg.onClose != nil {
 			cfg.onClose()
@@ -174,106 +179,170 @@ func ImageViewer(open *ui.Signal[bool], page *ui.Signal[int], count int, build f
 	}
 	root := ui.Box()
 	root.Children(func() {
-		ui.Show(open, func() {
+		// antd-mobile ImageViewer 把整块内容放在 Mask 里，随 Mask 的 opacity
+		// spring 一起淡入淡出，退场到 onRest 才 destroyOnClose。MyGo 在层/子树
+		// 刚建的同一帧会跳过 Enter（父节点尚未 laid），退出也只处理 layer 根
+		// 直接子节点，所以照 Popup 分两拍：alive 先开 Overlay+Modal 层并让
+		// 它布局一帧，AfterFrame 后 shown 才在已 laid 的层内用单行 For 建带
+		// Enter/Exit 的视觉根；退场先 shown=false，For 的 ghost 走完 spring 后
+		// OnCleanup 再 alive=false 关层并归还焦点。初始 open=true 时两信号同帧
+		// 为 true（与上游 visible 初始为 true 一样直接显示终态，不播 Enter）。
+		alive := ui.NewSignal(open.Get())
+		shown := ui.NewSignal(open.Get())
+		rows := ui.NewSignal(0)
+		// 退场中重开时 For 复活 ghost 行不会重跑行构造，需要 AfterFrame
+		// 把焦点重新放回层内；首次/完整重开由行构造内的 closeBtn.Focus 完成。
+		needFocus := open.Get()
+		ui.Watch(open.Get, func(on, _ bool) {
+			if on {
+				alive.Set(true)
+				needFocus = true
+				return
+			}
+			shown.Set(false)
+			// 若内容行尚未真正建出就关了，没有 ghost 的 OnCleanup 可等。
+			if rows.Peek() == 0 {
+				alive.Set(false)
+			}
+		})
+		ui.Show(alive, func() {
 			// 全屏查看层是模态层：背景控件不可聚焦 / 读屏不可达，打开时焦点
 			// 进入层内（首个可聚焦项为右上关闭按钮），关闭后回到触发元素。
 			pageText := func() string {
 				return fmt.Sprintf(loc().ImagePreviewPageFormat, page.Get()+1, count)
 			}
+			modalSet := false
+			var closeBtn ui.Element
 			ui.Overlay(func() {
 				layer := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Modal()
 				layer.OverlayShortcut(0, ui.KeyEscape, closeViewer)
 				layer.Children(func() {
-					// 查看层底：antd ImageViewer 用 Mask opacity='thick'（黑 75%），
-					// 遮罩透明度使用 antd Mask 的 spring（precision .01 / tension 250）。
-					ui.Box().Style(
-						s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
-						s.Background(overlayBlack(0.75)),
-						ui.Animate(&ui.Transition{Animation: maskSpring, Opacity: true}),
-						s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)),
-					)
-					// 图片区：PageView 手势横滑翻页；每页 Zoomable 支持双指捏合 /
-					// 双击放大与放大后拖动（翻页后新页缩放复位）。
-					sheet := ui.Box().Style(
-						s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
-					)
-					sheet.Children(func() {
-						mobile.PageView(page, count, func(i int) {
-							zoom := ui.NewSignal(mobile.Zoom{Scale: 1})
-							z := mobile.Zoomable(zoom, mobile.ZoomOptions{Min: 1, Max: 4}, func() { build(i) })
-							z.Style(s.AlignSelf(s.Stretch), s.Grow(1), s.Shrink(1))
-							// antd ImageViewer：轻点图片关闭（Slide onTap）。Zoomable 的双击
-							// 缩放与单击共用 pointer 手势，故单击延迟 250ms 关闭，双击
-							// 按下（Clicks==2）时取消，拖动 / 捏合不触发关闭。
-							pressX, pressY, moved := float32(0), float32(0), false
-							var tapCancel func()
-							z.OnPointer(func(ev ui.PointerEvent) {
-								switch ev.Kind {
-								case ui.PointerPress:
-									if ev.Clicks >= 2 {
-										if tapCancel != nil {
-											tapCancel()
-											tapCancel = nil
-										}
-										return
-									}
-									pressX, pressY, moved = ev.Window.X, ev.Window.Y, false
-								case ui.PointerMove:
-									if absf(ev.Window.X-pressX) > 6 || absf(ev.Window.Y-pressY) > 6 {
-										moved = true
-									}
-								case ui.PointerRelease:
-									if ev.Clicks == 1 && !moved {
-										if tapCancel != nil {
-											tapCancel()
-										}
-										tapCancel = c.After(250*time.Millisecond, func() {
-											tapCancel = nil
-											closeViewer()
-										})
-									}
-								case ui.PointerCancel:
-									moved = true
-									if tapCancel != nil {
-										tapCancel()
-										tapCancel = nil
-									}
-								}
-							})
-							ui.OnCleanup(func() {
-								if tapCancel != nil {
-									tapCancel()
-									tapCancel = nil
-								}
-							})
-						}).Style(s.AlignSelf(s.Stretch), s.Grow(1), s.Shrink(1), s.Height(s.Fill))
+					ui.AfterFrame(func() {
+						if open.Peek() && !shown.Peek() {
+							shown.Set(true)
+							return
+						}
+						if needFocus && open.Peek() && shown.Peek() && closeBtn != (ui.Element{}) {
+							needFocus = false
+							closeBtn.Focus()
+						}
 					})
-					// 页码指示：image-viewer.css indicator（顶部居中、14px、Border 色、
-					// 无底框）。只读 status（读屏朗读「1/3」），不再兼任关闭按钮。
-					ui.Row().Style(
-						s.Position(s.Absolute), s.Top(dip12), s.Left(s.Percent(50)),
-						s.TranslatePercent(-50, 0),
-					).Role(ui.RoleStatus).Label(pageText).Children(func() {
-						// page 信号 0 起算；展示给用户的页码对齐 antd ImageViewer，从 1
-						// 起算（第一张显示 1/3）。
-						ui.Text(pageText).Style(
-							s.TextColor(tok.Border),
-							s.FontSize(tok.FontSize6),
+					ui.For(func() []bool {
+						if shown.Get() {
+							return []bool{true}
+						}
+						return nil
+					}, func(v bool) bool { return v }, func(bool) {
+						rows.Set(rows.Peek() + 1)
+						ui.OnCleanup(func() {
+							rows.Set(rows.Peek() - 1)
+							if !open.Peek() && rows.Peek() == 0 {
+								alive.Set(false)
+							}
+						})
+						// 视觉根：antd ImageViewer 用 Mask opacity='thick'（黑 75%），
+						// 遮罩和图片 / 页码 / 关闭按钮一起随 Mask 的 spring 淡入淡出。
+						// 把 opacity 动画放在这个包含全部内容的整层根上，而非只动背景。
+						viewer := ui.Box().Style(
+							s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+							s.Background(overlayBlack(0.75)),
+							ui.Animate(&ui.Transition{Animation: maskSpring, Opacity: true}),
+							s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)),
 						)
+						viewer.Children(func() {
+							// 图片区：PageView 手势横滑翻页；每页 Zoomable 支持双指捏合 /
+							// 双击放大与放大后拖动（翻页后新页缩放复位）。
+							sheet := ui.Box().Style(
+								s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+							)
+							sheet.Children(func() {
+								mobile.PageView(page, count, func(i int) {
+									zoom := ui.NewSignal(mobile.Zoom{Scale: 1})
+									z := mobile.Zoomable(zoom, mobile.ZoomOptions{Min: 1, Max: 4}, func() { build(i) })
+									z.Style(s.AlignSelf(s.Stretch), s.Grow(1), s.Shrink(1))
+									// antd ImageViewer：轻点图片关闭（Slide onTap）。Zoomable 的双击
+									// 缩放与单击共用 pointer 手势，故单击延迟 250ms 关闭，双击
+									// 按下（Clicks==2）时取消，拖动 / 捏合不触发关闭。
+									pressX, pressY, moved := float32(0), float32(0), false
+									var tapCancel func()
+									z.OnPointer(func(ev ui.PointerEvent) {
+										switch ev.Kind {
+										case ui.PointerPress:
+											if ev.Clicks >= 2 {
+												if tapCancel != nil {
+													tapCancel()
+													tapCancel = nil
+												}
+												return
+											}
+											pressX, pressY, moved = ev.Window.X, ev.Window.Y, false
+										case ui.PointerMove:
+											if absf(ev.Window.X-pressX) > 6 || absf(ev.Window.Y-pressY) > 6 {
+												moved = true
+											}
+										case ui.PointerRelease:
+											if ev.Clicks == 1 && !moved {
+												if tapCancel != nil {
+													tapCancel()
+												}
+												tapCancel = c.After(250*time.Millisecond, func() {
+													tapCancel = nil
+													closeViewer()
+												})
+											}
+										case ui.PointerCancel:
+											moved = true
+											if tapCancel != nil {
+												tapCancel()
+												tapCancel = nil
+											}
+										}
+									})
+									ui.OnCleanup(func() {
+										if tapCancel != nil {
+											tapCancel()
+											tapCancel = nil
+										}
+									})
+								}).Style(s.AlignSelf(s.Stretch), s.Grow(1), s.Shrink(1), s.Height(s.Fill))
+							})
+							// 页码指示：image-viewer.css indicator（顶部居中、14px、Border 色、
+							// 无底框）。只读 status（读屏朗读「1/3」），不再兼任关闭按钮。
+							ui.Row().Style(
+								s.Position(s.Absolute), s.Top(dip12), s.Left(s.Percent(50)),
+								s.TranslatePercent(-50, 0),
+							).Role(ui.RoleStatus).Label(pageText).Children(func() {
+								// page 信号 0 起算；展示给用户的页码对齐 antd ImageViewer，从 1
+								// 起算（第一张显示 1/3）。
+								ui.Text(pageText).Style(
+									s.TextColor(tok.Border),
+									s.FontSize(tok.FontSize6),
+								)
+							})
+							// 关闭操作：右上角可见 ×，可聚焦 / 可触控（内边距 8 → 38px 目标），
+							// 读屏名为 Locale.Close；Esc 与点击图片、关闭按钮共用 closeViewer。
+							closeBtn = ui.ButtonBase().Style(
+								s.Position(s.Absolute), s.Top(dip8), s.Right(dip8),
+								s.Padding(dip8),
+								s.Background(s.Transparent),
+								s.Align(s.Center), s.Justify(s.Center),
+							)
+							closeBtn.Label(loc().Close)
+							closeBtn.Children(func() {
+								Icon(IconCloseOutline, IconColor(tok.TextLightSolid), IconSizeDIP(22))
+							})
+							closeBtn.OnClick(closeViewer)
+						})
+						if !modalSet {
+							modalSet = true
+							layer.Modal()
+							// Modal 在层打开后才设，MyGo 不再按层打开路径找首焦点；
+						}
+						// 直接聚焦首个可聚焦项（关闭按钮）。Enter 首帧 opacity 0
+						// 不影响 Focus（命中测试才跳过透明元素）。
+						needFocus = false
+						closeBtn.Focus()
 					})
-					// 关闭操作：右上角可见 ×，可聚焦 / 可触控（内边距 8 → 38px 目标），
-					// 读屏名为 Locale.Close；Esc 与点击图片、关闭按钮共用 closeViewer。
-					closeBtn := ui.ButtonBase().Style(
-						s.Position(s.Absolute), s.Top(dip8), s.Right(dip8),
-						s.Padding(dip8),
-						s.Background(s.Transparent),
-						s.Align(s.Center), s.Justify(s.Center),
-					)
-					closeBtn.Label(loc().Close)
-					closeBtn.Children(func() {
-						Icon(IconCloseOutline, IconColor(tok.TextLightSolid), IconSizeDIP(22))
-					})
-					closeBtn.OnClick(closeViewer)
 				})
 			})
 		})

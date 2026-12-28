@@ -292,6 +292,9 @@ func TestOfficialDemoInteractions(t *testing.T) {
 		tt.Frame()
 		officialMustShow(t, tt, "查看器已关闭 3 次")
 		officialMustHide(t, tt, "2/3")
+		// 轻点触发 250ms 延迟关闭后，整层遮罩/内容还要走完 antd-mobile Mask
+		// spring 退场 ghost 才卸载；等它稳定再验证页面按钮重新可点。
+		settle(tt)
 		// 关闭后页面按钮重新可点（弹层确实卸载）。
 		clickLabel(t, tt, "查看图片")
 		settle(tt)
