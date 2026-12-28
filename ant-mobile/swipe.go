@@ -140,7 +140,8 @@ type swiperConfig struct {
 }
 
 // SwiperAutoplay 自动播放（向前；间隔默认3s，可用
-// SwiperAutoplayInterval 调整；Reduce Motion 停止）。
+// SwiperAutoplayInterval 调整；Reduce Motion 停止；手指按住/拖动 Swiper
+// 期间暂停，松手或取消后重新完整等待一个 interval）。
 func SwiperAutoplay(b bool) SwiperOption { return func(c *swiperConfig) { c.autoplay = b } }
 
 // SwiperAutoplayInterval 自动播放间隔（对应 antd-mobile
@@ -242,6 +243,15 @@ func Swiper(page *ui.Signal[int], count int, build func(i int), opts ...SwiperOp
 	}
 	if cfg.autoplay && count > 1 {
 		var cancel func()
+		var pressing, cleaned bool
+		// 对应 swiper.js:132-160,231-247：dragging 为真时 effect 清掉 autoplay
+		// timeout，dragging 回 false 后重新排完整 autoplayInterval；拖动期间不
+		// 自动翻页。MyGo 的 mobile.PageView 把 dragging 在 PointerPress 置真、
+		// 松手置假（ui/mobile/mobile.go:142,164），而 ObserveInput 只能看到按下
+		// /松开（看不到 PointerMove 与 intentional），所以这里与本地 PageView
+		// 的 dragging 同相：按下即停表，松手（含 PointerCancel）后整段重排。
+		// 与上游的差别：上游 tap/按住不动不进入 dragging、不重置计时；本地轻触
+		// 也重置为完整 interval（更保守，宁可不打断拖动）。
 		var schedule func()
 		stop := func() {
 			if cancel != nil {
@@ -249,10 +259,17 @@ func Swiper(page *ui.Signal[int], count int, build func(i int), opts ...SwiperOp
 				cancel = nil
 			}
 		}
+		canRun := func() bool {
+			return !ui.Untrack(c.Preferences).ReduceMotion
+		}
 		schedule = func() {
+			if cleaned || pressing || !canRun() {
+				return
+			}
+			stop()
 			cancel = c.After(cfg.autoplayInterval, func() {
 				cancel = nil
-				if ui.Untrack(c.Preferences).ReduceMotion {
+				if cleaned || pressing || !canRun() {
 					return // 减弱动态：不自动翻页
 				}
 				cur := page.Peek()
@@ -270,8 +287,60 @@ func Swiper(page *ui.Signal[int], count int, build func(i int), opts ...SwiperOp
 				schedule()
 			})
 		}
-		ui.OnCleanup(stop)
-		schedule()
+		ui.OnCleanup(func() {
+			cleaned = true
+			stop()
+		})
+		endPress := func() {
+			if !pressing {
+				return
+			}
+			pressing = false
+			if canRun() {
+				schedule() // 从松手/取消起重新完整等待一个 interval
+			} else {
+				stop()
+			}
+		}
+		if canRun() {
+			schedule()
+		}
+		// root 上观察（capture 阶段，不消费输入）：按下即取消待触发 timer，
+		// 松开/取消结束按压态；不拦截 PageView 的拖动与页面点击。
+		root.ObserveInput(func(ev ui.InputEvent) {
+			switch ev.Kind {
+			case ui.InputPointerDown:
+				if ev.Button != 0 {
+					return
+				}
+				pressing = true
+				stop()
+			case ui.InputPointerUp:
+				endPress()
+			}
+		})
+		// ObserveInput 看不到落在控件外/子树外的松开：拖动换页时 PageView 会在
+		// 松手回调里写 page，在这里补结束按压态；未换页时靠下一次按到控件外
+		// （OnPressOutside）补结束，避免 autoplay 永久停在暂停态。
+		ui.Watch(page.Get, func(v, prev int) {
+			if pressing && v != prev {
+				endPress()
+			}
+		})
+		root.OnPressOutside(endPress)
+		// Reduce Motion 切换时立即停表；关闭后若非按压中则恢复完整 interval。
+		ui.Watch(func() bool { return c.Preferences().ReduceMotion }, func(on, prev bool) {
+			if on == prev {
+				return
+			}
+			if on {
+				stop()
+				return
+			}
+			if !pressing {
+				schedule()
+			}
+		})
 	}
 	return root
 }
