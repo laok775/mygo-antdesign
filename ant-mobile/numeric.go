@@ -345,9 +345,14 @@ type sliderConfig struct {
 	popover         bool
 	residentPopover bool
 	popoverFormat   func(value float64) string
+	icon            string
 }
 
-// SliderRange 滑块取值区间（默认 0–100）。
+// SliderRange 滑块取值范围（默认 0–100）：min 与 max，是取值区间 Option，
+// **不是双柄入口**；要同时绑定低/高两个值请用 SliderPair（见其 godoc）。
+// Slider 与 SliderPair 都接受本选项；Pair 的两柄、填充/激活区间与读屏
+// Range 都以此为准。lo >= hi 的退化/非法区间沿用旧行为（仍不 panic；双柄
+// 按各自值钳制显示、填充与 marks/ticks 不激活）。
 func SliderRange(lo, hi float64) SliderOption {
 	return func(c *sliderConfig) { c.lo, c.hi, c.hasRange = lo, hi, true }
 }
@@ -355,38 +360,55 @@ func SliderRange(lo, hi float64) SliderOption {
 // SliderStep 步长（默认 1，与 antd-mobile 一致；0 = 连续）。无有效
 // SliderMarks 时按步长吸附（0 为连续），并作为读屏 Step（>0 时）；
 // 存在有效 marks 时按上游 pointList 语义由 marks 键替换取值点，Step
-// 不再参与吸附/键盘取值（>0 时仍作为读屏 Step 元数据）。
+// 不再参与方向键/指针的吸附与取值（>0 时仍作为读屏 Step 元数据）。
+// 存在有效 marks 时 PageUp / PageDown 的大步长仍按区间 1/10 计算，并在
+// step>0 时对齐到 step（对齐后仍只落到 marks 键，见 SliderMarks）；step<=0
+// 时大步长为区间 1/10。负 step panic（两入口一致）。
 func SliderStep(step float64) SliderOption { return func(c *sliderConfig) { c.step = step } }
 
-// SliderDisabled 禁用。
+// SliderDisabled 禁用（Slider 与 SliderPair 共用）：不可指针拖动/轨道点击/
+// 键盘操作，不可聚焦；双柄两柄都表现为 Disabled 读屏语义。仍然绘制并
+// 跟随外部程序 Set；常驻气泡与 SliderPopover(true)+SliderResidentPopover(true)
+// 的禁用组合按既有规则保留。
 func SliderDisabled(b bool) SliderOption { return func(c *sliderConfig) { c.disabled = b } }
 
-// SliderOnChange 值变化回调。
+// SliderOnChange 值变化回调。Slider 改动值时一次；SliderPair 任一柄被指针/
+// 键盘实际改动时一次（同一次手势内多次实际变化各一次；仅实际变化触发；
+// 程序 Set 不吸附、不触发，PointerCancel 与无变化操作也不触发）。回调内两个信号
+// 都已写入本次的新值（只写被操作的那一柄）。
 func SliderOnChange(fn func()) SliderOption { return func(c *sliderConfig) { c.onChange = fn } }
 
 // SliderOnAfterChange 滑块一次指针交互结束后的回调（对应 antd-mobile Slider
 // onAfterChange；本地无参数，从信号读取值）。主按钮在滑块上按下后，同一次
 // 指针手势释放时调用一次，覆盖轨道点击/拖动松手（即使值未变化也调用）；
 // PointerCancel 清除手势、不调用。不消费事件、不改拖动/值/OnChange/键盘；
-// 程序 Set、键盘和辅助技术步进不触发。nil 不挂 OnPointer。
+// 程序 Set、键盘和辅助技术步进不触发。nil 不挂 OnPointer。SliderPair 同样
+// 每个指针手势（低柄、高柄、轨道按下/拖动、两柄重合并按方向解锁）释放时
+// 一次，值未变也一次；PointerCancel 不调用；键盘/程序 Set/辅助技术不调用。
 func SliderOnAfterChange(fn func()) SliderOption {
 	return func(c *sliderConfig) { c.onAfter = fn }
 }
 
-// SliderAriaLabel 无障碍朗读名。
+// SliderAriaLabel 无障碍朗读名。SliderPair 的两个 thumb 各自是独立
+// RoleSlider 节点，共用同一个 SliderAriaLabel（与上游两 Thumb 共用
+// aria-label 一致）；未传时与 Slider 一样不额外命名（可传本选项命名）。
 func SliderAriaLabel(label string) SliderOption { return func(c *sliderConfig) { c.label = label } }
 
 // SliderTicks 显示轨道刻度点（antd-mobile Slider ticks，默认 false）。
 // 无有效 marks 时，点在区间内按步长含端点等距分布；仅在 step>0、区间
 // 有效且点数不超过1001时显示。存在有效 SliderMarks 时按上游 pointList
 // 语义，刻度点改画在 marks 键上（不再按步长分布，由 ticks 开关控制是否
-// 画点）。≤当前值的点为 fill 色（默认 Primary），其余为 FillContent。
-// ticks 本身不改变吸附/拖动/键盘/信号；marks 则按 SliderMarks 的吸附
-// 语义参与取值。
+// 画点）。单柄 Slider 上 ≤当前值的点为 fill 色（默认 Primary），其余为
+// FillContent；SliderPair 上位于闭区间 [low,high] 内的点为 fill 色（两柄
+// 之间的区间，上游 ticks active = lowerBound..upperBound），其余为
+// FillContent，禁用时激活点同样叠白 0.6 淡化。ticks 本身不改变吸附/拖动/
+// 键盘/信号；marks 则按 SliderMarks 的吸附语义参与取值。
 func SliderTicks(b bool) SliderOption { return func(c *sliderConfig) { c.ticks = b } }
 
 // SliderFillColor 覆盖填充/激活刻度/thumb 图标色（antd-mobile Slider --fill-color，
 // 默认主题 Primary）。零值回落默认；轨道与未激活刻度仍用 FillContent。
+// 对 SliderPair 同时作用于 [low,high] 区间填充、区间内激活刻度/标注与两个
+// thumb 的图标（含 SliderIcon 自定义图标）；不作用于未填充轨道与区间外项。
 func SliderFillColor(c s.Color) SliderOption { return func(cfg *sliderConfig) { cfg.fillColor = c } }
 
 // sliderMarksMax 是 SliderMarks 每次绘制保留的标注上限（按键值升序取前
@@ -455,28 +477,176 @@ func sliderNearestMarkIndex(marks []sliderMark, v float64) int {
 	return best
 }
 
+// sliderLargeStep mirrors ui.SliderBase's PageUp/PageDown large step: a tenth
+// of the range, at least one keyboard step, and aligned to the step when the
+// step is positive (the step is range/100 when 0). A degenerate range gives 0.
+func sliderLargeStep(step, lo, hi float64) float64 {
+	if !(hi > lo) || math.IsNaN(lo) || math.IsNaN(hi) || math.IsInf(lo, 0) || math.IsInf(hi, 0) {
+		return 0
+	}
+	unit := step
+	if unit <= 0 {
+		unit = (hi - lo) / 100
+	}
+	large := (hi - lo) / 10
+	if large < unit {
+		large = unit
+	}
+	if step > 0 {
+		large = math.Max(step, math.Round(large/step)*step)
+	}
+	return large
+}
+
+// sliderPageMarkIndex maps PageUp/PageDown to a marks candidate for a slider
+// whose current value is cur. Only marks strictly ahead in the direction of
+// travel are reachable (so one end stays put and a non-mark current value never
+// moves backwards): the first mark at or past cur±large, or the last reachable
+// mark when the target passes them; -1 when there is no mark that way. marks
+// must be sorted and non-empty.
+func sliderPageMarkIndex(marks []sliderMark, cur float64, up bool, large float64) int {
+	first, last := -1, -1
+	for i, m := range marks {
+		if up {
+			if m.value <= cur {
+				continue
+			}
+		} else if m.value >= cur {
+			continue
+		}
+		if first < 0 {
+			first = i
+		}
+		last = i
+	}
+	if first < 0 {
+		return -1
+	}
+	if up {
+		want := cur + large
+		if want <= marks[first].value {
+			return first
+		}
+		for i := first; i <= last; i++ {
+			if marks[i].value >= want {
+				return i
+			}
+		}
+		return last
+	}
+	want := cur - large
+	if want >= marks[last].value {
+		return last
+	}
+	for i := last; i >= first; i-- {
+		if marks[i].value <= want {
+			return i
+		}
+	}
+	return first
+}
+
+// sliderClamp clamps v into [lo,hi]. Non-finite values and reversed/degenerate
+// ranges fall back to lo so drawing and hit testing never see NaN.
+func sliderClamp(v, lo, hi float64) float64 {
+	if !(hi >= lo) || math.IsNaN(lo) || math.IsNaN(hi) {
+		return lo
+	}
+	if math.IsNaN(v) {
+		return lo
+	}
+	return math.Max(lo, math.Min(hi, v))
+}
+
+// sliderFrac is v's position in [lo,hi] as a fraction clamped to [0,1]; 0 for
+// NaN/infinity or a degenerate/reversed range.
+func sliderFrac(v, lo, hi float64) float32 {
+	if !(hi > lo) || math.IsNaN(lo) || math.IsNaN(hi) || math.IsInf(lo, 0) || math.IsInf(hi, 0) {
+		return 0
+	}
+	f := (v - lo) / (hi - lo)
+	if math.IsNaN(f) {
+		return 0
+	}
+	if f < 0 {
+		return 0
+	}
+	if f > 1 {
+		return 1
+	}
+	return float32(f)
+}
+
+// sliderDecimals reports how many digits v has after the decimal point when
+// written as briefly as it reads back the same (ui.SliderBase's decimals).
+func sliderDecimals(v float64) int {
+	str := strconv.FormatFloat(math.Abs(v), 'e', -1, 64)
+	mant, exp, _ := strings.Cut(str, "e")
+	e, _ := strconv.Atoi(exp)
+	digits := 0
+	if _, frac, ok := strings.Cut(mant, "."); ok {
+		digits = len(frac)
+	}
+	return max(digits-e, 0)
+}
+
+// sliderSnap mirrors ui.SliderBase's snap: v rounded to lo + k*step, kept
+// within hi (one step down when rounding passes it) and cleaned of float
+// noise to the decimals of step and lo. step<=0 leaves v unchanged.
+func sliderSnap(v, lo, hi, step float64) float64 {
+	if step <= 0 {
+		return v
+	}
+	v = lo + math.Round((v-lo)/step)*step
+	if v > hi+step*1e-9 {
+		v -= step
+	}
+	d := max(sliderDecimals(step), sliderDecimals(lo))
+	if d >= 15 {
+		return math.Min(v, hi)
+	}
+	r, err := strconv.ParseFloat(strconv.FormatFloat(v, 'f', d, 64), 64)
+	if err != nil {
+		return math.Min(v, hi)
+	}
+	return math.Min(r, hi)
+}
+
 // SliderMarks 在轨道下方绘制关键刻度文字（对应 antd-mobile Slider marks）：
 // 键为取值、值为文案；文字按区间比例居中对齐到轨道，再水平夹在轨道内
 // （两端不溢出控件），过长文案单行省略。区间外键值、空文案与 NaN/±Inf
-// 键忽略；0 个有效标注时不占高度、不绘制。激活态（当前值 >= 标注值）用
-// 填充色（同 SliderTicks，受 SliderFillColor 覆盖），其余用主题 Text；
-// 禁用时整行文字按上游透明度 0.4 绘制。为容纳文字行，存在有效 marks 时
-// 控件高度由 29 增至 50，无 marks 时保持旧高度。
+// 键忽略；0 个有效标注时不占高度、不绘制。激活态单柄 Slider 为当前值 >=
+// 标注值；SliderPair 为标注值落在闭区间 [low,high] 内（两端含，即上游
+// marks.js 的 lowerBound/upperBound 语义；程序 Set 交叉/越界时按两柄各自
+// 钳制后的显示值取 min..max）。激活用填充色（同 SliderTicks，受
+// SliderFillColor 覆盖），其余用主题 Text；禁用时整行文字按上游透明度
+// 0.4 绘制。为容纳文字行，存在有效 marks 时控件高度由 29 增至 50，无
+// marks 时保持旧高度。
 //
 // 存在有效 marks 时按上游 pointList 语义参与取值（是交互吸附点，不再
 // 只是装饰）：
 //   - 指针点击轨道与拖动以指针位置对应的区间值取最近 marks 键（与上游
 //     getValueByPosition / nearest 一致；等距取较大值；区间夹到 lo..hi
 //     后吸附）。不额外包含 lo/hi 端点：只有 marks 键能作为写回值；只有
-//     1 个 mark 时所有指针位置都取该键。
-//   - 键盘（本地 SliderBase 键盘扩展；上游 slider.js 没有键盘 handler）
-//     在 marks 键之间移动：当前值恰为某 mark 时 ←/↓ 到前一个 mark、
-//     →/↑ 到后一个 mark（到两端停住）；当前值不在 marks 时，方向键先
-//     跳到最近 mark（同上游 nearest，等距取较大值），之后再按键才移到
-//     相邻 mark；Home/End 跳到首个/最后一个 mark（不额外用 lo/hi）。
+//     1 个 mark 时所有指针位置都取该键。SliderPair 上指针只作用于命中的
+//     柄或轨道点击所选柄，且最后仍受对侧柄硬钳制（可能落在非 mark 的
+//     对侧值上）。
+//   - 键盘（本地扩展；上游 slider.js 没有键盘 handler）在 marks 键之间
+//     移动：当前值恰为某 mark 时 ←/↓ 到前一个 mark、→/↑ 到后一个 mark
+//     （到两端停住）；当前值不在 marks 时，方向键先跳到最近 mark（同
+//     上游 nearest，等距取较大值），之后再按键才移到相邻 mark；Home/End
+//     跳到首个/最后一个 mark（不额外用 lo/hi）；PageUp/PageDown 先按
+//     大步长（与无 marks 的 SliderBase 一致：区间 1/10，step>0 时对齐
+//     step；step<=0 时区间 1/10）算目标值，再在当前值前进方向上的
+//     marks 中取首个越过目标者、超过末 mark 夹到末 mark；当前值不在
+//     marks 时同样从当前值沿方向找，没有方向候选则停住。Page 键即使
+//     未改值也返回已处理（吞掉滚动）；禁用或带修饰键不处理。
 //     辅助技术的 increment/decrement 经同方向键路径，每次移动一个 mark。
-//   - SliderStep 在有效 marks 时不再约束取值（marks 键可为非 step 对齐
-//     值）；step=0 时同样按 marks 吸附。>0 的 Step 仍作为读屏 Step 元数据。
+//     SliderPair 上键盘只作用于当前聚焦的柄，Home/End/方向键/Page 键都
+//     受对侧柄硬钳制；另一端 marks 不可达时夹到对侧值。
+//   - SliderStep 在有效 marks 时不再约束方向键/指针的取值（marks 键可为
+//     非 step 对齐值）；step=0 时同样按 marks 吸附。>0 的 Step 仍作为读屏
+//     Step 元数据，并作为 PageUp/PageDown 大步长的对齐基准。
 //   - 与 SliderTicks 同时使用时，按上游 slider.js:Ticks.points=pointList，
 //     轨道刻度点画在 marks 键上，而不是 Step 点列；marks 文字仍在下方独立
 //     一行。marks 自身不画轨道点，需 SliderTicks(true) 才显示点。
@@ -510,6 +680,10 @@ func SliderMarks(marks map[float64]string) SliderOption {
 // 并留有上方空间，否则会被父容器裁切（本地不为气泡撑高布局，故不预留）。
 // 气泡文字默认同 Stepper 数值格式（整数省略小数位、小数用最短十进制），
 // 可用 SliderPopoverFormat 覆盖；不支持返回 ui.Element 的节点内容。
+// SliderPair 上每个 thumb 各有一个气泡：非 resident 时只显示当前按下/拖动
+// 那一柄的气泡（两柄完全重合且尚未按移动方向解锁时先按上层高柄），随该柄
+// 移动/取值/夹边；释放或 PointerCancel 全部隐藏。键盘与程序 Set 同样不显示
+// 非 resident 气泡；禁用时不显示。
 func SliderPopover(b bool) SliderOption {
 	return func(c *sliderConfig) { c.popover = b }
 }
@@ -522,6 +696,11 @@ func SliderPopover(b bool) SliderOption {
 // 初始渲染、值变化、键盘步进与程序 Set 都跟随 thumb；禁用时仍显示（同上游
 // visible = residentPopover || dragging，禁用不启动拖动但常驻为真）。同样
 // 纯绘制、无布局占位、不拦截指针、无动画/timer。
+// SliderPair 与上游每个 Thumb 都渲染 Popover 一致：resident 时两个 thumb
+// 各自绘制自己的常驻气泡（各取自己显示值、各自锚在自己的 thumb 上并夹在
+// 控件内），两柄重合或近邻时气泡可能互相重叠（高柄后画在上层），本地不做
+// 去重/错位；禁用 + resident 时两柄气泡仍显示。非 resident 时见
+// SliderPopover。
 func SliderResidentPopover(b bool) SliderOption {
 	return func(c *sliderConfig) { c.residentPopover = b }
 }
@@ -532,14 +711,33 @@ func SliderResidentPopover(b bool) SliderOption {
 // 气泡；这是与上游函数形式 popover 会自带内容节点的本地差异）。仅影响
 // 气泡文字；nil 恢复默认格式（同 Stepper：整数省略小数、小数用最短十进制）。
 // 返回空串时仍按气泡最小宽度绘制空白；过长文字单行省略以不超出控件。
+// SliderPair 上同一个格式函数分别作用于两个 thumb 各自的显示值。
 func SliderPopoverFormat(fn func(value float64) string) SliderOption {
 	return func(c *sliderConfig) { c.popoverFormat = fn }
 }
 
-// Slider 受控滑块（值由信号绑定，范围走 Option）：
+// SliderIcon 自定义 thumb 图标（对应 antd-mobile Slider icon，但本地只收
+// SVG 源码字符串，同 RateIcon/ImageUploaderDeleteIcon 的字符串约定）。
+// 对单柄 Slider 与 SliderPair 的两柄都生效：SVG 以 16×16 DIP 居中画在既有
+// 28×28 白色圆形 thumb 内（默认三竖条仍为 12×12）；颜色取填充色（默认
+// 主题 Primary，受 SliderFillColor 覆盖），禁用时同默认图标按 0.4 透明
+// 淡化；不改变 thumb/轨道/命中/气泡/读屏/布局与尺寸。空串、解析失败的 SVG
+// 或 nil 选项均回落默认三竖条，与未传 SliderIcon 时整图像素一致；未传时旧
+// 默认像素零变化。自定义图标在单柄的普通 SliderBase 路径与 marks 自绘
+// 路径、以及 SliderPair 中都同样绘制。不支持上游的 ReactNode 节点内容。
+func SliderIcon(svg string) SliderOption {
+	return func(c *sliderConfig) { c.icon = svg }
+}
+
+// Slider 受控单柄滑块（值由信号绑定，范围走 Option）：
 //
 //	v := ui.NewSignal(50.0)
 //	antmobile.Slider(v, antmobile.SliderRange(0, 100), antmobile.SliderStep(5))
+//
+// 双柄区间滑块用 SliderPair（两个 *ui.Signal[float64]）；SliderRange 只是
+// 取值区间 Option，不是双柄入口。未传 SliderIcon（或传空/非法 SVG）且沿用
+// 旧选项时行为与整图保持旧默认；默认/无 marks 路径仍由 ui.SliderBase 承担
+// 输入，marks 路径为本地自绘交互（含键盘扩展与 PageUp/PageDown）。
 func Slider(value *ui.Signal[float64], opts ...SliderOption) ui.Element {
 	if value == nil {
 		panic("antmobile.Slider: value signal must not be nil")
@@ -558,6 +756,12 @@ func Slider(value *ui.Signal[float64], opts ...SliderOption) ui.Element {
 	fillColor := cfg.fillColor
 	if fillColor == (s.Color{}) {
 		fillColor = tok.Primary
+	}
+	var iconSVG *ui.SVG
+	if cfg.icon != "" {
+		if svg, ok := parseSVG(cfg.icon); ok {
+			iconSVG = svg
+		}
 	}
 	lo, hi := float64(0), float64(100)
 	if cfg.hasRange {
@@ -591,7 +795,9 @@ func Slider(value *ui.Signal[float64], opts ...SliderOption) ui.Element {
 	if len(marks) > 0 {
 		// 有有效 marks 时自建滑块交互：上游 getValueByPosition 以 pointList
 		// （marks 键）为吸附候选，不再按 Step 取整；这里保留本地 SliderBase
-		// 的 Role/Range/Step/Focusable/读屏 Now、指针绝对定位与键盘模型。
+		// 的 Role/Range/Step/Focusable/读屏 Now、指针绝对定位；键盘为本地
+		// 扩展（方向/Home/End/PageUp/PageDown），方向键在 marks 间移动，
+		// Page 键按 SliderBase 的大步长算目标后落到方向上的 marks。
 		if cfg.step < 0 {
 			panic("antmobile.Slider: SliderStep must not be negative")
 		}
@@ -662,6 +868,14 @@ func Slider(value *ui.Signal[float64], opts ...SliderOption) ui.Element {
 				idx = 0
 			case ui.KeyEnd:
 				idx = len(marks) - 1
+			case ui.KeyPageUp, ui.KeyPageDown:
+				pidx := sliderPageMarkIndex(marks, cur, key == ui.KeyPageUp, sliderLargeStep(cfg.step, lo, hi))
+				if pidx < 0 {
+					// 没有方向候选：停住，但仍消费 Page 键（吞掉滚动）。
+					return true
+				}
+				setMark(marks[pidx].value)
+				return true
 			default:
 				return false
 			}
@@ -754,15 +968,21 @@ func Slider(value *ui.Signal[float64], opts ...SliderOption) ui.Element {
 		}
 		p.Shadow(thumb, 14, 0, 2, 5, 0, overlayBlack(shadowAlpha))
 		p.Fill(thumb, tok.TextLightSolid, 14)
-		// 12×12 ThumbIcon（24 viewBox：三根圆角竖条，scale 0.5）。
+		// 默认 12×12 ThumbIcon（24 viewBox：三根圆角竖条，scale 0.5）；
+		// SliderIcon 有效时以 16×16 居中绘制自定义 SVG（p.Icon 按颜色
+		// 涂色；默认三竖条逐像素保持旧画面）。
 		iconColor := fillColor
 		if cfg.disabled {
 			iconColor = fillColor.Alpha(0.4)
 		}
-		ix, iy := cx-6, cy-6
-		p.Fill(ui.Rect{X: ix + 5, Y: iy, W: 2, H: 12}, iconColor, 1)
-		p.Fill(ui.Rect{X: ix, Y: iy + 2, W: 2, H: 8}, iconColor, 1)
-		p.Fill(ui.Rect{X: ix + 10, Y: iy + 2, W: 2, H: 8}, iconColor, 1)
+		if iconSVG != nil {
+			p.Icon(iconSVG, ui.Rect{X: cx - 8, Y: cy - 8, W: 16, H: 16}, iconColor)
+		} else {
+			ix, iy := cx-6, cy-6
+			p.Fill(ui.Rect{X: ix + 5, Y: iy, W: 2, H: 12}, iconColor, 1)
+			p.Fill(ui.Rect{X: ix, Y: iy + 2, W: 2, H: 8}, iconColor, 1)
+			p.Fill(ui.Rect{X: ix + 10, Y: iy + 2, W: 2, H: 8}, iconColor, 1)
+		}
 		// 数值气泡：popover 为真时，常驻或主指针按下/拖动期间显示（上游
 		// thumb.js 只有 popover 有内容节点时才渲染气泡，resident 只控制
 		// visible）。跟随 thumb
@@ -860,6 +1080,628 @@ func Slider(value *ui.Signal[float64], opts ...SliderOption) ui.Element {
 		})
 	}
 	return el
+}
+
+// SliderPair 双柄区间滑块（对应 antd-mobile Slider 的 range 模式；本地不用
+// range bool，而由两个 *ui.Signal[float64] 分别绑定低/高值）：
+//
+//	lo, hi := ui.NewSignal(20.0), ui.NewSignal(80.0)
+//	antmobile.SliderPair(lo, hi, antmobile.SliderRange(0, 100), antmobile.SliderStep(5))
+//
+// 与 Slider 共用 SliderOption 全集：SliderRange（取值区间，不是双柄入口）、
+// SliderStep、SliderDisabled、SliderOnChange、SliderOnAfterChange、
+// SliderAriaLabel、SliderTicks、SliderFillColor、SliderMarks、SliderPopover、
+// SliderResidentPopover、SliderPopoverFormat 与 SliderIcon 全部生效。两个信号都
+// 不为 nil，任一为 nil 时与 Slider 一样 panic（"low"/"high signal must not be
+// nil"）。不改变 Slider 的签名/默认画面/行为。
+//
+// 值模型（硬钳制，区别于上游 sortValue 的交换）：
+//   - 交互写值始终 low <= high：低柄不能超过高柄当前值、高柄不能低于低柄
+//     当前值；指针/键盘/轨道点击对某柄的目标值先夹到 [lo,hi]，再夹到
+//     [lo, 高柄值]（低柄）或 [低柄值, hi]（高柄）。marks 吸附后仍受此硬钳制，
+//     故贴到对侧值时得到的可能不是 mark 键；键盘 Page 键亦可贴到对侧值。
+//   - 程序 Set 不吸附、不改写/交换另一信号、不触发 OnChange/OnAfterChange：
+//     两信号原样保留（可越界或交叉）。显示时每个柄各自夹到 [lo,hi]，填充
+//     区间、ticks/marks 激活区间取两柄显示值排序后的 min..max，几何始终
+//     合法；读屏 Range(lo,hi,sig) 的 Now 读各自信号原值。非法/退化区间
+//     （hi<=lo 或非有限边界）不绘制区间填充、两柄画在左端，交互写入夹到 lo。
+//   - low==high 时两柄视觉重合：高柄后绘制在上层。按下命中重合区域（两柄
+//     的 32×29 命中盒都含按下点且中心相同；命中盒宽 32、等于控件全高 29、
+//     含 28×28 可见圆）时先不写值，按首次移动方向解锁：
+//     向右→拖高柄、向左→拖低柄；若按住不移动（点击）则取上层高柄（不写值，
+//     仍触发一次 OnAfterChange）。两柄近邻且命中盒重叠但中心不同时取离按下点
+//     水平更近的柄，正中点等距按低柄。两柄重合时轨道点击（按下点在命中盒外）
+//     仍按下面的等距规则选低柄：落在重合点左侧可把低柄向左拉开；落在右侧
+//     因低柄不能超过高柄而保持不动（要向右拉开需直接拖重合的 thumb 向右）。
+//
+// 指针与回调（与单柄 marks 路径同口径）：
+//   - 每个 thumb 是 32×29 命中区（宽 32、控件全高 29，含 28×28 可见圆），
+//     命中后锁定该柄；在轨道其他位置按下时按该点吸附后的目标值选最近柄：
+//     |target-low| >
+//     |target-high| 才选高柄，否则选低柄（等距→低柄，与上游 onTrackClick 的
+//     严格 > 及审计建议一致）。按下即按指针位置写入选中的柄（轨道按下与
+//     SliderBase/单柄 marks 一致立即生效），拖动持续按指针位置重算。
+//   - 命中一个柄、或轨道点击选中某柄时，把键盘焦点给该柄。OnChange 只在
+//     被写信号的值实际变化时调用一次（同一次手势多次变化各一次，回调时该
+//     信号已是新值）；程序 Set、未改值的释放、PointerCancel 不调用。
+//     OnAfterChange 在每个主指针手势释放时调用一次（低/高柄、轨道、重合
+//     点击；值未变也一次），PointerCancel 不调用；键盘/程序 Set/读屏步进
+//     不调用。OnPointer 被按下的节点（低/高柄或轨道根）都会得到同一套处理。
+//   - 禁用：根与两柄继承 Disabled；不可指针/键盘/聚焦，无气泡按下效果
+//     （常驻气泡例外仍画），不写值不回调。
+//
+// 键盘与读屏（本地扩展；上游 slider.js 没有键盘 handler）：
+//   - 根节点不带 Role/Focusable；两个 thumb 各自是独立的 RoleSlider 节点
+//     （未禁用时 Focusable；禁用时 Disabled 且不 Focusable，Tab 与 Focus()
+//     都不进入），Range(lo,hi,ownSignal)、Step（step>0 时；marks 存在时仍只
+//     作为读屏 Step 与 Page 大步长基准）、同一个 SliderAriaLabel（未传时不
+//     命名，同 Slider）；Tab 顺序稳定为低柄→高柄，Now 各自跟随各自信号原值。
+//   - 只有当前聚焦的柄响应键盘，作用于该柄且夹到自己的允许范围：←/↓ 减、
+//     →/↑ 加、PageDown/PageUp 减/加 SliderBase 同样的大步长（区间 1/10，step>0
+//     对齐 step，step<=0 用区间 1/10）、Home 到本柄下界（低柄 lo，高柄=低柄值）、
+//     End 到本柄上界（高柄 hi，低柄=高柄值）。无有效 marks 时按 step 吸附
+//     （step=0 连续，方向键步长=区间/100，同 ui.SliderBase；回写仍夹到允许
+//     范围）。有有效 marks 时规则同 Slider 单柄：方向键在 marks 间移动（当前
+//     非 mark 先跳到最近 mark、等距取较大；Home/End 到首/末 mark；Page 按方向
+//     取越过目标的 mark/夹到方向末 mark/无方向候选则停住并消费按键），最后仍
+//     夹到对侧值。带修饰键或不支持的键不处理（返回 false）；Space/Enter 无行为。
+//   - 键盘/辅助技术步进不触发 OnAfterChange；方向键不改另一柄；到达允许
+//     端后不重复 OnChange。
+//
+// 视觉/布局：
+//   - 轨道/刻度/标注几何与 Slider 一致：填充只在 [low,high] 显示区间
+//     （fillStart/fillSize 等价），ticks 与 marks 激活区间为闭区间 [low,high]
+//     （上游 ticks/marks 的 lowerBound..upperBound）；marks 行高 29→50；
+//     两个 thumb 各画 28×28 白圆、阴影与图标（默认三竖条或 SliderIcon 自定义
+//     SVG 16×16 居中），禁用时填充/激活刻度叠白 0.6、图标 0.4、阴影 0.06；
+//     拖动时只重绘不改布局（子命中节点为绝对定位，不影响高度/宽度）。
+//   - 气泡逐柄：非 resident 时只给当前按下/拖动柄画气泡，文本取该柄显示值
+//     （钳制后）并经 PopoverFormat；位置随该柄中心并夹在控件内、画在其上方
+//     12px+箭头。resident 时两柄都常驻画各自气泡（上游每个 Thumb 都渲染
+//     Popover）；两柄重合/近邻时两个气泡可能重叠（高柄后画在上层），不去重
+//     也不互相错位；禁用+resident 仍画（上游 visible=resident||dragging）。
+//     纯绘制，不拦截指针、不改布局/读屏/回调、无 timer。
+//   - 旧单柄 Slider 不变：SliderPair 是新入口，不传新选项的 Slider 仍走旧
+//     路径与原整图像素。SliderIcon 对 Slider 仅在非空合法 SVG 时替换图标，
+//     SliderPair 的默认（不传 SliderIcon）整图由新入口决定。
+func SliderPair(low, high *ui.Signal[float64], opts ...SliderOption) ui.Element {
+	if low == nil {
+		panic("antmobile.SliderPair: low signal must not be nil")
+	}
+	if high == nil {
+		panic("antmobile.SliderPair: high signal must not be nil")
+	}
+	cfg := sliderConfig{step: 1}
+	for _, o := range opts {
+		if o != nil {
+			o(&cfg)
+		}
+	}
+	if cfg.step < 0 {
+		panic("antmobile.SliderPair: SliderStep must not be negative")
+	}
+	c := ui.Current()
+	tok := tokenOf(c)
+	if tok == nil {
+		tok = fallbackToken
+	}
+	fillColor := cfg.fillColor
+	if fillColor == (s.Color{}) {
+		fillColor = tok.Primary
+	}
+	var iconSVG *ui.SVG
+	if cfg.icon != "" {
+		if svg, ok := parseSVG(cfg.icon); ok {
+			iconSVG = svg
+		}
+	}
+	lo, hi := float64(0), float64(100)
+	if cfg.hasRange {
+		lo, hi = cfg.lo, cfg.hi
+	}
+	validRange := hi > lo && !math.IsNaN(lo) && !math.IsNaN(hi) && !math.IsInf(lo, 0) && !math.IsInf(hi, 0)
+	type sliderTick struct {
+		value float64
+		pos   float32
+	}
+	marks := sliderMarksFor(cfg.marks, lo, hi)
+	var ticks []sliderTick
+	if len(marks) > 0 {
+		if cfg.ticks {
+			ticks = make([]sliderTick, 0, len(marks))
+			for _, m := range marks {
+				ticks = append(ticks, sliderTick{value: m.value, pos: m.pos})
+			}
+		}
+	} else if cfg.ticks && validRange && cfg.step > 0 {
+		count := math.Floor((hi-lo)/cfg.step + 1e-9)
+		if count >= 0 && count <= 1000 {
+			ticks = make([]sliderTick, 0, int(count)+1)
+			for i := 0; i <= int(count); i++ {
+				v := lo + float64(i)*cfg.step
+				ticks = append(ticks, sliderTick{value: v, pos: float32((v - lo) / (hi - lo))})
+			}
+		}
+	}
+	height := dip29
+	if len(marks) > 0 {
+		height = dip29 + dip10 + dip11
+	}
+
+	sigs := [2]*ui.Signal[float64]{low, high}
+	var root, lowEl, highEl ui.Element
+	// dv is a thumb's displayed value: its own signal clamped to [lo,hi], with
+	// no snapping and no rewriting of either signal. df is its fraction.
+	dv := func(k int) float64 {
+		if !validRange {
+			return lo
+		}
+		return sliderClamp(sigs[k].Peek(), lo, hi)
+	}
+	df := func(k int) float32 {
+		if !validRange {
+			return 0
+		}
+		return sliderFrac(sigs[k].Peek(), lo, hi)
+	}
+	// boundsFor gives the allowed range of thumb k for user interaction: the
+	// full range with the other thumb's displayed value as the hard stop.
+	boundsFor := func(k int) (float64, float64) {
+		if !validRange {
+			return lo, lo
+		}
+		if k == 0 {
+			return lo, sliderClamp(high.Peek(), lo, hi)
+		}
+		return sliderClamp(low.Peek(), lo, hi), hi
+	}
+	setThumb := func(k int, v float64) {
+		if !validRange {
+			v = lo
+		} else {
+			v = sliderClamp(v, lo, hi)
+			if len(marks) == 0 {
+				v = sliderSnap(v, lo, hi, cfg.step)
+			}
+			from, to := boundsFor(k)
+			if v < from {
+				v = from
+			} else if v > to {
+				v = to
+			}
+		}
+		sig := sigs[k]
+		if sig.Peek() == v {
+			return
+		}
+		sig.Set(v)
+		root.SetChanged()
+	}
+	// targetAt maps a pointer's local x (from the control's left edge) to the
+	// value it points at, snapping to marks (nearest, ties to the larger mark)
+	// or to the step grid when there are no valid marks. RTL reverses the
+	// direction as the single Slider does.
+	targetAt := func(lx float32) float64 {
+		if !validRange {
+			return lo
+		}
+		w := root.Bounds().W - dip28
+		if w < 1 {
+			w = 1
+		}
+		f := (lx - dip14) / w
+		if ui.Current().Direction() == ui.RightToLeft {
+			f = 1 - f
+		}
+		if f < 0 {
+			f = 0
+		} else if f > 1 {
+			f = 1
+		}
+		v := lo + float64(f)*(hi-lo)
+		if len(marks) > 0 {
+			return sliderNearestMark(marks, v).value
+		}
+		return sliderSnap(sliderClamp(v, lo, hi), lo, hi, cfg.step)
+	}
+	// hitThumb returns 0/1 for a thumb's 32×29 hit box, -2 when two coincident
+	// thumbs' boxes both hold the point (direction decides; a click is the top
+	// high thumb), -1 for the track.
+	hitThumb := func(lx, ly float32) int {
+		w := root.Bounds().W - dip28
+		if w < 0 {
+			w = 0
+		}
+		cy := dip29 / 2
+		cx0, cx1 := dip14+w*df(0), dip14+w*df(1)
+		h0 := math.Abs(float64(lx-cx0)) <= float64(dip16) && math.Abs(float64(ly-cy)) <= float64(cy)
+		h1 := math.Abs(float64(lx-cx1)) <= float64(dip16) && math.Abs(float64(ly-cy)) <= float64(cy)
+		switch {
+		case h0 && h1:
+			if cx0 == cx1 {
+				return -2
+			}
+			if math.Abs(float64(lx-cx0)) <= math.Abs(float64(lx-cx1)) {
+				return 0
+			}
+			return 1
+		case h0:
+			return 0
+		case h1:
+			return 1
+		}
+		return -1
+	}
+	// focusThumb moves keyboard focus to the chosen thumb without a pointer
+	// ring (the pointer press made focusVisible false); a no-op if not built.
+	focusThumb := func(k int) {
+		if k == 0 {
+			if lowEl.Valid() {
+				lowEl.Focus()
+			}
+		} else if highEl.Valid() {
+			highEl.Focus()
+		}
+	}
+
+	dragging := -1    // -1 none, -2 coincident thumbs awaiting direction, 0 low, 1 high
+	bubbleThumb := -1 // thumb whose non-resident popover shows, -1 none
+	gestureActive := false
+	var pressX float32
+
+	pointerHandler := func(ev ui.PointerEvent) {
+		if cfg.disabled {
+			return
+		}
+		rb := root.Bounds()
+		lx, ly := ev.Window.X-rb.X, ev.Window.Y-rb.Y
+		switch ev.Kind {
+		case ui.PointerPress:
+			gestureActive = ev.Button == 0
+			if ev.Button != 0 {
+				dragging, bubbleThumb = -1, -1
+				return
+			}
+			hit := hitThumb(lx, ly)
+			if hit == -2 {
+				dragging, pressX, bubbleThumb = -2, lx, 1
+				focusThumb(1)
+				root.Repaint()
+				return
+			}
+			k := hit
+			if k < 0 {
+				target := targetAt(lx)
+				k = 0
+				if math.Abs(target-dv(0)) > math.Abs(target-dv(1)) {
+					k = 1
+				}
+			}
+			dragging, bubbleThumb = k, k
+			focusThumb(k)
+			setThumb(k, targetAt(lx))
+			root.Repaint()
+		case ui.PointerMove:
+			if !gestureActive || dragging == -1 || ev.Button != 0 {
+				return
+			}
+			if dragging == -2 {
+				if lx == pressX {
+					return
+				}
+				if lx > pressX {
+					dragging = 1
+				} else {
+					dragging = 0
+				}
+				bubbleThumb = dragging
+				focusThumb(dragging)
+			}
+			setThumb(dragging, targetAt(lx))
+			root.Repaint()
+		case ui.PointerRelease:
+			wasActive := gestureActive
+			gestureActive, dragging, bubbleThumb = false, -1, -1
+			if wasActive && cfg.onAfter != nil {
+				cfg.onAfter()
+			}
+			root.Repaint()
+		case ui.PointerCancel:
+			gestureActive, dragging, bubbleThumb = false, -1, -1
+			root.Repaint()
+		}
+	}
+	keyHandler := func(k int) func(ui.KeyEvent) bool {
+		return func(ke ui.KeyEvent) bool {
+			if cfg.disabled || ke.Mods != 0 {
+				return false
+			}
+			cur := sigs[k].Peek()
+			from, to := boundsFor(k)
+			key := ke.Key
+			if ui.Current().Direction() == ui.RightToLeft {
+				switch key {
+				case ui.KeyLeft:
+					key = ui.KeyRight
+				case ui.KeyRight:
+					key = ui.KeyLeft
+				}
+			}
+			if len(marks) > 0 {
+				idx := sliderNearestMarkIndex(marks, cur)
+				exact := cur == marks[idx].value
+				switch key {
+				case ui.KeyLeft, ui.KeyDown:
+					if exact && idx > 0 {
+						idx--
+					}
+				case ui.KeyRight, ui.KeyUp:
+					if exact && idx < len(marks)-1 {
+						idx++
+					}
+				case ui.KeyHome:
+					idx = 0
+				case ui.KeyEnd:
+					idx = len(marks) - 1
+				case ui.KeyPageUp, ui.KeyPageDown:
+					pidx := sliderPageMarkIndex(marks, cur, key == ui.KeyPageUp, sliderLargeStep(cfg.step, lo, hi))
+					if pidx < 0 {
+						return true
+					}
+					setThumb(k, marks[pidx].value)
+					return true
+				default:
+					return false
+				}
+				setThumb(k, marks[idx].value)
+				return true
+			}
+			step := cfg.step
+			if step <= 0 {
+				step = (hi - lo) / 100
+				if !validRange || step < 0 {
+					step = 0
+				}
+			}
+			large := sliderLargeStep(cfg.step, lo, hi)
+			var target float64
+			switch key {
+			case ui.KeyLeft, ui.KeyDown:
+				target = cur - step
+			case ui.KeyRight, ui.KeyUp:
+				target = cur + step
+			case ui.KeyPageDown:
+				target = cur - large
+			case ui.KeyPageUp:
+				target = cur + large
+			case ui.KeyHome:
+				target = from
+			case ui.KeyEnd:
+				target = to
+			default:
+				return false
+			}
+			setThumb(k, target)
+			return true
+		}
+	}
+
+	root = ui.Box().Style(
+		s.Height(height),
+		s.AlignSelf(s.Stretch),
+		s.Shrink(1),
+		s.Padding(dip5, dip14),
+		s.Position(s.Relative),
+	)
+	root.Children(func() {
+		// rail spans the track: root-x + 14 .. root-x + rootW - 14, and is the
+		// full 29-DIP control height (its midline is the track's midline at
+		// 14.5). Thumb hit boxes are 32 wide and 29 high, so their accessible
+		// bounds fit the control and never need clipping.
+		rail := ui.Box().Style(
+			s.Position(s.Absolute),
+			s.Left(dip14), s.Right(dip14),
+			s.Top(0), s.Height(dip29),
+		)
+		rail.Children(func() {
+			for k := 0; k < 2; k++ {
+				kk := k
+				thumb := ui.Box().Style(
+					s.Position(s.Absolute),
+					s.Top(0),
+					s.Width(dip32), s.Height(dip29),
+					s.Radius(dip16),
+					s.Margin(0, 0, 0, -dip16),
+					s.Dynamic(func() s.Attr {
+						// Read both through Get so the style follows either
+						// signal moving (the other thumb's value changes the
+						// display only when crossed/clamped, but it is cheap).
+						lv, hv := low.Get(), high.Get()
+						_, _ = lv, hv
+						own := low.Peek()
+						if kk == 1 {
+							own = high.Peek()
+						}
+						return s.Left(s.Percent(sliderFrac(sliderClamp(own, lo, hi), lo, hi) * 100))
+					}),
+				)
+				thumb.Role(ui.RoleSlider).Range(lo, hi, sigs[kk])
+				// A disabled thumb must not advertise itself as focusable:
+				// MyGo computes the accessible Focusable state from the node's
+				// own flag, while Disabled alone only inherits the disabled
+				// state down to children. Not making it Focusable at all also
+				// keeps Tab and Focus() off it.
+				if !cfg.disabled {
+					thumb = thumb.Focusable()
+				}
+				if cfg.step > 0 {
+					thumb = thumb.Step(cfg.step)
+				}
+				if cfg.label != "" {
+					thumb.Label(cfg.label)
+				}
+				thumb.OnPointer(pointerHandler)
+				thumb.OnKey(keyHandler(kk))
+				if kk == 0 {
+					lowEl = thumb
+				} else {
+					highEl = thumb
+				}
+			}
+		})
+	})
+	root.Disabled(cfg.disabled).DimDisabled(false)
+	if cfg.onChange != nil {
+		root.OnChange(cfg.onChange)
+	}
+	root.OnPointer(pointerHandler)
+	root.Draw(func(p *ui.Painter, r ui.Rect) {
+		x0 := r.X + 14
+		w := r.W - 28
+		if w < 0 {
+			w = 0
+		}
+		trackY := r.Y + 5 + 8
+		const trackH = float32(3)
+		d0, d1 := dv(0), dv(1)
+		f0, f1 := df(0), df(1)
+		fl, fh := f0, f1
+		if fl > fh {
+			fl, fh = fh, fl
+		}
+		activeLo, activeHi := d0, d1
+		if activeLo > activeHi {
+			activeLo, activeHi = activeHi, activeLo
+		}
+		track := ui.Rect{X: x0, Y: trackY, W: w, H: trackH}
+		p.Fill(track, tok.FillContent, 3)
+		fillW := w * (fh - fl)
+		if fillW > 0 {
+			fill := ui.Rect{X: x0 + w*fl, Y: trackY, W: fillW, H: trackH}
+			p.Fill(fill, fillColor, 3)
+			if cfg.disabled {
+				p.Fill(fill, pureWhite.Alpha(0.6), 3)
+			}
+		}
+		for _, t := range ticks {
+			tcx := x0 + w*t.pos
+			tr := ui.Rect{X: tcx - 3.5, Y: trackY + trackH/2 - 3.5, W: 7, H: 7}
+			tc := tok.FillContent
+			active := validRange && t.value >= activeLo && t.value <= activeHi
+			if active {
+				tc = fillColor
+			}
+			p.Fill(tr, tc, 3.5)
+			if cfg.disabled && active {
+				p.Fill(tr, pureWhite.Alpha(0.6), 3.5)
+			}
+		}
+		if len(marks) > 0 {
+			markY := trackY + trackH + dip8 + dip10
+			markStyle := s.Of(s.FontSize(tok.FontSize(3)), s.MaxLines(1))
+			for _, m := range marks {
+				line := p.ShapeText(m.text, markStyle, w)
+				if line == nil {
+					continue
+				}
+				mx := clampFinite(x0+w*m.pos-line.Width/2, x0, x0+w-line.Width)
+				mc := tok.Text
+				if validRange && m.value >= activeLo && m.value <= activeHi {
+					mc = fillColor
+				}
+				if cfg.disabled {
+					mc = mc.Alpha(0.4)
+				}
+				p.Text(line, mx, markY, mc)
+			}
+		}
+		cy := trackY + trackH/2
+		// Both thumbs are painted, low first and high last (the high thumb is
+		// on top where they coincide).
+		for k := 0; k < 2; k++ {
+			f := f0
+			if k == 1 {
+				f = f1
+			}
+			cx := x0 + w*f
+			thumb := ui.Rect{X: cx - 14, Y: cy - 14, W: 28, H: 28}
+			shadowAlpha := float32(0.12)
+			if cfg.disabled {
+				shadowAlpha = 0.06
+			}
+			p.Shadow(thumb, 14, 0, 2, 5, 0, overlayBlack(shadowAlpha))
+			p.Fill(thumb, tok.TextLightSolid, 14)
+			iconColor := fillColor
+			if cfg.disabled {
+				iconColor = fillColor.Alpha(0.4)
+			}
+			if iconSVG != nil {
+				p.Icon(iconSVG, ui.Rect{X: cx - 8, Y: cy - 8, W: 16, H: 16}, iconColor)
+			} else {
+				ix, iy := cx-6, cy-6
+				p.Fill(ui.Rect{X: ix + 5, Y: iy, W: 2, H: 12}, iconColor, 1)
+				p.Fill(ui.Rect{X: ix, Y: iy + 2, W: 2, H: 8}, iconColor, 1)
+				p.Fill(ui.Rect{X: ix + 10, Y: iy + 2, W: 2, H: 8}, iconColor, 1)
+			}
+		}
+		// One bubble per thumb: resident draws both, otherwise only the pressed
+		// thumb (bubbleThumb) while it is held. Each is anchored to its own thumb
+		// and clamped to the control's horizontal bounds.
+		if cfg.popover {
+			for k := 0; k < 2; k++ {
+				if !cfg.residentPopover && (bubbleThumb != k || cfg.disabled) {
+					continue
+				}
+				val := d0
+				f := f0
+				if k == 1 {
+					val, f = d1, f1
+				}
+				text := formatStepper(val)
+				if cfg.popoverFormat != nil {
+					text = cfg.popoverFormat(val)
+				}
+				padX, padY := dip12, dip8
+				innerLimit := r.W - 2*padX
+				if innerLimit < 1 {
+					innerLimit = 1
+				}
+				line := p.ShapeText(text, s.Of(s.FontSize(tok.FontSize(7)), s.MaxLines(1)), innerLimit)
+				textW, textH := float32(0), tok.FontSize(7)
+				if line != nil {
+					textW = line.Width
+					if line.Height > 0 {
+						textH = line.Height
+					}
+				}
+				bubbleW := textW + 2*padX
+				if bubbleW < dip32 {
+					bubbleW = dip32
+				}
+				if bubbleW > r.W {
+					bubbleW = r.W
+				}
+				bubbleH := textH + 2*padY
+				fc := clampFinite(f, 0, 1)
+				anchorX := x0 + w*fc
+				bubbleX := clampFinite(anchorX-bubbleW/2, r.X, r.X+r.W-bubbleW)
+				bubbleY := cy - 14 - dip12 - bubbleH
+				bubble := ui.Rect{X: bubbleX, Y: bubbleY, W: bubbleW, H: bubbleH}
+				popBG := overlayBlack(0.75)
+				p.Fill(bubble, popBG, tok.RadiusM)
+				drawMobilePopoverArrow(p, bubble, ui.Rect{X: anchorX - 14, Y: cy - 14, W: 28, H: 28}, ui.SideTop, popBG)
+				if line != nil {
+					p.Text(line, bubble.X+(bubble.W-textW)/2, bubble.Y+(bubble.H-textH)/2, tok.TextLightSolid)
+				}
+			}
+		}
+	})
+	ui.Effect(func() {
+		low.Get()
+		high.Get()
+		root.Repaint()
+	})
+	return root
 }
 
 // ---------- Stepper ----------
