@@ -21,8 +21,9 @@ import (
 // TextSecondary 色、行高 1.5；必填星号绝对定位 left -0.6em、Danger 色、
 // SimSun。垂直布局 label 在主区顶部：15px、下边距 4px。child 区为
 // flex 且子项 flex:auto；错误文案 Danger、警告 Warning，均上边距 4px；
-// footer 内边距 20px 12px。校验状态由应用侧驱动：静态 Invalid 或响应式
-// InvalidSignal（优先）。
+// footer 内边距 20px 12px。校验状态可由应用侧驱动：静态 Invalid 或响应式
+// InvalidSignal（优先）；也可由 Rules 校验或 FormController / FormInstance
+// 控制器驱动。
 
 // FormItemConfig 描述一个表单项。
 type FormItemConfig struct {
@@ -40,19 +41,6 @@ type FormItemConfig struct {
 	InvalidText string
 	// Help 帮助文案（错误文案优先于它）。
 	Help string
-	// Value 提交时读取本项当前值，供 Rules 校验（通常传信号读取函数，如
-	// sig.Get）。可组合多个信号（如 func() string { return a.Get() + b.Get() }），
-	// 每次提交都会重新调用，不缓存。Value 为 nil 时按空串 "" 处理：Required
-	// 将其视为空值而失败，未设 Required 时 MinLen/MaxLen 与合法 Pattern 跳过
-	// 空串（非法 Pattern 仍失败），Validator 仍以空串调用。没有 Rules 的项
-	// 完全不调用 Value。
-	Value func() string
-	// Rules 同步字符串校验规则（见 FormRule），仅在 Form 提交时按 items 顺序
-	// 校验，本阶段不做 blur/change 实时校验。nil / 空切片表示本项不参与规则
-	// 校验，走旧表单路径。成功提交会清空本项规则错误；含 Rules 的项即使外部
-	// Invalid / InvalidSignal 为真也会参与校验（外部 invalid 只影响显示优先级
-	// 与子控件无障碍状态，不拦截提交）。
-	Rules []FormRule
 	// Child 控件区内容闭包（Input / Picker 行等）。
 	Child func()
 	// Extra 右侧附加文案（对应 antd-mobile FormItem 的 extra 字符串形态：
@@ -80,6 +68,25 @@ type FormItemConfig struct {
 	// 箭头槽位（左内边距 4px），节点自身颜色/尺寸不强制为 19DIP Light。nil
 	// 回落 ArrowIcon / 默认箭头；非 nil 即视为提供箭头，不需要箭头请传 nil。
 	ArrowContent func()
+	// Value 提交或显式校验时读取本项当前值，供 Rules 校验（通常传信号读取
+	// 函数，如 sig.Get）。可组合多个信号（如 func() string { return a.Get() +
+	// b.Get() }），每次提交或显式校验（FormInstance.ValidateFields /
+	// ValidateField）都会重新调用，不缓存。Value 为 nil 时按空串 "" 处理：
+	// Required 将其视为空值而失败，未设 Required 时 MinLen/MaxLen 与合法
+	// Pattern 跳过空串（非法 Pattern 仍失败），Validator 仍以空串调用。没有
+	// Rules 的项完全不调用 Value。
+	//
+	// 字段顺序：Value / Rules 仅追加在 FormItemConfig 末尾，以保持既有字段的
+	// 相对顺序与类型不变；旧的未键名字面量只需在末尾补上这两个零值即可继续
+	// 编译（Go 要求未键名字面量列出全部字段），后续新增字段同样只能追加在末尾。
+	Value func() string
+	// Rules 同步字符串校验规则（见 FormRule），仅在 Form 提交或
+	// FormInstance.ValidateFields / ValidateField 显式校验时按 items 顺序
+	// 校验，本阶段不做 blur/change 实时校验。nil / 空切片表示本项不参与规则
+	// 校验，走旧表单路径。成功提交或成功的显式校验会清空本项规则错误；含
+	// Rules 的项即使外部 Invalid / InvalidSignal 为真也会参与校验（外部
+	// invalid 只影响显示优先级与子控件无障碍状态，不拦截提交）。
+	Rules []FormRule
 }
 
 // FormRule 一条同步字符串校验规则。Form 提交时按表单 items 顺序、每项按
@@ -105,10 +112,13 @@ type FormItemConfig struct {
 // Locale 的 FormRequired / FormPattern / FormMinLenFormat / FormMaxLenFormat
 // （空字段回退 DefaultLocale）。零值 FormRule（各字段均为零）无约束，通过。
 //
-// 本阶段仅支持同步字符串规则：异步校验、字段依赖（dependencies）、
-// FormInstance、初始值、blur/change 实时校验与 hasFeedback/helpIcon 均未
-// 实现。Required 只负责校验，label 前的必填星号仍由 FormItemConfig.Required
-// 控制，不会从 Rules 自动推导。
+// 本阶段仅支持同步字符串规则；可编程控制器见 FormInstance（ValidateFields /
+// Submit / GetFieldError / GetFieldsError / ResetFields / ValidateField）。
+// 异步校验、字段依赖（dependencies）、初始值（initialValues）、blur/change
+// 实时校验、hasFeedback/helpIcon、normalize、非字符串类型，以及
+// setFieldValue / setFieldsValue 等应用侧值写入接口均未实现。Required 只
+// 负责校验，label 前的必填星号仍由 FormItemConfig.Required 控制，不会从
+// Rules 自动推导。
 type FormRule struct {
 	// Required 必填：仅 value == "" 失败（不 trim，纯空格算非空）。
 	Required bool
@@ -137,6 +147,7 @@ type formConfig struct {
 	onFinishFailed   func()
 	onValidateFailed func(errors []string)
 	vertical         bool
+	instance         *FormInstance
 }
 
 // FormHeader 表单头文案。
@@ -168,16 +179,19 @@ func FormFooterSubmit(build func(submit func())) FormOption {
 }
 
 // FormOnSubmit 提交回调：由 FormFooterSubmit 显式传入的 submit 触发；旧式
-// FormFooter 中无自身 OnClick 的提交按钮也会自动绑定（见 FormFooter）。
-// 含 Rules 的表单仅在全部规则通过时调用一次；无 Rules 的旧表单仍直接调用，
-// 不受外部 Invalid / InvalidSignal 影响。
+// FormFooter 中无自身 OnClick 的提交按钮也会自动绑定（见 FormFooter）；
+// FormInstance.Submit 走同一条提交路径。含 Rules 的表单仅在全部规则通过时
+// 调用一次；无 Rules 的旧表单仍直接调用，不受外部 Invalid / InvalidSignal
+// 影响。FormInstance.ValidateFields / ValidateField 只校验、不清错也不调用
+// 本回调。
 func FormOnSubmit(fn func()) FormOption { return func(c *formConfig) { c.onSubmit = fn } }
 
-// FormOnFinishFailed 规则校验失败回调：每次提交时存在项含 Rules 且校验失败，
-// 调用一次（同一提交只调用一次），同时不调用 FormOnSubmit。调用时所有含
-// Rules 的项已完成评估并写回规则错误，界面经信号刷新显示错误。仅在没有任何
-// 含 Rules 的项时永不调用（旧无规则表单行为不变）；外部 Invalid / InvalidSignal
-// 不拦截提交，也不会触发本回调。
+// FormOnFinishFailed 规则校验失败回调：每次提交（按钮或 FormInstance.Submit）
+// 时存在项含 Rules 且校验失败，调用一次（同一提交只调用一次），同时不调用
+// FormOnSubmit。调用时所有含 Rules 的项已完成评估并写回规则错误，界面经信号
+// 刷新显示错误。仅在没有任何含 Rules 的项时永不调用（旧无规则表单行为不变）；
+// 外部 Invalid / InvalidSignal 不拦截提交，也不会触发本回调。
+// FormInstance.ValidateFields / ValidateField 的显式校验不调用本回调。
 func FormOnFinishFailed(fn func()) FormOption {
 	return func(c *formConfig) { c.onFinishFailed = fn }
 }
@@ -186,6 +200,7 @@ func FormOnFinishFailed(fn func()) FormOption {
 // 提交每个失败项的首条错误文案（通过项不出现）。与 FormOnFinishFailed 在
 // 同一次失败提交中各调用一次，先调用本回调再调用 FormOnFinishFailed。
 // 无 Rules 的表单不调用。回调收到的切片为本次提交的独立副本。
+// FormInstance.ValidateFields / ValidateField 的显式校验不调用本回调。
 func FormOnValidateFailed(fn func(errors []string)) FormOption {
 	return func(c *formConfig) { c.onValidateFailed = fn }
 }
@@ -193,6 +208,273 @@ func FormOnValidateFailed(fn func(errors []string)) FormOption {
 // FormVertical 垂直布局（label 在控件上方，15px + 4px 下边距；默认水平
 // 布局 label 在左侧作 prefix，宽 6.8em）。
 func FormVertical(b bool) FormOption { return func(c *formConfig) { c.vertical = b } }
+
+// FormInstance 是 Form 的可编程校验控制器，对齐 antd-mobile FormInstance 在
+// 本地同步字符串校验范围内可表达的字段子集：ValidateFields、Submit、
+// GetFieldError、GetFieldsError、ResetFields，以及本地扩展的 ValidateField
+// （上游 validateFields 可按字段名校验；本地按 items 顺序的下标寻址）。
+//
+// 值仍由应用侧持有：每项当前值由 FormItemConfig.Value 闭包读取，本控制器不
+// 提供 setFieldValue / setFieldsValue / getFieldsValue / initialValues 等
+// 应用侧值写入或读取接口，也不做异步校验、dependencies、blur/change 实时
+// 校验、normalize 或非字符串类型。
+//
+// 零值 FormInstance 可直接使用（NewFormInstance 只是返回 &FormInstance{} 的
+// 便捷构造）；内含互斥锁，开始使用后不要复制。
+//
+// 绑定与未绑定语义：
+//   - 通过 FormController(inst) 把实例绑定到 Form：Form 构建时把本次构建
+//     items 的规则错误信号、错误快照与提交/失败回调安装到实例。
+//   - 绑定前所有方法安全：ValidateFields / ValidateField 返回 nil / ""，
+//     Submit / ResetFields 无操作，GetFieldError 返回 ""，GetFieldsError 返回
+//     nil。
+//   - nil *FormInstance 的所有方法都是安全空操作（不 panic）；FormController(nil)
+//     不产生绑定。
+//   - 同一个 Form 多次传 FormController 时以最后一个选项为准（后传 nil 即解除
+//     绑定，表单自身 footer 按钮仍按自身 Rules 校验）。
+//   - 同一个实例绑定多个 Form 时后构建者生效：控制器方法只操作最近一次构建的
+//     Form；更早构建的 Form 仍照常渲染，其自身 footer 按钮仍按自己的 items
+//     校验并刷新自己的错误，只是不再是控制器目标。按同一实例重建 Form 同样
+//     改绑到新构建。绑定状态由实例强引用持有（不依赖弱引用），不会因 GC 丢失。
+//
+// 并发：绑定切换与错误快照由互斥锁保护，控制器方法可并发调用。与点击提交
+// 按钮的闭包一致，校验与 Submit 在调用线程同步读取 Value、调用 Validator、
+// 写回规则错误信号并触发回调；规则错误信号属于窗口线程，从其他协程调用并
+// 需要刷新界面时，请按 MyGo 约定经该窗口的 Context.Post 投递到窗口线程。
+type FormInstance struct {
+	mu      sync.Mutex
+	binding *formInstanceBinding
+}
+
+// NewFormInstance 返回一个尚未绑定的 FormInstance；零值同样可用。
+func NewFormInstance() *FormInstance { return &FormInstance{} }
+
+// FormController 把 inst 绑定为 Form 的校验控制器（语义见 FormInstance）。
+// 控制器在 Form 构建时安装；同一 Form 多次传本选项时以最后一项为准，
+// FormController(nil) 解除先前选项的绑定且不 panic。未传本选项或传 nil 时
+// Form 行为与旧版完全一致。
+func FormController(inst *FormInstance) FormOption {
+	return func(c *formConfig) { c.instance = inst }
+}
+
+// formInstanceBinding 是 Form 某一次构建安装到 FormInstance 的状态。items /
+// ruleErrs / 回调在构建期填好，此后只读；errors 是当前规则错误快照（长度恒
+// 等于 items 数，无错为 ""），由 stateMu 保护；opMu 串行化校验、提交的校验
+// 阶段与 ResetFields 对错误快照和信号的全部写入。
+type formInstanceBinding struct {
+	items            []FormItemConfig
+	ruleErrs         []*ui.Signal[string]
+	hasRules         bool
+	onSubmit         func()
+	onFinishFailed   func()
+	onValidateFailed func(errors []string)
+
+	opMu    sync.Mutex
+	stateMu sync.RWMutex
+	errors  []string
+}
+
+// bind 安装最新一次构建的绑定；后绑定覆盖先绑定（FormInstance godoc）。
+func (inst *FormInstance) bind(b *formInstanceBinding) {
+	if inst == nil || b == nil {
+		return
+	}
+	inst.mu.Lock()
+	inst.binding = b
+	inst.mu.Unlock()
+}
+
+// currentBinding 返回当前绑定的 Form 构建状态；未绑定返回 nil。
+func (inst *FormInstance) currentBinding() *formInstanceBinding {
+	if inst == nil {
+		return nil
+	}
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	return inst.binding
+}
+
+// evaluate 按 items 顺序计算所有含 Rules 项的错误（不短路）：无 Rules 的项
+// 跳过且不调用 Value；规则错误取首条失败规则文案。msgs 长度恒为 items 数，
+// 失败项对应的下标非空、通过项与无 Rules 项为 ""；failed 只含失败项的首条
+// 文案，按 items 顺序排列。调用方需持有 opMu（见 validateLocked）。
+func (b *formInstanceBinding) evaluate() (msgs, failed []string) {
+	msgs = make([]string, len(b.items))
+	for i := range b.items {
+		if b.ruleErrs[i] == nil {
+			continue
+		}
+		value := ""
+		if b.items[i].Value != nil {
+			value = b.items[i].Value()
+		}
+		msg := formRulesError(b.items[i].Rules, value)
+		msgs[i] = msg
+		if msg != "" {
+			failed = append(failed, msg)
+		}
+	}
+	return msgs, failed
+}
+
+// applyErrorsLocked 把错误快照与规则错误信号一起写成 msgs（调用方持有 opMu）。
+// 先更新快照再写信号：GetFieldError / GetFieldsError 立即可见最新规则错误，
+// 界面在下一次帧读取信号后刷新。
+func (b *formInstanceBinding) applyErrorsLocked(msgs []string) {
+	b.stateMu.Lock()
+	b.errors = msgs
+	b.stateMu.Unlock()
+	for i, sig := range b.ruleErrs {
+		if sig != nil {
+			sig.Set(msgs[i])
+		}
+	}
+}
+
+// validateLocked 校验全部含 Rules 项并写回错误（调用方持有 opMu）。无 Rules
+// 的表单返回全空错误快照，不调用任何 Value。
+func (b *formInstanceBinding) validateLocked() (msgs, failed []string) {
+	if b.hasRules {
+		msgs, failed = b.evaluate()
+	} else {
+		msgs = make([]string, len(b.items))
+	}
+	b.applyErrorsLocked(msgs)
+	return msgs, failed
+}
+
+// submit 是表单提交按钮与 FormInstance.Submit 共用的完整提交路径：无 Rules
+// 沿旧路径直接调用 FormOnSubmit；有 Rules 时先校验全部项，失败先调用
+// FormOnValidateFailed（若设）再调用 FormOnFinishFailed（若设）各一次且不调
+// FormOnSubmit，通过时清规则错误并调用 FormOnSubmit 一次。
+func (b *formInstanceBinding) submit() {
+	if !b.hasRules {
+		if b.onSubmit != nil {
+			b.onSubmit()
+		}
+		return
+	}
+	b.opMu.Lock()
+	_, failed := b.validateLocked()
+	b.opMu.Unlock()
+	if len(failed) > 0 {
+		if b.onValidateFailed != nil {
+			b.onValidateFailed(append([]string(nil), failed...))
+		}
+		if b.onFinishFailed != nil {
+			b.onFinishFailed()
+		}
+		return
+	}
+	if b.onSubmit != nil {
+		b.onSubmit()
+	}
+}
+
+// ValidateFields 按 items 顺序校验所有含 Rules 的项并写回规则错误：写回内部
+// 规则错误信号，界面据此刷新错误文案与子控件 Invalid / Description；无 Rules
+// 的项不调用 Value。返回按 items 顺序排列的失败项首条错误文案；nil 表示通过
+// （没有任何含 Rules 项的旧表单也返回 nil，且不调用 Value）。本方法不调用
+// FormOnSubmit / FormOnFinishFailed / FormOnValidateFailed；需要统一失败回调
+// 请用 Submit。未绑定时返回 nil。
+func (inst *FormInstance) ValidateFields() []string {
+	b := inst.currentBinding()
+	if b == nil || !b.hasRules {
+		return nil
+	}
+	b.opMu.Lock()
+	defer b.opMu.Unlock()
+	_, failed := b.validateLocked()
+	if len(failed) == 0 {
+		return nil
+	}
+	return failed
+}
+
+// Submit 走与点击表单提交按钮相同的完整提交路径：无 Rules 表单直接调用
+// FormOnSubmit（不校验、不调失败回调、不调用 Value）；有 Rules 时校验全部项
+// 并按结果清错或写错，失败先调用 FormOnValidateFailed（若设）再调用
+// FormOnFinishFailed（若设）各一次且不调用 FormOnSubmit，全部通过调用
+// FormOnSubmit 一次。未绑定或 nil 实例为安全空操作。
+func (inst *FormInstance) Submit() {
+	b := inst.currentBinding()
+	if b == nil {
+		return
+	}
+	b.submit()
+}
+
+// GetFieldError 返回第 index 项（items 顺序，0 起）当前保存的规则错误文案；
+// 未提交 / 未校验前为空串，外部 Invalid / InvalidSignal 不计入（只返回规则
+// 校验产生的错误，即使外部错误正在界面优先显示）。成功校验 / ResetFields
+// 后清空；只改应用值未校验时保留旧错误。越界、未绑定或 nil 实例返回 ""。
+func (inst *FormInstance) GetFieldError(index int) string {
+	b := inst.currentBinding()
+	if b == nil {
+		return ""
+	}
+	b.stateMu.RLock()
+	defer b.stateMu.RUnlock()
+	if index < 0 || index >= len(b.errors) {
+		return ""
+	}
+	return b.errors[index]
+}
+
+// GetFieldsError 按 items 顺序返回每一项当前规则错误（长度 = items 数，无错
+// 为 ""；含无 Rules 项）。与 ValidateFields 的区别：ValidateFields 返回本次
+// 校验仅失败项的文案（通过项不出现），本方法返回已保存的全部项错误快照。
+// 返回独立副本，修改它不影响控制器状态。未绑定或 nil 实例返回 nil。
+func (inst *FormInstance) GetFieldsError() []string {
+	b := inst.currentBinding()
+	if b == nil {
+		return nil
+	}
+	b.stateMu.RLock()
+	defer b.stateMu.RUnlock()
+	return append([]string(nil), b.errors...)
+}
+
+// ResetFields 清空所有规则错误（错误快照与界面显示的规则错误），不重置应用
+// 信号值、不修改外部 Invalid / InvalidSignal、不调用 OnSubmit / 失败回调；
+// 外部 Invalid / InvalidSignal 仍按既有优先级显示其 InvalidText。下一次
+// Submit / ValidateFields / ValidateField 重新读取 Value 计算。未绑定或 nil
+// 实例为安全空操作。
+func (inst *FormInstance) ResetFields() {
+	b := inst.currentBinding()
+	if b == nil {
+		return
+	}
+	b.opMu.Lock()
+	defer b.opMu.Unlock()
+	b.applyErrorsLocked(make([]string, len(b.items)))
+}
+
+// ValidateField 是本地扩展的单字段显式校验：只校验第 index 项（items 顺序，
+// 0 起）并在其含 Rules 时写回该项规则错误，不影响其它项的错误；返回该项首条
+// 失败文案，通过、无 Rules、越界或未绑定均返回 ""。不调用 FormOnSubmit /
+// FormOnFinishFailed / FormOnValidateFailed。
+func (inst *FormInstance) ValidateField(index int) string {
+	b := inst.currentBinding()
+	if b == nil {
+		return ""
+	}
+	b.opMu.Lock()
+	defer b.opMu.Unlock()
+	if index < 0 || index >= len(b.items) || b.ruleErrs[index] == nil {
+		return ""
+	}
+	value := ""
+	if b.items[index].Value != nil {
+		value = b.items[index].Value()
+	}
+	msg := formRulesError(b.items[index].Rules, value)
+	b.stateMu.Lock()
+	b.errors[index] = msg
+	b.stateMu.Unlock()
+	b.ruleErrs[index].Set(msg)
+	return msg
+}
 
 // formRuleError 评估单条规则：通过返回 ""，失败返回首条错误文案。顺序与
 // 空值约定见 FormRule godoc。
@@ -263,12 +545,18 @@ func formRulesError(rules []FormRule, value string) string {
 //	}, antmobile.FormFooter(func() { antmobile.Button("提交", ...) }))
 //
 // 含 Rules 的表单项在提交（FormFooter 自动绑定按钮 / FormFooterSubmit 的
-// submit）时同步校验：按 items 顺序评估所有含 Rules 的项（不短路），每项取
-// 第一条失败规则文案；失败时写回该项内部错误信号、调用 FormOnFinishFailed
-// （以及可选的 FormOnValidateFailed）一次，不调用 FormOnSubmit；全部通过时
-// 清空规则错误并调用 FormOnSubmit 一次。无 Rules 的表单完全保留旧行为（直接
-// 提交，不调用失败回调）；外部 Invalid / InvalidSignal 只影响显示文案优先级
-// 与子控件 Invalid/Description，不拦截提交，也不会被规则校验写入。
+// submit / 绑定了 FormController 时的 FormInstance.Submit）时同步校验：按
+// items 顺序评估所有含 Rules 的项（不短路），每项取第一条失败规则文案；
+// 失败时写回该项内部错误信号、调用 FormOnFinishFailed（以及可选的
+// FormOnValidateFailed）一次，不调用 FormOnSubmit；全部通过时清空规则错误
+// 并调用 FormOnSubmit 一次。无 Rules 的表单完全保留旧行为（直接提交，不调用
+// 失败回调）；外部 Invalid / InvalidSignal 只影响显示文案优先级与子控件
+// Invalid/Description，不拦截提交，也不会被规则校验写入。
+//
+// 传入 FormController(inst) 时本次构建绑定为 inst 的当前目标：
+// FormInstance.ValidateFields / ValidateField 只校验并写回规则错误（不调用
+// 提交/失败回调），ResetFields 清空规则错误，GetFieldError / GetFieldsError
+// 读取当前规则错误；同一实例后构建者生效（见 FormInstance）。
 func Form(items []FormItemConfig, opts ...FormOption) ui.Element {
 	cfg := formConfig{}
 	for _, o := range opts {
@@ -284,7 +572,7 @@ func Form(items []FormItemConfig, opts ...FormOption) ui.Element {
 	font15 := tok.FontSize7
 
 	// 仅给含 Rules 的项创建内部规则错误信号；无 Rules 的旧路径不创建额外
-	// 状态，渲染与提交均与旧实现一致。
+	// 信号，渲染与提交均与旧实现一致。
 	ruleErrs := make([]*ui.Signal[string], len(items))
 	hasRules := false
 	for i := range items {
@@ -293,44 +581,23 @@ func Form(items []FormItemConfig, opts ...FormOption) ui.Element {
 			hasRules = true
 		}
 	}
-	submit := func() {
-		if !hasRules {
-			// 无 Rules：旧语义原样直接提交；外部 invalid 不拦截。
-			if cfg.onSubmit != nil {
-				cfg.onSubmit()
-			}
-			return
-		}
-		var errs []string
-		failed := false
-		for i := range items {
-			if ruleErrs[i] == nil {
-				continue
-			}
-			value := ""
-			if items[i].Value != nil {
-				value = items[i].Value()
-			}
-			msg := formRulesError(items[i].Rules, value)
-			ruleErrs[i].Set(msg)
-			if msg != "" {
-				failed = true
-				errs = append(errs, msg)
-			}
-		}
-		if failed {
-			if cfg.onValidateFailed != nil {
-				cfg.onValidateFailed(errs)
-			}
-			if cfg.onFinishFailed != nil {
-				cfg.onFinishFailed()
-			}
-			return
-		}
-		if cfg.onSubmit != nil {
-			cfg.onSubmit()
-		}
+	// 本次构建的规则状态与提交路径集中到绑定：footer 按钮、显式 submit 与
+	// FormInstance.Submit 走同一条路径；无 controller 时绑定不会被外部持有。
+	b := &formInstanceBinding{
+		items:            items,
+		ruleErrs:         ruleErrs,
+		hasRules:         hasRules,
+		onSubmit:         cfg.onSubmit,
+		onFinishFailed:   cfg.onFinishFailed,
+		onValidateFailed: cfg.onValidateFailed,
+		errors:           make([]string, len(items)),
 	}
+	if cfg.instance != nil {
+		// 只安装引用，不改写/清空实例上的任何东西：后构建者覆盖先前的绑定，
+		// 旧 Form 自己的 footer 提交闭包仍持有自己的 b 并正常工作。
+		cfg.instance.bind(b)
+	}
+	submit := b.submit
 
 	root := ui.Column().Style(s.AlignSelf(s.Stretch), s.Background(tok.Background))
 	root.Children(func() {
