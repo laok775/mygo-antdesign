@@ -67,6 +67,107 @@ func TimeInputShowNow() ControlOption {
 	return func(c *controlConfig) { c.timeShowNow = true }
 }
 
+// TimeInputNeedConfirm 为 TimeInput 启用草稿确认模式（antd TimePicker 的
+// needConfirm，默认关＝保持本库旧行为）。上游 antd 6.7.2 依赖的
+// @rc-component/picker 1.17.0 在 TimePicker / showTime 上 needConfirm 缺省为
+// true（useFilledProps.mjs：needConfirm ?? multipleInteractivePicker）；本库为
+// 向后兼容按加法式默认关闭，仅显式传入本选项才开启。只影响 TimeInput，其它
+// 控件忽略。
+//
+// 开启后，面板内点选小时 / 分钟 / 秒以及 ↑↓、Home/End 只更新草稿高亮与各列
+// 草稿选中态：不写 tm、不调用 OnChange，面板保持打开，焦点仍由被点击 / 导航的
+// 列持有。面板底部出现「取消」/「确定」按钮（文案取 Locale.Cancel / Locale.Ok，
+// 空串回退 DefaultLocale 的对应文案）；若同时传入 TimeInputShowNow，则页脚
+// 从左到右为 此刻 → 取消 → 确定（对齐 rc-picker Footer 中 Now 在 OK 之前，
+// 本地在二者之间插入取消）。按钮可 Tab 聚焦、Enter/Space 触发，不抢面板打开时
+// 小时列的初始焦点。
+//   - 确定：把草稿按旧写回规则提交（保留既有日期、未开秒列时的原秒与纳秒；
+//     零值以今天日期承载；Steps 向下对齐；开启秒列时写回所选秒并保留原纳秒）。
+//     真实变化写 tm 并调用 OnChange 一次，无变化仍关闭面板但不回调。草稿仍含
+//     禁用时段的值（或目标值本身落在禁用时段）时「确定」为 Disabled，点不提交。
+//   - 取消 / Esc / 外部点击 / 再次点击时钟按钮：丢弃草稿、不写不回调；重新打开
+//     时草稿重新初始化为当前 tm 按 Steps 向下对齐的列候选。面板打开期间 tm 被
+//     外部修改时，草稿也会跟随新 tm 重新初始化。
+//   - 键盘：非末列 Enter 仍移到下一列；末列 Enter 不再关闭（旧模式才关闭），
+//     而是把焦点移到「确定」按钮（草稿无效时「确定」不可聚焦，焦点留在列上）。
+//     任一列 Esc 丢弃草稿并关闭。
+//   - 与 TimeInputShowNow 组合：沿用上游行为（rc-picker 1.17.0 SinglePicker 的
+//     onNow → onPresetSubmit → triggerSubmitChange + 关闭），「此刻」永远立即按
+//     Now 规则写入、调用 OnChange 一次并关闭面板，即使 needConfirm 开启；草稿被
+//     丢弃，不经过「确定」按钮（「此刻」与当前 tm 相等时仍关闭、不回调）。
+//   - 列切换 / 焦点仍在列上；选项的 AccessSelected、ActiveDescendant 与滚动
+//     reveal 都跟随草稿而非 tm。
+//
+// 不传本选项时（默认）面板结构、几何、像素、键盘与提交行为与旧版完全一致。
+func TimeInputNeedConfirm() ControlOption {
+	return func(c *controlConfig) { c.timeNeedConfirm = true }
+}
+
+// TimeInputDisabledHours 按回调返回的禁用小时列表禁用 TimeInput 小时列
+// （对应 antd disabledTime 的 disabledHours；本地适配为无参、直接返回 []int）。
+// 只影响 TimeInput 面板，其它控件忽略；fn 为 nil 等价未传（不过滤）。
+//
+// 语义对齐 antd 6.7.2 / @rc-component/picker 1.17.0（useTimeInfo.generateUnits
+// + TimeColumn + findValidateTime）：
+//   - 禁用时段在 TimeInputSteps 生成的候选之后应用：候选里命中禁用列表的值仍
+//     渲染但 AccessDisabled=true、文字用主题禁用色、不响应 hover / 点击，键盘
+//     ↑↓ / Home/End 跳过；不在 Steps 候选里的禁用值无影响。
+//   - 回调返回的负数、超出 0..23 的值与重复值忽略。
+//   - 禁用项保持可见并置灰（对齐 antd 默认 hideDisabledOptions=false）；本轮
+//     不提供 TimeInputHideDisabledOptions 隐藏选项，所有候选始终保留在列中。
+//   - 某列全部候选都禁用时，该列仍渲染全部置灰选项，键盘在该列无可用目标
+//     （↑↓ / Home/End 不改变草稿），NeedConfirm 下「确定」保持 Disabled；
+//     非 NeedConfirm 下点击不会写入非法时间。
+//   - 当前 tm 落在禁用小时时保持原样选中显示（AccessSelected=true 且
+//     Disabled），但不可点选。NeedConfirm 下「确定」Disable（含未改动草稿），
+//     不能把禁用值写回；非 NeedConfirm 下点击任一可用项会先把结果按
+//     findValidateTime 的「向下取不大于当前值的最大可用候选，否则取最小可用
+//     候选」规则对齐到可用候选再提交；对齐不出合法组合时本次点击不写值、不
+//     回调、不关闭、不改草稿。「此刻」也先按同一规则对齐（含 Steps）；某列完全
+//     没有可用候选时「此刻」不写值、不回调、不关闭面板。
+//   - 回调不缓存：面板构建 / 绘制与每次交互都会重新读取（可能多次调用），便于
+//     按当前时间动态禁用；请保持纯函数且开销小。
+func TimeInputDisabledHours(fn func() []int) ControlOption {
+	return func(c *controlConfig) { c.timeDisabledHours = fn }
+}
+
+// TimeInputDisabledMinutes 按回调返回的禁用分钟列表禁用 TimeInput 分钟列
+// （对应 antd disabledTime 的 disabledMinutes；本地适配为 func(hour int) []int）。
+// 只影响 TimeInput 面板，其它控件忽略；fn 为 nil 等价未传（不过滤）。
+//
+// fn 收到的 hour 是当前面板的小时：显示 / 判断草稿时为当前草稿（NeedConfirm）
+// 或按 Steps 向下对齐后的当前 tm 小时（旧模式）；选中小时并归一化时传对齐后
+// 的可用小时。返回值在 TimeInputSteps 的分钟候选之后应用，负数、超出 0..59、
+// 重复值忽略。禁用项保持可见、置灰、AccessDisabled=true、不可点击，键盘 ↑↓ /
+// Home/End 跳过；列内全部候选禁用时的显示 / 键盘 / 确定规则、当前分钟落在禁用
+// 时段的显示与提交策略同 TimeInputDisabledHours（保留当前选中显示但不可选，
+// NeedConfirm 下「确定」Disable；非 NeedConfirm 下把结果向下对齐到可用分钟，
+// 对齐不出合法组合则不写、不回调、不关闭）。与 ShowSecond / Steps / ShowNow /
+// NeedConfirm 全部组合生效；回调不缓存，每次求值重新读取。
+func TimeInputDisabledMinutes(fn func(hour int) []int) ControlOption {
+	return func(c *controlConfig) { c.timeDisabledMinutes = fn }
+}
+
+// TimeInputDisabledSeconds 按回调返回的禁用秒列表禁用 TimeInput 秒列
+// （对应 antd disabledTime 的 disabledSeconds；本地适配为
+// func(hour, minute int) []int）。只影响 TimeInput 面板，其它控件忽略；fn 为
+// nil 等价未传（不过滤）。
+//
+// fn 收到的 hour / minute 是当前面板的小时与分钟：显示 / 判断草稿时为当前草稿
+// （NeedConfirm）或按 Steps 向下对齐后的当前 tm（旧模式）；选中小时 / 分钟并
+// 归一化时传对齐后的可用小时与可用分钟。返回值在 TimeInputSteps 的秒候选之后
+// 应用，负数、超出 0..59、重复值忽略。禁用项保持可见、置灰、AccessDisabled、
+// 不可点击，键盘 ↑↓ / Home/End 跳过；列内全部候选禁用时的显示 / 键盘 / 确定
+// 规则、当前秒落在禁用时段的显示与提交策略同 TimeInputDisabledHours。
+//
+// 秒回调仅在 TimeInputShowSecond 开启时对秒列生效；未开启秒列时秒列不存在，
+// 回调不参与（秒保持既有「保留原秒与纳秒」规则，Now 写当前秒原样），即使传入也
+// 不影响旧行为。开启秒列时与 ShowNow / Steps / NeedConfirm 全部组合生效；
+// 回调不缓存，每次求值重新读取。
+func TimeInputDisabledSeconds(fn func(hour, minute int) []int) ControlOption {
+	return func(c *controlConfig) { c.timeDisabledSeconds = fn }
+}
+
 // timeInputStep 归一化时间列步长：<=0 或超过列上限（23 / 59）都回落 1。上限即
 // 列最大取值（步长大于上限只会留下候选 0，无意义），整数签名不存在 NaN。
 func timeInputStep(step, max int) int {
@@ -106,16 +207,127 @@ func timeInputActive(cands []int, v int) int {
 	return cands[timeInputFloorIndex(cands, v)]
 }
 
-// timeInputUnit 取当前时间的列单位：0 时、1 分、2 秒。
-func timeInputUnit(cur time.Time, col int) int {
-	switch col {
-	case 0:
-		return cur.Hour()
-	case 1:
-		return cur.Minute()
-	default:
-		return cur.Second()
+// timeInputDisabledSets 是一次求值得到的三列禁用集合（时 0..23、分 0..59、
+// 秒 0..59）。定长数组可比较，供 Memo 判断重算结果是否变化。
+type timeInputDisabledSets [3][60]bool
+
+// timeInputDisabledValues 把回调返回值写入集合：只接受 0..max 的值，负数、
+// 超范围与重复值忽略（重复写入同一个布尔位自然幂等）。
+func timeInputDisabledValues(max int, values []int, dst *[60]bool) {
+	for _, v := range values {
+		if v >= 0 && v <= max {
+			dst[v] = true
+		}
 	}
+}
+
+// timeInputDisabledNow 判断单个值是否被回调禁用；越界 / 负数返回值按忽略处理。
+func timeInputDisabledNow(max int, values []int, v int) bool {
+	if v < 0 || v > max {
+		return false
+	}
+	for _, x := range values {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+// timeInputHasCandidate 判断 v 是否属于升序候选集。
+func timeInputHasCandidate(cands []int, v int) bool {
+	lo, hi := 0, len(cands)-1
+	for lo <= hi {
+		mid := (lo + hi) / 2
+		switch {
+		case cands[mid] == v:
+			return true
+		case cands[mid] < v:
+			lo = mid + 1
+		default:
+			hi = mid - 1
+		}
+	}
+	return false
+}
+
+// timeInputAlignEnabled 把值向下对齐到不大于 v 的最大可用候选；没有这样的
+// 候选时回绕到最小可用候选；整列没有可用候选时 ok=false（值原样返回）。与
+// rc-picker findValidateTime 的 alignValidate 规则一致。
+func timeInputAlignEnabled(cands []int, disabled map[int]bool, v int) (int, bool) {
+	first, best := -1, -1
+	for _, c := range cands {
+		if disabled[c] {
+			continue
+		}
+		if first < 0 {
+			first = c
+		}
+		if c <= v {
+			best = c
+		}
+	}
+	if first < 0 {
+		return v, false
+	}
+	if best >= 0 {
+		return best, true
+	}
+	return first, true
+}
+
+// timeInputNextEnabled 返回 v 的前一个（dir<0）/后一个（dir>0）可用候选并跳过
+// 禁用项：取严格小于 / 大于 v 的最近可用候选，越界时首尾循环；v 本身是禁用
+// 候选或不在候选集时同样按大小关系处理。整列没有可用候选时 ok=false。
+func timeInputNextEnabled(cands []int, disabled map[int]bool, v, dir int) (int, bool) {
+	first, last := -1, -1
+	prev, next := -1, -1
+	for _, c := range cands {
+		if disabled[c] {
+			continue
+		}
+		if first < 0 {
+			first = c
+		}
+		last = c
+		if c < v {
+			prev = c
+		}
+		if c > v && next < 0 {
+			next = c
+		}
+	}
+	if first < 0 {
+		return v, false
+	}
+	if dir < 0 {
+		if prev >= 0 {
+			return prev, true
+		}
+		return last, true
+	}
+	if next >= 0 {
+		return next, true
+	}
+	return first, true
+}
+
+// timeInputEdgeEnabled 取列里最小（last=false）或最大（last=true）的可用候选。
+func timeInputEdgeEnabled(cands []int, disabled map[int]bool, last bool) (int, bool) {
+	if last {
+		for i := len(cands) - 1; i >= 0; i-- {
+			if !disabled[cands[i]] {
+				return cands[i], true
+			}
+		}
+		return 0, false
+	}
+	for _, c := range cands {
+		if !disabled[c] {
+			return c, true
+		}
+	}
+	return 0, false
 }
 
 // TimeInput 时间选择框（antd TimePicker）：MyGo 原生 ui.TimeInput 的分段输入
@@ -156,12 +368,20 @@ func timeInputUnit(cur time.Time, col int) int {
 //     向下对齐（秒步进仅在秒列开启时参与）。tm 已等于目标时不写值、不调用
 //     OnChange（仍关闭面板）；真实变化调用 OnChange 一次。秒列关闭时 Now 仍写入
 //     当前秒（只是面板不显示秒列）。
+//   - TimeInputNeedConfirm()：开启草稿确认模式（默认关＝旧行为）；面板点选 /
+//     ↑↓ 只改草稿，底部「取消」/「确定」决定丢弃或写回，详见该选项 godoc。
+//   - TimeInputDisabledHours / TimeInputDisabledMinutes / TimeInputDisabledSeconds：
+//     按回调返回的禁用值置灰三列候选并让键盘跳过；禁用项仍可见；当前值落在
+//     禁用时段时保留显示但不可选、NeedConfirm 下「确定」Disable，点击 / Now 按
+//     findValidateTime 向下对齐到可用候选（详见各选项 godoc）。秒回调仅
+//     TimeInputShowSecond 开启时生效。
 //
-// 数值每次真实变化（包括面板选择、键盘与「此刻」）触发 OnChange 一次；Disabled
-// / InputReadOnly 时不提供时钟按钮，也不修改值。零值 tm 首次选择时刻时以当天
-// 日期承载时分（不再停留在 0001-01-01），保持原始时区与秒；非零值保留日期、
-// 秒（未开启秒列或选择小时 / 分钟时）与位置。每列选项的选中态 / AccessSelected、
-// listbox 的 ActiveDescendant 与滚动定位（reveal）随当前 tm 的候选同步。
+// 默认模式下数值每次真实变化（包括面板选择、键盘与「此刻」）触发 OnChange 一次；
+// NeedConfirm 下仅「确定」与「此刻」提交时触发。Disabled / InputReadOnly 时不提供
+// 时钟按钮，也不修改值。零值 tm 首次选择时刻时以当天日期承载时分（不再停留在
+// 0001-01-01），保持原始时区与秒；非零值保留日期、秒（未开启秒列或选择小时 /
+// 分钟时）与位置。每列选项的选中态 / AccessSelected、listbox 的
+// ActiveDescendant 与滚动定位（reveal）随当前 tm（NeedConfirm 下为草稿）同步。
 func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 	c := ui.Current()
 	cfg := &controlConfig{size: internal.SizeMiddle}
@@ -177,6 +397,8 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 	// 时钟按钮绝对定位叠在右端空白处，不挤占小时 / 分钟 / AM-PM 分段。
 	outer := ui.Box().Style(widthAttr, s.Height(height))
 	var clock ui.Element
+	// onClockClick 在候选 / 草稿状态声明后赋值（点击回调只会在构建完成后触发）。
+	var onClockClick func()
 	outer.Children(func() {
 		// TimeInput 的每个分段自带原生焦点 pill/ring（键盘 Tab 可见），
 		// 这里只接 outlined 边框的 hover/focus 过渡，不再叠加外框 2px halo。
@@ -201,9 +423,7 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 			Icon(iconClockCircle, IconSizeDIP(t.Space(4)), IconColor(internal.TextTertiary(t)))
 		})
 		clock.Expanded(open.Get)
-		clock.OnClick(func() {
-			open.Set(!open.Peek())
-		})
+		clock.OnClick(func() { onClockClick() })
 	})
 	if cfg.disabled || cfg.readonly {
 		return outer
@@ -212,6 +432,13 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 	// 候选列表只由步长决定（默认 1 即旧的全集）。showSecond 关闭时忽略秒步进。
 	showSecond := cfg.timeShowSecond
 	showNow := cfg.timeShowNow
+	needConfirm := cfg.timeNeedConfirm
+	disabledHoursFn := cfg.timeDisabledHours
+	disabledMinutesFn := cfg.timeDisabledMinutes
+	disabledSecondsFn := cfg.timeDisabledSeconds
+	// 可见列里是否有生效的禁用回调：未开秒列时秒回调不参与，保持旧行为。
+	hasDisabledVisible := disabledHoursFn != nil || disabledMinutesFn != nil ||
+		(showSecond && disabledSecondsFn != nil)
 	hourCands := timeInputCandidates(23, cfg.timeHourStep)
 	minuteCands := timeInputCandidates(59, cfg.timeMinuteStep)
 	var secondCands []int
@@ -236,6 +463,196 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 			sec = cur.Second()
 		}
 		return
+	}
+	snapCols := func(cur time.Time) [3]int {
+		h, m, sec := snapped(cur)
+		return [3]int{h, m, sec}
+	}
+
+	// 草稿：NeedConfirm 下是可写的派生态（Memo）。它读取 tm，默认等于当前 tm
+	// 按 Steps 向下对齐的三列；点选 / 键盘用 Set 覆盖草稿，tm 变化（确定提交或
+	// 外部修改）时自动重算回当前 tm 的候选，重新打开时则由 resetDraft 显式归位。
+	var draft *ui.Memo[[3]int]
+	if needConfirm {
+		draft = ui.NewMemo(func() [3]int { return snapCols(tm.Get()) })
+	}
+	// draftDisplay 参与响应式绑定（读取时订阅草稿或 tm）；draftPeek 供事件处理
+	// 函数取当前值，不产生订阅。
+	draftDisplay := func() [3]int {
+		if needConfirm {
+			return draft.Get()
+		}
+		return snapCols(tm.Get())
+	}
+	draftPeek := func() [3]int {
+		if needConfirm {
+			return draft.Peek()
+		}
+		return snapCols(tm.Peek())
+	}
+	resetDraft := func() {
+		if needConfirm {
+			draft.Set(snapCols(tm.Peek()))
+		}
+	}
+
+	// 禁用时段回调包装：nil 回调返回 nil（不过滤）；秒回调只在开启秒列时生效。
+	callDisabledHours := func() []int {
+		if disabledHoursFn == nil {
+			return nil
+		}
+		return disabledHoursFn()
+	}
+	callDisabledMinutes := func(hour int) []int {
+		if disabledMinutesFn == nil {
+			return nil
+		}
+		return disabledMinutesFn(hour)
+	}
+	callDisabledSeconds := func(hour, minute int) []int {
+		if disabledSecondsFn == nil || !showSecond {
+			return nil
+		}
+		return disabledSecondsFn(hour, minute)
+	}
+	// 归一化成 map 供对齐 / 跳过算法使用；越界、负数、重复值自然被忽略。
+	hourDisabledMap := func() map[int]bool {
+		values := callDisabledHours()
+		if len(values) == 0 {
+			return nil
+		}
+		m := make(map[int]bool, len(values))
+		for _, v := range values {
+			if v >= 0 && v <= 23 {
+				m[v] = true
+			}
+		}
+		return m
+	}
+	minuteDisabledMap := func(hour int) map[int]bool {
+		values := callDisabledMinutes(hour)
+		if len(values) == 0 {
+			return nil
+		}
+		m := make(map[int]bool, len(values))
+		for _, v := range values {
+			if v >= 0 && v <= 59 {
+				m[v] = true
+			}
+		}
+		return m
+	}
+	secondDisabledMap := func(hour, minute int) map[int]bool {
+		values := callDisabledSeconds(hour, minute)
+		if len(values) == 0 {
+			return nil
+		}
+		m := make(map[int]bool, len(values))
+		for _, v := range values {
+			if v >= 0 && v <= 59 {
+				m[v] = true
+			}
+		}
+		return m
+	}
+	disabledColMap := func(col int, d [3]int) map[int]bool {
+		switch col {
+		case 0:
+			return hourDisabledMap()
+		case 1:
+			return minuteDisabledMap(d[0])
+		default:
+			return secondDisabledMap(d[0], d[1])
+		}
+	}
+
+	// disabled 是当前显示草稿的三列禁用快照，供选项置灰 / AccessDisabled 与
+	// hover 抑制响应式读取；依赖草稿 / tm 与 disableRev，交互时 bump 刷新回调
+	// 读取（回调本身不缓存，便于按当前时间动态禁用）。默认无禁用回调时不创建。
+	var disabled *ui.Memo[timeInputDisabledSets]
+	var disableRev *ui.Signal[int]
+	if hasDisabledVisible {
+		disableRev = ui.NewSignal(0)
+		disabled = ui.NewMemo(func() (ds timeInputDisabledSets) {
+			_ = disableRev.Get()
+			d := draftDisplay()
+			if disabledHoursFn != nil {
+				timeInputDisabledValues(23, disabledHoursFn(), &ds[0])
+			}
+			if disabledMinutesFn != nil {
+				timeInputDisabledValues(59, disabledMinutesFn(d[0]), &ds[1])
+			}
+			if showSecond && disabledSecondsFn != nil {
+				timeInputDisabledValues(59, disabledSecondsFn(d[0], d[1]), &ds[2])
+			}
+			return
+		})
+	}
+	bumpDisabled := func() {
+		if disableRev != nil {
+			disableRev.Set(disableRev.Peek() + 1)
+		}
+	}
+
+	// normalize 在点击 / 键盘 / 此刻后按 findValidateTime 规则把三列向下对齐到
+	// 可用候选（必要时回绕到最小可用候选）；任一步整列无可用候选时返回已对齐
+	// 的前几列与 valid=false（该列及之后保持原值）。
+	normalize := func(d [3]int) ([3]int, bool) {
+		if !hasDisabledVisible {
+			return d, true
+		}
+		out := d
+		h, ok := timeInputAlignEnabled(hourCands, hourDisabledMap(), d[0])
+		if !ok {
+			return out, false
+		}
+		out[0] = h
+		m, ok := timeInputAlignEnabled(minuteCands, minuteDisabledMap(h), d[1])
+		if !ok {
+			return out, false
+		}
+		out[1] = m
+		if showSecond {
+			s, ok := timeInputAlignEnabled(secondCands, secondDisabledMap(h, m), d[2])
+			if !ok {
+				return out, false
+			}
+			out[2] = s
+		}
+		return out, true
+	}
+	// isValid 判断三列是否都是候选且不在禁用列表中（未开秒列时秒列不参与）。
+	isValid := func(d [3]int) bool {
+		if !timeInputHasCandidate(hourCands, d[0]) || !timeInputHasCandidate(minuteCands, d[1]) {
+			return false
+		}
+		if showSecond && !timeInputHasCandidate(secondCands, d[2]) {
+			return false
+		}
+		if !hasDisabledVisible {
+			return true
+		}
+		if timeInputDisabledNow(23, callDisabledHours(), d[0]) {
+			return false
+		}
+		if timeInputDisabledNow(59, callDisabledMinutes(d[0]), d[1]) {
+			return false
+		}
+		if showSecond && timeInputDisabledNow(59, callDisabledSeconds(d[0], d[1]), d[2]) {
+			return false
+		}
+		return true
+	}
+
+	onClockClick = func() {
+		if open.Peek() {
+			open.Set(false)
+			resetDraft()
+			return
+		}
+		resetDraft()
+		bumpDisabled()
+		open.Set(true)
 	}
 
 	// setTime 修改时分（可选秒）并保持/提交：真实变化才写信号、回调 OnChange
@@ -272,8 +689,11 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 
 	// setNow 写入当前时刻并提交关闭（TimeInputShowNow）。零值用今天日期承载当前
 	// H:M:S；非零值保留原日期与 location，按该 location 取当前 H:M:S；纳秒归零。
-	// 配置了步进时同列候选向下对齐（秒步进仅在秒列开启时参与）；已有值等于目标
-	// 时不写值、不回调 OnChange，但仍关闭面板。
+	// 配置了步进时同列候选向下对齐（秒步进仅在秒列开启时参与）；配置了禁用时段
+	// 时再按 findValidateTime 规则对齐到可用候选，任一步无可用候选则不写、不
+	// 回调、也不关闭（对齐 rc-picker onPresetSubmit 只有提交成功才关面板）。
+	// 已有值等于目标时不写值、不回调 OnChange，但仍关闭面板。与 NeedConfirm 同用
+	// 时仍立即写值并关闭（上游 onNow 直接提交，不经过草稿确认）。
 	setNow := func() {
 		cur := tm.Peek()
 		now := time.Now()
@@ -286,20 +706,55 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 		if showSecond {
 			second = timeInputActive(secondCands, second)
 		}
+		d := [3]int{hour, minute, second}
+		if hasDisabledVisible {
+			nd, ok := normalize(d)
+			if !ok {
+				return
+			}
+			d = nd
+		}
 		base := cur
 		if cur.IsZero() {
 			base = now
 		}
-		next := time.Date(base.Year(), base.Month(), base.Day(), hour, minute, second, 0, base.Location())
+		next := time.Date(base.Year(), base.Month(), base.Day(), d[0], d[1], d[2], 0, base.Location())
 		if next.Equal(cur) {
 			open.Set(false)
+			resetDraft()
 			return
 		}
 		tm.Set(next)
 		open.Set(false)
+		resetDraft()
 		if cfg.onChg != nil {
 			cfg.onChg()
 		}
+	}
+
+	// confirmDraft 提交草稿（确定按钮）：草稿非法（含禁用时段或非候选）时不提交；
+	// 否则沿用 setTime 的旧写回规则并关闭；resetDraft 把草稿归位到新 tm。
+	confirmDraft := func() {
+		d := draftDisplay()
+		if !isValid(d) {
+			return
+		}
+		setTime(d[0], d[1], d[2], showSecond, true)
+		resetDraft()
+	}
+	// cancelDraft 丢弃草稿并关闭（取消按钮）：不写值、不回调 OnChange。
+	cancelDraft := func() {
+		resetDraft()
+		open.Set(false)
+	}
+	// NeedConfirm 下任何关闭（取消 / Esc / 外部点击 / 再次点击时钟按钮）都丢弃
+	// 未确认草稿；打开时不重置，由 onClockClick 在打开前归位。
+	if needConfirm {
+		ui.Watch(open.Get, func(on bool, _ bool) {
+			if !on {
+				resetDraft()
+			}
+		})
 	}
 
 	ui.PopoverBase(outer, open, func(panel ui.Element) {
@@ -315,6 +770,10 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 		}
 		// syncActive 在列构建前声明（点击回调引用），构建完成后赋值。
 		var syncActive func()
+		// reveal 同样在列构建前声明（点击 / 键盘回调引用），构建完成后赋值。
+		var reveal func()
+		// okBtn 供 NeedConfirm 的末列 Enter 聚焦「确定」；页脚构建时赋值。
+		var okBtn ui.Element
 		// buildColumn 按候选值建一列；col=0 时、1 分、2 秒。
 		buildColumn := func(label string, values []int, col int) (ui.Element, []ui.Element) {
 			var opts []ui.Element
@@ -336,9 +795,13 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 							s.Align(s.Center),
 							s.Justify(s.Center),
 							s.Dynamic(func() s.Attr {
-								cur := tm.Get()
-								if timeInputActive(values, timeInputUnit(cur, col)) == val {
+								d := draftDisplay()
+								if d[col] == val {
 									return s.Of(s.Background(SelectionBg(t)))
+								}
+								if hasDisabledVisible && disabled.Get()[col][val] {
+									// 禁用项保留位置但抑制 hover 底色（只禁用置灰）。
+									return s.Of(s.Background(s.Transparent))
 								}
 								// antd time cell hoverBg = controlItemBgHover =
 								// colorFillTertiary（SurfaceHover #f5f5f5），不是 FillSecondary。
@@ -346,29 +809,75 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 							}),
 							ui.Animate(&ui.Transition{Animation: pickerCellColorMotion, Colors: true}),
 						).Role(ui.RoleOption).Label(fmt.Sprintf("%02d", val)).AccessSelected(func() bool {
-							return timeInputActive(values, timeInputUnit(tm.Get(), col)) == val
+							return draftDisplay()[col] == val
 						})
+						if hasDisabledVisible {
+							item.AccessDisabled(func() bool {
+								return disabled.Get()[col][val]
+							})
+						}
 						item.Children(func() {
-							ui.Text(fmt.Sprintf("%02d", val)).Style(
-								s.TextColor(t.Text),
-								s.FontSize(internal.ControlFont(t, cfg.size)),
-								s.SingleLine(true),
-							)
+							text := ui.Text(fmt.Sprintf("%02d", val))
+							if hasDisabledVisible {
+								text.Style(
+									s.TextColor(func() s.Color {
+										if disabled.Get()[col][val] {
+											return internal.TextDisabled(t)
+										}
+										return t.Text
+									}),
+									s.FontSize(internal.ControlFont(t, cfg.size)),
+									s.SingleLine(true),
+								)
+							} else {
+								text.Style(
+									s.TextColor(t.Text),
+									s.FontSize(internal.ControlFont(t, cfg.size)),
+									s.SingleLine(true),
+								)
+							}
 						})
 						item.OnClick(func() {
-							cur := tm.Peek()
-							h, m, sec := snapped(cur)
-							switch col {
-							case 0:
-								h = val
-							case 1:
-								m = val
-							default:
-								sec = val
+							bumpDisabled()
+							cur := draftPeek()
+							if hasDisabledVisible {
+								switch col {
+								case 0:
+									if timeInputDisabledNow(23, callDisabledHours(), val) {
+										return
+									}
+								case 1:
+									if timeInputDisabledNow(59, callDisabledMinutes(cur[0]), val) {
+										return
+									}
+								default:
+									if timeInputDisabledNow(59, callDisabledSeconds(cur[0], cur[1]), val) {
+										return
+									}
+								}
+							}
+							nd := cur
+							nd[col] = val
+							valid := true
+							if hasDisabledVisible {
+								nd, valid = normalize(nd)
+							}
+							if needConfirm {
+								// 草稿模式：只改草稿，不写 tm、不回调、不关闭；
+								// 对齐不出合法组合时也保留已点选列（确定保持禁用）。
+								draft.Set(nd)
+								syncActive()
+								reveal()
+								return
+							}
+							if !valid {
+								// 禁用时段对齐不出合法组合：不写、不回调、不关闭。
+								syncActive()
+								return
 							}
 							// 无秒列时点分钟即提交关闭（旧行为）；有秒列时点小时 /
 							// 分钟保持打开，点秒提交关闭。每次改值都同步其它列候选。
-							setTime(h, m, sec, showSecond, col == len(cands)-1)
+							setTime(nd[0], nd[1], nd[2], showSecond, col == len(cands)-1)
 							syncActive()
 						})
 						opts = append(opts, item)
@@ -394,10 +903,20 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 			if nowLabel == "" {
 				nowLabel = DefaultLocale().TimeNow
 			}
+			okLabel := loc().Ok
+			if okLabel == "" {
+				okLabel = DefaultLocale().Ok
+			}
+			cancelLabel := loc().Cancel
+			if cancelLabel == "" {
+				cancelLabel = DefaultLocale().Cancel
+			}
 			// antd Footer：顶部 1px colorSplit；.ant-picker-ranges paddingInline
 			// paddingSM（12px）、行高 textHeight（controlHeightLG 40）减去描边；
 			// .ant-picker-now 是主色链接（hover colorLinkHover / active
-			// colorLinkActive）。本库按任务要求右对齐。
+			// colorLinkActive）。本库按任务要求右对齐。NeedConfirm 时在其后追加
+			// 「取消」「确定」（顺序 此刻 → 取消 → 确定，对齐 rc-picker Footer
+			// 中 Now 在 OK 之前的排列）；不传 NeedConfirm 时结构与像素保持不变。
 			footer := ui.Row().Style(
 				s.Width(s.Fill),
 				s.Height(internal.ControlHeight(t, internal.SizeLarge)),
@@ -407,26 +926,69 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 				s.BorderWidth(1, 0, 0, 0),
 				s.BorderColor(internal.SplitColor(t)),
 			)
+			if needConfirm {
+				// 两列面板宽 38 主题单位：收紧按钮内边距与间距，保证「此刻 →
+				// 取消 → 确定」在标准 / 紧凑档都不溢出面板，标准档右缘仍与旧
+				// ShowNow 页脚一致（面板右边 12px）。
+				footer.Style(s.Gap(t.Space(1)))
+			}
 			footer.Children(func() {
-				ui.ButtonBase().Style(
-					s.Padding(0),
-					s.Radius(t.Radius),
-					s.TextColor(t.Accent),
-					s.Hover(s.TextColor(t.AccentHover)),
-					s.Pressed(s.TextColor(t.AccentPressed)),
-				).Label(nowLabel).OnClick(setNow).Children(func() {
-					ui.Text(nowLabel).Style(
+				if showNow {
+					ui.ButtonBase().Style(
+						s.Padding(0),
+						s.Radius(t.Radius),
 						s.TextColor(t.Accent),
-						s.FontSize(internal.ControlFont(t, cfg.size)),
-						s.SingleLine(true),
-					)
-				})
+						s.Hover(s.TextColor(t.AccentHover)),
+						s.Pressed(s.TextColor(t.AccentPressed)),
+					).Label(nowLabel).OnClick(setNow).Children(func() {
+						ui.Text(nowLabel).Style(
+							s.TextColor(t.Accent),
+							s.FontSize(internal.ControlFont(t, cfg.size)),
+							s.SingleLine(true),
+						)
+					})
+				}
+				if needConfirm {
+					cancelBtn := ui.ButtonBase().Style(
+						s.Padding(0, t.Space(1)),
+						s.Height(t.Space(5)),
+						s.Radius(t.Radius),
+						s.TextColor(t.Text),
+						s.Hover(s.Background(t.SurfaceHover)),
+						s.Pressed(s.Background(internal.FillSecondary(t))),
+					).Label(cancelLabel).OnClick(cancelDraft)
+					cancelBtn.Children(func() {
+						ui.Text(cancelLabel).Style(
+							s.TextColor(t.Text),
+							s.FontSize(internal.ControlFont(t, cfg.size)),
+							s.SingleLine(true),
+						)
+					})
+					okBtn = ui.ButtonBase().Style(
+						s.Padding(0, t.Space(1)),
+						s.Height(t.Space(5)),
+						s.Radius(t.Radius),
+						s.Background(t.Accent),
+						s.Hover(s.Background(t.AccentHover)),
+						s.Pressed(s.Background(t.AccentPressed)),
+						s.TextColor(t.Inverse),
+					).Label(okLabel).Disabled(func() bool {
+						return !isValid(draftDisplay())
+					}).OnClick(confirmDraft)
+					okBtn.Children(func() {
+						ui.Text(okLabel).Style(
+							s.TextColor(t.Inverse),
+							s.FontSize(internal.ControlFont(t, cfg.size)),
+							s.SingleLine(true),
+						)
+					})
+				}
 			})
 		}
-		// 带「此刻」页脚时，页脚要在内边距之外横跨整个面板宽度（边框分隔），
-		// 所以外层包一个与内容等宽的列：上面是带内边距的列表盒，下面是页脚。
-		// 默认（不显示页脚）保持原来「列 → 行」结构与所有几何不变。
-		if showNow {
+		// 带页脚（此刻 / 取消 / 确定）时，页脚要在内边距之外横跨整个面板宽度
+		// （边框分隔），所以外层包一个与内容等宽的列：上面是带内边距的列表盒，
+		// 下面是页脚。默认（不显示页脚）保持原来「列 → 行」结构与所有几何不变。
+		if showNow || needConfirm {
 			wrap := ui.Column().Style(s.Width(t.Space(panelWidth)))
 			wrap.Children(func() {
 				body := ui.Column().Style(s.Width(t.Space(panelWidth)), s.Padding(t.Space(2)), s.Gap(t.Space(1)))
@@ -437,20 +999,20 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 			body := ui.Column().Style(s.Width(t.Space(panelWidth)), s.Padding(t.Space(2)), s.Gap(t.Space(1)))
 			body.Children(buildRow)
 		}
-		// ActiveDescendant 始终指向各列当前候选（未落候选时为向下对齐项，供读屏
-		// 在列表内定位）。
+		// ActiveDescendant 始终指向各列当前候选（NeedConfirm 下为草稿列，其余
+		// 为当前 tm 向下对齐的候选，供读屏在列表内定位）。
 		syncActive = func() {
-			cur := tm.Peek()
+			d := draftPeek()
 			for col := range boxes {
-				idx := timeInputFloorIndex(cands[col], timeInputUnit(cur, col))
+				idx := timeInputFloorIndex(cands[col], d[col])
 				boxes[col].ActiveDescendant(opts[col][idx])
 			}
 		}
 		// reveal 让各列当前候选滚到列中可见处（面板打开时即定位到当前时间；键盘
 		// 改值后跟随，只滚列不带动外层页面）。按动态候选数与行高算偏移，不依赖
 		// 首帧尚未布局完成的元素几何。
-		reveal := func() {
-			cur := tm.Peek()
+		reveal = func() {
+			d := draftPeek()
 			rowH := internal.ControlHeight(t, cfg.size)
 			viewH := t.Space(40)
 			scrollTo := func(box ui.Element, idx, count int) {
@@ -464,40 +1026,68 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 				box.ScrollTo(0, off)
 			}
 			for col := range boxes {
-				idx := timeInputFloorIndex(cands[col], timeInputUnit(cur, col))
+				idx := timeInputFloorIndex(cands[col], d[col])
 				scrollTo(boxes[col], idx, len(cands[col]))
 			}
 		}
-		// 各列共用同一套按键规则：↑↓ 在候选间循环（↑ 前一项、↓ 后一项，首尾
-		// 循环）并保持打开；←→ 在相邻列间移动（首列 ← / 末列 → 不动）；Enter 在
-		// 非末列移到下一列，末列（无秒时分钟 / 有秒时秒）关闭；任一列 Esc 关闭。
-		// 按键只在本列 listbox 聚焦时到达。
+		// 各列共用同一套按键规则：↑↓ 在可用候选间循环并跳过禁用项（无禁用回调
+		// 时即旧的全候选循环），保持打开；←→ 在相邻列间移动（首列 ← / 末列 →
+		// 不动）；Home/End 在配置了禁用时段或 NeedConfirm 模式下跳到第一个 / 最后
+		// 一个可用候选（默认不传新选项时保持旧键盘行为，不处理这两个键）；Enter 在非末列移到下一列，
+		// 末列在旧模式关闭、NeedConfirm 下改为聚焦「确定」（不关闭、不提交）；
+		// 任一列 Esc 关闭，NeedConfirm 下丢弃草稿。按键只在本列 listbox 聚焦时到达。
 		keyFn := func(col int) func(ui.KeyEvent) bool {
 			return func(k ui.KeyEvent) bool {
 				if k.Mods != 0 {
 					return false
 				}
-				cur := tm.Peek()
-				h, m, sec := snapped(cur)
-				switch k.Key {
-				case ui.KeyUp, ui.KeyDown:
-					step := -1
-					if k.Key == ui.KeyDown {
-						step = 1
+				applyDraft := func(nd [3]int, valid bool) {
+					if needConfirm {
+						draft.Set(nd)
+					} else if valid {
+						setTime(nd[0], nd[1], nd[2], showSecond, false)
 					}
-					idx := timeInputFloorIndex(cands[col], timeInputUnit(cur, col))
-					idx = (idx + step + len(cands[col])) % len(cands[col])
-					switch col {
-					case 0:
-						h = cands[col][idx]
-					case 1:
-						m = cands[col][idx]
-					default:
-						sec = cands[col][idx]
-					}
-					setTime(h, m, sec, showSecond, false)
 					syncActive()
 					reveal()
+				}
+				switch k.Key {
+				case ui.KeyUp, ui.KeyDown:
+					bumpDisabled()
+					d := draftPeek()
+					dir := -1
+					if k.Key == ui.KeyDown {
+						dir = 1
+					}
+					var dis map[int]bool
+					if hasDisabledVisible {
+						dis = disabledColMap(col, d)
+					}
+					next, ok := timeInputNextEnabled(cands[col], dis, d[col], dir)
+					if !ok {
+						return true
+					}
+					nd := d
+					nd[col] = next
+					valid := true
+					if hasDisabledVisible {
+						nd, valid = normalize(nd)
+					}
+					applyDraft(nd, valid)
+					return true
+				case ui.KeyHome, ui.KeyEnd:
+					if !hasDisabledVisible && !needConfirm {
+						return false
+					}
+					bumpDisabled()
+					d := draftPeek()
+					next, ok := timeInputEdgeEnabled(cands[col], disabledColMap(col, d), k.Key == ui.KeyEnd)
+					if !ok {
+						return true
+					}
+					nd := d
+					nd[col] = next
+					nd, valid := normalize(nd)
+					applyDraft(nd, valid)
 					return true
 				case ui.KeyLeft:
 					if col > 0 {
@@ -512,11 +1102,16 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 				case ui.KeyEnter:
 					if col < len(boxes)-1 {
 						boxes[col+1].Focus(ui.FocusOptions{PreventScroll: true})
+					} else if needConfirm {
+						okBtn.Focus(ui.FocusOptions{PreventScroll: true})
 					} else {
 						open.Set(false)
 					}
 					return true
 				case ui.KeyEscape:
+					if needConfirm {
+						resetDraft()
+					}
 					open.Set(false)
 					return true
 				}
@@ -531,6 +1126,15 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 			}
 		}
 		syncActive()
+		if needConfirm {
+			// 面板打开期间草稿变化（点选 / 键盘 / 外部改 tm 后的重新初始化）
+			// 都同步 ActiveDescendant 与滚动位置；Watch 属于当前 popover layer，
+			// 面板关闭时随 layer 释放。
+			ui.Watch(draftDisplay, func(_, _ [3]int) {
+				syncActive()
+				reveal()
+			})
+		}
 		// 首帧构建时列表还没布局，直接 ScrollTo 会被夹到 0；排到一两帧之后
 		// （第一次让列表完成布局，第二次按已确定的滚动范围滚到当前选中项）。
 		// 不依赖弹层入场缩放的中间几何，面板打开后随即定位到当前时分。

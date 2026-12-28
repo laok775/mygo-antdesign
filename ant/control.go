@@ -121,6 +121,19 @@ type controlConfig struct {
 	timeHourStep   int
 	timeMinuteStep int
 	timeSecondStep int
+	// timeNeedConfirm 启用草稿确认模式（TimeInputNeedConfirm，默认关）：面板
+	// 点选 / ↑↓ 只改草稿，点「确定」才写回 tm 并调用 OnChange；「取消」/Esc /
+	// 外部点击 / 再次点击时钟按钮丢弃草稿。不传时保持旧「点分钟（或秒）即提交
+	// 关闭」行为。
+	timeNeedConfirm bool
+	// timeDisabledHours / timeDisabledMinutes / timeDisabledSeconds 为 TimeInput
+	// 三列候选提供禁用值（TimeInputDisabledHours / Minutes / Seconds）；nil
+	// 等价未传（不过滤）。小时回调无参，分钟回调收当前草稿 / 对齐后的小时，
+	// 秒回调收当前草稿 / 对齐后的小时与分钟；秒回调仅在 timeShowSecond 开启时
+	// 参与秒列。返回的负数、超范围值、重复值忽略。
+	timeDisabledHours   func() []int
+	timeDisabledMinutes func(hour int) []int
+	timeDisabledSeconds func(hour, minute int) []int
 }
 
 // NumberRange 数值类控件的取值区间（antd InputNumber / Slider 的 min / max）。
