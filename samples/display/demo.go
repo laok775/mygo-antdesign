@@ -634,7 +634,9 @@ func CollapseDemo() {
 		{Header: "高级设置", Content: func() {
 			ant.Paragraph("这里是高级设置的内容。")
 		}},
-	}, ant.CollapseAccordion(), ant.CollapseDefaultOpen([]string{"基础设置"}))
+	}, ant.CollapseAccordion(), ant.CollapseDefaultOpen([]string{"基础设置"}),
+		ant.CollapseExpandIconPlacement(ant.CollapseExpandIconStart),
+		ant.CollapseBordered(true), ant.CollapseDestroyOnHidden(false))
 }
 
 // /sample
