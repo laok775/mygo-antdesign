@@ -124,7 +124,7 @@ func InputStates() {
 // FormDemo 必填、帮助与错误提示。
 func FormDemo() {
 	antmobile.Form([]antmobile.FormItemConfig{
-		{Label: "姓名", Required: true, Help: "请输入真实姓名", Errors: nil, Warnings: nil, HasFeedback: false, LabelHelp: "", HelpIcon: "",
+		{Label: "姓名", Required: true, Help: "请输入真实姓名", Errors: nil, Warnings: nil, HasFeedback: false, LabelHelp: "", HelpIcon: "", LabelContent: nil,
 			Child: func() { antmobile.Input(ui.NewSignal(""), antmobile.InputPlaceholder("请输入姓名")) }},
 		{Label: "手机号", Invalid: true, InvalidText: "手机号格式不正确", Child: func() { antmobile.Input(ui.NewSignal("138"), antmobile.InputPlaceholder("请输入手机号")) }},
 	}, antmobile.FormController(nil))

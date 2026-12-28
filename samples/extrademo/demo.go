@@ -493,19 +493,23 @@ func CascaderDemo() {
 func TreeSelectDemo() {
 	col := ui.Column().Style(s.Width(s.Fill))
 	org := ui.NewSignal("")
+	depts := ui.NewSet("fe", "be")
+	nodes := []ant.TreeNode{
+		{Label: "研发部", Key: "rd", Children: []ant.TreeNode{
+			{Label: "前端组", Key: "fe"},
+			{Label: "后端组", Key: "be"},
+		}},
+		{Label: "产品部", Key: "pm"},
+	}
 	col.Children(func() {
-		ant.TreeSelect(org, []ant.TreeNode{
-			{Label: "研发部", Key: "rd", Children: []ant.TreeNode{
-				{Label: "前端组", Key: "fe"},
-				{Label: "后端组", Key: "be"},
-			}},
-			{Label: "产品部", Key: "pm"},
-		}, ant.Placeholder("选择部门"))
+		ant.TreeSelect(org, nodes, ant.Placeholder("选择部门"))
 		ui.Dynamic(func() {
 			if v := org.Get(); v != "" {
 				ant.Tag("已选择："+v, ant.TagSuccess())
 			}
 		})
+		ant.TreeSelectChecked(depts, nodes, ant.Placeholder("勾选部门（可多选）"),
+			ant.TreeSelectCheckStrictly(false), ant.AllowClear())
 	})
 }
 

@@ -548,8 +548,12 @@ func SliderOfficial() {
 // StepperOfficial 受控步进器：范围 1–5、步长 1，加减按钮调整并回显数量。
 func StepperOfficial() {
 	qty := ui.NewSignal(2.0)
+	empty := ui.NewSignal(false)
 	ui.Column().Style(s.Gap(10), s.AlignSelf(s.Stretch), s.Align(s.Start)).Children(func() {
 		ui.Text(func() string {
+			if empty.Get() {
+				return "购买数量：未填写"
+			}
 			return "购买数量：" + strconv.Itoa(int(qty.Get()))
 		}).Style(s.FontSize(14), s.FontWeight(600), s.TextColor(s.Palette.Text))
 		antmobile.Stepper(qty,
@@ -557,6 +561,7 @@ func StepperOfficial() {
 			antmobile.StepperStep(1),
 			antmobile.StepperInputReadOnly(false), antmobile.StepperDigits(-1), antmobile.StepperFormatter(nil), antmobile.StepperParser(nil), antmobile.StepperOnFocus(nil), antmobile.StepperOnBlur(nil),
 			antmobile.StepperAriaLabel("购买数量"),
+			antmobile.StepperAllowEmpty(empty),
 		)
 		ui.Text(func() string {
 			if qty.Get() >= 5 {

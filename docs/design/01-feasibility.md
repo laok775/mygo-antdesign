@@ -89,7 +89,7 @@ Ant Design 有而 MyGo 无的控件（分页、级联选择、穿梭框、上传
 | 维度 | 现状 |
 | --- | --- |
 | 主题层 | ✅ `AntToken` + `Light()` / `Dark()` + `Apply` / `Sub`，单测覆盖映射与密度 |
-| 换肤控件 | ✅ `ant/` 147 个构造函数，覆盖 MyGo 全部原生控件与 Base 原语（对照见 `02-widget-mapping.md` §九） |
+| 换肤控件 | ✅ `ant/` 148 个构造函数，覆盖 MyGo 全部原生控件与 Base 原语（对照见 `02-widget-mapping.md` §九） |
 | 缺口控件 | ✅ `ant/` 7 个（Tree / Upload / Transfer / Carousel / QRCode / Cascader / TreeSelect）+ 同包内自建（Pagination / Steps / Alert / Card / Tag / Badge / Empty / Result / Skeleton / Statistic / Descriptions / Timeline / Spinner 等） |
 | 图标 | ✅ 44 个 antd outlined 常量 + `ant.Icon` |
 | 示例 | ✅ 14 个示例分组 / 390 个示例片段，聚合为 105 个控件页（每控件一页，`tools/docsite/coverage_test.go` 守卫） |

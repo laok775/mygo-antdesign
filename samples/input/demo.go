@@ -538,16 +538,25 @@ func FormDemo() {
 	// 输入值放在信号里：视图只运行一次，信号让输入内容在更新之间保持。
 	name := ui.NewSignal("")
 	email := ui.NewSignal("")
+	form := ant.NewFormInstance()
 	host.Children(func() {
 		ant.Form(func() {
 			ant.FormItem("用户名", func() {
 				ant.TextInput(name, ant.Placeholder("请输入用户名"))
-			}, ant.FormItemRequired())
+			}, ant.FormItemRequired(),
+				ant.FormItemValueBinding(func() string { return name.Get() }, name.Set))
 			ant.FormItem("邮箱", func() {
 				ant.TextInput(email, ant.Placeholder("name@example.com"))
 			}, ant.FormItemHelp("用于接收通知"), ant.FormItemErrorText("邮箱格式不正确"))
-		}, ant.FormController(nil), ant.FormOnFinish(nil),
+		}, ant.FormController(form), ant.FormOnFinish(nil),
 			ant.FormOnFinishFailed(nil), ant.FormOnValidateFailed(nil))
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ant.Button("填入示例", ant.OnClick(func() {
+				form.SetFieldValue("用户名", "张三")
+				form.SetFieldsValue(map[string]string{"邮箱": "zhang@example.com"})
+			}))
+			ant.Button("重置校验", ant.OnClick(form.ResetFields))
+		})
 	})
 }
 

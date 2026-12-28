@@ -52,7 +52,7 @@ Go 的 v1 不带主版本后缀）与 `github.com/lishuangquan1987/mygo-antdesig
 
 | 指标 | 目标 | 现状（2026-12-25） |
 | --- | --- | --- |
-| 换肤 + 缺口控件构造函数 | ≥ 55 | **147 个导出构造函数**（v2 口径：`ant/` 非测试源码中返回 `ui.Element` / `*ui.ListElement` 的导出函数，另加 `Message` / `Notify` 消息系列；`Sub`/`Icon` 等非控件入口不计；见 `tools/docsite/constructors_test.go` 与 `docs/design/13-api-audit-mygo-alignment.md`） |
+| 换肤 + 缺口控件构造函数 | ≥ 55 | **148 个导出构造函数**（v2 口径：`ant/` 非测试源码中返回 `ui.Element` / `*ui.ListElement` 的导出函数，另加 `Message` / `Notify` 消息系列；`Sub`/`Icon` 等非控件入口不计；见 `tools/docsite/constructors_test.go` 与 `docs/design/13-api-audit-mygo-alignment.md`） |
 | 缺口控件 | ≥ 12 | `ant/` 内 **40+**（Pagination / Steps / Alert / Card / Tag / Badge / Empty / Result / Skeleton / Statistic / Descriptions / Timeline / List / Spinner / Confirm / Tooltip / Popconfirm / Collapse / Form / Drawer / Image / ColorPicker / ColorPanel / ProgressCircle / Toggle / ToggleGroup / Affix / StepsDot / StepsSize / TableSummary / SelectGrouped / CardSize / AlertBanner 等） |
 | 主题预设 | 4 套（亮/暗 × 标准/紧凑） | ✅ 通过 `Light/Dark × Comfortable/Compact` 组合得到 |
 | 示例覆盖率 | 每个控件 ≥ 1 个示例页 | ✅ **14 个示例分组 / 390 个示例片段 / 105 个控件页**，每个控件独立成页；`tools/docsite/coverage_test.go` 守卫每个构造函数与 Option 型导出都有用法 |
@@ -263,7 +263,7 @@ W13-18 M4 缺口控件 + 缺口示例 + 图标 + 文档嵌图 + 发布
 
 1. **单元测试**：每个控件文件对应 `_test.go`，覆盖变体渲染、点击/键入、禁用、主题与密度组合。
 2. **静态一致性检查**：`go run ./internal/check` 扫描 `ant/`、`ant-mobile/`，禁止裸 `style.Hex` / `style.RGB` / `style.RGBA` / `style.Oklch` 与裸间距字面量（0 与 1px 豁免），并校验模块路径与 MyGo CLI 版本一致。
-3. **视觉回归**：`gallery` 包用 `ui.NewTester` 渲染 **4 种组合**（亮/暗 × 标准/紧凑，末张另叠加大字号），与 `samples/testdata/golden/gallery-*.png` 逐字节比对；另有 **逐示例基线**（`samples/testdata/golden/controls/`，390 示例 × 4 组合）由 `TestControlScreenshots` 比对，移动端基线（`samples/testdata/golden/mobile/`，8 例 × 亮/暗 2 组合）由 `TestMobileScreenshots` 比对。基线均带平台清单（`manifest.json`）：基线平台逐字节比对，其它平台默认只渲染不比对（字体栈不同），设 `GOLDEN_TOLERANCE=1` 时改用像素容差比对（CI visual / nightly macOS 视觉任务开启），详见 [07 §8](07-samples-gallery.md#8-截图生成与文档联动实际)。
+3. **视觉回归**：`gallery` 包用 `ui.NewTester` 渲染 **4 种组合**（亮/暗 × 标准/紧凑，末张另叠加大字号），与 `samples/testdata/golden/gallery-*.png` 逐字节比对；另有 **逐示例基线**（`samples/testdata/golden/controls/`，390 示例 × 4 组合）由 `TestControlScreenshots` 比对，移动端基线（`samples/testdata/golden/mobile/`，18 例 × 亮/暗 2 组合 = 36 张）由 `TestMobileScreenshots` 比对。基线均带平台清单（`manifest.json`）：基线平台逐字节比对，其它平台默认只渲染不比对（字体栈不同），设 `GOLDEN_TOLERANCE=1` 时改用像素容差比对（CI visual / nightly macOS 视觉任务开启），详见 [07 §8](07-samples-gallery.md#8-截图生成与文档联动实际)。
 4. **交互测试**：`TestGalleryInteractions` / `TestGallerySampleInteraction` 验证切换与点击反馈；控件级 `_test.go` 覆盖点击/键入/禁用/加载态。
 5. **CI 门禁**：`gofmt` + `go vet` + `go test ./...` + 静态检查全部通过才允许合并。
 
