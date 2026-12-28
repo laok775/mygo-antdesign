@@ -611,7 +611,7 @@ func PageIndicatorDemo() {
 	page := ui.NewSignal(0)
 	names := []string{"推荐", "热门", "新品", "活动", "精选"}
 	ui.Column().Style(s.Gap(12), s.AlignSelf(s.Stretch)).Children(func() {
-		antmobile.PageIndicator(page, len(names))
+		antmobile.PageIndicator(page, len(names), antmobile.PageIndicatorVertical(false), antmobile.PageIndicatorWhite(false))
 		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 			antmobile.Button("上一页", antmobile.ButtonSize(antmobile.SizeSmall), antmobile.ButtonFill(antmobile.FillOutline),
 				antmobile.ButtonOnClick(func() {

@@ -6017,3 +6017,28 @@
 
 - 只新增 `SpaceWrap(bool)` 无事件对象；仅横向 Space 加 flex-wrap，行/列间距仍为现有 SpaceGap token 的同一倍率（无独立 horizontal/vertical gap 选项），`SpaceVertical(true)` 与 `SpaceWrap(true)` 组合不生效（与上游 CSS selector 相同）；默认/显式 false 完全不改旧布局/方向/Justify/Align/Block/OnClick/AriaLabel。需要可用宽度：本轮只验证 `SpaceBlock(true)`+有界父宽（190）场景；未验证 Block(false) 在窄容器、无父宽、恰好边界/不同DPI/缩放下的换行。
 - 未测 `SpaceJustify` 在每行上的分配、`SpaceAlign` 多行基线、`SpaceGap` 多值/0/负数、横纵独立 gap 变量、垂直 wrap、Tag/Button 等可变宽子项、文字换行、长内容超宽、RTL、Dark/Compact/HighContrast/自定义主题/RM/DPR、动态 items/Option、Form/Dialog/Overlay/真实指针触摸/键盘读屏/ReduceMotion/动画中间帧/重建多实例；测试仅 Light300×180、三固定80×24色块与纵向文本。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 246. Round 238：ant-mobile PageIndicator 补齐 direction=vertical 与 color=white（新 Option PageIndicatorVertical(bool)/PageIndicatorWhite(bool)，默认 false；纵向切换排列与激活点尺寸轴，白色用 TextLightSolid 实心+α0.5；保留 RoleStatus/动态页码；PageIndicatorColor 优先；无事件对象）（2026-12-28，goal round 238）
+
+### 246.1 对照、真实发现
+
+- antd-mobile 5.43.0 `page-indicator/page-indicator.d.ts:6-7` 有 `direction?: 'horizontal'|'vertical'` 与 `color?: 'primary'|'white'`，`:8` 还有 CSS 变量面；`page-indicator.js:6-9` 默认 color primary/direction horizontal，`:21-23` 根 class 按两者切换；`page-indicator.css:30-47` 横向 row + active width=13、纵向 column + active height=13、非激活仍3×3，gap 3；`color-white`（`:26-29`）dot-color=rgba(255,255,255,.5)、active-dot-color=text-light-solid。本地 `PageIndicator` 只有 PageIndicatorColor(s.Color) 与 PageIndicatorDIP(total,current)，`swipe.go` 用 Row/固定 active Width=currentDIP、Height=totalDIP；无方向/白色 preset 入口，自定义 color 虽可手填白，但非上游语义名且并列组合无公开表达。
+- 本地默认：active color=tok.Primary、inactive=tok.Light；有自定义 PageIndicatorColor 时 inactive=activeColor.Alpha(.5)。MyGo 有 `s.Direction(s.Vertical)` 可把 Row 转纵向。`PageIndicatorDIP(total,current)` 原来只按“圆点直径”应用到宽高；纵向时按上游 CSS 应让 current 作用于高度、total 作用于宽（默认3/13 -> 3×13 与3×3），故需在激活点 Dynamic 内按 cfg.vertical 交换尺寸轴。
+
+### 246.2 实现
+
+- `ant-mobile/swipe.go:18-24` pageIndicatorConfig 增 `white`/`vertical` bool；`:31-37` 新增 `PageIndicatorWhite(b bool) PageIndicatorOption`；`:39-45` 新增 `PageIndicatorVertical(b bool) PageIndicatorOption`。`:71-82` 颜色分支：无自定义色且 white true 时 activeColor=tok.TextLightSolid、inactiveColor=activeColor.Alpha(0.5)；否则保持旧 primary/tok.Primary + tok.Light；有 cfg.color 时仍自定义色分支且 Alpha(.5)（自定义色优先于 white）。
+- `swipe.go:85-94` 保持 Row 及其 Gap3/Align(Center)/AlignSelf(Start)/Shrink(0)，仅 cfg.vertical 追加 `s.Direction(s.Vertical)`；RoleStatus.Label 与动态页码字符串不变。`:105-122` 激活点 Dynamic 中按 cfg.vertical 选择 width/height（横=currentDIP×totalDIP，竖=totalDIP×currentDIP），非激活仍 totalDIP 见方；Radius1、颜色、gap3 不变。PageIndicatorDIP 仍控制 total/current，仅尺寸轴随方向。
+- 示例 `samples/mobile/demos_extra.go:614` 在默认 PageIndicator 示例原行尾追加 PageIndicatorVertical(false)+PageIndicatorWhite(false)（默认等价、无新增行/视觉变化，覆盖导出）。未改 Swiper 的 indicator 传入（仍无选项默认横/primary）、A11y Label、DIP/Color 旧语义或任何其它控件。
+
+### 246.3 实测与验证
+
+- `ant-mobile/uiux_pageindicator_vertical_white_test.go:13 TestUIUXMobilePageIndicatorVerticalWhite` Light100×100 深底 #204060 80×80盒、count=5、page0：默认 vs 两个 false 整图 `bytes.Equal`；默认 bounds=37×3、vertical bounds=3×37，整图与默认不同；white 整图不同；vertical+white bounds=3×37。
+- 默认 active 中心(6,1)为 tok.Primary 非白；white 激活中心(6,1) 纯白(255,255,255,255)，非激活中心(18,1) 为底上 α0.5 白（比底色亮、非纯白；probe 144,160,176 叠 #204060）；vertical+white active(1,6)纯白、inactive(1,18)半透明白。RoleStatus 名“第1/5页”仍可读。`PageIndicatorDIP(4,16)` 纵向 bounds=4×44（宽=totalDIP4；高=激活16+4个未激活×4+4段gap×3=44）确认尺寸轴交换；`PageIndicatorColor(red)+PageIndicatorWhite(true)` active 纯红、inactive红α0.5，自定义优先。
+- 动态：vertical+white page0→2→4 后 Label 正确变为“第3/5页”/“第5/5页”，bounds保持3×37；page2时顶部(1,6)不再是纯白、激活白段位于第三段中心 y=18；page4时中心 y=30为纯白（扫描确认激活白段长13、其余每段3为半透明白）。
+- 新测单独 PASS `0.03s`（包1.389s），组合回归中 `0.01s`；目标相关回归 PASS `1.103s`；samples/mobile PASS `2.180s`、完整 ant-mobile PASS `44.093s`；gofmt、diff-check、vet、internal check、lint0 全过；apidiff 完整日志104行仅 Compatible 新增 PageIndicatorVertical/PageIndicatorWhite（另含前轮未入基线项）、无 Incompatible；docs覆盖 `7.616s`；golden1556/16不变、无r238探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant36.619s、ant-mobile91.455s、samples105.568s、samples/mobile10.947s、docs/tutorial134.957s、habit-mobile27.719s、gallery18.019s、gallery-mobile5.353s、tools/docsite54.568s，其它包均ok）；第二次最终全仓全绿（ant28.634s、ant-mobile53.478s、samples78.497s、samples/mobile7.317s、docs/tutorial120.449s、habit-mobile44.041s、gallery19.796s、gallery-mobile3.381s、tools/docsite53.941s，其它包均ok）。
+
+### 246.4 边界
+
+- 只新增两个 bool Option 无事件对象、无 `direction`/`color` 字符串枚举/kind 类型；默认 false=false 仍横向/primary 与原 PageIndicatorColor/DIP 兼容；`PageIndicatorColor` 非零时覆盖 `PageIndicatorWhite(true)` 的 preset（按文档优先级）。白色采用 `tok.TextLightSolid` 及其 α0.5，未支持 `--dot-color`/`--active-dot-color`/`--dot-border-radius`/`--dot-spacing` 等 CSS 变量或圆角/间距自定义；`PageIndicatorDIP` 在纵向仅交换激活点尺寸轴（当前/总数到高/宽）。未改总数/越界 clamp、负/0 count、Swiper 自动指示器选项、读屏 RoleStatus 格式或颜色自定义的旧行为。
+- 未测 Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、white 在普通浅色底上的可见性（本轮在深底 #204060 上测）、不同 count/0/负/越界/长页数、DIP 其他值/0/负数、PageIndicatorWhite+PageIndicatorColor+Vertical 各种顺序、动态 count 变更、绑多控件共享 page、Swiper 内 vertical 的实际滑动布局、动画、Form/Dialog/Overlay、真实指针/触摸/键盘/读屏遍历、ReduceMotion/缩放、重建/多实例；测试仅 Light100×100、深底、count5、page0/2/4。无新截图/golden。旧backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。

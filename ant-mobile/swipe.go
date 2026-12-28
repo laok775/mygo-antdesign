@@ -17,6 +17,8 @@ type PageIndicatorOption func(*pageIndicatorConfig)
 
 type pageIndicatorConfig struct {
 	color      s.Color
+	white      bool
+	vertical   bool
 	totalDIP   float32 // 空心圆直径
 	currentDIP float32 // 实心圆直径
 }
@@ -24,6 +26,22 @@ type pageIndicatorConfig struct {
 // PageIndicatorColor 覆盖圆点色（默认主色）。
 func PageIndicatorColor(c s.Color) PageIndicatorOption {
 	return func(cfg *pageIndicatorConfig) { cfg.color = c }
+}
+
+// PageIndicatorWhite 白色圆点配色（对应 antd-mobile color="white"，默认
+// false=primary）。true 且未另外传 PageIndicatorColor 时：激活点用
+// tok.TextLightSolid、非激活点用其 Alpha(0.5)；同时传 PageIndicatorColor(c)
+// 时自定义色优先（白色仅覆盖默认 primary）。不改尺寸、方向、读屏或页码信号。
+func PageIndicatorWhite(b bool) PageIndicatorOption {
+	return func(cfg *pageIndicatorConfig) { cfg.white = b }
+}
+
+// PageIndicatorVertical 纵向页码指示器（对应 antd-mobile direction="vertical"，
+// 默认 false=horizontal）。true 时圆点纵向排列，间距为 3 的纵向 gap；激活点
+// 的 currentDIP 作用于高度（默认 3×13），未激活仍 totalDIP 见方（默认3×3）。
+// 不改颜色、RoleStatus 朗读、当前页信号或其它选项。
+func PageIndicatorVertical(b bool) PageIndicatorOption {
+	return func(cfg *pageIndicatorConfig) { cfg.vertical = b }
 }
 
 // PageIndicatorDIP 覆盖圆点直径（裸 DIP；默认普通 3 / 激活 13）。
@@ -53,18 +71,27 @@ func PageIndicator(page *ui.Signal[int], count int, opts ...PageIndicatorOption)
 	activeColor := cfg.color
 	inactiveColor := tok.Light
 	if activeColor == (s.Color{}) {
-		activeColor = tok.Primary
+		if cfg.white {
+			activeColor = tok.TextLightSolid
+			inactiveColor = activeColor.Alpha(0.5)
+		} else {
+			activeColor = tok.Primary
+		}
 	} else {
 		inactiveColor = activeColor.Alpha(0.5)
 	}
 	const dotGap = float32(3)    // page-indicator.css --dot-spacing: 3px
 	const dotRadius = float32(1) // --dot-border-radius: 1px
-	row := ui.Row().Style(
+	attrs := []s.Attr{
 		s.Gap(dotGap),
 		s.Align(s.Center),
 		s.AlignSelf(s.Start),
 		s.Shrink(0),
-	).Role(ui.RoleStatus).Label(func() string {
+	}
+	if cfg.vertical {
+		attrs = append(attrs, s.Direction(s.Vertical))
+	}
+	row := ui.Row().Style(attrs...).Role(ui.RoleStatus).Label(func() string {
 		if count <= 0 {
 			return ""
 		}
@@ -77,8 +104,12 @@ func PageIndicator(page *ui.Signal[int], count int, opts ...PageIndicatorOption)
 			dot := ui.Box().Style(s.Shrink(0))
 			dot.Style(s.Dynamic(func() s.Attr {
 				if page.Get() == idx {
+					width, height := cfg.currentDIP, cfg.totalDIP
+					if cfg.vertical {
+						width, height = cfg.totalDIP, cfg.currentDIP
+					}
 					return s.Of(
-						s.Width(cfg.currentDIP), s.Height(cfg.totalDIP),
+						s.Width(width), s.Height(height),
 						s.Radius(dotRadius),
 						s.Background(activeColor),
 					)
