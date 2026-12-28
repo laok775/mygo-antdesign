@@ -499,6 +499,8 @@ type stepperConfig struct {
 	digits        int
 	formatter     func(float64) string
 	parser        func(string) float64
+	onFocus       func()
+	onBlur        func()
 	disabled      bool
 	inputReadOnly bool
 	onChange      func()
@@ -536,6 +538,18 @@ func StepperFormatter(fn func(value float64) string) StepperOption {
 func StepperParser(fn func(text string) float64) StepperOption {
 	return func(c *stepperConfig) { c.parser = fn }
 }
+
+// StepperOnFocus 输入框获得焦点时回调（对应 antd-mobile Stepper 继承的
+// onFocus，本地无事件对象）。仅在真实焦点进入时触发：内部先设置聚焦状态并
+// 在 digits/formatter 有效时切回原始数值，再调用本回调；不改值/范围/步长/
+// OnChange；程序 Set 不触发，已聚焦时再次 Focus 由引擎过滤不重复回调。
+func StepperOnFocus(fn func()) StepperOption { return func(c *stepperConfig) { c.onFocus = fn } }
+
+// StepperOnBlur 输入框失去焦点时回调（对应 antd-mobile Stepper 继承的 onBlur，
+// 本地无事件对象）。仅在真实焦点离开时触发：内部先退出聚焦状态并回写
+// formatter/digits/默认显示，再调用本回调；不改值/OnChange；失焦后再次点击
+// 外部不重复回调（由真实焦点切换驱动）。
+func StepperOnBlur(fn func()) StepperOption { return func(c *stepperConfig) { c.onBlur = fn } }
 
 // StepperDisabled 禁用。
 func StepperDisabled(b bool) StepperOption { return func(c *stepperConfig) { c.disabled = b } }
@@ -758,10 +772,16 @@ func Stepper(value *ui.Signal[float64], opts ...StepperOption) ui.Element {
 						// 聚焦时显示原始数值；失焦后再按 digits/formatter 格式化。
 						text.Set(formatStepper(value.Peek()))
 					}
+					if cfg.onFocus != nil {
+						cfg.onFocus()
+					}
 					return
 				}
 				// 失焦后回写格式化文本（antd stepper 同）。
 				text.Set(display(value.Peek()))
+				if cfg.onBlur != nil {
+					cfg.onBlur()
+				}
 			})
 			field.OnChange(func() {
 				raw := strings.TrimSpace(text.Get())
