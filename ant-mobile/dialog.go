@@ -48,7 +48,9 @@ type dialogConfig struct {
 	hideCancel  bool                  // DialogAlert：仅确认按钮
 	body        func(body ui.Element) // 自定义内容区（受控形态）
 	onClose     func()                // 用户关闭（确认 / 取消 / Esc / 遮罩）
-	afterClose  func()                // 窗口级宿主的内部回收钩子，不对外
+	afterShow   func()                // 入场停稳后（透传 Popup afterShow）
+	afterClose  func()                // 退场停稳后（透传 Popup afterClose）
+	reclaim     func()                // 窗口级宿主的内部回收钩子，关闭动作发生时立即回收行
 }
 
 // DialogHeader 头部文案（对应 antd-mobile Dialog header；本地只收 string，
@@ -90,6 +92,28 @@ func DialogCloseOnMaskClick(b bool) DialogOption { return func(c *dialogConfig) 
 // （应用自己把 open 置 false 不触发）。
 func DialogOnClose(fn func()) DialogOption { return func(c *dialogConfig) { c.onClose = fn } }
 
+// DialogAfterShow 对话框入场动画停稳后回调（对应 antd-mobile Dialog 继承
+// CenterPopup/Popup 的 afterShow；本地无参数、无事件对象，默认 nil）。仅在 open
+// 由 false 变为 true、居中卡片与遮罩的入场动效全部停稳后调用一次；首帧、动画
+// 中间及入场途中又关闭不调用。初始 open=true 属直接显示（本地不播入场动画，
+// 含 DialogAlert / DialogConfirm 由窗口宿主以初始 true 挂载），不调用；关闭后
+// 再次打开会再次调用。卸载后不迟到调用，快速关闭时 pending 的 afterShow 取消。
+func DialogAfterShow(fn func()) DialogOption { return func(c *dialogConfig) { c.afterShow = fn } }
+
+// DialogAfterClose 对话框完全关闭后回调（对应 antd-mobile Dialog 继承的
+// afterClose；本地无参数、无事件对象，默认 nil）。受控 Dialog 在退场 ghost/
+// 弹簧全部结束（Popup 内容行回收、alive=false）后的下一处理拍调用一次，退场
+// 首帧/中间不调用；与 DialogOnClose（确认、取消、Esc、遮罩、动作关闭发生时立即
+// 触发）以及窗口级宿主内部回收钩子互不覆盖，可同时使用。外部 open.Set(false)、
+// DialogClear 同样触发（受控 Dialog）；初始 open=false 及从未真正显示（内容行
+// 建出前又关闭）不调用；退场途中重新打开取消 pending 的 afterClose，卸载时
+// 取消、不迟到调用。DialogAlert / DialogConfirm 的窗口宿主沿用既有行为：关闭
+// 动作（确认、取消、Esc、遮罩、动作关闭）发生时立即回收请求行、不播退场动画；
+// 这些关闭路径会在回收并跑完关闭回调后的下一处理拍调用一次 afterClose（与
+// DialogOnClose 仍不同拍）。DialogClear 直接移除宿主行，不经过关闭动作出口，
+// 因而不调用命令式入口的 DialogAfterClose。
+func DialogAfterClose(fn func()) DialogOption { return func(c *dialogConfig) { c.afterClose = fn } }
+
 // DialogActions 自定义动作区（对应 antd-mobile Dialog actions）；每个切片
 // 一行、该行按钮等分宽，行间/行上为 0.5px 主题边框。传入有效行后替代既有
 // 默认取消/确认 footer：不渲染 OkText/CancelText，也不调用 OnConfirm/
@@ -127,7 +151,7 @@ func DialogCloseOnAction(b bool) DialogOption {
 }
 
 // dialogAfterClose 窗口级宿主的内部回收钩子（对话框关闭后收回条目）。
-func dialogAfterClose(fn func()) DialogOption { return func(c *dialogConfig) { c.afterClose = fn } }
+func dialogAfterClose(fn func()) DialogOption { return func(c *dialogConfig) { c.reclaim = fn } }
 
 // DialogBody 自定义内容区闭包（受控形态插入正文区）。
 func DialogBody(fn func(body ui.Element)) DialogOption {
@@ -171,10 +195,11 @@ func Dialog(open *ui.Signal[bool], title string, opts ...DialogOption) ui.Elemen
 
 	// dismiss 是所有用户关闭路径的唯一出口：先关弹层，再回收宿主条目，
 	// 然后才回调应用（与旧实现一样，回调看到的是已关闭的 open）。
+	afterDelivered := false
 	dismiss := func(cancel bool, action func()) {
 		open.Set(false)
-		if cfg.afterClose != nil {
-			cfg.afterClose()
+		if cfg.reclaim != nil {
+			cfg.reclaim()
 		}
 		if cancel && cfg.onCancel != nil {
 			cfg.onCancel()
@@ -184,6 +209,14 @@ func Dialog(open *ui.Signal[bool], title string, opts ...DialogOption) ui.Elemen
 		}
 		if cfg.onClose != nil {
 			cfg.onClose()
+		}
+		if cfg.reclaim != nil && cfg.afterClose != nil && !afterDelivered {
+			// 窗口级宿主的行在 dismiss 时就被回收（不播退场动画），Popup 自身的
+			// afterClose 会随子树卸载取消；这里在关闭回调之后补一次 afterClose，
+			// 让命令式 Dialog 也拿到与 OnClose 区分开的结束通知。
+			afterDelivered = true
+			after := cfg.afterClose
+			c.After(0, after)
 		}
 	}
 
@@ -352,6 +385,12 @@ func Dialog(open *ui.Signal[bool], title string, opts ...DialogOption) ui.Elemen
 		// 遮罩关闭与 Esc / 取消一样属于“用户取消”：既有接口只给了
 		// OnCancel，若这里不调它，点遮罩的应用清理会被跳过。
 		dismiss(true, nil)
+	}), PopupAfterShow(cfg.afterShow), PopupAfterClose(func() {
+		// 窗口级宿主（reclaim != nil）在 dismiss 时已回收请求行并自行按
+		// “关闭回调后下一拍”投递 afterClose；不走 Popup 退场路径，避免重复。
+		if cfg.reclaim == nil && cfg.afterClose != nil {
+			cfg.afterClose()
+		}
 	}))
 }
 
