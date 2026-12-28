@@ -734,6 +734,9 @@ func DatePickerPrecision(kind DatePickerPrecisionKind) DatePickerOption {
 //     范围内外部写入保持原值，回调参数按精度归一。默认兼容模式下超界只扩展
 //     年份列、不写回；时间精度下区间内原值的隐藏字段不被改写，但回调参数按
 //     精度归零，外部写入超出默认年列范围时扩展年列并仅按时间精度归一显示 / 回调。
+//     设置 DatePickerFilter 时，年份候选窗口 / 过滤夹取 / 写回与回调判定
+//     共用同一窗口（详见 DatePickerFilter），被 filter 排除的年份会夹到窗口
+//     内最近可选年份并写回有效值。
 func DatePickerMin(t time.Time) DatePickerOption {
 	return func(c *datePickerConfig) {
 		c.min = t
@@ -847,6 +850,17 @@ func DatePickerRenderLabel(fn func(kind DatePickerPrecisionKind, value int) ui.E
 //
 // 过滤只作用于“已按 DatePickerMin / DatePickerMax 收紧后的候选范围”，不改变
 // 列范围本身与联动规则。过滤后候选集合用于滚轮列、无障碍范围与 RenderLabel。
+//
+// 年份候选窗口是“滚轮显示 / filter 夹取 / 有效值写回与回调判定”的同一真源：
+// 显式 DatePickerMin 或 DatePickerMax（strict 模式）时固定为 [min,max] 的年份；
+// 未设置时沿用默认兼容模式（当前年±10，Week / WeekDay 按 ISO 周年、Quarter 按
+// 公历年），并在初始值或外部写入值的年份超出窗口时向外扩展（只扩不缩，与
+// 未设置 filter 的滚轮行为一致）。因此初值 2045 等超出默认窗口的大年份在带
+// filter 时同样可见；外部写入被 filter 排除的年份时，若该窗口内仍有可选项，
+// 年列也按下面的夹取规则归一，并把夹取后的有效值写回 value（DatePickerView）
+// 或草稿（DatePicker 确认时写回），不会出现“滚轮显示 2045、value/确认 2027”
+// 的分裂。
+//
 // 若某列过滤后仍有候选、但命中选中值 / 边界夹取值的项被排除，则把它夹到最近
 // 的可选项：优先取 >= 当前值的第一个候选项，否则取最后一个候选项（确定性
 // “向上就近，否则取末项”）；该夹取视为正常选择变化——DatePicker 进入草稿并
@@ -1666,10 +1680,54 @@ func (m datePickerModel) yearRangeFor(now, t time.Time) (int, int) {
 	return lo, hi
 }
 
-// effectiveFiltered 返回 t 在模型（含 filter）下的有效日期：零值取 now；先按
-// 精度 / 严格范围得到 effective，再在 filter 存在时逐列夹到最近可选项，并按
-// 精度构造输出。filter 为 nil 时与 effective 完全等价。
-func (m datePickerModel) effectiveFiltered(t, now time.Time) time.Time {
+// datePickerYearWindow 是过滤 / 周 / 季度滚轮与有效值归一、写回判定共享的
+// 年份候选窗口单一真源：滚轮显示的年列候选、filter 夹取、DatePickerView 外部
+// 写入判定与 DatePicker 草稿都读取同一份 [lo,hi]。
+//
+// 严格模式固定为 min / max 的年份；默认兼容模式以当前年±10 为基线，初始值
+// 或外部写入的年份超出窗口时向外扩展（只扩不缩，与旧滚轮“外部大年份仍可见”
+// 的语义一致）。扩展只发生在输入值到达时，filter 夹取/写回后的有效值本身
+// 作为下一次归一的当前值。
+type datePickerYearWindow struct {
+	lo *ui.Signal[int]
+	hi *ui.Signal[int]
+}
+
+func newDatePickerYearWindow(model datePickerModel, now, initial time.Time) *datePickerYearWindow {
+	lo, hi := model.yearRangeFor(now, initial)
+	return &datePickerYearWindow{lo: ui.NewSignal(lo), hi: ui.NewSignal(hi)}
+}
+
+// bounds 返回当前年份候选窗口（供非响应式归一 / 写回判定使用）。
+func (w *datePickerYearWindow) bounds() (int, int) {
+	if w == nil {
+		return 0, -1
+	}
+	return w.lo.Peek(), w.hi.Peek()
+}
+
+// widen 在默认兼容模式下把 t 的年份纳入窗口（严格模式及零值保持窗口不变）。
+// 与旧滚轮的外部写入扩展一致：只扩大、不收缩。
+func (w *datePickerYearWindow) widen(model datePickerModel, t time.Time) {
+	if w == nil || model.strict || t.IsZero() {
+		return
+	}
+	y := datePickerYearOf(t, model.precision)
+	lo, hi := w.lo.Peek(), w.hi.Peek()
+	if y < lo {
+		w.lo.Set(y)
+	}
+	if y > hi {
+		w.hi.Set(y)
+	}
+}
+
+// effectiveFilteredIn 返回 t 在显式年份窗口 [ylo,yhi] 与模型（含 filter）下的
+// 有效日期：零值取 now；先按精度 / 严格范围得到 effective，再在 filter 存在时
+// 逐列夹到最近可选项（年列同样参与），并按精度构造输出。filter 为 nil 时与
+// effective 完全等价。调用方必须传入与实际滚轮相同的年份窗口，避免“滚轮
+// 按扩展窗口显示、写回按收窄窗口判定”的分裂。
+func (m datePickerModel) effectiveFilteredIn(t, now time.Time, ylo, yhi int) time.Time {
 	if m.filter == nil {
 		return m.effective(t, now)
 	}
@@ -1678,9 +1736,21 @@ func (m datePickerModel) effectiveFiltered(t, now time.Time) time.Time {
 	}
 	eff := m.effective(t, now)
 	vals := datePickerValuesOf(eff, m.precision)
-	ylo, yhi := m.yearRangeFor(now, t)
 	vals = m.normalizeValues(vals, ylo, yhi, t.Location())
 	return m.dateFromValues(vals, t)
+}
+
+// effectiveFiltered 是 effectiveFilteredIn 的便捷入口：年份窗口由 t 自身按
+// yearRangeFor 推导（t 为零时用默认 now±10）。保留给不持有共享窗口的调用方。
+func (m datePickerModel) effectiveFiltered(t, now time.Time) time.Time {
+	if m.filter == nil {
+		return m.effective(t, now)
+	}
+	if t.IsZero() {
+		t = now
+	}
+	ylo, yhi := m.yearRangeFor(now, t)
+	return m.effectiveFilteredIn(t, now, ylo, yhi)
 }
 
 // filterChanged 报告非零 t 的有效日期是否因 filter 夹取而不同于仅按精度 /
@@ -1712,11 +1782,11 @@ func datePickerRangeLabels(lo, hi int) []string {
 func datePickerWheelColumnLabel(kind DatePickerPrecisionKind) string {
 	switch normalizeDatePickerPrecision(kind) {
 	case DatePickerPrecisionYear:
-		return loc().WheelYear
+		return locOr(loc().WheelYear, DefaultLocale().WheelYear)
 	case DatePickerPrecisionMonth:
-		return loc().WheelMonth
+		return locOr(loc().WheelMonth, DefaultLocale().WheelMonth)
 	case DatePickerPrecisionDay:
-		return loc().WheelDay
+		return locOr(loc().WheelDay, DefaultLocale().WheelDay)
 	case DatePickerPrecisionHour:
 		return locOr(loc().WheelHour, DefaultLocale().WheelHour)
 	case DatePickerPrecisionMinute:
@@ -1742,13 +1812,13 @@ func datePickerWheelColumnLabel(kind DatePickerPrecisionKind) string {
 // 滚轮只写 value 传入的信号；DatePicker 传草稿，DatePickerView 传受控 value。
 // 额外接受可选的日期标签 builder（kind 为列精度，value 为数值）；nil 时完全
 // 保持旧文本 / 像素路径，builder 返回零值 Element 的项回退旧数字文本。
-func datePickerWheelsWithLabel(value *ui.Signal[time.Time], fill bool, model datePickerModel, now time.Time, renderLabel func(kind DatePickerPrecisionKind, value int) ui.Element) ui.Element {
+func datePickerWheelsWithLabel(value *ui.Signal[time.Time], fill bool, model datePickerModel, now time.Time, yearWin *datePickerYearWindow, renderLabel func(kind DatePickerPrecisionKind, value int) ui.Element) ui.Element {
 	switch model.precision {
 	case DatePickerPrecisionWeek, DatePickerPrecisionWeekDay, DatePickerPrecisionQuarter:
-		return datePickerFilteredWheelsWithLabel(value, fill, model, now, renderLabel)
+		return datePickerFilteredWheelsWithLabel(value, fill, model, now, yearWin, renderLabel)
 	}
 	if model.filter != nil {
-		return datePickerFilteredWheelsWithLabel(value, fill, model, now, renderLabel)
+		return datePickerFilteredWheelsWithLabel(value, fill, model, now, yearWin, renderLabel)
 	}
 	init := value.Peek()
 	initEff := model.effective(init, now)
@@ -2112,13 +2182,19 @@ func datePickerWheelsWithLabel(value *ui.Signal[time.Time], fill bool, model dat
 // 当前值为空、不 panic）。用户改某列滚轮索引时只把该列索引映射为候选数值，
 // 其余列保留原选中值后逐列归一（范围夹取 + filter 最近候选夹取），再构造日期
 // 写回 value（DatePicker 为草稿信号，DatePickerView 为受控值）。value 外部变化
-// 时把日期转为各列数值并归一（含非严格模式扩展年列）。程序内同步索引使用
-// knownKey 去重，避免再次当作滚轮选择。
-func datePickerFilteredWheelsWithLabel(value *ui.Signal[time.Time], fill bool, model datePickerModel, now time.Time, renderLabel func(kind DatePickerPrecisionKind, value int) ui.Element) ui.Element {
+// 时把日期转为各列数值并归一（含非严格模式扩展年列），年份窗口来自与调用方
+// 共享的 datePickerYearWindow（滚轮显示 / effectiveFilteredIn / 写回判定同一
+// 真源）。程序内同步索引使用 knownKey 去重，避免再次当作滚轮选择。
+func datePickerFilteredWheelsWithLabel(value *ui.Signal[time.Time], fill bool, model datePickerModel, now time.Time, yearWin *datePickerYearWindow, renderLabel func(kind DatePickerPrecisionKind, value int) ui.Element) ui.Element {
 	cols := model.columns()
 	n := len(cols)
 	init := value.Peek()
-	initEff := model.effectiveFiltered(init, now)
+	if yearWin == nil {
+		yearWin = newDatePickerYearWindow(model, now, init)
+	}
+	loYearS, hiYearS := yearWin.lo, yearWin.hi
+	ylo, yhi := loYearS.Peek(), hiYearS.Peek()
+	initEff := model.effectiveFilteredIn(init, now, ylo, yhi)
 	loc := init.Location()
 	if init.IsZero() {
 		loc = initEff.Location()
@@ -2130,10 +2206,6 @@ func datePickerFilteredWheelsWithLabel(value *ui.Signal[time.Time], fill bool, m
 		}
 		return s
 	}
-
-	ylo, yhi := model.yearRangeFor(now, init)
-	loYearS := ui.NewSignal(ylo)
-	hiYearS := ui.NewSignal(yhi)
 
 	vals := model.normalizeValues(datePickerValuesOf(initEff, model.precision), ylo, yhi, loc)
 
@@ -2256,18 +2328,8 @@ func datePickerFilteredWheelsWithLabel(value *ui.Signal[time.Time], fill bool, m
 		if v.IsZero() {
 			return
 		}
+		yearWin.widen(model, v)
 		ylo, yhi := loYearS.Peek(), hiYearS.Peek()
-		if !model.strict {
-			y := datePickerYearOf(v, model.precision)
-			if y < ylo {
-				loYearS.Set(y)
-				ylo = y
-			}
-			if y > yhi {
-				hiYearS.Set(y)
-				yhi = y
-			}
-		}
 		eff := model.effective(v, now)
 		next := model.normalizeValues(datePickerValuesOf(eff, model.precision), ylo, yhi, loc)
 		setState(next, ylo, yhi)
@@ -2356,12 +2418,15 @@ func DatePicker(value *ui.Signal[time.Time], opts ...DatePickerOption) ui.Elemen
 	// 导致取消也回不去）。
 	now := time.Now()
 	model := newDatePickerModel(cfg, now)
+	yearWin := newDatePickerYearWindow(model, now, value.Peek())
 	// 加载态不构建滚轮，也不调用 DatePickerFilter；按精度 / 范围归一即可。
 	effValue := func(t time.Time) time.Time {
 		if cfg.loading {
 			return model.effective(t, now)
 		}
-		return model.effectiveFiltered(t, now)
+		yearWin.widen(model, t)
+		ylo, yhi := yearWin.bounds()
+		return model.effectiveFilteredIn(t, now, ylo, yhi)
 	}
 	initial := effValue(value.Peek())
 	draft := ui.NewSignal(initial)
@@ -2445,7 +2510,7 @@ func DatePicker(value *ui.Signal[time.Time], opts ...DatePickerOption) ui.Elemen
 		if cfg.loading {
 			pickerLoadingBody(cfg.loadingContent)
 		} else {
-			datePickerWheelsWithLabel(draft, true, model, now, cfg.renderLabel)
+			datePickerWheelsWithLabel(draft, true, model, now, yearWin, cfg.renderLabel)
 		}
 	})
 	return root
@@ -2463,6 +2528,8 @@ func DatePicker(value *ui.Signal[time.Time], opts ...DatePickerOption) ui.Elemen
 // 行为（年份当前年±10、初始 / 外部超界扩展年份列且不夹断值）；显式设置任一边
 // 界后严格夹取，构建后外部 Set 超界会夹取并写回，OnSelect / OnChange 以夹取
 // 后的有效日期各触发一次（范围内部写入保持原值，回调参数按精度归一）。
+// 设置 DatePickerFilter 时，过滤夹取（含年份列）使用与滚轮显示相同的年份
+// 窗口，夹取后的有效值会写回 value 并回调一次（规则详见 DatePickerFilter）。
 //
 // value 为零值时滚轮暂以当前日期作为初始显示，但构建期不写回 value；
 // 显式范围下初始非零值超界会在构建期静默夹取并写回（不触发回调）；用户首次
@@ -2487,13 +2554,20 @@ func DatePickerView(value *ui.Signal[time.Time], opts ...DatePickerOption) ui.El
 	}
 	now := time.Now()
 	model := newDatePickerModel(cfg, now)
-	if initial := value.Peek(); model.outOfRange(initial) || model.filterChanged(initial, now) {
+	initial := value.Peek()
+	yearWin := newDatePickerYearWindow(model, now, initial)
+	effFiltered := func(t time.Time) time.Time {
+		yearWin.widen(model, t)
+		ylo, yhi := yearWin.bounds()
+		return model.effectiveFilteredIn(t, now, ylo, yhi)
+	}
+	if model.outOfRange(initial) || model.filterChanged(initial, now) {
 		// 显式范围下初始非零值也夹进 [min,max]；filter 把初始值夹到另一可选
 		// 项时同样静默写回。构建期回调 watcher 尚未安装，因此不触发
 		// OnSelect / OnChange。
-		value.Set(model.effectiveFiltered(initial, now))
+		value.Set(effFiltered(initial))
 	}
-	el := datePickerWheelsWithLabel(value, false, model, now, cfg.renderLabel)
+	el := datePickerWheelsWithLabel(value, false, model, now, yearWin, cfg.renderLabel)
 	if model.strict || model.filter != nil || cfg.onSelect != nil || cfg.onChange != nil {
 		first := true
 		last := time.Time{}
@@ -2509,7 +2583,7 @@ func DatePickerView(value *ui.Signal[time.Time], opts ...DatePickerOption) ui.El
 			if first {
 				first = false
 				if !v.IsZero() {
-					last = model.effectiveFiltered(v, now)
+					last = effFiltered(v)
 				}
 				return
 			}
@@ -2521,13 +2595,13 @@ func DatePickerView(value *ui.Signal[time.Time], opts ...DatePickerOption) ui.El
 				// 显式范围：外部写入超界日期时夹取并写回；即便夹取后与上次
 				// 有效选择相同，也按旧回调语义对这次真实值变化通知一次。
 				// last 先更新，写回引发的再次回调不会重复通知。
-				eff = model.effectiveFiltered(v, now)
+				eff = effFiltered(v)
 				last = eff
 				value.Set(eff)
 				fire(eff)
 				return
 			}
-			if filtered := model.effectiveFiltered(v, now); !filtered.Equal(eff) {
+			if filtered := effFiltered(v); !filtered.Equal(eff) {
 				// filter 把范围内值夹到另一可选值：同严格夹取一样写回并通知
 				// 一次；last 先更新，写回引发的再次回调不会重复通知。
 				last = filtered
