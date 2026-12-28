@@ -6659,3 +6659,84 @@
 - `go test ./tools/docsite -run 'TestDocsStatsUpToDate|TestSamplesCoverExportedAPI'`：通过（全量 tools/docsite 亦通过）；构造数/控件页/示例/基线总数不变，仅新增 2 个 ant-mobile Option：`TextAreaAutoSize`、`TextAreaReadOnly`，`api/ant-mobile.txt` 已重生且不带 `-w` 的 apidiff 无输出；`api/ant.txt` 无本轮导出变更（apidiff 仅报历史已兼容的 4 个 NumberInput 选项新增项，无 Incompatible）；`api/internal.txt` 未动。
 - 集成期间修复的两处回归（均已保留为正式回归）：(1) Toast 取消 IgnoreInput 后短提示截获滚轮，`TestHabitCustomThemeEditAndSortUI` 失败 → `toast.go` 按 70% 溢出动态接管输入，新增 `TestUIUXMobileRound257ToastShortDoesNotStealWheel`；(2) ImageViewer 淡出 ghost 仍在屏时旧测试 320ms 后就点击背景按钮 → `official_pages_test.go` 增加 `settle(tt)` 等待退场完成后再验证页面按钮可点。
 - 子智能体与 Lead 分工：`audit-{desktop-motion,desktop-visual,mobile-motion,mobile-visual,mobile-props}` 只读报告；`fix-mobile-imageviewer-motion`（§268）、`fix-mobile-visual-audit`（§269）在互不重叠文件实现；Lead 完成 TextArea（§265）、Dropdown（§266）、Tooltip（§267）、Toast 溢出穿透修正、文档/基线与最终门禁。所有子智能体已 inactive，无临时测试/探针残留（`.audit/r257/` 报告与旧 nav 对照图仅本地 gitignored）。
+
+## 272. Round 258 续 1：桌面 Steps 窄宽副标题折行与不遮挡（2026-12-28，goal round 2）
+
+### 272.1 对照、根因与实现
+
+- 承接 `.audit/r257/audit-desktop-visual.md` §2：480 宽「基本用法」中第 2 步副标题「剩余 00:00:08」`NoShrink(true)` 撑出自身列，被第 3 步图标压住/截断（旧实测副标题文字框右缘 355.1，第3步图标左缘 326，重叠 29.1；墨迹最右 325 距图标 1px）。antd 6.7.2 `steps/style/index.js:55-69` 的 title/subtitle `wordBreak: break-word`、`horizontal.js` 的 item `flex:1 1 auto`、`label-placement.js:60-75` 的 section flex1/minWidth0。
+- `ant/steps.go` 横向布局按 antd wrapper/section 重构：非末项 `Grow(1)+Basis(Auto)`（末项内容宽）、item 行 = 图标 + section；section `Grow(1)+MinWidth(0)`；header `MinHeight(iconSize)+Align(Center)`；标题/副标题/详情 `MinWidth(0)+BreakAll(true)` 且去掉 `NoShrink`；标题+副标题放 `Wrap(true)` 的 textRow，空间不足时副标题折到下一行；rail `AlignSelf(Start)+MarginTop(iconSize/2-LineWidth/2)` 固定图标中线，head gap 8 + rail margin start 8 保持 antd 16。`titleBelow`/dot/vertical 路径、状态色/字体/点击/ARIA/键盘/300ms 动效未动。
+- 旧行为反证：480 default 旧文字框 x=267..355.1、图标左缘 326（重叠 29.1）；新文字框 x=192.57..280.71、墨迹最右 280、图标3左缘 343.43（留白 62.7px），副标题完整单行折到标题下一行；新 480 outlined-small 留白 72.6px；480 第3步前 16px 项间距 0 非背景像素（旧 98 像素）。
+- 900 宽：新文字框 x=445.93..534.07、图标3左缘 746（留白 211.9px），标题 y=20.8/副标题 y=21.0 同行单行；图标2 x=349.93、图标3 x=746.0；rail y=32 x=550..729（180px，距 icon3 16px）；outlined-small 同样留白 223.9px。因按内容分配弹性，900 宽下第 2 步图标由旧 x≈381 移至 x≈349.9，末项/rail 终点不变，单行与对齐保持。
+
+### 272.2 测试、基线与边界
+
+- 新增 `ant/uiux_steps_narrow_test.go`（480×360/900×360，default + outlined-small 的 Light 回归，以及 480 折行后的点击/键盘/ARIA）；旧实现临时恢复后新测试失败（文字框 355.1 vs 图标 326 等），修复版 `go test ./ant -run 'Step'` PASS、`TestUIUXStepsNarrow*` PASS；全 `go test ./ant` 通过（见 §277）。
+- 逐示例 golden：实际仅 `nav-10-*` 4 张变化（Steps 默认水平 3 步示例）；`nav-23` vertical、`nav-27` dot、`nav-29` StepsTitleVertical 等保持。480 下第1/3步详情因列变窄折成两行（完整可读），900 宽不变；`BreakAll(true)` 对应 antd `word-break: break-word`，极窄/超长不可断词按字符折行。未改 vertical/titleBelow/dot 代码；未测 Dark/紧凑之外的自定义字号/RTL/真实读屏。整体 goal active。
+
+## 273. Round 258 续 2：浮层面板三层阴影与边框精致度（2026-12-28，goal round 2）
+
+### 273.1 对照与实现
+
+- 承接 `.audit/r257/audit-desktop-visual.md` §3：antd 6.7.2 `boxShadowSecondary` 三层 `0 6px 16px 0 rgba(0,0,0,.08), 0 3px 6px -4px rgba(0,0,0,.12), 0 9px 28px 8px rgba(0,0,0,.05)`；Select/Dropdown/Popover/Popconfirm 面板无 border。旧实现单层 `0 6px 16px rgba(0,0,0,.08)` + 1px `#d9d9d9` 边框，底边约 20px 回白。
+- `internal/metrics.go` 新增 `PanelShadows(t) []style.BoxShadow`：亮色（含 HighContrast）用 `Ink(t)` + alpha `.08/.12/.05`，offset/blur/spread 与 antd 一致（不随密度缩放）；暗色三层颜色透明（保留 MyGo 方角阴影上游取舍）；保留旧 `PanelShadow` 供未迁消费者。
+- `internal/popup.go` 新增 `popupPanelChrome(t)` 供 `PopupPanel`/`PopupPanelSlide` 共用：亮色 `BorderWidth(1)` + `BorderColor(Transparent)` 透明占位（MyGo 边框参与布局，直接删会使 Select 面板 106→104px、内容移 1px），保留原尺寸/位置但不画灰线；暗色仍 `BorderColor(t.Border)` + 透明阴影补偿；两层共用三层阴影。`ant/feedback_more.go` FloatButton 阴影替换为 `PanelShadows`（保留原 1px 描边/40×40）；ContextMenu（`ant/overlay.go`）同步三层阴影并接入 §276 的 slide-up 动效。Modal/Drawer/Notification/Tour/ColorPanel 常驻面板等未改。
+- 实测 Light 480×360：Select 面板几何 `{16,52,448,106}`、首项 `{21,57,438,32}` 与暗色一致，四边内缘白(255) 不再 #d9d9d9；底边下 +22=251 +24=251 +26=252 +28=252 +30=253 +34=254 +40=254 +42=255（旧约 20–21px 回白）；FloatButton 底边下 +21=251…+39=255（延伸约 38px，旧约 19px）；Dark Select 内缘 (66,66,66) 边框保留，底外 +0/+1/+4/+12/+24 均 (20,20,20) 无方角阴影。Popover RolePopup `{24,56,178,74.48}` 四边无灰线。
+- 箭头边界：`ant/overlay.go::drawPanelArrow` 仍用 `t.Border` 1px 描边亮色箭头；`ant/uiux_popover_panel_arrows_test.go` 按三层阴影适配基线为“相对行首阴影底暗 >10 才算轮廓”，top-6..top-3 期望改为 `#### / ##..## / ##....## / ##......##`。后续若要完全去箭头描边需同步改箭头测试/像素（未做）。
+
+### 273.2 测试、基线与边界
+
+- 新增 `ant/uiux_panel_shadow_test.go`：helper 参数断言 + Select/Popover/FloatButton/暗色像素回归；`go test ./internal ./ant -run 'Shadow|Popup|FloatButton|Panel'` PASS；全 `go test ./internal ./ant` 通过。
+- 逐示例 golden：共 **60 张非 Steps 图** 变化：亮色 28 页 ×2（standard+compact）=56 张（Select/Combobox/Mentions、Popover/Popconfirm/FloatButton/Dropdown、ColorPicker/Autocomplete、BackTop、PreviewCard 等，与 `audit-desktop-visual` 估算 56 一致）+ ContextMenu `feedback-37-light-*` 2 张 + Dropdown `nav-14-light-*` 2 张；另 `input-10-dark-*`、`extra-14-dark-*` 4 张仅画布高度 +8（三层透明阴影留白），对齐后像素逐字节不变。合计 64 张与 Steps `nav-10` 4 张在 §277 统一更新；其余 1492 张不变。
+- 未做：暗色 antd 三层白色 0.2 基色阴影（保留透明+边框上游取舍）；未改箭头轮廓；未单独验证 HighContrast 像素（helper 归亮色路径）；未测非默认字号/缩放/DPR；无 API 变化。整体 goal active。
+
+## 274. Round 258 续 3：ant-mobile Popup 家族遮罩打开淡入（2026-12-28，goal round 2）
+
+### 274.1 对照与实现
+
+- 承接 `.audit/r257/audit-mobile-motion.md` §2：旧 `ant-mobile/popup.go` 遮罩只有 `s.Exit(s.Opacity(0))`，打开首帧 shade=345=终态（`Animating=true` 仅 body 滑动）。antd-mobile 5.43.0 `popup.js:70-93` 经 `useInnerVisible` 让 Mask 随 `maskSpring` 入退场，`mask.js:46-56` 从 opacity 0 到 1。
+- `ant-mobile/popup.go` 遮罩样式补 `s.Enter(s.Opacity(0))`，保留 `s.Exit(s.Opacity(0))`、`maskSpring` 参数、body 四向/Center 动效、遮罩点击/onMaskClick/关闭图标/滑动关闭/焦点/读屏；注释记录 Round170 因首帧 opacity0 不可命中而未做的历史与现在按帧推进的测试口径。Popup/CenterPopup/Dialog/ActionSheet/Modal/Picker/Cascader 等所有共用路径获益。
+- 实测（Light390×300，白底=765，55% 黑终态=345，采样 (195,30)）：Bottom Popup 挂载帧 765 → 推进1帧首帧 753 → 50ms=567 → 稳 345；body Y 294.7→250.7→220.0；退场点遮罩后首帧 357 → 50ms 543 → 765，body Y 225→269，结束 ghost 卸载、焦点回「打开弹层」。CenterPopup 753/567/345，关闭 357→543；Dialog 同 753/567/345、关闭 357→543 且点遮罩 OnCancel=1/OnClose=1；初始 `open=true` 首帧 345、`Animating=false` 且可立即关闭（保留既有语义）。
+- 防退化：临时去掉 Enter 后 3 个淡入测试均在首帧以 345 失败；恢复后通过。
+
+### 274.2 测试、基线与边界
+
+- 新增 `ant-mobile/uiux_popup_mask_enter_test.go`（440 行，含 bottom/Center/Dialog 逐帧、入场中点击关闭、初始 open=true 不播 Enter 等）；`go test ./ant-mobile -run 'Popup|Dialog|ActionSheet|Modal|Picker|Cascade|Toast|Checkbox'` PASS；完整 `go test ./ant-mobile -count=1` PASS（集成后 119.963s 全量一次通过）；`go test ./habit-mobile -count=1` PASS。
+- 既有测试无需适配（遮罩/关闭测试用初始 open=true，不播 Enter；其它打开后点击均先等稳定或走键盘/Esc）；移动端 16 张固定 golden 未变（静态/停稳画面不变）。新增测试经 staticcheck QF1001 清理（De Morgan 条件写法 3 批共 9 条），最终 lint 0。
+- 边界：挂载帧 opacity=0 至下一帧前不可命中遮罩/关闭图标（约 16ms，真实用户不会点；测试按帧推进）；`maskSpring` 仍未 clamp；ReduceMotion 下 opacity 仍淡入淡出（MyGo 语义）；未测 Dark/紧凑/RTL/真实触摸/完全动画时长（虚拟时钟测得入场约 120ms、退场约 140ms 后 Animating=false，遮罩与 body 同 spring 驱动）；未新增 API。整体 goal active。
+
+## 275. Round 258 续 4：ant-mobile VirtualInput 长值横向滚动、空值光标与聚焦起算闪烁（2026-12-28，goal round 2）
+
+### 275.1 对照、根因与实现
+
+- 承接 `.audit/r257/audit-mobile-motion.md` §4：旧 `VirtualInput` 用 `SingleLine` 省略号，`DrawOver` 按完整字符串宽度定位光标，390×140/框宽200 下光标 Primary 像素 x=295–296（root 右缘 216，inside=0）；空值 `if v=="" return` 无光标；闪烁用绝对时钟相位（聚焦瞬间可能隐身）。
+- 上游 `virtual-input.css:22-35,57-100`：内容 `white-space:nowrap; overflow-x:scroll; padding-right: caret-width`；内联光标 2px；1s 线性闪烁从聚焦起算；`virtual-input.js:36-42,208-244` 值/聚焦时 scrollToEnd，空值聚焦也渲染光标。
+- `ant-mobile/experimental.go` 重写内部：文本/占位进横向 `ui.ScrollView()`（`Direction(Horizontal)`、`Overflow(ScrollX)`、Grow/Shrink、MinWidth(0)、`Scrollbars(false)`、`TrackScroll(ui.NewScrollState())`）；文本 `Shrink(0)+NoWrap`（不再省略号）；内容行 `Shrink(0)+PaddingRight(2)` 对应 caret-width；清除按钮仍在滚动区外。值/聚焦变化 `Dynamic` 重跑时 `scroll.ScrollTo(MaxFloat32,0)` 到末尾（空值到 0），手动横向滚轮仍可回滚。光标仍 `DrawOver`（2px 宽、颜色 `tok.Primary.Alpha(alpha)`、`FontSize9*1.3*.95` 高），锚点改为已计入滚动偏移的文本元素右缘、空值为视口左缘，并夹在 `[view.X, view.X+view.W-2]`；锚点被滚出视口则不画。聚焦时刻记录 `focusAt=c.Now()`，相位 `p.Now()-focusAt`：0–60% 亮、60–80% 淡出、80–100% 熄灭；失焦不画、ReduceMotion 常亮、`RepaintAfter(16ms)` 驱动。未加 letter-spacing 1px（避免全样例基线/字宽变化，记录边界）。
+- 实测（Light390×140，box 200，root `{16,16,200,25.5}` 右缘 216）：28 位长值聚焦后文本 W=279.14、X=-65.14、右缘 214.0，主色光标 x=[214,215]、y=[19,37]，共 38px、inside=38、outside=0（旧 x295–296 必失败），末端 40px 内仍有深色字形；空值聚焦主色 38px x=[16,17] 全在 root 内，占位 Light 像素仍 121，失焦 0；clearable 长值按钮 `{196,20}` 在 root 内，视口右缘188，光标 x186–187 不压按钮，清除后 value=""、clicks=1、焦点保留、光标回 x16–17；短值 "1234" 宽300 文本右缘55.88、光标 x56–57；横向滚回 `DX=-100` 文本 X -93.14→6.86、锚点出视口光标隐藏，追加值后回末尾（右缘186）。闪烁：先 Advance900ms 再聚焦首帧仍有 38 主色像素，+700ms 精确色=0、+350ms 回 38；ReduceMotion 1.2s 整图不变；`Light(WithPrimary(red))` 光标为自定义红无蓝残留。
+
+### 275.2 测试、基线与边界
+
+- 新增 `ant-mobile/uiux_virtualinput_scroll_test.go`（7 个测试含短值）：`go test ./ant-mobile -run 'VirtualInput|Virtual'` 全部 PASS（4 旧 + 7 新）；完整 `go test ./ant-mobile` 通过（119.963s 全量）；`go run ./internal/check`/`go vet ./ant-mobile` 通过。
+- 静态/初始样例（空值未聚焦）视觉不变；未改 API/未新增导出；未改样例或 golden。未实现游标可拖动改位置（仅末尾/空值开头）、未加 1px letter-spacing、未做 RTL 横向滚动/真实触摸/IME、超长手动滚回时若末尾出视口光标隐藏（与行内光标随内容滚出视口一致）。未测 Dark/Compact/HighContrast 逐像素（无新颜色，仍走 token）；整体 goal active。
+
+## 276. Round 258 续 5：桌面 ContextMenu slide-up 入退场与条目 hover 200ms（2026-12-28，goal round 2）
+
+### 276.1 对照与实现
+
+- 承接 `.audit/r257/audit-desktop-motion.md` §6：antd Dropdown (`trigger="contextMenu"`) 复用 dropdown slide-up 200ms（enter EaseOutQuint / exit EaseInQuint，scaleY .8→1）与 `.ant-dropdown-menu-item` `transition: all 200ms` CSS ease；旧 `ant/overlay.go::ContextMenu` 面板无 Animate、右键首帧静止，条目 hover 硬切。
+- `ant/overlay.go::ContextMenu` 面板加 `internal.MotionSlideIn` + `ExitEase(internal.EaseInQuint)` + `Pose+Opacity`，`s.Enter(Opacity(0), Pose(ScaleY .8))`/`s.Exit(...)`；条目加 `ui.Animate(&ui.Transition{Animation: dropdownMenuMotion, Colors: true})`（复用 `ant/nav.go` 的 200ms CSS ease 与 Dropdown 一致）；面板阴影同步 `internal.PanelShadows(t)` 三层（§273）。未改菜单项高度/颜色/危险项逻辑/点击/Esc/键盘。
+- 实测 Light480×320：`RightClick` 后 `Animating=true`，首帧菜单项高 27.686（<31.9，旧实现 32/静止），随后 64ms（含 Tester.RightClick 自带 3–4 帧）收拢到 32.000、Animating=false；Esc 关闭后仍有 ghost 中间帧（首帧/80ms 均不同于打开态与最终），380ms 停稳恢复打开前。条目从干净白底 hover：首帧 R=254、96ms=246（old 终态 245）、最终 R=G=B=245（#f5f5f5），约 200ms 配置时长内过渡后停止（像素量化在 96ms 后再 48ms 采样停止；`TestUIUXDropdownMenuColorMotion` 已锁定同一 motion 200ms）；鼠标离开/关闭退场不回归。
+- 既有 `ant/uiux_feedback_test.go::TestUIUXContextMenuMetrics` 原在 RightClick+Frame 后立即量稳定高，新动画首帧 29.3 会误报；改为 `for tt.Animating() { Advance(16ms) }` 等收拢稳定后再量，行高/文字内边距断言不变（不放松）。
+
+### 276.2 测试与边界
+
+- 新增 `ant/uiux_contextmenu_motion_test.go`：`TestUIUXContextMenuMotion`（入场中间态/稳定高/条目 200ms 颜色/终态）与 `TestUIUXContextMenuMotionExit`（Esc 退场 ghost/中间帧/恢复基线）PASS；全 `go test ./ant -count=1` 通过。逐示例 golden：`feedback-37-light-standard/compact` 2 张（三层阴影；静态菜单已停稳，动画不改终态）；ContextMenu 静态终态无几何变化。
+- 边界：Tester.RightClick 自身推进多帧，无法在公开测试中从 t=0 捕获完整 200ms 面板入场曲线，只锁定首次可见状态、方向、中间态与稳定；未改右键菜单项 hover 的危险项实心红（沿用当前危险项仅浅底红字，antd dropdown status 样式差异另议）；未测 Dark/HighContrast/RTL/ReduceMotion/真实右键位置/嵌套滚动；无 API 变化。整体 goal active。
+
+## 277. Round 258 最终验证、基线与后续（2026-12-28）
+
+- 全量 `go test ./... -count=1 -timeout 360s`：**全部通过**（ant 66.227s、ant-mobile 119.963s、samples 137.675s、docs/tutorial 213.390s、tools/docsite 70.277s、habit-mobile 33.749s、gallery 32.085s、gallery-mobile 8.917s、samples/mobile 19.427s，其余包均 ok）。之后仅修改 `uiux_popup_mask_enter_test.go` 的 9 处 De Morgan 条件（逻辑等价）并通过 `go test ./ant-mobile -run '^TestUIUXMobilePopupMask'`；重新 `golangci-lint run ./...` 0 issues。
+- 静态：`gofmt -l ant ant-mobile internal samples gallery tools` 空；`go vet ./...` 无输出；`go run ./internal/check` 通过；`git diff --check` 无输出；`go run ./tools/tokens -out tokens -check` 最新；`apidiff`：`api/ant.txt` 无本轮导出变化（仍只报历史兼容的 4 个 NumberInput options），`api/ant-mobile.txt` 无输出，无 Incompatible；本轮无新增导出/无 API 基线变更。
+- 逐示例基线：**64 张更新**，`samples` 全 1556 张 `TestControlScreenshots` PASS（48.298s 复跑）：nav-10×4（Steps）；其余 60 张为三层阴影/去边框/ContextMenu/FloatButton/取色面板（含 input-10、extra-14 暗色仅画布 +8px、内容像素不变）。移动端 16 张固定 golden 不变。`gallery`/`gallery-mobile` 全过（反映 gallery 基线也稳定）。
+- 本轮子智能体：`fix-steps-subtitle`（§272）、`fix-panel-shadow`（§273）、`fix-popup-mask-enter`（§274）、`fix-virtualinput-caret`（§275），全部 inactive、临时 probe 已清（`ant/uiux_steps_probe_test.go`、`ant-mobile/zz_virtualinput_probe_test.go` 等已删除）；Lead 完成 ContextMenu 动效（§276）、ContextMenu 阴影/旧测试适配、基线、文档、门禁。`.audit/r258-old/`、`.audit/r258-new/` 为临时对照图（gitignored，可删）。
+- 仍保留 backlog（整体 goal active）：Button 动态 loading 过渡（需动态信号/API）、Tree 展开高度 200ms（需 MyGo TreeBase 能力）、Tooltip 离开 100ms（上游 tipState 边界）、Popover 默认/可选 hover 生命周期（需产品/API 决策）、Notification 共享容器 600ms+200ms、ContextMenu 箭头去描边（§273 边界）、移动端 Toast 同 key 替换 ghost 重叠、ImageViewer/Swiper PageView 过冲与 Swiper 拖动暂停 autoplay、ant-mobile 未映射 API（Form rules、DatePicker min/max/precision、List.Item 富内容、Tabs 保活/富标题、Picker 回调/按钮文案、Switch 异步等）；未完成真实读屏/触屏/高对比/RTL 全量人工验收。
