@@ -44,18 +44,25 @@ type calendarConfig struct {
 	title      string
 	minDate    time.Time
 	maxDate    time.Time
+	minPage    time.Time
+	maxPage    time.Time
 	allowClear bool
 
 	shouldDisableDate func(day time.Time) bool
 
-	weekStart     time.Weekday
-	cellHeightDIP float32
-	renderLabel   func(day time.Time) ui.Element
-	hideHeader    bool
-	dayAriaLabel  func(day time.Time) string
-	month         *ui.Signal[time.Time]
-	onMonthChange func(month time.Time)
-	today         time.Time
+	weekStart       time.Weekday
+	cellHeightDIP   float32
+	renderLabel     func(day time.Time) ui.Element
+	renderDate      func(day time.Time) ui.Element
+	hideHeader      bool
+	dayAriaLabel    func(day time.Time) string
+	month           *ui.Signal[time.Time]
+	onMonthChange   func(month time.Time)
+	today           time.Time
+	prevYearButton  func() ui.Element
+	prevMonthButton func() ui.Element
+	nextMonthButton func() ui.Element
+	nextYearButton  func() ui.Element
 }
 
 // CalendarOnChoose 单日选择回调（Calendar 即时回调；CalendarPicker 在
@@ -81,6 +88,55 @@ func CalendarMinDate(d time.Time) CalendarOption {
 // CalendarMaxDate 可选最大日期（含当天；零值不限制）。
 func CalendarMaxDate(d time.Time) CalendarOption {
 	return func(c *calendarConfig) { c.maxDate = d }
+}
+
+// CalendarMinPage 限制 Calendar / CalendarRange 可导航可见页的下界（含该
+// 月；零值不限制）。按 t 的公历 year / month 归一到当月，日、时刻与其
+// Location 不参与页边界比较。
+//
+// 页边界以「可见月份」为单位，与 CalendarMinDate / CalendarMaxDate 的「可
+// 选日期」正交：
+//   - 初始可见页或运行中的当前页落在页范围之外时，夹取到最近的边界月；
+//     自管游标与外部 CalendarMonth 绑定都会被夹取（超界绑定值会写回对应
+//     信号，但不会触发 CalendarOnMonthChange）。
+//   - 头部的上一年 / 上月 / 下月 / 下一年在对应目标月越界时进入
+//     Disabled（不可点击、不可聚焦、读屏读出 Disabled）；点击禁用按钮不改
+//     页、不触发 CalendarOnMonthChange。
+//   - 键盘跨月方向键与相邻月日期格同样不越过页边界：目标月越界的相邻月格
+//     按禁用日处理（Disabled、不可聚焦、不可点击 / 回车 / 空格）；方向键
+//     不改变可见页，也不移动焦点。
+//   - 页范围与日期范围同时配置时，导航目标是同时满足两者的月：目标月必须
+//     落在页范围内，且目标月至少有一天落在 [minDate, maxDate] 内（即该月
+//     首日不晚于 maxDate、末日不早于 minDate）。若 minDate 晚于 maxDate，
+//     日期区间为空，任何目标月都不可导航。日期格仍按原有规则逐日取交集。
+//     未配置 CalendarMinPage / CalendarMaxPage 时，CalendarMinDate /
+//     CalendarMaxDate 保持旧行为：只禁用日期格，不参与翻页按钮与跨月键的
+//     启用判定（旧画面 / 交互零变化）。
+//   - CalendarShouldDisableDate 只作用于实际渲染的日期格，不参与翻页按钮
+//     的启用判定，也不会为未渲染月份调用谓词；目标月内全部日期被谓词禁用
+//     时仍可翻到该月（日期格全部禁用），与旧行为一致。
+//   - 页范围只约束可见页；不会按日期范围夹取初始可见页。初始页可以落在页
+//     范围内但完全位于日期范围外，此时该月日期格全部禁用，可导航目标仍按
+//     上面的交集规则判定。
+//
+// 若同时配置的 minPage 晚于 maxPage，按确定规则收缩为单页范围：以
+// minPage 为准，maxPage 视作与 minPage 相同（只停在该页，四个翻页按钮全部
+// 禁用）。零值边界表示该方向不设限。
+//
+// 仅作用于 Calendar / CalendarRange 月视图；CalendarPickerView /
+// CalendarPickerViewRange / CalendarPicker / CalendarPickerRange 的月列表
+// 没有翻页游标（上游 CalendarPickerView 也没有 minPage / maxPage），本选
+// 项被忽略，它们的月份范围仍由 CalendarMinDate / CalendarMaxDate 决定。
+func CalendarMinPage(t time.Time) CalendarOption {
+	return func(c *calendarConfig) { c.minPage = t }
+}
+
+// CalendarMaxPage 限制 Calendar / CalendarRange 可导航可见页的上界（含该
+// 月；零值不限制）。语义、夹取、按钮 / 键盘禁用、与日期范围 / 谓词的组合
+// 及 minPage > maxPage 的处理见 CalendarMinPage；同时配置时以 minPage 为
+// 准收缩为单页。仅作用于 Calendar / CalendarRange；Picker 系列忽略。
+func CalendarMaxPage(t time.Time) CalendarOption {
+	return func(c *calendarConfig) { c.maxPage = t }
 }
 
 // CalendarShouldDisableDate 按业务规则禁用任意日期（Calendar / CalendarRange /
@@ -153,6 +209,107 @@ func CalendarRenderLabel(fn func(day time.Time) ui.Element) CalendarOption {
 	return func(c *calendarConfig) { c.renderLabel = fn }
 }
 
+// CalendarRenderDate 自定义日期数字的渲染内容（对应 antd-mobile renderDate）。
+// 对 Calendar / CalendarRange 月视图的全部 42 个日期格（含相邻月、选中、
+// 今日、禁用格）以及 CalendarPickerView / CalendarPickerViewRange /
+// CalendarPicker / CalendarPickerRange 列表视图实际渲染的月内每日格调用；
+// 返回元素取代原日期数字并位于原数字槽位。
+//
+// 调用契约：day 按天归零为 00:00:00（无纳秒），Location 沿用该网格的时区
+// （通常来自 day / start / CalendarMonth / minDate / CalendarToday，未指
+// 定时为 time.Local），与 CalendarRenderLabel / CalendarDayAriaLabel /
+// CalendarShouldDisableDate 收到的是同一个本地日期。fn 在日期格构建 / 重建
+// 时调用，应在回调内创建并返回节点；返回零值 ui.Element 时回退旧的日期数字
+// （整图像素一致）。nil 等价不传。不强制捕获 panic。
+//
+// 保留不变的部分：日期格外层布局（Calendar 的列内对齐 / 固定格高与裁剪、
+// PickerView 的 22 DIP 日期行）、选中底与圆角（Calendar 主色底 / PickerView
+// 区间浅主色与端点主色）、禁用 / 今日 / 相邻月的文字色与 AccessDisabled /
+// AccessSelected 语义、点击选择、方向键 / Home / End / 回车 / 空格、按钮角
+// 色、朗读名（默认 ISO 日期；Calendar / CalendarRange 仍取 CalendarDayAriaLabel
+// 的自定义值，RenderDate 不改变朗读名）。禁用格即使渲染了自定义节点也仍不
+// 可点、不可聚焦、不响应键盘。
+//
+// 颜色与字号继承：返回元素默认继承原日期数字的文字色与字号，因此
+// Calendar 中可选选中格 = TextLightSolid、禁用格（含已选禁用格）= Light、
+// 可选今日格 = Primary、相邻月格 = Light；PickerView 中对应 Text / Light /
+// TextLightSolid 与 8 档字号、22/16 行高。ui.Text 与未显式传 IconColor 的
+// Icon（跟随文本色）会自动保持这些状态色；节点内显式 TextColor / FontSize
+// 优先于继承值，可用于覆盖（例如选中格上强制自定义颜色）。不要把日期格的
+// 点击 / 键盘处理塞进返回节点：外层日期格仍是唯一的 RoleButton；返回节点里
+// 若含交互子节点，按 MyGo 命中规则只派发给该子节点，不冒泡到外层日期格。
+//
+// 与 CalendarRenderLabel 的关系：CalendarRenderDate 只替换日期数字，位于
+// 数字槽；CalendarRenderLabel 仍在下方渲染顶部小标签（Calendar / CalendarRange），
+// 二者可同时使用。RenderDate 不作用于 RenderLabel，也不改变 PickerView 顶部
+// 「今日 / 开始 / 结束」标签与底部 14 DIP 占位。内容超出日期格时按原格子
+// 的裁剪规则处理（Calendar 列内 Overflow Clip；PickerView 无额外裁剪），应
+// 保证内容适合格宽。
+//
+// 适用入口：Calendar、CalendarRange、CalendarPickerView、
+// CalendarPickerViewRange、CalendarPicker、CalendarPickerRange（后四者经
+// CalendarPicker 弹层透传）。不属于本选项的边界：上游 cellRender（整格内容
+// 替换）、CalendarPickerView 的 renderTop / renderBottom / confirmText、
+// Calendar 的 title 等未在本轮新增。
+func CalendarRenderDate(fn func(day time.Time) ui.Element) CalendarOption {
+	return func(c *calendarConfig) { c.renderDate = fn }
+}
+
+// CalendarPrevYearButton 自定义 Calendar / CalendarRange 头部「上一年」按钮
+// 的视觉内容（对应 antd-mobile prevYearButton）。fn 在对应按钮容器内调用，
+// 返回元素替换默认的双箭头图标；nil 或返回零值 ui.Element 时回退默认箭头，
+// 保留原位置、命中区域、按钮语义、朗读名与禁用态。
+//
+// 外层按钮始终是 RoleButton：朗读名固定为当前 Locale 的
+// CalendarPrevYear（不会因自定义内容里的文字而改变），可聚焦，点击 /
+// Enter / Space 触发上一年翻页。目标页越出页范围（或同时配置的日期范围，
+// 见 CalendarMinPage）时外层 Disabled：不可点击、不可聚焦，自定义节点同样
+// 不响应点击与键盘（MyGo 的 Disabled 会级联到内部）。
+//
+// 不强制自定义节点的颜色 / 字号 / 尺寸：返回节点按原样放入按钮，节点自身
+// 的显式样式生效，默认箭头仍为 Primary 色 22 DIP。自定义内容不会继承默认
+// 箭头的旋转：只有回退的默认箭头在「下月 / 下一年」按钮上旋转 180°。
+//
+// 嵌套交互：自定义节点内可以放 ButtonBase / Button 等可交互节点，按 MyGo
+// 的命中规则最深的可交互节点先命中且不冒泡——点内嵌按钮（或内嵌节点自身
+// 聚焦后按 Enter / Space）只触发内嵌回调，不会翻页；要触发翻页可点击外层
+// 未被内嵌节点覆盖的区域，或聚焦外层按钮按 Enter / Space。外层禁用时内嵌
+// 节点也被级联禁用（不响应点击 / 键盘）。读屏按 MyGo / ARIA 规则把外层
+// RoleButton 的子节点当 presentational：只暴露外层按钮与固定 Locale 朗读名，
+// 内嵌 ButtonBase 不会成为第二个 RoleButton；内嵌节点仍按指针命中（以及可
+// 聚焦时的键盘）工作。返回节点在头部构建 / 重建时调用，应在回调内创建。
+//
+// 仅作用于有翻页头部的 Calendar / CalendarRange；CalendarHideHeader(true)
+// 时头部不构建、本回调不会调用；CalendarPickerView / CalendarPicker 没有
+// 四向翻页按钮（上游 CalendarPickerView 也无此 props），本选项被忽略。
+func CalendarPrevYearButton(fn func() ui.Element) CalendarOption {
+	return func(c *calendarConfig) { c.prevYearButton = fn }
+}
+
+// CalendarPrevMonthButton 自定义 Calendar / CalendarRange 头部「上个月」按钮
+// 的视觉内容（对应 antd-mobile prevMonthButton）。语义、零值回退、无障碍名
+// （CalendarPrevMonth）、禁用级联与内嵌交互规则同 CalendarPrevYearButton；
+// 仅作用于 Calendar / CalendarRange，Picker 系列忽略。
+func CalendarPrevMonthButton(fn func() ui.Element) CalendarOption {
+	return func(c *calendarConfig) { c.prevMonthButton = fn }
+}
+
+// CalendarNextMonthButton 自定义 Calendar / CalendarRange 头部「下个月」按钮
+// 的视觉内容（对应 antd-mobile nextMonthButton）。语义、零值回退、无障碍名
+// （CalendarNextMonth）、禁用级联与内嵌交互规则同 CalendarPrevYearButton；
+// 自定义节点不旋转；仅作用于 Calendar / CalendarRange，Picker 系列忽略。
+func CalendarNextMonthButton(fn func() ui.Element) CalendarOption {
+	return func(c *calendarConfig) { c.nextMonthButton = fn }
+}
+
+// CalendarNextYearButton 自定义 Calendar / CalendarRange 头部「下一年」按钮
+// 的视觉内容（对应 antd-mobile nextYearButton）。语义、零值回退、无障碍名
+// （CalendarNextYear）、禁用级联与内嵌交互规则同 CalendarPrevYearButton；
+// 自定义节点不旋转；仅作用于 Calendar / CalendarRange，Picker 系列忽略。
+func CalendarNextYearButton(fn func() ui.Element) CalendarOption {
+	return func(c *calendarConfig) { c.nextYearButton = fn }
+}
+
 // CalendarHideHeader 隐藏 Calendar / CalendarRange 月视图内置头部（上一年 /
 // 上月 / 年月标题 / 下月 / 下一年），默认 false。星期标题行与日期网格仍渲染。
 // 不作用于 CalendarPickerView 列表视图。隐藏后组件不再提供月份标题，调用方
@@ -182,10 +339,22 @@ func CalendarMonth(month *ui.Signal[time.Time]) CalendarOption {
 	return func(c *calendarConfig) { c.month = month }
 }
 
-// CalendarOnMonthChange 可见月份因内置交互变化时的回调（上一年 / 上月 /
-// 下月 / 下一年、点击相邻月日期、跨月方向键），参数为变化后月份的 1 日零点。
-// 外部直接改写 CalendarMonth（或 day 外部变更触发自动翻月）不触发；组件
-// 自管可见月份时同样触发。默认 nil。
+// CalendarOnMonthChange 可见月份因内置交互实际变化时的回调（上一年 / 上月 /
+// 下月 / 下一年、点击相邻月日期、跨月方向键），参数为变化后月份的 1 日零点
+// （保留目标页的 Location，可用 Year() / Month() 取公历年与月）。
+//
+// 这是本地已有的「页变化」回调，等价覆盖上游 antd-mobile Calendar 的
+// onPageChange(year, month)：本轮不重复新增 CalendarOnPageChange；需要上游
+// 的 (year int, month time.Month) 形状时直接包一层
+// CalendarOnMonthChange(func(m time.Time) { fn(m.Year(), m.Month()) }) 即可。
+//
+// 触发时机与边界：初始挂载不调用；仅当可见页实际变化时调用一次；头部按钮
+// 在页边界 / 日期范围边界被禁用、点击被禁用按钮、以及目标被夹取而没有实际
+// 页变化时不调用；外部直接改写 CalendarMonth（含超界值被夹取写回）、day 外
+// 部变更触发自动翻月、初始或外部页被夹取都不触发；组件自管可见月份时同样
+// 触发。CalendarMinPage / CalendarMaxPage 只约束可见页，不改变本回调「实际
+// 页变化才一次」的语义。仅 Calendar / CalendarRange 适用；CalendarPickerView /
+// CalendarPicker 的滚动月列表不触发本回调。默认 nil。
 func CalendarOnMonthChange(fn func(month time.Time)) CalendarOption {
 	return func(c *calendarConfig) { c.onMonthChange = fn }
 }
@@ -288,6 +457,105 @@ func monthDisabled(d, minD, maxD time.Time) bool {
 		return true
 	}
 	return false
+}
+
+// calendarPageBefore reports whether a's civil year/month is earlier than b's,
+// ignoring the day, time and Location of either value.
+func calendarPageBefore(a, b time.Time) bool {
+	ay, am := a.Year(), a.Month()
+	by, bm := b.Year(), b.Month()
+	if ay != by {
+		return ay < by
+	}
+	return am < bm
+}
+
+// calendarPageAfter reports whether a's civil year/month is later than b's.
+func calendarPageAfter(a, b time.Time) bool { return calendarPageBefore(b, a) }
+
+// calendarPageBoundsOf normalizes configured month bounds: a zero time is
+// unbounded; when both are set and minPage is later than maxPage, the range
+// collapses to the single page minPage (min wins, maxPage is treated as
+// minPage).
+func calendarPageBoundsOf(cfg calendarConfig) (minP, maxP time.Time, bounded bool) {
+	minP, maxP = cfg.minPage, cfg.maxPage
+	if !minP.IsZero() {
+		minP = monthStartOf(minP)
+	}
+	if !maxP.IsZero() {
+		maxP = monthStartOf(maxP)
+	}
+	if !minP.IsZero() && !maxP.IsZero() && calendarPageBefore(maxP, minP) {
+		maxP = minP
+	}
+	return minP, maxP, !minP.IsZero() || !maxP.IsZero()
+}
+
+// calendarClampPage clamps month to the nearest configured page boundary,
+// keeping month's Location for the returned first-of-month (only the civil
+// year/month come from the boundary).
+func calendarClampPage(month, minP, maxP time.Time) time.Time {
+	y, m := month.Year(), month.Month()
+	if !minP.IsZero() && calendarPageBefore(month, minP) {
+		y, m = minP.Year(), minP.Month()
+	}
+	if !maxP.IsZero() && calendarPageAfter(month, maxP) {
+		y, m = maxP.Year(), maxP.Month()
+	}
+	return time.Date(y, m, 1, 0, 0, 0, 0, month.Location())
+}
+
+// calendarPageInRange reports whether target's civil month is inside the
+// normalized [minP, maxP] page range (zero bounds unrestricted).
+func calendarPageInRange(target, minP, maxP time.Time) bool {
+	if !minP.IsZero() && calendarPageBefore(target, minP) {
+		return false
+	}
+	if !maxP.IsZero() && calendarPageAfter(target, maxP) {
+		return false
+	}
+	return true
+}
+
+// calendarMonthReachable reports whether target's month contains at least one
+// civil day inside [minD, maxD]. An inverted date range (minD after maxD) is
+// empty, so no month is reachable. Zero bounds do not restrict.
+func calendarMonthReachable(target, minD, maxD time.Time) bool {
+	if !minD.IsZero() && !maxD.IsZero() && calendarDayAfter(minD, maxD) {
+		return false
+	}
+	y, m := target.Year(), target.Month()
+	loc := target.Location()
+	first := time.Date(y, m, 1, 0, 0, 0, 0, loc)
+	last := time.Date(y, m+1, 0, 0, 0, 0, 0, loc)
+	if !minD.IsZero() && calendarDayBefore(last, minD) {
+		return false
+	}
+	if !maxD.IsZero() && calendarDayAfter(first, maxD) {
+		return false
+	}
+	return true
+}
+
+// calendarPageNavAllowed reports whether Calendar / CalendarRange may navigate
+// to target's month. Without any page bound configured, navigation is
+// unrestricted (old behavior; date bounds alone never gate the arrows or
+// cross-month keys). With a page bound configured, target must be inside the
+// page range and, when date bounds are also set, its month must contain at
+// least one date inside [minD, maxD]. shouldDisableDate is deliberately not
+// consulted: it only applies to rendered day cells.
+func calendarPageNavAllowed(target, minP, maxP, minD, maxD time.Time, pageBounded bool) bool {
+	if !pageBounded {
+		return true
+	}
+	tm := monthStartOf(target)
+	if !calendarPageInRange(tm, minP, maxP) {
+		return false
+	}
+	if !minD.IsZero() || !maxD.IsZero() {
+		return calendarMonthReachable(tm, minD, maxD)
+	}
+	return true
 }
 
 // calendarKeySkipSteps 是键盘跳过禁用日时沿方向最多尝试的步数（覆盖 6 周
@@ -451,11 +719,19 @@ func legacyCalendar(day, end *ui.Signal[time.Time], cfg calendarConfig) ui.Eleme
 	if seed.IsZero() {
 		seed = calendarTodayOf(cfg)
 	}
+	// 页范围先归一（含 minPage > maxPage 收缩为单页）；日期范围与页范围正交。
+	minP, maxP, pageBounded := calendarPageBoundsOf(cfg)
+	minD, maxD := dateOnlyOf(cfg.minDate), dateOnlyOf(cfg.maxDate)
 	seedMonth := monthStartOf(seed)
+	if pageBounded {
+		// 初始可见页落在页范围外时夹到最近边界。
+		seedMonth = calendarClampPage(seedMonth, minP, maxP)
+	}
 	var cursor *ui.Signal[time.Time]
 	if cfg.month != nil {
 		// 外部绑定可见月份：零值初值按选中日（或当前时间）所在月份播种，
-		// 非零初值保留；由该信号决定可见月份，因此不再让 day 自动翻月。
+		// 非零初值保留（配置页范围时由下方 Watch 夹取）；由该信号决定可见
+		// 月份，因此不再让 day 自动翻月。
 		cursor = cfg.month
 		// 视图构建期不能直接写信号（mygo vet）。零值播种放在 Watch 的 apply 里；
 		// Watch 会立即跑首次 apply，并在信号被外部重置为零值时重新播种。
@@ -464,13 +740,30 @@ func legacyCalendar(day, end *ui.Signal[time.Time], cfg calendarConfig) ui.Eleme
 				cursor.Set(seedMonth)
 			}
 		})
+		if pageBounded {
+			// 外部 Set 到页范围外的月份时夹写到最近边界；只夹可见游标，不
+			// 触发 CalendarOnMonthChange（等价于外部直接改写，不算内置交互）。
+			ui.Watch(cursor.Get, func(v, _ time.Time) {
+				if v.IsZero() {
+					return
+				}
+				ms := monthStartOf(v)
+				if clamped := calendarClampPage(ms, minP, maxP); !clamped.Equal(ms) {
+					cursor.Set(clamped)
+				}
+			})
+		}
 	} else {
 		cursor = ui.NewSignal(seedMonth)
 		ui.Watch(day.Get, func(v, _ time.Time) {
 			if v.IsZero() {
 				return
 			}
-			if ms := monthStartOf(v); ms != cursor.Peek() {
+			ms := monthStartOf(v)
+			if pageBounded {
+				ms = calendarClampPage(ms, minP, maxP)
+			}
+			if ms != cursor.Peek() {
 				cursor.Set(ms)
 			}
 		})
@@ -480,18 +773,26 @@ func legacyCalendar(day, end *ui.Signal[time.Time], cfg calendarConfig) ui.Eleme
 	// 外部直接改写 CalendarMonth 不经过这里，因此不会触发回调。
 	setMonth := func(month time.Time) {
 		ms := monthStartOf(month)
+		if pageBounded && !calendarPageNavAllowed(ms, minP, maxP, minD, maxD, true) {
+			return
+		}
 		prev := monthStartOf(cursor.Peek())
+		if pageBounded {
+			prev = calendarClampPage(prev, minP, maxP)
+		}
 		cursor.Set(ms)
 		if cfg.onMonthChange != nil && !prev.Equal(ms) {
 			cfg.onMonthChange(ms)
 		}
+	}
+	navAllowed := func(target time.Time) bool {
+		return !pageBounded || calendarPageNavAllowed(target, minP, maxP, minD, maxD, true)
 	}
 	weekStart := calendarWeekStartOf(cfg.weekStart)
 	cellH := calendarCellDIP
 	if cfg.cellHeightDIP > 0 {
 		cellH = cfg.cellHeightDIP
 	}
-	minD, maxD := dateOnlyOf(cfg.minDate), dateOnlyOf(cfg.maxDate)
 	today := calendarTodayOf(cfg)
 	// 键盘方向键跨月时先切换 cursor，再等 Dynamic 重建完网格后聚焦目标格。
 	cellsByDate := map[time.Time]ui.Element{}
@@ -509,6 +810,10 @@ func legacyCalendar(day, end *ui.Signal[time.Time], cfg calendarConfig) ui.Eleme
 				cur = seedMonth
 			}
 			cur = monthStartOf(cur)
+			if pageBounded {
+				// 页范围之外的当前页夹到最近边界（显示与后续导航都以 cur 为准）。
+				cur = calendarClampPage(cur, minP, maxP)
+			}
 			start := dateOnlyOf(day.Get())
 			var endD time.Time
 			if end != nil {
@@ -526,7 +831,7 @@ func legacyCalendar(day, end *ui.Signal[time.Time], cfg calendarConfig) ui.Eleme
 					s.Justify(s.SpaceBetween),
 					s.PaddingTop(dip4),
 				)
-				arrowBtn := func(label, svg string, rotate bool, onClick func()) {
+				arrowBtn := func(label, svg string, rotate, enabled bool, onClick func(), custom func() ui.Element) {
 					btn := ui.ButtonBase().Style(
 						s.Background(s.Transparent),
 						s.Padding(dip4, dip8),
@@ -534,20 +839,42 @@ func legacyCalendar(day, end *ui.Signal[time.Time], cfg calendarConfig) ui.Eleme
 					)
 					btn.Label(label)
 					btn.Children(func() {
+						if custom != nil {
+							// 自定义节点在按钮容器内构建；返回零值 Element
+							// 时移除空槽并回退默认箭头（位置 / 命中 / aria 不变）。
+							var built ui.Element
+							slot := ui.Box().Style(s.Align(s.Center), s.Justify(s.Center))
+							slot.Children(func() { built = custom() })
+							if built.Valid() {
+								return
+							}
+							slot.Remove()
+						}
 						icon := Icon(svg, IconSizeDIP(22), IconColor(tok.Primary))
 						if rotate {
 							icon.Style(s.Rotate(180))
 						}
 					})
-					btn.OnClick(onClick)
+					btn.OnClick(func() {
+						if enabled {
+							onClick()
+						}
+					})
+					if !enabled {
+						btn.Disabled(true)
+					}
 				}
+				prevYear := cur.AddDate(-1, 0, 0)
+				prevMonth := cur.AddDate(0, -1, 0)
+				nextMonth := cur.AddDate(0, 1, 0)
+				nextYear := cur.AddDate(1, 0, 0)
 				header.Children(func() {
-					arrowBtn(l.CalendarPrevYear, calendarArrowDoubleSVG, false, func() {
-						setMonth(cur.AddDate(-1, 0, 0))
-					})
-					arrowBtn(l.CalendarPrevMonth, calendarArrowLeftSVG, false, func() {
-						setMonth(cur.AddDate(0, -1, 0))
-					})
+					arrowBtn(l.CalendarPrevYear, calendarArrowDoubleSVG, false, navAllowed(prevYear), func() {
+						setMonth(prevYear)
+					}, cfg.prevYearButton)
+					arrowBtn(l.CalendarPrevMonth, calendarArrowLeftSVG, false, navAllowed(prevMonth), func() {
+						setMonth(prevMonth)
+					}, cfg.prevMonthButton)
 					monthFmt := l.CalendarMonthFormat
 					if monthFmt == "" {
 						monthFmt = DefaultLocale().CalendarMonthFormat
@@ -562,12 +889,12 @@ func legacyCalendar(day, end *ui.Signal[time.Time], cfg calendarConfig) ui.Eleme
 							s.FontSize(tok.FontSize(10)),
 						)
 					})
-					arrowBtn(l.CalendarNextMonth, calendarArrowLeftSVG, true, func() {
-						setMonth(cur.AddDate(0, 1, 0))
-					})
-					arrowBtn(l.CalendarNextYear, calendarArrowDoubleSVG, true, func() {
-						setMonth(cur.AddDate(1, 0, 0))
-					})
+					arrowBtn(l.CalendarNextMonth, calendarArrowLeftSVG, true, navAllowed(nextMonth), func() {
+						setMonth(nextMonth)
+					}, cfg.nextMonthButton)
+					arrowBtn(l.CalendarNextYear, calendarArrowDoubleSVG, true, navAllowed(nextYear), func() {
+						setMonth(nextYear)
+					}, cfg.nextYearButton)
 				})
 			}
 
@@ -608,6 +935,11 @@ func legacyCalendar(day, end *ui.Signal[time.Time], cfg calendarConfig) ui.Eleme
 							d := gridStart.AddDate(0, 0, w*7+col)
 							inMonth := d.Month() == month && d.Year() == year
 							disabledDay := calendarDayDisabled(d, minD, maxD, &cfg)
+							if !disabledDay && pageBounded {
+								// 页范围之外的相邻月格（目标月不可导航）按禁用日处理：
+								// 不切月、不选中、不可聚焦、不进入键盘焦点。
+								disabledDay = !calendarPageNavAllowed(monthStartOf(d), minP, maxP, minD, maxD, true)
+							}
 							isBegin := inMonth && !start.IsZero() && sameCalendarDay(d, start)
 							isEnd := inMonth && !endD.IsZero() && sameCalendarDay(d, endD)
 							isSelect := false
@@ -659,10 +991,32 @@ func legacyCalendar(day, end *ui.Signal[time.Time], cfg calendarConfig) ui.Eleme
 									s.Overflow(s.Clip),
 								)
 								col.Children(func() {
-									ui.Text(strconv.Itoa(d.Day())).Style(
-										s.TextColor(textColor),
-										s.FontSize(tok.FontSize(10)),
-									)
+									if cfg.renderDate != nil {
+										// 自定义日期数字：槽继承原数字文字色 / 字号，
+										// 只替换数字节点；返回零值 Element 时回退旧数字。
+										var built ui.Element
+										slot := ui.Box().Style(
+											s.TextColor(textColor),
+											s.FontSize(tok.FontSize(10)),
+											s.Align(s.Center),
+											s.Justify(s.Center),
+										)
+										slot.Children(func() { built = cfg.renderDate(dd) })
+										if built.Valid() {
+											// 保留该格的自定义节点，继续渲染下方标签。
+										} else {
+											slot.Remove()
+											ui.Text(strconv.Itoa(d.Day())).Style(
+												s.TextColor(textColor),
+												s.FontSize(tok.FontSize(10)),
+											)
+										}
+									} else {
+										ui.Text(strconv.Itoa(d.Day())).Style(
+											s.TextColor(textColor),
+											s.FontSize(tok.FontSize(10)),
+										)
+									}
 									// 自定义标签（antd renderLabel）：在列内创建并取代
 									// 默认 12DIP 空占位；零值 Element 回退到空占位。
 									if cfg.renderLabel != nil {
@@ -724,6 +1078,10 @@ func legacyCalendar(day, end *ui.Signal[time.Time], cfg calendarConfig) ui.Eleme
 											return true
 										}
 										if target.Year() != year || target.Month() != month {
+											if pageBounded && !calendarPageInRange(monthStartOf(target), minP, maxP) {
+												// 键盘同样不越过页边界：不切页、不移动焦点。
+												return true
+											}
 											pendingTarget = target
 											setMonth(target)
 										} else if el, ok := cellsByDate[target]; ok {
@@ -1022,6 +1380,7 @@ func pickerCalendarView(start, end *ui.Signal[time.Time], cfg calendarConfig) ui
 										} else if disabledDay {
 											topColor = tok.Light
 										}
+										dd := dateOnlyOf(d)
 										cell.Children(func() {
 											colB := ui.Column().Style(
 												s.Width(s.Fill), s.Height(s.Fill),
@@ -1045,17 +1404,40 @@ func pickerCalendarView(start, end *ui.Signal[time.Time], cfg calendarConfig) ui
 													s.AlignSelf(s.Stretch),
 												)
 												dt.Children(func() {
-													ui.Text(strconv.Itoa(d.Day())).Style(
-														s.TextColor(dateColor),
-														s.FontSize(tok.FontSize(8)),
-														s.LineHeight(22.0/16.0),
-													)
+													if cfg.renderDate != nil {
+														// 自定义日期数字：槽继承 PickerView 原日期的
+														// 文字色 / 8 档字号 / 22 行高；零值回退旧数字。
+														var built ui.Element
+														slot := ui.Box().Style(
+															s.TextColor(dateColor),
+															s.FontSize(tok.FontSize(8)),
+															s.LineHeight(22.0/16.0),
+															s.Align(s.Center),
+															s.Justify(s.Center),
+														)
+														slot.Children(func() { built = cfg.renderDate(dd) })
+														if built.Valid() {
+															// 保留自定义节点；顶部标签 / 底部占位不变。
+														} else {
+															slot.Remove()
+															ui.Text(strconv.Itoa(d.Day())).Style(
+																s.TextColor(dateColor),
+																s.FontSize(tok.FontSize(8)),
+																s.LineHeight(22.0/16.0),
+															)
+														}
+													} else {
+														ui.Text(strconv.Itoa(d.Day())).Style(
+															s.TextColor(dateColor),
+															s.FontSize(tok.FontSize(8)),
+															s.LineHeight(22.0/16.0),
+														)
+													}
 												})
 												// 底部 14px 预留行（renderBottom 默认空）。
 												ui.Box().Style(s.Height(dip14))
 											})
 										})
-										dd := dateOnlyOf(d)
 										cell.Role(ui.RoleButton).Label(dd.Format("2006-01-02")).AccessSelected(isSelect)
 										if disabledDay {
 											cell.AccessDisabled(true)
@@ -1264,6 +1646,9 @@ func withCalendarViewOptions(cfg calendarConfig) []CalendarOption {
 	}
 	if cfg.shouldDisableDate != nil {
 		out = append(out, CalendarShouldDisableDate(cfg.shouldDisableDate))
+	}
+	if cfg.renderDate != nil {
+		out = append(out, CalendarRenderDate(cfg.renderDate))
 	}
 	return out
 }
