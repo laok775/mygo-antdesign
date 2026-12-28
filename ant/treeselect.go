@@ -32,11 +32,20 @@ import (
 // Tab 进树后 ↑/↓/Home/End 移动高亮、→/← 展开收起或进出子节点、Enter 提交当前
 // 高亮并收起、Esc 取消高亮并还原。方向键移动高亮时不提交（等 Enter 或点击）。
 // 浮层展开集是控件内部 *ui.Set 信号，跨开关保留浏览进度。
+//
+// 传入 TreeSelectShowSearch() 后触发器变为可输入搜索框（默认关；ShowSearch 的
+// 第一片，细节/键盘/过滤/空态/清除契约见 TreeSelectShowSearch 的 godoc）：
+// TreeSelectTreeNodeFilterProp 选择默认匹配字段（label/key），
+// TreeSelectFilterTreeNode 提供自定义过滤；三者只作用于本单值入口，
+// TreeSelectChecked 忽略它们。ShowSearch 分支同样透传上述 Tree 外观选项。
 func TreeSelect(selected *ui.Signal[string], nodes []TreeNode, opts ...ControlOption) ui.Element {
 	c := ui.Current()
 	cfg := &controlConfig{}
 	applyOptions(cfg, opts)
 	t := ui.Untrack(c.Theme)
+	if cfg.treeSelectShowSearch {
+		return treeSelectSearch(selected, nodes, cfg, t)
+	}
 
 	open := ui.NewSignal(false)
 	// treeSel 是浮层里的高亮 / 键盘当前行；只有点击行或 Enter/双击才提交到
@@ -333,6 +342,93 @@ func TreeSelectTreeSwitcherIcon(fn func(expanded bool) ui.Element) ControlOption
 	return func(c *controlConfig) { c.treeSelectSwitcherIcon = fn }
 }
 
+// TreeSelectShowSearch 为旧单值 TreeSelect 开启可编辑搜索触发器（antd
+// TreeSelect showSearch 的第一片；默认关，不传时旧动画/像素/键盘行为逐字节
+// 不变）。开启后触发器变为输入框（RoleComboBox；读屏名取 AriaLabel，缺省复用
+// Locale.SelectSearchLabel「搜索选择」；Placeholder 取 Placeholder），外观/尺寸
+// 跟随 Size，Invalid/Warning/Disabled/聚焦环/AllowClear 与输入族一致。本选项只
+// 作用于 TreeSelect(selected *ui.Signal[string], …)；TreeSelectChecked 暂不支持
+// 搜索并忽略本选项。
+//
+// 状态与过滤：
+//   - query 是控件内部输入文本；浮层关闭时输入显示当前选中节点 Label（选中为空
+//     时由 Placeholder 兜底；已知节点 Label 空回退有效 Key，未知 Key 显示原文
+//     key）。打开浮层浏览时仍显示当前真值并全选文本（直接键入会替换它，不追加），
+//     未输入前不启用过滤、显示当前展开下的整棵树；当前选中路径的祖先会临时展开
+//     并高亮当前项。关闭后输入仍聚焦时再次直接键入同样会替换恢复显示的真值。
+//   - 键入查询只改输入文本、过滤视图与高亮：不改写 selected，不触发 OnChange，
+//     不把任意输入写回值。默认过滤为去首尾空白后的大小写不敏感子串匹配：
+//     TreeSelectTreeNodeFilterProp("label")（默认）匹配节点 Label，Label 为空回退
+//     有效 Key；"key" 匹配有效 Key（Key 为空回退 Label）；非法 prop 回落 label。
+//     TreeSelectFilterTreeNode 非 nil 时优先于 prop（input 为去空白后的查询文本，
+//     node 为原始 TreeNode；返回 true 保留节点）；空查询不调用函数、直接全树。
+//   - 过滤递归保留命中节点及其全部祖先；父节点命中时带其全部子树（不再过滤
+//     后代）；子节点命中只保留命中后代。命中路径上的分支会自动临时展开，原有用
+//     户展开状态保留；清除查询/关闭后临时展开收起（命中/选中路径仍需的除外）。
+//     过滤无命中时浮层显示 Locale.NoMatches「无匹配项」，不静默空白；查询自动
+//     高亮树前序第一个命中节点，无命中时无高亮。
+//   - 清空查询文本（退格/删除）只恢复完整树与可导航高亮，不改变 selected；关闭
+//     浮层时输入恢复显示当前真值、高亮回到选中项、查询过滤状态复位。再次打开
+//     （或程序 selected.Set 后）恢复完整树与选中路径。程序 selected.Set 在关闭
+//     或浏览态同步输入显示；若当时有活动搜索文本，则以新真值复位显示并恢复
+//     完整树（不遗留旧查询）。
+//
+// 键盘与提交（输入框聚焦时）：
+//   - ↑/↓/Home/End 在当前过滤视图的可见树行间移动高亮（↑↓ 到端不环绕；无命中
+//     时无操作）；关闭态按 ↓/↑/Home/End 会打开浮层并定位首/末可见行；关闭态
+//     Enter 打开浮层浏览，打开态 Enter 只提交当前高亮命中并关闭——无命中/无
+//     高亮不提交、不关闭、不把输入文本写回。Enter/点击提交的 key 已选时只关闭、
+//     不回调；不同则写 selected 并恰一次 OnChange。点击行提交并关闭（包括点击
+//     已高亮/已选行）；点击 switcher 只展开折叠、不提交；Esc、点击外部、再次点
+//     击触发器/输入框都关闭并恢复真值，不改值不回调（从树内点回输入框时该次
+//     点击只归还焦点以继续输入并保持浮层打开，输入已聚焦后再点一次才关闭）。
+//     焦点在树内时沿用 Tree 的
+//     ↑↓/Home/End/←→/Enter 键盘模型（Enter 经 OnActivate 提交当前行）。
+//   - 输入框聚焦时 Tab 仍可把焦点移进浮层树（沿用旧 TreeSelect 的树键盘）；
+//     浮层对读屏暴露 RoleComboBox（Expanded 随开合/只读文本）/RolePopup/RoleTree/
+//     RoleTreeItem；不新增 ActiveDescendant。RTL 下触发器与浮层按现有布局镜像。
+//   - AllowClear 仅在 selected 非空且 !Disabled 时显示：点击清空 selected 与
+//     query/过滤、恢复完整树（若浮层打开保持打开），值真正变化时恰一次
+//     OnChange；仅输入了查询但未选值时无清除按钮（清空靠退格）。Disabled 时
+//     输入框禁用、不可聚焦/开合/过滤/清除，也不清空已有 selected；程序 Set 仍
+//     更新显示。
+//   - ShowSearch 分支复用 TreeSelectTreeLine / BlockNode / DefaultExpandAll /
+//     SwitcherIcon 外观透传，以及 Size / Placeholder / AriaLabel / Invalid /
+//     Warning / AllowClear / Disabled / OnChange；Loading / OnClick 不生效。
+//     不提供 Checked 搜索、maxCount、tags、labelInValue、无复选框 multiple、
+//     treeTitleRender、draggable/loadData 等（另有静态树键盘/滚动/焦点行为不回归）。
+func TreeSelectShowSearch() ControlOption {
+	return func(c *controlConfig) { c.treeSelectShowSearch = true }
+}
+
+// TreeSelectTreeNodeFilterProp 设置 ShowSearch 的默认匹配字段（antd
+// treeNodeFilterProp）：传 "key" 按节点有效 Key（Key 为空回退 Label）匹配；传
+// "label" 或任何非法值回落 "label"（默认），按节点 Label 匹配、Label 为空回退
+// 有效 Key。上游默认 "value"，本地 TreeNode 没有 value 字段（Key 即标识），故
+// 默认 label，这是与上游的显式差异。TreeSelectFilterTreeNode 非 nil 时函数优先
+// 于本选项。仅 TreeSelectShowSearch 开启的旧单值 TreeSelect 读取；其它入口/未
+// 开搜索忽略。
+func TreeSelectTreeNodeFilterProp(p string) ControlOption {
+	return func(c *controlConfig) {
+		if p == "key" {
+			c.treeSelectFilterProp = "key"
+		} else {
+			c.treeSelectFilterProp = "label"
+		}
+	}
+}
+
+// TreeSelectFilterTreeNode 设置 ShowSearch 的自定义节点过滤（antd
+// filterTreeNode）：fn(input, node) 返回 true 表示节点命中；input 为去首尾空白
+// 后的当前查询文本（空查询不调用、直接显示全树），node 为原始 TreeNode。函数
+// 非 nil 时优先于 TreeSelectTreeNodeFilterProp；传 nil 忽略（回落 prop）。命中
+// 节点保留其全部祖先；父节点命中则保留其全部子树（不再过滤后代）；匹配为
+// 大小写敏感等语义完全由 fn 决定。仅 TreeSelectShowSearch 开启的旧单值
+// TreeSelect 读取；TreeSelectChecked/未开搜索忽略。
+func TreeSelectFilterTreeNode(fn func(input string, node TreeNode) bool) ControlOption {
+	return func(c *controlConfig) { c.treeSelectFilterTreeNode = fn }
+}
+
 // treeSelectStrategyOf 归一化策略：零值、空串与未知值回落 TreeSelectShowChild。
 func treeSelectStrategyOf(k TreeSelectStrategyKind) TreeSelectStrategyKind {
 	switch k {
@@ -409,6 +505,8 @@ func TreeSelectCheckStrictly(b bool) ControlOption {
 // TreeSelectCheckStrictly 与 TreeSelectShowCheckedStrategy 仅本入口读取；
 // TreeSelectTreeLine / TreeSelectTreeBlockNode / TreeSelectTreeDefaultExpandAll /
 // TreeSelectTreeSwitcherIcon 透传给内部 Tree（默认全关，不传时像素/行为不变）。
+// TreeSelectShowSearch / TreeSelectTreeNodeFilterProp / TreeSelectFilterTreeNode
+// 仅旧单值 TreeSelect 读取，本入口忽略（可勾选入口暂不支持搜索）。
 // 无选中（或策略/空 Label 导致摘要为空）时 AllowClear 按钮隐藏；有可显示选中项
 // 时显示清除按钮，点击清空整个 checked 并恰调用一次 OnChange（Set 本来为空时
 // 不清空、不回调）。策略只影响摘要及其派生的 Placeholder / 读屏名 / Clear 显隐，
@@ -445,8 +543,9 @@ func TreeSelectCheckStrictly(b bool) ControlOption {
 // SHOW_CHILD/SHOW_PARENT 对外回传/显示过滤后 keys；本地 OnChange 无参数，调用方
 // 读 Set 全集。策略过滤只作用于摘要，不改写 Set。未知 Key 在所有策略中忽略
 // （上游对无实体 Key 保留原文）；非严格 SHOW_CHILD 对被禁用且无已选子项的显式
-// 已选分支保留自身 Label。不提供 search / labelInValue / tags / maxCount /
-// 无复选框的 multiple、draggable、loadData、treeTitleRender 等；旧 TreeSelect 的
+// 已选分支保留自身 Label。不提供搜索（TreeSelectShowSearch 仅旧单值入口）/
+// labelInValue / tags / maxCount / 无复选框的 multiple、draggable、loadData、
+// treeTitleRender 等；旧 TreeSelect 的
 // OnActivate 单值提交语义不用于本入口。勾选并由 Tree 既有实现承担三态/Disabled/
 // 单 mark 绘制与读屏边界。
 func TreeSelectChecked(checked *ui.Set[string], nodes []TreeNode, opts ...ControlOption) ui.Element {
@@ -694,4 +793,722 @@ func treeSelectCheckedSummary(info *treeCheckInfo, labels map[string]string, che
 		}
 	}
 	return strings.Join(parts, ", ")
+}
+
+// treeSelectNodeMatches 判断节点是否命中 ShowSearch 查询（input 已去首尾空白且
+// 非空）：fn 非 nil 时完全按 fn；否则默认大小写不敏感子串匹配。prop=="key" 匹配
+// 有效 Key（Key 空回退 Label）；label（默认/非法回落）匹配 Label，Label 空回退
+// 有效 Key。TreeNode 没有 value 字段，故默认 label 而非上游 value。
+func treeSelectNodeMatches(n TreeNode, input, prop string, fn func(input string, node TreeNode) bool) bool {
+	if fn != nil {
+		return fn(input, n)
+	}
+	target := n.Label
+	if prop == "key" {
+		target = treeSelectNodeKey(n)
+	} else if target == "" {
+		target = treeSelectNodeKey(n)
+	}
+	return strings.Contains(strings.ToLower(target), strings.ToLower(input))
+}
+
+// treeSelectFilterNodes 递归过滤 ShowSearch 的树，返回过滤后的树、树前序第一个
+// 命中 Key、以及过滤结果里所有带子节点的分支 Key（用于临时自动展开命中路径）。
+// 命中节点保留其全部祖先并原样带全部子树（不再过滤后代）；未命中的节点只有
+// 在至少一个子节点命中时才保留（Children 换成本次过滤后的子节点）。无命中时
+// filtered 为空、first 为空、branches 为空。input 必须已去空白且非空。
+func treeSelectFilterNodes(nodes []TreeNode, input, prop string, fn func(input string, node TreeNode) bool) (filtered []TreeNode, first string, branches []string) {
+	var walk func([]TreeNode) ([]TreeNode, string)
+	walk = func(ns []TreeNode) (out []TreeNode, hit string) {
+		for _, n := range ns {
+			k := treeSelectNodeKey(n)
+			if treeSelectNodeMatches(n, input, prop, fn) {
+				out = append(out, n)
+				if hit == "" {
+					hit = k
+				}
+				continue
+			}
+			if len(n.Children) == 0 {
+				continue
+			}
+			kids, childHit := walk(n.Children)
+			if len(kids) == 0 {
+				continue
+			}
+			nn := n
+			nn.Children = kids
+			out = append(out, nn)
+			if hit == "" {
+				hit = childHit
+			}
+		}
+		return out, hit
+	}
+	filtered, first = walk(nodes)
+	var collect func([]TreeNode)
+	collect = func(ns []TreeNode) {
+		for _, n := range ns {
+			if len(n.Children) > 0 {
+				branches = append(branches, treeSelectNodeKey(n))
+				collect(n.Children)
+			}
+		}
+	}
+	collect(filtered)
+	return filtered, first, branches
+}
+
+// treeSelectAncestorKeys 返回 key 节点的全部祖先 Key（不含自身），树前序路径；
+// 未知 key 返回 nil。
+func treeSelectAncestorKeys(nodes []TreeNode, key string) []string {
+	var find func([]TreeNode, []string) []string
+	find = func(ns []TreeNode, path []string) []string {
+		for _, n := range ns {
+			k := treeSelectNodeKey(n)
+			if k == key {
+				return append([]string(nil), path...)
+			}
+			if len(n.Children) > 0 {
+				next := make([]string, 0, len(path)+1)
+				next = append(next, path...)
+				next = append(next, k)
+				if p := find(n.Children, next); p != nil {
+					return p
+				}
+			}
+		}
+		return nil
+	}
+	return find(nodes, nil)
+}
+
+// treeSelectPreorderKeys 按树前序收集 Key。
+func treeSelectPreorderKeys(nodes []TreeNode, out []string) []string {
+	for _, n := range nodes {
+		out = append(out, treeSelectNodeKey(n))
+		if len(n.Children) > 0 {
+			out = treeSelectPreorderKeys(n.Children, out)
+		}
+	}
+	return out
+}
+
+// treeSelectVisibleKeys 返回当前展开集合下可见的树行 Key（树前序）。
+func treeSelectVisibleKeys(nodes []TreeNode, expanded *ui.Set[string]) []string {
+	var out []string
+	var walk func([]TreeNode)
+	walk = func(ns []TreeNode) {
+		for _, n := range ns {
+			k := treeSelectNodeKey(n)
+			out = append(out, k)
+			if len(n.Children) > 0 && expanded.PeekHas(k) {
+				walk(n.Children)
+			}
+		}
+	}
+	walk(nodes)
+	return out
+}
+
+func treeSelectKeysContain(keys []string, key string) bool {
+	for _, k := range keys {
+		if k == key {
+			return true
+		}
+	}
+	return false
+}
+
+// treeSelectSearch 实现 TreeSelect 的 ShowSearch 第一片（旧单值入口专属）。
+// 触发器是 inputFrame 风格的可编辑 RoleComboBox 输入框；query 只影响过滤视图/
+// 高亮，selected 是唯一真源。收起时输入显示 selected 的 Label/Key（空则占位），
+// 打开浏览显示真值并全选文本（键入替换），未输入前不启用过滤；键入后按选项
+// 过滤树（保留祖先/父命中带子树）、临时展开命中路径并高亮首命中；关闭/清空
+// query/重开恢复完整树与选中路径。键盘/点击提交与旧 TreeSelect 一样写 selected
+// 并关闭；无命中/无高亮 Enter 不提交。Disabled 渲染禁用输入且不进入搜索。
+func treeSelectSearch(selected *ui.Signal[string], nodes []TreeNode, cfg *controlConfig, t *ui.Theme) ui.Element {
+	c := ui.Current()
+	prop := cfg.treeSelectFilterProp
+	if prop != "key" {
+		prop = "label"
+	}
+	fn := cfg.treeSelectFilterTreeNode
+	// selectedDisplay 显示当前真值：空显示空（由 Placeholder 兜底）；已知节点取
+	// Label，Label 空回退有效 Key；未知 Key 保留原文。旧 TreeSelect 的
+	// triggerSelectedText 不在此分支内，行为不变。
+	selectedDisplay := func(v string) string {
+		if v == "" {
+			return ""
+		}
+		if n, ok := findTreeNode(nodes, v); ok {
+			if n.Label != "" {
+				return n.Label
+			}
+			if k := treeSelectNodeKey(n); k != "" {
+				return k
+			}
+		}
+		return v
+	}
+
+	query := ui.NewSignal(selectedDisplay(selected.Peek()))
+	open := ui.NewSignal(false)
+	typed := ui.NewSignal(false)
+	treeSel := ui.NewSignal(selected.Peek())
+	expanded := treeSelectExpandedSet(cfg, nodes)
+
+	pathAuto := map[string]bool{}
+	searchAuto := map[string]bool{}
+	suppressSet, suppressVal := false, ""
+	internalSel, internalSelVal := false, ""
+	querySync := false
+	queryFirst, selectedFirst, treeFirst := true, true, true
+	keyNav := false
+	justFocused := false
+	var keyTimer func()
+	hoverStash := ""
+	var inp *ui.TextInputElement
+	label := loc().SelectSearchLabel
+	if cfg.label != "" {
+		label = cfg.label
+	}
+
+	setQuerySilent := func(v string) {
+		if query.Peek() == v {
+			return
+		}
+		querySync = true
+		query.Set(v)
+	}
+	setTreeSelSilent := func(k string) {
+		if treeSel.Peek() == k {
+			return
+		}
+		suppressSet, suppressVal = true, k
+		treeSel.Set(k)
+	}
+	// selectAllInput 全选输入框当前文本：打开浏览/关闭恢复真值/程序 Set 后，
+	// 直接键入会替换文本而不是把新字符追加到 Label 中。
+	selectAllInput := func() {
+		if inp == nil {
+			return
+		}
+		if n := len([]rune(query.Peek())); n > 0 {
+			inp.SetTextSelection(0, n)
+		}
+	}
+	// selectAllInputSoon 在程序同步文本后下一事件循环再全选：TextInput 的文本
+	// 由值信号经 effect 载入编辑器，同步调用 SetTextSelection 时编辑器还是旧
+	// 文本，选区会被旧长度截短；延后一拍再按新文本长度全选。
+	selectAllInputSoon := func() { c.After(0, selectAllInput) }
+	cancelKeyNav := func() {
+		keyNav = false
+		if keyTimer != nil {
+			keyTimer()
+			keyTimer = nil
+		}
+	}
+	clearPathAuto := func() {
+		for k := range pathAuto {
+			if !searchAuto[k] {
+				expanded.Delete(k)
+			}
+			delete(pathAuto, k)
+		}
+	}
+	clearSearchAuto := func() {
+		for k := range searchAuto {
+			if !pathAuto[k] {
+				expanded.Delete(k)
+			}
+			delete(searchAuto, k)
+		}
+	}
+	clearAllAuto := func() {
+		clearSearchAuto()
+		clearPathAuto()
+	}
+	// syncPathAuto 临时展开当前选中项的祖先路径；它只记下自己新增的 Key，用户
+	// 原本展开的分支不记、不收起。
+	syncPathAuto := func() {
+		clearPathAuto()
+		sel := selected.Peek()
+		if sel == "" {
+			return
+		}
+		for _, k := range treeSelectAncestorKeys(nodes, sel) {
+			if searchAuto[k] {
+				delete(searchAuto, k)
+				pathAuto[k] = true
+			} else if !expanded.PeekHas(k) {
+				expanded.Add(k)
+				pathAuto[k] = true
+			}
+		}
+	}
+	// syncSearchAuto 临时展开过滤结果中所有带子节点的分支（命中路径 + 父命中
+	// 的全子树）。只记下自己新增的 Key；用户原展开/选中路径展开的不记。
+	syncSearchAuto := func(branches []string) {
+		clearSearchAuto()
+		for _, k := range branches {
+			if pathAuto[k] {
+				continue
+			}
+			if !expanded.PeekHas(k) {
+				expanded.Add(k)
+				searchAuto[k] = true
+			}
+		}
+	}
+	activeQPeek := func() string {
+		if !typed.Peek() {
+			return ""
+		}
+		return strings.TrimSpace(query.Peek())
+	}
+	// currentVisibleKeys 给出当前过滤/展开语境下可导航/可提交的 Key：活动查询
+	// 非空时为过滤结果全量前序（命中路径已全部展开）；否则为当前展开下可见行。
+	currentVisibleKeys := func() []string {
+		if q := activeQPeek(); q != "" {
+			filtered, _, _ := treeSelectFilterNodes(nodes, q, prop, fn)
+			return treeSelectPreorderKeys(filtered, nil)
+		}
+		return treeSelectVisibleKeys(nodes, expanded)
+	}
+	highlightForBrowse := func() {
+		keys := currentVisibleKeys()
+		sel := selected.Peek()
+		if sel != "" && treeSelectKeysContain(keys, sel) {
+			setTreeSelSilent(sel)
+		} else if len(keys) > 0 {
+			setTreeSelSilent(keys[0])
+		} else {
+			setTreeSelSilent("")
+		}
+	}
+	onUserQuery := func(v string) {
+		clearSearchAuto()
+		q := strings.TrimSpace(v)
+		if q == "" {
+			highlightForBrowse()
+			return
+		}
+		_, first, branches := treeSelectFilterNodes(nodes, q, prop, fn)
+		syncSearchAuto(branches)
+		if first != "" {
+			setTreeSelSilent(first)
+		} else {
+			setTreeSelSilent("")
+		}
+	}
+	commit := func(k string) {
+		if k == "" {
+			return
+		}
+		cancelKeyNav()
+		changed := selected.Peek() != k
+		if changed {
+			internalSel, internalSelVal = true, k
+			selected.Set(k)
+		}
+		open.Set(false)
+		if changed && cfg.onChg != nil {
+			cfg.onChg()
+		}
+	}
+	clearValue := func() {
+		if selected.Peek() == "" {
+			return
+		}
+		cancelKeyNav()
+		internalSel, internalSelVal = true, ""
+		selected.Set("")
+		typed.Set(false)
+		clearAllAuto()
+		setQuerySilent("")
+		if open.Peek() {
+			highlightForBrowse()
+		} else {
+			setTreeSelSilent("")
+		}
+		if cfg.onChg != nil {
+			cfg.onChg()
+		}
+	}
+	openBrowse := func(mode string) {
+		if cfg.disabled || open.Peek() {
+			return
+		}
+		justFocused = false
+		clearAllAuto()
+		typed.Set(false)
+		syncPathAuto()
+		setQuerySilent(selectedDisplay(selected.Peek()))
+		selectAllInput()
+		open.Set(true)
+		keys := currentVisibleKeys()
+		target := ""
+		switch mode {
+		case "first":
+			if len(keys) > 0 {
+				target = keys[0]
+			}
+		case "last":
+			if len(keys) > 0 {
+				target = keys[len(keys)-1]
+			}
+		default:
+			target = selected.Peek()
+			if target == "" || !treeSelectKeysContain(keys, target) {
+				target = ""
+				if len(keys) > 0 {
+					target = keys[0]
+				}
+			}
+		}
+		setTreeSelSilent(target)
+	}
+	moveSearchHighlight := func(key ui.Key) {
+		keys := currentVisibleKeys()
+		if len(keys) == 0 {
+			setTreeSelSilent("")
+			return
+		}
+		cur := treeSel.Peek()
+		idx := -1
+		for i, k := range keys {
+			if k == cur {
+				idx = i
+				break
+			}
+		}
+		switch key {
+		case ui.KeyDown:
+			if idx < 0 {
+				idx = 0
+			} else if idx+1 < len(keys) {
+				idx++
+			}
+		case ui.KeyUp:
+			if idx < 0 {
+				idx = len(keys) - 1
+			} else if idx > 0 {
+				idx--
+			}
+		case ui.KeyHome:
+			idx = 0
+		case ui.KeyEnd:
+			idx = len(keys) - 1
+		}
+		setTreeSelSilent(keys[idx])
+	}
+
+	// query：用户键入（非程序同步）打开浮层、按查询过滤并高亮首命中；清空 query
+	// 恢复完整树/可导航高亮但不动 selected。
+	ui.Watch(query.Get, func(v, _ string) {
+		if queryFirst {
+			queryFirst = false
+			return
+		}
+		if querySync {
+			querySync = false
+			return
+		}
+		justFocused = false
+		typed.Set(true)
+		if !open.Peek() {
+			syncPathAuto()
+			open.Set(true)
+		}
+		onUserQuery(v)
+	})
+	// open：收起时撤销临时展开与搜索高亮，输入恢复显示当前真值。
+	ui.Watch(open.Get, func(on, prev bool) {
+		if on || !prev {
+			return
+		}
+		cancelKeyNav()
+		clearAllAuto()
+		typed.Set(false)
+		hoverStash = ""
+		setTreeSelSilent(selected.Peek())
+		setQuerySilent(selectedDisplay(selected.Peek()))
+		selectAllInputSoon()
+	})
+	// selected：程序写值（非 commit/clear 内部写）时复位搜索显示/过滤，让输入
+	// 显示、浮层过滤与真值一致；关闭态同时把高亮同步到新值。
+	ui.Watch(selected.Get, func(v, _ string) {
+		if selectedFirst {
+			selectedFirst = false
+			return
+		}
+		if internalSel && v == internalSelVal {
+			internalSel, internalSelVal = false, ""
+			return
+		}
+		cancelKeyNav()
+		typed.Set(false)
+		if open.Peek() {
+			clearSearchAuto()
+			syncPathAuto()
+			setQuerySilent(selectedDisplay(v))
+			selectAllInputSoon()
+			highlightForBrowse()
+		} else {
+			clearAllAuto()
+			setQuerySilent(selectedDisplay(v))
+			selectAllInputSoon()
+			setTreeSelSilent(v)
+		}
+	})
+	// treeSel：Tree 内部选中的镜像。程序/输入驱动的静默高亮由 suppress 忽略；
+	// Tree 聚焦时的方向键/typeahead 由 keyNav 忽略提交（等 Enter/OnActivate）；
+	// 鼠标点击行（含已高亮/已选行）与 Enter 提交走 commit。
+	ui.Watch(treeSel.Get, func(v, _ string) {
+		if treeFirst {
+			treeFirst = false
+			return
+		}
+		if suppressSet && suppressVal == v {
+			suppressSet, suppressVal = false, ""
+			return
+		}
+		if !keyNav {
+			commit(v)
+		}
+		keyNav = false
+		if keyTimer != nil {
+			keyTimer()
+			keyTimer = nil
+		}
+	})
+
+	size := cfg.controlSize()
+	frame := inputFrame(t, cfg)
+	frame.Style(ui.Animate(&ui.Transition{Animation: selectTriggerMotion, Colors: true, Shadow: true}))
+	if !cfg.disabled {
+		inputFocusRing(frame, t, cfg)
+		focusCol := inputStatusBaseWith(t, cfg.inputStatus(), formItemInvalidSnapshot().staticForStyle())
+		frame.Style(s.When(open.Get,
+			s.BorderColor(focusCol),
+			s.Shadow(s.BoxShadow{X: 0, Y: 0, Blur: 0, Spread: 2, Color: focusCol.Alpha(0.1)}),
+		))
+	}
+	frame.Style(s.Padding(0), s.Gap(0), s.Position(s.Relative))
+	if cfg.disabled {
+		frame.Style(s.TextColor(internal.TextDisabled(t)))
+	} else {
+		frame.Style(s.TextColor(internal.TextQuaternary(t)))
+	}
+	h := internal.ControlHeight(t, size)
+	padX := internal.InputPaddingX(t, size)
+	padY := (h - internal.ControlFont(t, size)*1.32) / 2
+	frame.Children(func() {
+		ui.Box().Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
+			inp = ui.TextInputBase(query)
+			inp.Role(ui.RoleComboBox).Label(label).Placeholder(cfg.placeholder())
+			if cfg.disabled {
+				inp.Disabled(true).DimDisabled(false)
+			}
+			// 打开浏览/重新聚焦输入时全选当前真值：直接键入即可替换成查询，
+			// 不会把新字符追加到已选 Label 后面。
+			inp.OnFocus(func(on bool) {
+				if !on {
+					justFocused = false
+					return
+				}
+				if cfg.disabled || inp == nil {
+					return
+				}
+				justFocused = true
+				if n := len([]rune(query.Peek())); n > 0 {
+					inp.SetTextSelection(0, n)
+				}
+			})
+			if !cfg.disabled {
+				inp.OnClick(func() {
+					if open.Peek() {
+						// 焦点刚从树回到输入：这次点击只是把焦点交给输入框继续
+						// 输入，保持浮层打开；输入已聚焦时再次点击才关闭。
+						if justFocused {
+							justFocused = false
+							return
+						}
+						open.Set(false)
+						return
+					}
+					justFocused = false
+					openBrowse("selected")
+				})
+				inp.OnTextKey(func(k ui.TextKey) bool {
+					if k.Mods != 0 {
+						return false
+					}
+					switch k.Key {
+					case ui.KeyDown, ui.KeyUp, ui.KeyHome, ui.KeyEnd:
+						if !open.Peek() {
+							switch k.Key {
+							case ui.KeyUp, ui.KeyEnd:
+								openBrowse("last")
+							default:
+								openBrowse("first")
+							}
+							return true
+						}
+						moveSearchHighlight(k.Key)
+						return true
+					case ui.KeyEnter:
+						if !open.Peek() {
+							openBrowse("selected")
+							return true
+						}
+						keys := currentVisibleKeys()
+						if cur := treeSel.Peek(); cur != "" && treeSelectKeysContain(keys, cur) {
+							commit(cur)
+						}
+						return true
+					case ui.KeyEscape:
+						if open.Peek() {
+							open.Set(false)
+							return true
+						}
+						return false
+					}
+					return false
+				})
+			}
+			attrs := []s.Attr{
+				s.Grow(1), s.Width(s.Fill), s.Height(h), s.MinHeight(0), s.MinWidth(0),
+				s.Padding(padY, 0, padY, 0),
+				s.PaddingStart(padX), s.PaddingEnd(padX + t.Space(7)),
+				s.Radius(0), s.BorderWidth(0),
+				s.Background(s.Palette.Surface),
+				s.FontSize(internal.ControlFont(t, size)),
+				s.PlaceholderColor(inputPlaceholderColor(t, cfg)),
+				s.TextColor(s.Palette.Text),
+			}
+			if cfg.disabled {
+				attrs = append(attrs,
+					s.Background(internal.FillDisabled(t)),
+					s.TextColor(internal.TextDisabled(t)),
+				)
+			}
+			inp.Style(attrs...)
+		})
+	})
+	// 右端叠加层：清除按钮（AllowClear，有值且非禁用时显示）或下拉箭头；
+	// 逻辑 InsetEnd 让 RTL 镜像到起点侧，不参与输入宽度计算（锚点=输入框）。
+	frame.Children(func() {
+		overlay := ui.Row().Style(
+			s.Position(s.Absolute), s.InsetEnd(0), s.Top(0), s.Bottom(0), s.Width(t.Space(7)),
+			s.Align(s.Center), s.Justify(s.Center), s.Gap(0),
+		)
+		overlay.Children(func() {
+			arrow := func() {
+				Icon(Down, IconSizeDIP(t.Space(3))).Style(
+					s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)),
+					ui.Animate(selectClearVisibilityTransition()),
+				)
+			}
+			if cfg.allowClear {
+				ui.Show(func() bool {
+					return selected.Get() != "" && !cfg.disabled
+				}, func() {
+					x := ui.ButtonBase().Style(
+						s.Width(t.Space(4)), s.Height(t.Space(4)), s.Radius(t.Space(2)),
+						s.Align(s.Center), s.Justify(s.Center),
+						s.TextColor(internal.TextQuaternary(t)),
+						s.Hover(s.TextColor(internal.TextTertiary(t))),
+						s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)),
+						ui.Animate(selectClearVisibilityTransition()),
+					).Label(loc().ClearSelect)
+					x.Children(func() {
+						Icon(Close, IconSizeDIP(t.Space(2.5)))
+					})
+					x.OnClick(func() { clearValue() })
+				}, arrow)
+			} else {
+				arrow()
+			}
+		})
+	})
+
+	ui.PopoverBase(inp.Element, open, func(panel ui.Element) {
+		internal.PopupPanelSlide(t, panel)
+		if w := inp.Bounds().W; w > 0 {
+			panel.Style(s.MinWidth(w))
+		}
+		box := ui.Column().
+			Style(s.Width(t.Space(56)), s.MaxHeight(t.Space(40)), s.Padding(t.Space(1)))
+		box.Children(func() {
+			scroll := ui.Box().Style(
+				s.Width(s.Fill),
+				s.MaxHeight(t.Space(38)),
+				s.Overflow(s.Scroll),
+			)
+			scroll.OnHover(func(in bool) {
+				if in {
+					if !open.Peek() {
+						return
+					}
+					hoverStash = treeSel.Peek()
+					if hoverStash != "" {
+						// 指针进入浮层时先撤销 Tree 的选中镜像：点击任意行（包括
+						// 已高亮/已选/首命中行）都会改变 List 选择并触发 treeSel
+						// watcher 提交，避免“再点当前高亮行不改变信号→不关闭”。
+						setTreeSelSilent("")
+					}
+					return
+				}
+				if open.Peek() && treeSel.Peek() == "" && hoverStash != "" {
+					if treeSelectKeysContain(currentVisibleKeys(), hoverStash) {
+						setTreeSelSilent(hoverStash)
+					}
+				}
+				hoverStash = ""
+			})
+			scroll.Children(func() {
+				ui.DynamicOn(func() string {
+					if !typed.Get() {
+						return ""
+					}
+					return strings.TrimSpace(query.Get())
+				}, func(q string) {
+					filtered := nodes
+					if q != "" {
+						filtered, _, _ = treeSelectFilterNodes(nodes, q, prop, fn)
+						if len(filtered) == 0 {
+							ui.Text(loc().NoMatches).Style(
+								s.TextColor(t.TextMuted),
+								s.FontSize(internal.FontText(t, 0.86)),
+								s.Padding(t.Space(2)),
+							)
+							return
+						}
+					}
+					treeOpts := []TreeOption{
+						TreeSelected(treeSel),
+						TreeExpanded(expanded),
+						treeSize(size),
+						treeOnActivate(commit),
+					}
+					treeOpts = append(treeOpts, treeSelectTreeAppearance(cfg)...)
+					tree := Tree(filtered, treeOpts...)
+					tree.OnKey(func(k ui.KeyEvent) bool {
+						keyNav = true
+						if keyTimer != nil {
+							keyTimer()
+						}
+						keyTimer = c.After(40*time.Millisecond, func() {
+							keyTimer = nil
+							keyNav = false
+						})
+						return false
+					})
+				})
+			})
+		})
+	})
+	return frame
 }

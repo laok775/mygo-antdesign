@@ -162,6 +162,11 @@ type controlConfig struct {
 	treeSelectBlockNode        bool                           // TreeSelectTreeBlockNode
 	treeSelectDefaultExpandAll bool                           // TreeSelectTreeDefaultExpandAll
 	treeSelectSwitcherIcon     func(expanded bool) ui.Element // TreeSelectTreeSwitcherIcon
+	// 以下三项为旧单值 TreeSelect 的 ShowSearch 专属（TreeSelectChecked 忽略；
+	// 未开 TreeSelectShowSearch 时全部忽略）：
+	treeSelectShowSearch     bool                                   // TreeSelectShowSearch
+	treeSelectFilterProp     string                                 // "label"（默认/非法回落）或 "key"
+	treeSelectFilterTreeNode func(input string, node TreeNode) bool // 自定义过滤，优先于 prop；nil 忽略
 }
 
 // NumberRange 数值类控件的取值区间（antd InputNumber / Slider 的 min / max）。
