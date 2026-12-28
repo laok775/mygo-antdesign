@@ -7130,6 +7130,7 @@
 - 承接 §302 边界与 §304 下一批第二项：对照上游 `popconfirm/index.js`/`index.d.ts`/`PurePanel.js` 与 `popconfirm/style/index.js`。旧 Popconfirm 不能隐藏取消按钮或图标、不能换图标/按钮变体，也无禁用态。
 - `ant/overlay.go` 新增 5 个 `PopconfirmOption`：`PopconfirmShowCancel(bool)`（默认 true；false 不渲染取消按钮，确认按钮 Bounds 与默认一致）、`PopconfirmShowIcon(bool)`（默认 true；false 整个 14px 图标槽不占位，标题/正文左移 22px=14+8）、`PopconfirmIcon(svg string)`（自定义 SVG；空/无效回落默认实心感叹号；14px 槽 + 主题 Warning 色，Dark 用 Dark.Warning；ShowIcon(false) 时忽略）、`PopconfirmOkType(ButtonVariantKind)`（复用现有按钮变体：Solid/零值/未知/Filled→primary，Outlined→default，Dashed/Text/Link 对应；`PopconfirmDanger` 未显式改类型或 primary 时仍 Primary+Danger 红，与其它类型组合也危险红；选项顺序无关）、`PopconfirmDisabled(bool)`（默认 false；锚点包装 Disabled(true)，点击/指针/Enter/Space/OnTriggerClick/hover 全不开；OnOpenChange(true)/OnConfirm/OnCancel 不触发，无 hover timer；禁用视觉、读屏 Disabled、不可聚焦）。
 - `PopconfirmDisabled(true)` 还会阻止触发器自身 OnClick（比上游更严格，godoc 写明）；未实现 `PopconfirmOnPopupClick`（上游 PurePanel 显式传 undefined，跳过）、ok/cancelButtonProps、任意节点 icon、动态 disabled/受控 open（旧差距，非本轮新增）。
+- **更正（§319）**：Round 8 复查确认上游 `disabled` 只拦 `onInternalOpenChange`，不拦触发器自身 `onClick`，也不置灰/移出焦点；上面 §306.1 的“锚点 `Disabled(true)`、置灰、不可聚焦、吞自身 OnClick”是 Round 7 历史实现，最终状态以 §319 为准（`PopconfirmDisabled(true)` 仍阻止气泡打开与气泡回调，`OnTriggerClick` 仍调用其回调但不打开）。
 
 ### 306.2 实测、测试与边界
 
@@ -7153,6 +7154,7 @@
 - 经 Lead 授权，旧测试做最小更新：`ant-mobile/uiux_datepicker_range_test.go` 与 `ant-mobile/uiux_picker_render_label_test.go` 把 `hour/minute/second` 从“未知精度回退 Day”列表移出（week/quarter/bogus 保留），其余断言不变。
 - `go test ./ant-mobile -run 'DatePicker|Picker|Cascade' -count=1`、完整 `go test ./ant-mobile -count=1` PASS；默认 Day/Year/Month 几何、像素、回调与旧测试不变，golden 零变化。集成时修掉 `uiux_datepicker_time_test.go` 的 QF1003 风格告警；测试数据中 hour/minute/second 的未知回退语义变化已写清。
 - 边界：未做 `week`/`quarter`、`filter`/`tillNow`、`mouseWheel`、日期时间列本地化 ARIA；整体 goal active。
+- **Round 8 更新（§312）**：`week`/`week-day`/`quarter`、`filter` 与日期/时间列本地化朗读名已落地；`tillNow` 维持不做（`time.Time` 无法表达“至今”标记）并已写明原因；`mouseWheel` 仍为 MyGo 无滚轮事件的边界。
 
 ## 308. Round 263 续 4：ant-mobile Form 校验第一阶段（2026-12-28，goal round 7）
 
@@ -7198,6 +7200,7 @@
 - 新增 `ant-mobile/uiux_popup_keepalive_test.go`（8 个顶层测试）：默认保活（首次 built 0→1→1，局部计数/Input 文本/Scroll 偏移保留，隐藏后不可查/点/聚焦/读屏，背景可点，焦点归触发，afterShow/afterClose 每轮一次，停 600ms 无泄漏 timer/帧）、CenterPopup、初始 open=true、destroyOnClose=true（重开 built=2、状态重置）、forceRender=true（首帧 built=1 但隐藏/无动画/timer，首开复用）、force+destroy 优先级、退场中重开保留状态且旧 afterClose 取消、Dialog 保活/关闭后不读屏/焦点归还/取消与 Esc。旧 Popup/Dialog/ActionSheet/Modal 测试未改并全过；完整 `ant-mobile` PASS；golden 零变化。
 - **habit-mobile 回归与适配**：Popup 默认保活后 `TestHabitReminderFlow` 失败（编辑提醒时仍显示旧“添加提醒 · 学习”标题），因 `habit-mobile/sheets.go` 三张底部面板（记录打卡、提醒、主题）在内容闭包里构建时读取普通字段 `a.ciEditID`/`a.remEditID`/`a.data.Theme(...)`/`thEditing` 等，依赖每次打开重建。已在三处 Popup 显式加 `PopupDestroyOnClose(true)`（opt-out 保留旧语义，不改库默认），`go test ./habit-mobile -count=1` PASS，全仓复跑通过。这验证了新选项对旧“即时构建”应用的必要性。
 - 边界：DatePicker 内联草稿若被应用放进自定义 Popup 并以遮罩/关闭图标关闭，默认保活可能保留未确认草稿（仅 Cancel 路径 resetDraft），建议该 Popup 传 destroy true 或后续处理；MyGo caret timer 最多 530ms（非泄漏）；bulk Popup 其它 props（maskStyle/onClick/disableBodyScroll/getContainer 等）未做；整体 goal active。
+- **Round 8 更新（§319）**：§310.1 声称的“无动效两帧静止兜底”在空闲窗口实际会卡在 Exiting/模态不解除，已修复并新增 10 个无动效测试；`DatePickerDemo` 已给宿主 Popup 加 `PopupDestroyOnClose(true)`，库内无可靠可见性入口的边界保留并写入 godoc。
 
 ## 311. Round 263 最终验证、集成收尾与后续（2026-12-28）
 
@@ -7208,3 +7211,131 @@
 - 本轮变更文件：`ant/collapse.go`、`ant/overlay.go`、`ant-mobile/{picker,form,locale,list,popup,calendar}.go`、`habit-mobile/sheets.go`、6 个新增 `uiux_*_test.go`、`uiux_datepicker_range_test.go`/`uiux_picker_render_label_test.go`（授权最小断言更新）、`samples/{display,feedback,mobile}`、`api/{ant,ant-mobile}.txt`、本台账。
 - 拆分提交（每任务一提交并推送 `origin/main`）：Collapse 面板 API；Popconfirm 剩余 props；DatePicker 时分秒精度；Form Rules 第一阶段；ListItem TitleContent；Popup 保活/destroy/force（含 calendar 草稿同步与 habit-mobile 适配）；示例接线；API 基线；本台账。整体目标继续保持 active。
 - 剩余 backlog（下一批按价值）：①Form 异步校验/FormInstance/dependencies/initialValues/blur-change 实时触发/normalize/非字符串类型；②DatePicker `week`/`quarter`/`filter`/`tillNow`/`mouseWheel` 与时间列 ARIA 本地化、自定义保活 Popup 中的内联草稿；③Popup 其余 props（maskStyle/onClick/disableBodyScroll/getContainer 等）与 DatePicker 草稿边界；④Popconfirm `OnPopupClick`、ok/cancelButtonProps、任意节点 icon、动态 disabled/受控 open；⑤Stepper allowEmpty/stringMode（API 形状需决策）；⑥Tabs direction、Sidebar inlineCollapsed、Tree checkable（大改另立项）；⑦真实读屏/触屏/高对比/RTL 人工验收。Tooltip 离场 100ms、Tree 子树高度、PullToRefresh 阶段文案、PageView/Swiper 过冲、Notification 共享容器仍为 MyGo/上游边界或低收益项。
+
+## 312. Round 264 续 1：ant-mobile DatePicker 周 / 周几 / 季度精度与候选过滤（2026-12-28，goal round 8）
+
+### 312.1 对照与实现
+
+- 承接 §307 边界与 `.audit/r262/audit-residual.md` 第 6 项；对照上游 `date-picker/date-picker-utils.js`、`date-picker-date-utils.js`、`date-picker-week-utils.js`、`date-picker-quarter-utils.js` 及 d.ts。新增精度常量（字符串与上游一致）：`DatePickerPrecisionWeek="week"`（**2 列**：ISO 周年 / ISO 周 1..53）、`DatePickerPrecisionWeekDay="week-day"`（**3 列**：ISO 周年 / ISO 周 / ISO 星期 1=周一..7=周日）、`DatePickerPrecisionQuarter="quarter"`（**2 列**：公历年 / 季度 1..4）。年、季、周各列的第一列 RenderLabel/Filter kind 仍为 `DatePickerPrecisionYear`（与上游 generateColumn 传 `'year'` 一致），周列 kind 为 `DatePickerPrecisionWeek`，星期列/季度列分别用对应新常量；godoc 写明 `'week'` 2 列与 `'week-day'` 3 列差异。
+- 输出与边界：Week 输出该 ISO 周周一 00:00:00（如 ISO 2026-W53 → 2026-12-28；跨年 2027-01-01 仍 ISO 2026-W53-5），WeekDay 输出所选星期当天 00:00:00，Quarter 输出 1/1、4/1、7/1、10/1 00:00:00，全部保留 location 并归零更小时间字段。ISO 周算法全用 Go 标准库（`time.ISOWeek`/`AddDate` 等），覆盖 52/53 周、跨年周与闰年。严格 min/max 对齐上游 week/quarter 工具：Week 比较 ISO 周年+ISO 周（不先把边界折成周一；例如 min=2026-01-01 时 2026-W01 输出可为 2025-12-29），WeekDay 再加 ISO 星期，Quarter 比较公历年+季度；年/周/星期/季列按边界收紧并联动夹取；min>max 仍按确定性单点（有显式 Min 取 Min、仅显式 Max 取 Max）。默认 ±10 年：Week/WeekDay 用 `now` 的 ISO 周年 ±10 个完整 ISO 年，Quarter 用公历年 ±10；DatePickerView 外部 Set 超界夹取写回、DatePicker 草稿/取消/确认、零值 strict、OnSelect/OnChange/OnConfirm、loading 不调 builder 等旧规则保持；旧六精度行为/像素不变，未知 `"bogus"`/`""` 仍回退 Day。
+- 新增 `DatePickerFilter(fn func(kind DatePickerPrecisionKind, value int, date time.Time) bool) DatePickerOption`（DatePicker 与 DatePickerView 共用；返回 true 保留）：在每列 min/max 收紧后的候选范围上逐值调用，`date` 用“当前前缀+该值”按上游 `convertStringArrayToDate` 规则构造（年列 1/1 00:00，月列当月 1 日 00:00，日列当日 0 点，时/分/秒缺失字段归零；Week 年列 = ISO 该年 W1 周一，周列 = 该周周一 00:00，WeekDay 星期列 = 该周该星期几 00:00，Quarter 年列 = 当年 1/1，季度列 = 季度首日 00:00）；保留选中值 location。过滤后候选用于滚轮、ARIA 范围与 RenderLabel（被过滤项不渲染、不调 RenderLabel）。选中值/边界夹取值被 filter 排除时确定性夹到最近可选项：**优先取 >= 当前值的第一个候选，否则取末项**；该夹取视为正常选择变化（DatePicker 进草稿并 OnChange、确认写回；View 写回并 OnSelect/OnChange；构建期对非零初值静默写回，外部超界/被排除写回夹取值并回调一次）。过滤后某列为空：该列 0 项滚轮（不绘制、ARIA Value=""、不 panic），保留原夹取数值，其它列继续联动，确认按保留值构造日期。loading 路径不构建滚轮，filter 与 RenderLabel 均不调用；DatePicker 确定禁用不写回。无 filter/恒真 filter 对旧精度与 Popup/View 两形态逐像素一致。
+- 复查修复 F3：`ant-mobile/locale.go` 尾部新增 `WheelWeek="周"`、`WheelWeekDay="星期"`、`WheelQuarter="季度"`、`WheelHour="时"`、`WheelMinute="分"`、`WheelSecond="秒"` 并更新 `DefaultLocale`；`datePickerWheelColumnLabel` 全部经 `locOr` 回退（时间列不再输出英文 `hour/minute/second`，旧 `uiux_datepicker_time_test.go` 的列名/断言同步改本地化）。`uiux_datepicker_range_test.go`、`uiux_datepicker_time_test.go` 的未知精度列表仅留 `""`/`"bogus"`，`uiux_picker_render_label_test.go` 的未知回退用例改 `"bogus"`，week/quarter 移出旧“回退 Day”列表。
+- 边界决策：`tillNow` **未做**——本地值是纯 `*ui.Signal[time.Time]`，没有 `tillNow` 状态位，确认只能写一个具体 `now`，重开/外部 Set 无法区分“至今”与普通日期；godoc 写明不提供 `DatePickerTillNow`/`'now'` 回调，建议后续用 `DatePickerValue{Time time.Time; TillNow bool}` 或并行信号设计。F4 保活 Popup 草稿：`ui.Context` 无可靠宿主可见性入口，DatePicker 无法通用感知遮罩/关闭图标/Esc 关闭，因此不臆造 API；在 `DatePicker`/`DatePickerOnCancel` godoc 写明“默认保活 Popup 中请给宿主 Popup 传 `PopupDestroyOnClose(true)` 或自行重新挂载/重置草稿，仅取消按钮会回滚草稿”，新增测试锁定默认保活保留草稿 vs destroy 重建回 value，两者均不确认写回；示例 `DatePickerDemo` 已给宿主 Popup 加 `PopupDestroyOnClose(true)`。
+
+### 312.2 测试与边界
+
+- 新增 `ant-mobile/uiux_datepicker_week_quarter_filter_test.go`（17 个顶层测试）：常量/模型、Week/WeekDay/Quarter 列与输出、跨年 ISO 周/52-53 周/季度边界、min/max 夹取、filter 逐列调用与候选/日期构造、日/周/周几/季交互、Popup 草稿取消确认、空列、loading 跳过 filter/builder、RenderLabel+filter、旧精度像素、默认范围外部 Set、min>max、Locale 回退/覆盖、零值 strict、保活 Popup 草稿边界。关键实测：ISO 2026-12-31=W53-4→周一 2026-12-28 00:00；Week min=2026-01-01/max=2027-12-31 有 53/52 周，2027 W53 夹 W52；Quarter min=2026-02-15/max=2027-05-20 → 2026 Q1..Q4、2027 Q1..Q2，2026 Q4→2026-10-01 00:00，外部超 max→2027-04-01 00:00；filter 奇数日 2026-03-20 09:15:30→03-21 09:15:30，切 4 月候选 [1,3,5,7,9] 夹到 9、切回 3 月夹到 15；空日列保留 17 日与时分秒。
+- `go test ./ant-mobile -run 'DatePicker|Picker|Cascade'`、完整 `ant-mobile`、`go vet ./ant-mobile`、`golangci-lint` 0 issues、`internal/check` 均通过；旧精度/旧测试（除上述最小断言更新外）全过，golden 零变化。边界：`tillNow`、`mouseWheel`（MyGo `ui.InputKind` 无滚轮事件入口）、`filter` 之后新增候选/动态数据、完整日期列本地化扩展未做；整体 goal active。
+
+## 313. Round 264 续 2：ant-mobile FormInstance 控制器（2026-12-28，goal round 8）
+
+### 313.1 对照与实现
+
+- 承接 §308 边界与 `.audit/r262/audit-residual.md` 第 5 项；对照上游 `form/form.d.ts` 的 `FormInstance` 子集，旧本地 Form 只有内部提交闭包，外部无法读取/触发字段校验。新增 `type FormInstance struct`（不透明，含互斥保护；零值与 `NewFormInstance()` 均可用）、`func NewFormInstance() *FormInstance`、`func FormController(inst *FormInstance) FormOption`（在 Form 构建时绑定本次 items/规则错误信号/回调；nil 解除绑定；同实例多 Form 后构建者生效，同一 Form 多 Controller 最后选项生效）。方法：
+  - `ValidateFields() []string`：按 items 顺序校验全部含 Rules 项、不短路、无 Rules 项不调 Value，写回内部规则错误并刷新 UI/无障碍；返回**仅失败项**首条文案（nil/空=通过）；**不**调用 OnSubmit/OnFinishFailed/OnValidateFailed。
+  - `Submit()`：等价于 footer 点击的完整路径；无 Rules 旧路径直接调用 OnSubmit（不校验、不调失败回调、不调 Value）；有 Rules 时成功清错并调 OnSubmit 一次，失败先 OnValidateFailed（独立副本）再 OnFinishFailed 各一次且不调 OnSubmit。
+  - `GetFieldError(index int) string`：仅当前规则错误（未校验/越界/未绑定/无 Rules 返回 ""；外部 Invalid 不计入）；`GetFieldsError() []string`：长度=items 数、每项规则错误（空串表示通过；未绑定 nil），返回副本；`ResetFields()`：清全部规则错误/UI 显示，不重置应用信号值、不改写外部 Invalid/InvalidSignal、不调回调；本地扩展 `ValidateField(index int) string`：只校验并写回指定项、不调提交/失败回调，无 Rules/越界/未绑定返回 "" 且不调 Value。
+  - 未绑定/nil 实例的所有方法安全不 panic；控制器从其他协程调用时绑定与错误快照由互斥锁保护；校验/Submit 在调用线程同步执行 Value/Validator/信号写回/回调（跨协程刷新 UI 按 MyGo 约定用窗口 `Post`）。外部 Invalid/InvalidSignal 的 B 方案优先级（只影响展示与无障碍，不拦截、不写/清）不变；错误仅在提交/显式校验/ResetFields 变化；旧无 Rules 表单像素/行为不变。
+- 字段顺序兼容（§319 F2）：`FormItemConfig` 的 `Value`/`Rules` 原本插在 `Help` 与 `Child` 之间，现移到**结构体末尾**（`ArrowContent` 之后）；godoc 保留并注明位置为兼容。键值字面量无影响；Go 未键名字面量本来就必须列出新增字段，旧源需在末尾补零值（`nil, nil`）才能编译，测试 `uiux_form_field_order_test.go` 锁定旧字段相对顺序与尾部落位；`api/ant-mobile.txt` 已重生。
+
+### 313.2 测试与边界
+
+- 新增 `ant-mobile/uiux_form_instance_test.go`（14 个顶层测试，覆盖选项最后生效/解除绑定、旧无 Rules 像素与 Submit、ValidateFields 失败写入/不调回调/不累积、通过清错、Submit 回调顺序与一次、字段错误读取/越界/无 Rules/成功清空/副本、单项 ValidateField、ResetFields 保留值/外部错误、外部优先级、重复绑定/旧表单仍工作、多信号读取、并发安全）与 `uiux_form_field_order_test.go`（2 个字段顺序测试）。
+- `go test ./ant-mobile -run 'Form'`、完整 `ant-mobile`、`golangci-lint` 0 issues、`internal/check` 均通过；旧 Form 测试/示例像素/golden 不变。边界：未做异步校验、setFieldValue/setFields/initialValues（值仍由应用 Value 闭包读取）、dependencies、blur/change 实时触发、hasFeedback/helpIcon、validateTrigger/First/normalize、非字符串类型、按字段名寻址；整体 goal active。
+
+## 314. Round 264 续 3：ant-mobile Tabs `direction` RTL 方向（2026-12-28，goal round 8）
+
+### 314.1 对照与实现
+
+- 承接 §299/§290 autoScroll 边界与 `.audit/r262` “Tabs direction”候选；对照上游 `tabs/tabs.d.ts:18` 与 `tabs/tabs.js` 的 `isRTL` 分支（墨条 x、遮罩、scrollLeft、auto-scroll、键盘方向）。新增 `type TabsDirectionKind string`、`TabsDirectionLTR="ltr"`、`TabsDirectionRTL="rtl"` 与 `func TabsDirection(direction TabsDirectionKind) TabsOption`；未传/""/未知/nil 均回退 LTR；仅 `Tabs` 支持（`CapsuleTabs` 上游无 `direction`，未改）。方向为构建期静态（v2 视图只建一次）；根节点显式 `ui.RightToLeft`（RTL）或 `ui.LeftToRight`（LTR，即便窗口为 RTL 也固定 LTR，对上游默认 `direction:'ltr'`）。
+- 实现不使用 `Reverse`/不重排子节点：根 `ui.Column().Direction(ui.RightToLeft)` 让 MyGo 原生 RTL 布局从右排 items[0]，ScrollView/ScrollState 自动按距右起点记录 X 并正确转换物理偏移。墨条仍以右起点测量（与 LTR 前缀和相同），物理左缘改 `r.X + r.W - lineX - lineW + scrollState.X()`；auto/full/fixed、stretch、边界、初始/切换/动态标题/resize 都居中贴住选中页签。遮罩显隐交换（RTL 左遮罩 `X < MaxX-0.5`，右遮罩 `X > 0.5`；物理位置/渐变不变）。autoScroll 目标仍 `start+width/2-viewW/2` 并在 MyGo 抽象 X 下正确；autoScroll=false 的 inited/selChanged/viewportChanged 规则不变。键盘 RTL：ArrowLeft→dir=+1（下一项/视觉向左），ArrowRight→dir=-1；从当前焦点页签出发、禁用跳过/循环规则不变（Home/End 仍不支持）；OnKey 收原始键后在处理器内反转。
+- 可访问性/焦点：Tab 遍历与读屏 RoleTab 顺序仍为 items 顺序（与上游 DOM 顺序一致），物理 X 逆序；Role/名称/Selected/Disabled、富标题、内容/保活/destroy/force、selected 索引/OnChange 不变；既有每页签独立 Tab 停靠点模型未改。内容面板继承根方向。默认 LTR 整图像素/旧测试全过。
+
+### 314.2 实测、测试与边界
+
+- 新增 `ant-mobile/uiux_tabs_direction_test.go`（7 个顶层测试）：Option/默认 LTR 整图相等与 RTL 窗口固定 LTR、原生 RTL ScrollState 探针前提、RTL 几何/5 档墨条/不足与溢出/stretch/resize/动态标题、autoScroll 首中末/初始/手动滚轮/选其它项/resize/header 变宽、遮罩像素、RTL 键盘与 LTR 对照/禁用、点击内容/ARIA/Tab 顺序/富标题/保活/Force/Destroy。实测（Light 390 宽，6 项 each 126）：RTL 初始 X=264..390/138..264/12..138，首项贴右；full 墨条 265..388；stretch 390 时首页 271.33..390、订单详情 118.67..271.33、我的 0..118.67，auto 墨条中心 331=页签中心；滚轮 RTL dx=-60 使中心 157.5→217.5，+120 回 97.5；遮罩初始左显右隐、MaxX 时左缘 lum≈251/234/208、30 处=0；RTL 禁用 [1,3] 时 ArrowLeft 0→2→4→0、ArrowRight 0→4→2→0，LTR 相反；Tab 顺序 0→1→2→3。
+- `go test ./ant-mobile -run 'Tabs'`、完整 `ant-mobile`、`go vet`、`golangci-lint` 0 issues、`internal/check` 通过；golden 零变化（LTR 默认逐字节一致）。边界：CapsuleTabs 无 direction；方向不可运行时切换；无 RTL 专属弹层/内容开关；Home/End/roving tabindex 仍为既有 LTR 行为；未测真实触摸/读屏；整体 goal active。
+
+## 315. Round 264 续 4：桌面 Sidebar `inlineCollapsed` 折叠图标栏（2026-12-28，goal round 8）
+
+### 315.1 对照与实现
+
+- 承接 `.audit/r262` Sidebar inlineCollapsed 大改候选与 `.audit/r257/audit-desktop-motion.md` A3；对照 antd Menu inlineCollapsed 的宽度/过渡/图标/文字处理。新增 `func SidebarInlineCollapsed(collapsed *ui.Signal[bool]) SidebarOption`（受控信号，nil 等价展开；不内建切换按钮）与 `func SidebarCollapsedWidth(units float32) SidebarOption`（折叠宽度，主题单位；默认 20 units=标准 80px，紧凑 60px；<=0/NaN/Inf 回退默认）。展开宽度仍由旧 `SidebarWidth` 控制（默认 48 units=192px；紧凑 144px）。
+- 折叠进度用一条 `ui.Animated`（`internal.MotionSlow`：300ms motionEaseInOut）同步驱动根宽、条目 Padding/Gap、图标尺寸；ReduceMotion 由 MyGo 直接到位。根容器折叠/动画期间 `Overflow Clip`，展开停稳恢复默认 Overflow；高度 Fill/背景/右边框/选中/悬停不变。折叠条目：有图标（`SidebarIcon`/`SidebarSVGIcon`）在窄栏水平居中；无图标条目显示标签首字（对应 antd inline-collapsed-noicon）；标签 `Hidden`（不绘制/不占宽）但 Label/RoleMenuItem/Selected 读屏保留；选中/悬停胶囊适配 71px 不越右边框。折叠态 hover/键盘聚焦用 `ui.TooltipBase` 右侧标签 Tooltip（反色气泡、圆角箭头、100ms 进入延迟）；展开态不显示。分区标题（含可折叠标题/箭头）折叠态整体隐藏，子项取消缩进居中；可折叠分区在折叠态强制显示子项但**不改写 open 信号**，展开后恢复原开合状态；嵌套/非受控 `SidebarSectionCollapsible` 状态保留。未提供子菜单 hover 弹出。
+
+### 315.2 实测、测试与边界
+
+- 新增 `ant/uiux_sidebar_collapsed_test.go`（12 个顶层测试）：未传/nil/false 整图一致；折叠几何/点击/选中；展开↔折叠动画；自定义宽度（8 子测）；分区/嵌套状态；ant.Sub 子上下文；Tooltip hover/键盘聚焦/方向键/Esc；ReduceMotion；键盘/焦点；卸载无泄漏；紧凑密度。实测 Light 标准：展开 192px→折叠 80px、根高 260 不变；折叠条目 X=4、W≈71、H=40、Y 首项 4；图标中心 x=40.0、图标尺寸 16px 档；选中胶囊展开约 183px/折叠约 71px，x=4..75 不越右框；1 帧宽序列 192→191.318→190.029→187.988→184.992→180.746→174.813→166.548→155.127→140.247→124.044→110.244→100.099→92.947→87.953→84.516→82.234→80.839→80.144→80（约 19 帧/304ms，S 形，反向对称且停稳整图还原）；无图标「纯文字」折叠态显示居中「纯」，Tooltip 显示完整标签；Tooltip 右缘 6px 间距，X=81、Y=50.4/H=27.2，100ms 延迟约第 6 帧；自定义 16 units→64px、24→96px；SidebarWidth(36)+CollapsedWidth(16)→144/64；紧凑 144/60；ReduceMotion 下一帧到 80px 无中间帧、无 timer/帧。默认 7 组代表性整图改动前后 SHA256 逐像素一致。
+- `go test ./ant -run 'Sidebar'`、完整 `ant`、`golangci-lint` 0 issues、`internal/check` 通过；golden 预期/实测 0 变化。边界：折叠态子菜单 hover 弹出未做（用隐藏分区标题+扁平子项保证可达）；标签无独立 opacity 渐隐（折叠态 Hidden，靠根 Clip 防溢出）；极小折叠宽（<8 units）会钳制内边距并由根裁切；未做 RTL/HighContrast 专项；整体 goal active。
+
+## 316. Round 264 续 5：桌面 Select 逐项禁用（2026-12-28，goal round 8）
+
+### 316.1 对照与实现
+
+- 来自 `.audit/r263/audit-round8.md` C1【P1】；对照 antd `select/index.d.ts`（`options[].disabled`）与 `select/style/dropdown.js:107-134`（禁用项灰底灰字，selected/active 规则排除 disabled）；旧本地 Select/SelectGrouped/SelectMulti/SelectOf/SelectSearch 只有整控件禁用与多选 MaxCount 溢出。新增 API：`SelectGroup` 尾部字段 `Disabled []string`（仅本组 Options，按 Label 精确匹配）、`SelectItem[T]` 尾部字段 `Disabled bool`（泛型项按值禁用）、`func SelectDisabledOptions(labels []string) ControlOption`（共享 Option，仅 Select 系列读取，全局作用于单选/分组/多选/搜索；Label 整串精确匹配、区分大小写，重复标签等价一次，不存在标签忽略，nil/空无变化，重复传以最后一次非空列表为准；`SelectGroup.Disabled` 与全局并集；SelectOf 的 Disabled 项与 Option 并集；禁用项仍保留在 byLabel/labelOf 映射，程序写值仍显示 Label、清除仍归零）。`ant/control.go` 的 `controlConfig` 仅追加 `disabledOptions []string`（+3 行，其他控件忽略）。
+- 行为：禁用项保留原位/行高 32/宽度/顺序不删不缩；视觉用 `Disabled(true).DimDisabled(false)` + `internal.TextDisabled(t)`，禁用且选中底 `FillDisabled(t)`（Light `#f5f5f5` 而非 selected `#e6f4ff`）、不加粗；hover 不变色不成为 active、不请求帧。MyGo `popupBase` 自动处理禁用项 hover/step/edge/stops/groupKey/typeAhead/初始 chosen 回退，`activate`/`activateKey`/`spaceDown`/`disabledIn` 拦截点击/Enter/Space；`ComboboxBase.options()` 只收启用项，SelectSearch 的禁用候选仍可见但不参与高亮/选择。本地补充：显式禁用项加 `KeepFocus()`，避免点击禁用项时 MyGo 把焦点清 0 导致方向键丢失 active。Select 当前禁用值触发器仍显示 Label，选中态不高亮/不加粗；程序 Set 显示 Label 且不触发 OnChange；AllowClear 可清一次。SelectMulti：显式禁用项无论已选与否均不可切换；溢出上限禁用项不可新增；显式禁用已选项标签不渲染 ×（antd `closable=!itemDisabled`）；普通已选项达上限仍可取消/×；AllowClear 清全部（含显式禁用已选）；上限禁用保留旧交互（点击会清焦点，未加 KeepFocus）。SelectSearch 全禁用时仍可开/过滤、无高亮、Down/Enter 不选、Esc 正常关。整控件 `Disabled(true)` 优先于逐项禁用。
+
+### 316.2 实测、测试与边界
+
+- 新增 `ant/uiux_select_item_disabled_test.go`（11 个顶层测试 + 子测，约 1780 行）：Select/SelectGrouped/SelectOf/SelectMulti/SelectSearch 的点击/键盘/方向键/Home-End/type-ahead/全禁用/当前值/程序 Set/清除/整控件禁用/默认整图不变/Option 作用域与组合。实测 Light 标准：禁用文字最暗 RGB 和 552–573 vs 启用正文 81–93（`TextDisabled`=25% 黑叠）；禁用普通/hover 背景 `#fff`，文字 minSum 不变且 `FrameRequested=false`，焦点保持原启用项；启用 hover `#f5f5f5`（300ms EaseCSS 不变）；禁用且选中底 `#f5f5f5`，启用选中+active `#bae0ff`；多选禁用且选中右侧 34px 勾选区最大 `B-R=0`（灰勾，无主色），启用已选有主色蓝；选项行高 32，顺序/位置不变。
+- `go test ./ant -run 'Select|Combobox'`、完整 `ant`、`go build ./...`、`golangci-lint` 0 issues、`internal/check` 通过；默认/golden 0 变化。边界：未做逐项图标/optionRender/节点/动态异步 options；SelectSearch 无列表 Home/End（MyGo 既有）；未做暗色/高对比/紧凑/RTL 禁用像素专项与真实读屏人工验收；`ant/uiux_select_item_disabled_test.go` 初次含 lint errcheck 已修；整体 goal active。
+
+## 317. Round 264 续 6：桌面 Upload 预览 / 下载操作（2026-12-28，goal round 8）
+
+### 317.1 对照与实现
+
+- 来自 `.audit/r263/audit-round8.md` C3【P2】；对照 antd `upload/interface.d.ts:45-46,112-113`（showPreviewIcon 默认 true、showDownloadIcon 默认 false；onPreview/onDownload）、UploadList/ListItem 与样式。新增 `func UploadOnPreview(fn func(UploadFile)) UploadOption`、`UploadOnDownload(fn func(UploadFile)) UploadOption`、`UploadShowPreviewIcon(b bool) UploadOption`、`UploadShowDownloadIcon(b bool) UploadOption`（均默认 nil/未设）；`ant/locale.go` 新增 `UploadPreview="预览"`、`UploadDownload="下载"`、`UploadPreviewFormat="预览 %s"`、`UploadDownloadFormat="下载 %s"` 并更新 DefaultLocale（%s=文件名；空字段回退 DefaultLocale）。
+- 本地取舍：上游预览图标默认 true 但仅在 file.url/thumbUrl 存在时渲染；本地 UploadFile 无 URL/thumbUrl 且默认须保持旧图，因此**仅当对应回调非 nil 时渲染预览/下载按钮**，显式 bool false 隐藏已配置回调的按钮，显式 true 仍需对应回调存在才渲染（无内建预览/下载，不显示无操作假按钮）。列表行顺序「预览眼睛 → 下载 → 移除」，20×20 与旧移除同尺寸、默认透明但可 Tab/可读屏，悬停行或任一操作按钮聚焦时显现（Error 态常显）；`UploadError` 显示预览+移除（不显示下载），`UploadDone` 全部显示，`UploadUploading` 不显示预览/下载；`UploadDisabled()` 下列表/卡片所有操作不渲染且回调不触发。回调各只一次、参数为 store.Peek 当前精确 UploadFile 副本；不写 files、不触发 OnChange/OnReject、不删除。图片卡片：无回调/显式关闭时完全旧结构/旧移除；有 OnPreview 时卡片本体（缩略图/文件名）点击走预览，悬停/聚焦显示底部操作行（预览、Done 时下载、移除）；仅传下载回调时本体点击仍走旧移除；操作行放卡片底部覆盖层、内容区加底部内边距，三按钮在 104×104 内不重叠，文件名/错误文案无重叠。无障碍关键：MyGo 按钮子节点 presentational 导致嵌在卡片 ButtonBase 内的操作按钮读屏不可见，已改为 wrapper + 卡片本体 ButtonBase + **平级操作按钮层**；卡片→预览→移除/下载 Tab 顺序与 AccessByRole 正常。未加整卡半透明 mask（本地卡片是图标/文件名占位，不用真实缩略图，不加 mask 以免遮旧内容）。
+
+### 317.2 测试与边界
+
+- 新增 `ant/uiux_upload_actions_test.go`（5 个顶层测试）：列表预览/下载按钮、Option 显隐覆盖、状态/禁用、picture-card 操作行、Locale 覆盖/回退。`go test ./ant -run 'Upload'`、完整 `ant`、`go vet ./ant/...`、`golangci-lint` 0 issues、`internal/check` 通过；旧 Upload 动效/悬停/状态/像素全过，默认未传新 Option golden 0 变化。边界：未做 showUploadList/上传队列/itemRender/自定义图标/逐文件 disabled/函数式显隐/真实内建预览下载（回调交给应用）；整体 goal active。
+
+## 318. Round 264 续 7：ant-mobile Calendar 任意日期禁用（2026-12-28，goal round 8）
+
+### 318.1 对照与实现
+
+- 来自 `.audit/r263/audit-round8.md` C10【P2】；对照上游 `calendar/calendar.d.ts:9-25`、`calendar-picker-view.d.ts:16-23` 的 `shouldDisableDate`；旧本地只有 min/max。新增 `func CalendarShouldDisableDate(fn func(day time.Time) bool) CalendarOption`（nil 等价不传；返回 true 禁用；多次传最后生效），适用于 `Calendar`、`CalendarRange`、`CalendarPicker`、`CalendarPickerRange`、`CalendarPickerView`、`CalendarPickerViewRange`（本地共用 CalendarOption）；不适用于 DatePicker/DatePickerView（走 DatePickerFilter）。谓词仅对实际渲染日期格调用（Calendar/CalendarRange 6×7=42 格含相邻月；PickerView 只可见月内日格），参数 00:00:00 无纳秒、保留网格 Location；初始/翻月/翻年/Dynamic 重建/键盘跳转/确认校验都重新调用（fn 应为纯函数）。min/max 与谓词取交集（越界仍禁用；谓词仍收到越界格，这区别于上游跳过 min/max 的行为并写入 godoc）。
+- 视觉/交互：禁用日数字用 `tok.Light`（Light `#cccccc`、Dark `#4d4d4d`），保留 RoleButton+日期朗读名+`AccessDisabled(true)`，不 Focusable、不挂点击/键盘处理器，无 hover/pressed 可用态。选中日期变禁用时不自动清除，保留 Selected+Disabled（选中底主色、数字 Light，对齐上游 `.disabled.selected`）；禁用选中格不可点击，改选其它可选日或外部清空正常；AllowClear 不变。今日可选保留 Primary，被谓词禁用弱化为 Light；RenderLabel 对 42 格照常调用并显示（自定义标签颜色由调用方控制），DayAriaLabel 保留。Range：禁用端点不可选/不写回/不触发 OnRange；允许区间跨过中间禁用日（中间禁用日仍选中底+Light）；外部写回禁用端点保留 Selected+Disabled；AllowClear/新起点/排序沿用。键盘：禁用格不可聚焦、不进 Tab；方向键/Home/End 最多探查 42 步跳过，找不到可用日则焦点不动；未传谓词时保持旧“碰到禁用目标不移动”行为。CalendarPicker 仅配置谓词时启用确认校验：草稿端点被谓词或 min/max 判定禁用时确认按钮 `ButtonDisabled(true)`（40% 透明+Disabled），点击不写回/不回调/不关闭；改选可选日后由 Dynamic 恢复；未配置谓词时走旧直接确认分支，交互/像素不变；关闭图标丢草稿、重开复位、allowClear 不变。CalendarPickerView 无确认按钮；受控外部禁用值保留 Selected+Disabled 不清除。默认未传/nil/false 谓词对六入口逐像素一致。
+
+### 318.2 实测、测试与边界
+
+- 新增 `ant-mobile/uiux_calendar_disable_date_test.go`（10 个顶层测试）：周末单日、谓词契约、选中禁用、键盘跳过、Range、PickerView、Picker 单日/Range、RenderLabel、默认像素。实测 Light（Primary #1677ff、Text #333、Light #ccc、TextLightSolid #fff）：可选日期格未选中数字 minLuma=153，禁用格 minLuma=612（Calendar 与 PickerView 一致）；Picker 确认按钮可用像素 (22,119,255,255)→禁用 (162,201,255,255)（0.4*主色+0.6*白，容差 ±4）；hover/pressed 禁用格整图不变；nil/false 谓词整图字节一致。
+- `go test ./ant-mobile -run 'Calendar'`、完整 `ant-mobile`（含 TestMobileScreenshots 16 张移动端固定 golden 未写 PNG）、`golangci-lint` 0 issues、`internal/check` 通过；golden 0 变化。边界：prev/next 自定义按钮、renderDate/cellRender、minPage/maxPage、onPageChange 未做；谓词本身非响应式（需应用信号触发重建）；DatePicker 系列禁用走 DatePickerFilter；真实触摸/读屏未人工验收；整体 goal active。
+
+## 319. Round 264 续 8：Round 7 复查修复与审查结论（2026-12-28，goal round 8）
+
+### 319.1 只读审查与复查依据
+
+- `.audit/r263/audit-round8.md`（只读审查，gitignored）：Top 8 候选 + 桌面/移动端核验表；新增 P1 为 PopconfirmDisabled 过度禁用触发器、Select 系列缺逐项禁用；P2 为 Upload 预览/下载、Table 筛选/固定列/ellipsis、Alert action/icon/closeIcon/variant、Calendar shouldDisableDate、Form 剩余（FormInstance WIP 已覆盖）、Slider range/marks/popover。同时明确关闭：`Popconfirm.onPopupClick` 上游强制 undefined 不算公共缺口、CapsuleTabs 无 direction、NoticeBar loop 已实现、Toast 同 key 替换已闭、DatePicker mouseWheel 属 MyGo 无滚轮事件边界、PullToRefresh 阶段文案受 MyGo 限制等。
+- `.audit/r263/review-round7.md`（只读对抗复查，gitignored）：独立发现 F1【P1】Popup 无动效收尾卡住；F2【P2】FormItemConfig/ListItem 新字段插在中间（后经 Go 语义核实：键值字面量不受影响，未键名字面量本来就必须列出新增字段，移至末尾是防御性整理）；F3【P2】DatePicker 时/分/秒列英文朗读名；F4【P2】保活 Popup 中 DatePicker 草稿残留；F5【P3】Collapse 同 tick 开→关 visible 残留；F6 开关型 bool 命名一致性提示不立项。F3/F4 已在 §312 处理；F1/F2/F5 见下。
+
+### 319.2 PopconfirmDisabled 语义纠正（P1）
+
+- 上游 `popconfirm/index.js:30,70-75,95-100` 只拦 `onInternalOpenChange`，不给 children 加 disabled、不拦触发器自身 onClick；Round 7 本地锚点 `Disabled(true)`/不聚焦/置灰/吞自身 OnClick 与上游不符。`ant/overlay.go` 移除 `anchor.Disabled(true)` 与 Dim/置灰，禁用时打开入口统一在 `toggleOpen` 拦截（不创建气泡/对话框层、不触发 OnOpenChange(true)/OnConfirm/OnCancel、不装 hover 生命周期、无 enter/close timer）；默认路径不接管/不吞触发器 `OnPointer`/`OnKey`/`OnClick`，Button/Switch/Checkbox/Link 等自身指针、键盘、点击照常执行。`PopconfirmOnTriggerClick`（本地扩展）仍按既有约定替换 trigger 自带 OnClick，禁用时仍调用其 fn 一次但 `toggleOpen` 被拦不打开；`Disabled(false)`/未传全部旧行为逐像素一致。`PopconfirmDisabled` 为构建期静态值（v2 只构建一次），不能同实例动态切换；若应用用 `ui.Show`/`ui.Dynamic` 重建为 Disabled(true) 新实例，旧实例随子树卸载气泡关闭并清理 pending timer，新实例从 open=false 起步；点击与 hover 重建路径均测。旧 `ant/uiux_popconfirm_props_test.go` 的 Disabled 断言按新语义重写，新增 `ant/uiux_popconfirm_disabled_test.go`（4 个顶层测试：触发器自身回调/视觉一致/不阻塞页面、选项组合、false 与默认整图一致、重建切换）；全部 Popconfirm 回归通过，golden 0。
+
+### 319.3 Popup 无动效收尾卡住（P1）
+
+- 根因：Round 7 的 `AfterFrame` quiet/exitQuiet >= 2 兜底只在真实重绘帧推进；无动效时 `Transitioning` 无 true→false，也无人请求下一帧。触发：①`PopupShowMask(false)` + ReduceMotion/DisableAnimations（bottom/top/left/right）打开后 afterShow 不触发、关闭后 afterClose 不触发，卡在 Exiting，Modal/焦点/背景点击不恢复；②关闭处理器内 `DisableAnimations()` 后 `open.Set(false)`（Center+mask 亦中）同样 afterClose/模态残留。另有 ReduceMotion+无遮罩退场目标帧后重开，Exiting/Enter 目标样式相同且 MyGo 提前返回不调 AfterFrame 导致卡 Enter 的同源边界。
+- 修法：目标帧见 `moving()==false` 时仅记一次静止并安排**一次 `Context.After(0)` 复核**（不轮询、不请求新帧）：复核在目标帧 Transitioning 刷新后运行，仍静态成立则直接 `callAfterShow`/`finish`；若实际动画已启动，Watch(moving) on=true 取消复核并清零计数；Watch on/off、open 切换、hideNow/finish、卸载 OnCleanup 取消 pending 复核 timer；退场已静止且复核 pending 时重开直接 `phase.Set(popupShown)` 并 `movingNow` 再确认，避免 Enter 死锁。有动效路径继续走原 Watch(moving) 停稳帧，回调帧/顺序不变。
+- 实测：ReduceMotion+ShowMask(false)（四向）打开 open→afterShow=48ms（Click 自带 Enter 帧后 2 帧：Shown 目标帧 + 1 次 After(0) 复核拍），目标帧 Animating=false/FrameRequested=false/Timers=1，回调时 timers=0/frameRequested=false；关闭 close→afterClose=32ms（退场目标帧+复核拍），之后 HasText/Find/AccessNamed/Click 不命中、背景可点、焦点归触发、推进 32 帧+600ms 无残留 timer/帧/重复回调。close 内 DisableAnimations + Center/bottom 均 32ms 收尾、无重绘请求、Modal 释放/背景可点/焦点归还/idle。旧有动效 Bottom enter/exit 626ms、Center 402ms 不变；旧 Popup/Dialog/ActionSheet/Modal/Picker/Cascade/Calendar 全过。新增 `ant-mobile/uiux_popup_no_motion_test.go`（10 个顶层测试/17 子用例）覆盖四向 ReduceMotion、instant 关闭、初始 open=true、close-before-shown、快速 toggle、keepalive/force/destroy、close 路径（Esc/CloseIcon/OnClose/信号）、Dialog Esc/instant 按钮、卸载、长静止无泄漏、有动效回归与 AfterFrame 钩子顺序。边界：退场目标帧结束到 After(0) 复核拍之间有一个极短 Exiting 中间态（内容已屏外/不可读不可点，Modal 暂存、焦点未归还），不请求重绘、不轮询，timer 到点即 finish；Tester 需推进一次 Frame/Advance 运行复核 timer，真实窗口由 wakeAt 唤醒。
+
+### 319.4 字段顺序与 Collapse 同帧残留（P2/P3）
+
+- F2：`FormItemConfig` 的 Value/Rules 已移到最后（§313），`ListItem.TitleContent` 也移到结构体末尾（原 `Title` 后 → 所有旧字段之后：Title/Description/Extra/Children/DescriptionContent/ExtraContent/Prefix/Arrow/ArrowIcon/ArrowContent/Clickable/HideArrow/Disabled/OnClick/TitleContent）。所有 godoc 保留并注明；仓库内均为键值字面量无需改；新增 `ant-mobile/uiux_form_field_order_test.go`（2 个测试）按旧字段顺序 + 末尾零值构造未键名字面量验证落位。**Go 语法澄清**：未键名字面量必须列全所有字段；追加任何字段后旧未键名源都需在末尾补零值（FormItemConfig 补 `nil, nil`、ListItem 补 `nil`），移至末尾保证旧字段相对顺序不错位；键值字面量完全兼容。台账 §311 “兼容旧键值字面量”含义按此为准。
+- F5：受控 `CollapseActiveKeys` 同一 tick 先开 `keys.Set([]string{"a"})` 再关 `keys.Set(nil)`（中间无帧），保活项 visible 卡 true、Find 仍有零高度矩形/HasText 为 true（像素与 a11y 已隐藏）。`ant/collapse.go` 保活分支加入 `opened`（`AfterFrame` 中 isOpen 时置 true）并经 `!opened && !trans.Get()` 立即 `visible.Set(false)`；不能简单在 `!now && !trans.Get()` 隐藏普通收起（普通收起时 trans 还是上一帧 false 会砍掉 200ms 退场动画），正常收起仍由 Transitioning Watch 停稳隐藏并重置 opened。新增 `ant/uiux_collapse_same_tick_test.go`（2 个测试）覆盖同 tick 开→关、关→开/展开稳定/隐藏态同 tick 开合；实测同 tick 开→关后 builds=1、HasText/Find/AccessNamed 隐藏、aria-expanded=false、Focus/Click 不可用、点击计数 0、下一项 Y 回原位、FrameRequested=false；正常收起 80ms 仍有高度中间帧，停稳隐藏后复用节点、开关选中保留；旧 Collapse 全组通过，golden 0。
+
+### 319.5 测试与边界
+
+- 复查修复涉及 `ant/overlay.go`、`ant-mobile/popup.go`、`ant-mobile/form.go`、`ant-mobile/list.go`、`ant/collapse.go`、`ant-mobile/picker.go`/`locale.go` 与对应测试（Popconfirm 旧断言重写），全部通过；无 golden 变化。
+- 复查剩余/不立项：R2 Popup 默认保活改变“每次打开重建”语义属对齐上游的有意变更，godoc/§310.2/§312 已写清并在示例/ habit opt-out，保留文档边界；F6 bool 开关形态一致性提示不单独立项；Popconfirm ok/cancelButtonProps、受控 open/动态 disabled 与 `onPopupClick`（上游公开 API 强制 undefined）未做；整体 goal active。
+
+## 320. Round 264 最终验证、审查结论与后续（2026-12-28）
+
+- 全量 `go test ./... -count=1 -timeout 480s`：**全部通过**（ant 25.090s、ant-mobile 50.553s、samples 46.250s、samples/mobile 3.500s、docs/tutorial 58.521s、gallery 9.957s、gallery-mobile 4.172s、habit-mobile 16.224s、tools/docsite 21.586s、tools/pages 10.499s，其余包均 ok）。静态门禁：`gofmt -l`（含 habit-mobile）空；`go vet ./...` 无输出；`internal/check` 通过；`git diff --check` 空；`golangci-lint run --allow-parallel-runners ./...` **0 issues**；`tools/tokens -check` 6 文件最新；`tools/docsite` 统计/示例覆盖通过（147 构造 / 105 页 / 389 示例不变）。此前各子智能体多次因并行 WIP 编译/lint 失败后复跑全绿；Round 8 未再出现旧测试回归。
+- 视觉：`go test ./samples -run '^TestControlScreenshots$' -count=1` **PASS 17.154s，1556 张桌面 golden 全部不变**；完整 `samples`/`gallery`/`gallery-mobile`/`samples/mobile` 通过；移动端 16 张固定 golden 不变。新选项示例均为默认/nil/false 或新增可选行为，不改旧画面。
+- API 基线：`api/ant.txt`（461900 bytes）新增 `SelectGroup.Disabled`、`SelectItem.Disabled`、`SelectDisabledOptions`、`UploadOnPreview`/`UploadOnDownload`/`UploadShowPreviewIcon`/`UploadShowDownloadIcon`、`Locale.UploadPreview`/`UploadPreviewFormat`/`UploadDownload`/`UploadDownloadFormat`、`SidebarInlineCollapsed`/`SidebarCollapsedWidth`；`api/ant-mobile.txt`（618458 bytes）新增 `DatePickerPrecisionWeek`/`WeekDay`/`Quarter`、`DatePickerFilter`、`Locale.WheelWeek`/`WheelWeekDay`/`WheelQuarter`/`WheelHour`/`WheelMinute`/`WheelSecond`、`FormInstance`（`NewFormInstance`/`FormController` 及 6 个方法）、`FormItemConfig`/`ListItem` 字段顺序（Value/Rules/TitleContent 移至尾部）、`TabsDirectionKind`/`TabsDirectionLTR`/`TabsDirectionRTL`/`TabsDirection`、`CalendarShouldDisableDate`；两个基线均已重生并复跑不带 `-w` 的 apidiff 无输出；`api/internal.txt` 未动。
+- 示例接线（全部默认/nil 回退，旧画面不变）：桌面 `samples/extrademo/demo.go::UploadStatusDemo` 加 `UploadOnPreview(nil)`/`UploadOnDownload(nil)`/`UploadShowPreviewIcon(false)`/`UploadShowDownloadIcon(false)`；`samples/selectdemo/demo.go::SelectDemo` 加 `SelectDisabledOptions(nil)`、`SelectOfDemo` 的 `SelectItem` 加 `Disabled:false`；`samples/nav/demo.go::SidebarDemo` 加 `SidebarInlineCollapsed(nil)`/`SidebarCollapsedWidth(20)`。移动端 `samples/mobile/demos.go::DatePickerDemo` 加 `DatePickerFilter(nil)` 并给宿主 Popup 加 `PopupDestroyOnClose(true)`（§312 F4 示例修复）；`demos_more.go::FormDemo` 加 `FormController(nil)`、`CalendarDemo` 加 `CalendarShouldDisableDate(nil)`；`demos_extra.go::TabsDemo` 加 `TabsDirection(TabsDirectionLTR)`。
+- 子智能体分工：12 个只读/实现子智能体全部 inactive —— 只读 `audit-round8-gaps`（§320 报告）、`review-round7-changes`（§319 报告）；实现 `fix-datepicker-week-quarter`（§312）、`fix-mobile-form-instance`（§313）、`fix-mobile-tabs-direction`（§314）、`fix-desktop-sidebar-collapsed`（§315）、`fix-desktop-select-item-disabled`（§316）、`fix-desktop-upload-actions`（§317）、`fix-mobile-calendar-disable-date`（§318）、`fix-popconfirm-disabled-final`（§319.2）、`fix-popup-no-motion-finalize`（§319.3）、`fix-round7-fields-and-collapse`（§319.4）。Lead 负责撤销/授权范围裁决、示例接线、API 基线、golden/全仓集成、静态门禁、台账与文档校正；临时探针目录已清理（工作区仅正式新增测试文件）。
+- 拆分提交（每任务一提交并推送 `origin/main`）：Popconfirm 禁用语义；Select 逐项禁用；Upload 预览下载；Sidebar inlineCollapsed；DatePicker 周季过滤；FormInstance；Tabs RTL；Calendar 日期禁用；Popup 无动效收尾；ListItem 字段末尾；Collapse 同帧修复；示例接线；API 基线；本台账文档。整体目标继续保持 active。
+- 剩余 backlog（按 `.audit/r263/audit-round8.md` 下一批）：①桌面 Select 已闭，下一优先 Popconfirm `okButtonProps`/`cancelButtonProps`/受控 open/动态 disabled；②桌面 Table 列筛选/固定列/ellipsis（filter 可先做）；③桌面 Alert `action`/自定义 icon/closeIcon/`variant`（6.7.2 outlined|filled）；④桌面 TimeInput 秒列/步进/禁用时段/Now-OK/12 小时制；⑤移动 Form 剩余 hasFeedback/helpIcon/validateTrigger/dependencies/initialValues/normalize/异步校验（FormInstance 已落地，不重复）；⑥移动 Slider range/marks/popover/icon；⑦移动 ImageUploader 预览/失败重试/上传队列；⑧移动 Stepper allowEmpty/stringMode（API 形状仍需决策）；⑨Sidebar 键盘 roving-focus（等 inlineCollapsed 合并后可开，本次未做）；⑩Tree checkable/showLine（大改）、DatePicker tillNow/mouseWheel 边界、Upload showUploadList/itemRender、真实读屏/触屏/高对比/RTL 人工验收。Tooltip 离开 100ms、Tree 子树高度、PullToRefresh 阶段文案、PageView/Swiper 过冲、Notification 共享容器仍为 MyGo/上游边界或低收益项。
