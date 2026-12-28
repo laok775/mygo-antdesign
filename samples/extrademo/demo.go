@@ -357,6 +357,8 @@ func Demo() samples.WidgetDemo {
 func TreeDemo() {
 	col := ui.Column().Style(s.Width(s.Fill))
 	picked := ui.NewSignal("")
+	checked := ui.NewSet("main", "btn")
+	checkedCount := ui.NewSignal(checked.Len())
 	col.Children(func() {
 		nodes := []ant.TreeNode{
 			{Label: "src", Children: []ant.TreeNode{
@@ -364,7 +366,7 @@ func TreeDemo() {
 				{Label: "view.go", Key: "view"},
 				{Label: "widgets", Children: []ant.TreeNode{
 					{Label: "button.go", Key: "btn"},
-					{Label: "input.go", Key: "input"},
+					{Label: "input.go", Key: "input", Disabled: true},
 				}},
 			}},
 			{Label: "theme", Children: []ant.TreeNode{
@@ -373,11 +375,16 @@ func TreeDemo() {
 			{Label: "go.mod", Key: "gomod"},
 		}
 		ant.Tree(nodes, ant.TreeDefaultExpand(),
+			ant.TreeCheckable(), ant.TreeChecked(checked), ant.TreeCheckStrictly(false),
+			ant.TreeOnCheck(func(checkedKeys, halfChecked []string) { checkedCount.Set(len(checkedKeys)) }),
 			ant.TreeOnSelect(func(key string) { picked.Set(key) }))
 		ui.Dynamic(func() {
 			if key := picked.Get(); key != "" {
 				ant.Tag("已选 "+key, ant.TagSuccess())
 			}
+		})
+		ui.Dynamic(func() {
+			ant.Tag(fmt.Sprintf("已勾选 %d 项", checkedCount.Get()), ant.TagPrimary())
 		})
 	})
 }

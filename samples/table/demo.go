@@ -75,7 +75,7 @@ func Basic() {
 			{"赵六", "研发部", "25"},
 		}
 		ant.Table([]ant.TableColumn{
-			{Title: "姓名", Sortable: true},
+			{Title: "姓名", Sortable: true, Filters: nil, OnFilter: nil, FilteredValues: nil, OnFilterChange: nil, Ellipsis: false},
 			{Title: "部门", Sortable: true},
 			{Title: "年龄", Sortable: true},
 		}, rows, ant.TableVirtualHeightDIP(ui.Untrack(c.Theme).Space(30)))

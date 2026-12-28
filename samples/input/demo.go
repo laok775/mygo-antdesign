@@ -532,7 +532,8 @@ func FormDemo() {
 			ant.FormItem("邮箱", func() {
 				ant.TextInput(email, ant.Placeholder("name@example.com"))
 			}, ant.FormItemHelp("用于接收通知"), ant.FormItemErrorText("邮箱格式不正确"))
-		})
+		}, ant.FormController(nil), ant.FormOnFinish(nil),
+			ant.FormOnFinishFailed(nil), ant.FormOnValidateFailed(nil))
 	})
 }
 

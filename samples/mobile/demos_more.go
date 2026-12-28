@@ -124,7 +124,8 @@ func InputStates() {
 // FormDemo 必填、帮助与错误提示。
 func FormDemo() {
 	antmobile.Form([]antmobile.FormItemConfig{
-		{Label: "姓名", Required: true, Help: "请输入真实姓名", Child: func() { antmobile.Input(ui.NewSignal(""), antmobile.InputPlaceholder("请输入姓名")) }},
+		{Label: "姓名", Required: true, Help: "请输入真实姓名", Errors: nil, Warnings: nil, HasFeedback: false, LabelHelp: "", HelpIcon: "",
+			Child: func() { antmobile.Input(ui.NewSignal(""), antmobile.InputPlaceholder("请输入姓名")) }},
 		{Label: "手机号", Invalid: true, InvalidText: "手机号格式不正确", Child: func() { antmobile.Input(ui.NewSignal("138"), antmobile.InputPlaceholder("请输入手机号")) }},
 	}, antmobile.FormController(nil))
 }
@@ -671,7 +672,10 @@ func CalendarDemo() {
 	day := ui.NewSignal(time.Now())
 	start, end := ui.NewSignal(time.Now()), ui.NewSignal(time.Now())
 	ui.Column().Style(s.Gap(12)).Children(func() {
-		antmobile.Calendar(day, antmobile.CalendarOnChoose(func(time.Time) {}), antmobile.CalendarShouldDisableDate(nil))
+		antmobile.Calendar(day, antmobile.CalendarOnChoose(func(time.Time) {}), antmobile.CalendarShouldDisableDate(nil),
+			antmobile.CalendarMinPage(time.Time{}), antmobile.CalendarMaxPage(time.Time{}), antmobile.CalendarRenderDate(nil),
+			antmobile.CalendarPrevYearButton(nil), antmobile.CalendarPrevMonthButton(nil),
+			antmobile.CalendarNextMonthButton(nil), antmobile.CalendarNextYearButton(nil))
 		antmobile.CalendarRange(start, end, antmobile.CalendarOnRange(func(time.Time, time.Time) {}))
 	})
 }
