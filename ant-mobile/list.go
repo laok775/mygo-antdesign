@@ -29,21 +29,6 @@ type ListItem struct {
 	// TitleContent 非 nil 时本字段不参与可见渲染，但仍作为可点击行的
 	// Label/读屏名（非空时）。
 	Title string
-	// TitleContent 自定义可见标题节点（对应 antd-mobile List.Item title 的
-	// ReactNode 形态）：可放图标、文字、Badge、Button/Switch 等任意节点（多
-	// 节点请自行用 Row/Column 组合）。非 nil 时优先于 Title 字符串并替换旧
-	// ui.Text(Title) 槽：仍在 main 列最上方原位置、沿用 main 的 12px 上下
-	// 内边距与整行布局；槽位继承标题的 17px 字号、1.5 行高与主文字色，节点
-	// 自身的显式样式优先；不套 SingleLine，长内容自然换行（排列/折行方式由
-	// 节点自身布局决定）。nil 回退旧 Title 字符串（原有 17px / 1.5 / 单行
-	// 截断逐像素不变）；非 nil 闭包即使不绘制节点仍占用该槽位并忽略 Title
-	// 字符串（与 DescriptionContent / ExtraContent 一致），空槽请传 nil。
-	// Title 字符串仍是可点击行的 Label/读屏名（非空时）；Title 为空时不设
-	// 显式 Label，按 List 现有规则由 MyGo 从行内文本内容派生可访问名。
-	// TitleContent 非 nil 即视为富内容：可点行改用 RoleLink（与上游 clickable
-	// 的 <a> 一致，槽内 Button/Switch 等仍在读屏树与 Tab 顺序中），禁用行整槽
-	// 随 main 列 40% 淡化并拦截内部交互。
-	TitleContent func()
 	// Description 次行描述（弱色 13px）。DescriptionContent 非 nil 时忽略本字段。
 	Description string
 	// Extra 右侧附加文字（弱色 15px）。ExtraContent 非 nil 时忽略本字段。
@@ -98,6 +83,25 @@ type ListItem struct {
 	Disabled bool
 	// OnClick 点击回调（设置后行可点击、按压态生效）。
 	OnClick func()
+	// TitleContent 自定义可见标题节点（对应 antd-mobile List.Item title 的
+	// ReactNode 形态）：可放图标、文字、Badge、Button/Switch 等任意节点（多
+	// 节点请自行用 Row/Column 组合）。非 nil 时优先于 Title 字符串并替换旧
+	// ui.Text(Title) 槽：仍在 main 列最上方原位置、沿用 main 的 12px 上下
+	// 内边距与整行布局；槽位继承标题的 17px 字号、1.5 行高与主文字色，节点
+	// 自身的显式样式优先；不套 SingleLine，长内容自然换行（排列/折行方式由
+	// 节点自身布局决定）。nil 回退旧 Title 字符串（原有 17px / 1.5 / 单行
+	// 截断逐像素不变）；非 nil 闭包即使不绘制节点仍占用该槽位并忽略 Title
+	// 字符串（与 DescriptionContent / ExtraContent 一致），空槽请传 nil。
+	// Title 字符串仍是可点击行的 Label/读屏名（非空时）；Title 为空时不设
+	// 显式 Label，按 List 现有规则由 MyGo 从行内文本内容派生可访问名。
+	// TitleContent 非 nil 即视为富内容：可点行改用 RoleLink（与上游 clickable
+	// 的 <a> 一致，槽内 Button/Switch 等仍在读屏树与 Tab 顺序中），禁用行整槽
+	// 随 main 列 40% 淡化并拦截内部交互。
+	//
+	// 字段顺序：TitleContent 仅追加在 ListItem 末尾，以保持既有字段的相对顺序
+	// 与类型不变；旧的未键名字面量只需在末尾补一个 nil 即可继续编译（Go 要求
+	// 未键名字面量列出全部字段），后续新增字段同样只能追加在末尾。
+	TitleContent func()
 }
 
 // ListOption 定制列表容器。
