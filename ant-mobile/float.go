@@ -462,8 +462,9 @@ func clampFinite(v, lo, hi float32) float32 {
 type DropdownOption func(*dropdownConfig)
 
 type dropdownConfig struct {
-	options  []string
-	onSelect func(index int)
+	options   []string
+	onSelect  func(index int)
+	onVisible func(visible bool)
 }
 
 // DropdownOptions 菜单项。
@@ -474,6 +475,16 @@ func DropdownOptions(items []string) DropdownOption {
 // DropdownOnSelect 选中回调（参数为索引）。
 func DropdownOnSelect(fn func(index int)) DropdownOption {
 	return func(c *dropdownConfig) { c.onSelect = fn }
+}
+
+// DropdownOnVisibleChange 下拉可见性变化回调（对应 antd-mobile Dropdown
+// onVisibleChange 的 visible 部分；本地只收 bool，无 info{key}/事件）。观察
+// 受控 open 信号，仅布尔值真正变化后调用一次：初始构建不调；锚点切换、外部
+// open.Set、遮罩点击、选项选中关闭都触发，true/false 均回调且同值不重复。
+// Effect 在后续布局帧评估：选项选中时先同步 DropdownOnSelect 再回调 false。
+// nil 不挂观察；不改 open/选择/遮罩/动画/选项列表或其它 Option。
+func DropdownOnVisibleChange(fn func(visible bool)) DropdownOption {
+	return func(c *dropdownConfig) { c.onVisible = fn }
 }
 
 // Dropdown 受控下拉菜单（展开由信号绑定；锚元素由调用方给）：
@@ -554,5 +565,16 @@ func Dropdown(open *ui.Signal[bool], anchor func(), opts ...DropdownOption) ui.E
 			})
 		})
 	})
+	if cfg.onVisible != nil {
+		last := open.Peek()
+		ui.Effect(func() {
+			visible := open.Get()
+			if visible == last {
+				return
+			}
+			last = visible
+			cfg.onVisible(visible)
+		})
+	}
 	return host
 }

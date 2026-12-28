@@ -6467,3 +6467,34 @@
 - 观察受控 open 信号：初始值不调；同值 Set 不调；所有布尔跃迁都调，包括外部 Set 与锚点 toggle。Effect 在后续布局帧评估，非同步：外部 Set 后需 Frame 才见回调；多次 Set 在一帧内可能只看到最终值/漏中间跃迁（未专测）；回调内再次 Set open 的重入/链式/抛错未测；多个 Option 后传覆盖/显式 nil 后恢复、动态 Option/重建/多个 Popover 共享 open 未测。Effect 常驻，不依赖 open 当前值或菜单；未测 open nil 契约以外的异常。
 - 点击外部/Esc 时 closePop 同步 open.Set(false)→PopoverOnClose 再下帧 onVisibleChange(false)（本测试用事件序列验证）；锚点切换/外部 Set 不调用 PopoverOnClose（已验证锚点与外部 Set）；点击气泡内容/内部按钮不关闭的旧行为、PopoverMenu 选择动作/外部关闭的顺序未在本轮重测。未测与 PopoverOnClose、PopoverMenuOnAction、Esc、点击外部同时组合的所有顺序；未测快速连点、动画中间帧、focus/键盘继续交互、读屏。
 - 未测 Dark/Compact/HighContrast/自定义主题、RTL/ReduceMotion/DPR、真实窗口/触摸/键盘、不同 placement/箭头/深色/内容/空内容、窄宽/溢出、多 Popover 重叠、打开时滚动/其它遮挡、移动端键盘与焦点。测试仅 Light390×300、open初始false（普通）与true（Esc）、placement Bottom、箭头默认、锚点「更多」/外部区域、nil 初始整图对照；无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView其它项、其它未移植API等）保留，整体 goal active。
+
+## 263. Round 255：ant-mobile Dropdown 补齐 onVisibleChange（新 Option DropdownOnVisibleChange(func(visible bool))；对应上游 Dropdown onVisibleChange 的 visible 部分，本地无 info{key}/事件；观察受控 open 的布尔跃迁，初始/同值不调；锚点打开、外部 Set、遮罩关闭、选项选中关闭触发；选项选中先同步 OnSelect 再 Effect 回调 false；nil 不挂观察；不改 open/选择/遮罩/动画）（2026-12-28，goal round 255）
+
+### 263.1 对照、真实发现
+
+- antd-mobile 5.43.0 `dropdown/dropdown.d.ts:11` 的 `onVisibleChange?: (visible: boolean, info: { key: string | null }) => void`（另有 activeKey/defaultActiveKey/closeOnMaskClick/closeOnClickAway/onChange 等）；`dropdown/dropdown.js:108-133` 把可见性交给 Popup：`afterShow` 调 `onVisibleChange(true,{key:cacheKeyRef.current})`，`afterClose` 调 `onVisibleChange(false,{key:cacheKeyRef.current})`，即上游在 show/close 动画结束生命周期回调并带 active key；`:93-97` ref.close→setValue(null)，`:119-120` mask click→changeActive(null)。本地 Dropdown 是简化受控单菜单（options []string、按索引 OnSelect、无 activeKey/key 模型、无 ref/子菜单），此前没有 onVisibleChange。旧审计未单独登记 Dropdown onVisibleChange 边界。
+- 因此本轮映射上游 `onVisibleChange` 的 visible 布尔通知：观察本地受控 open 信号跃迁，而非复刻 Popup afterShow/afterClose 的动画完成时机；本地 callback 在后续布局帧评估，无 info.key/事件，也不提供 activeKey/cacheKey。
+
+### 263.2 实现
+
+- `ant-mobile/float.go:464-468` dropdownConfig 增 `onVisible func(visible bool)`（:467），保留 options/onSelect。`:480-488` 新 `DropdownOnVisibleChange(fn func(visible bool)) DropdownOption`：本地只收 bool，无 info{key}/事件对象；nil 不挂观察。
+- `:568-578` 仅 cfg.onVisible 非 nil 时：`last := open.Peek()` 记构建时值；`ui.Effect` 读取 `visible := open.Get()`，若同值 return，否则先 `last = visible` 再调用 `cfg.onVisible(visible)`。初始首跑/同值 Set 不调，true↔false 每次只调一次；锚点切换、外部 open.Set、遮罩点击、选项选中关闭都经同一 open 布尔变化触发。未改 open.Set/遮罩/面板/选项渲染/选择/动画/CSS；nil 无 Effect、默认开合/整图不变。
+- 选项点击路径原为 `open.Set(false)` 后同步 `cfg.onSelect(idx)`（`float.go:545-550`）；Effect 在后续布局帧评估，因此本地的实际顺序为同步 DropdownOnSelect → 下帧 visible:false（本测试事件序列验证）。遮罩点击路径 `MaskOnClick(func(){open.Set(false)})`（`float.go:512-514`）仅改 open，不调用 OnSelect；外部 Set 亦不调 OnSelect。Popover 的 OnClose 不适用于 Dropdown 此路径。
+- 示例 `samples/mobile/demos_extra.go:1302` 原 DropdownOnSelect 闭包结束行尾追加 `DropdownOnVisibleChange(nil)`（同一调用，无新增默认行为/视觉变化）。
+
+### 263.3 实测与验证
+
+- 新正式测试 `ant-mobile/uiux_dropdown_visible_change_test.go:11 TestUIUXMobileDropdownOnVisibleChange`：Light390×300、Column 内 Dropdown open初始false、锚点 Button「筛选」(OnClick toggle open)、Options「全部」「进行中」、OnSelect 记 chosen/events、OnVisibleChange append seen bool/events；另有初始 open=true 的选中关闭 Tester 与 nil Tester。
+- 初始关闭 Framex2：seen/events 空、chosen=-1、无「进行中」。Click 筛选→open=true、seen=[true]、events=[visible:true]、HasText 进行中。外部 `open.Set(false)`+Frame×2→open=false、seen=[true,false]、events=[visible:true,visible:false]、chosen=-1（未选择）。再次 Click 筛选（已关闭）→open=true、seen=[true,false,true]。
+- Click 进行中→open=false、chosen=1、seen=[true,false,true,false]、events=[visible:true,visible:false,visible:true,select:1,visible:false]（确认 OnSelect 先、visible:false 后）。再 Click 筛选→open=true、seen追加true；`tt.ClickAt(Point{360,280})` 点遮罩外区→open=false、chosen仍1、seen=[true,false,true,false,true,false]（遮罩关闭回调 false，不改选择）。
+- 外部 `open.Set(true)`+Frame×2→seen 追加true、chosen仍1；外部 `Set(false)`→追加false、chosen仍1；同值 false Set 不追加。
+- 初始 open=true Tester Framex2：seen2 空、chosen2=-1、HasText 进行中；Click 进行中→open=false、chosen2=1、seen2=[false]、events2=[select,visible]。
+- nil Tester：plain 与 DropdownOnVisibleChange(nil) 初始整图像素 bytes.Equal；Click 筛选→nilOpen=true、HasText 进行中；Click 全部→nilOpen=false、nilChosen=0、菜单消失（默认开合/选择正常、无 panic）。
+- 测试调整记录：Dropdown 打开时全屏遮罩会挡住按标签 `Click("筛选")` 与 `Click("外部区域")`（Tester 报 other element covers）；因此关闭路径改用外部 `open.Set(false)` 与坐标 `ClickAt` 遮罩，不表示实现 bug。新测单独 PASS `0.04s`（包 `1.113s`）；Dropdown 回归中新测 `0.01s`、包 `0.384s` 全过；samples/mobile `2.167s`、完整 ant-mobile `23.542s` 全过；gofmt、`git diff --check`、vet、internal check、golangci-lint 0 issues；apidiff 完整日志 133 行仅 Compatible changes（本轮新增 `DropdownOnVisibleChange: added`，另含前轮未入基线项）、无 Incompatible；docsite `9.070s` PASS；golden 桌面1556/移动16 不变、无 r255 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant26.712s、ant-mobile47.555s、samples53.533s、samples/mobile5.823s、docs/tutorial62.826s、habit-mobile12.845s、gallery8.987s、gallery-mobile3.339s、tools/docsite17.972s，其它包均ok）；第二次最终全仓全绿（ant27.438s、ant-mobile46.216s、samples48.549s、samples/mobile5.164s、docs/tutorial60.716s、habit-mobile17.247s、gallery8.939s、gallery-mobile3.065s、tools/docsite22.728s，其它包均ok）。
+
+### 263.4 边界
+
+- 只新增 `DropdownOnVisibleChange(func(visible bool))` 一个 Option：无 info{key}/activeKey/defaultActiveKey/触发来源/事件对象/DOM 焦点，无 ref.close/show、closeOnMaskClick/closeOnClickAway/onChange 等上游 Dropdown props；本地仍是简化单菜单，无 key 缓存、多 Dropdown.Item 导航/子菜单。上游是在 Popup afterShow/afterClose（动画后）触发且带 cacheKey；本地是 open 信号布尔跃迁后的后续布局帧触发，不等待 slide 入场/退场动画结束、无 key。nil 不挂 Effect。本 Option 仅对 Dropdown 有效，不改变 Popover/PopoverMenu。
+- 观察 open：初始值不调、同值不调、所有布尔跃迁含锚点打开/外部 Set/遮罩/选中关闭都调；Effect 非同步，外部 Set 后需 Frame；一帧内多次 Set 可能只见最终值/漏中间跃迁（未专测）；回调内再次 Set 重入/链式/抛错、多个 Option 后传覆盖/nil 后恢复、动态 Option/重建/多 Dropdown 共享 open 未测。打开状态下按标签点击锚点/外部区域会被遮罩覆盖而 Tester 不可达（已改用外部 Set 与 ClickAt 遮罩测试）；实际点击锚点 toggle 关闭（被遮罩挡住）未作为独立路径测；遮罩关闭走坐标外区，不测其它坐标/边缘/遮罩外组件命中。
+- 未单独测 Dropdown 打开/关闭滑入滑出动画中间帧、关闭动画完成后的回调时机（本地回调早于 after 动画）、Esc/键盘关闭/焦点/Tab/读屏、点击菜单项 disabled/标签重复/空 options/单 options/长列表滚动/多列/子菜单、锚点本身 disabled/加载、点击菜单内空白不关闭、快速连点和取消。
+- 未测 Dark/Compact/HighContrast/自定义主题、RTL/RM/DPR、真实窗口/触摸/键盘、不同窗口/窄宽/超高/多 Dropdown 重叠、Form/Dialog/Overlay/滚动容器。测试仅 Light390×300、初始 false（普通）+ 初始 true（选中关闭）、Options 全部/进行中、锚点筛选/遮罩坐标(360,280)、nil 初始整图对照；无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView其它项、其它未移植API等）保留，整体 goal active。

@@ -1299,7 +1299,7 @@ func DropdownDemo() {
 				antmobile.ButtonOnClick(func() { open.Set(!open.Get()) }))
 		}, antmobile.DropdownOptions(options), antmobile.DropdownOnSelect(func(index int) {
 			chosen.Set(index)
-		}))
+		}), antmobile.DropdownOnVisibleChange(nil))
 		ui.Text(func() string {
 			return "当前筛选：" + options[chosen.Get()]
 		}).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
