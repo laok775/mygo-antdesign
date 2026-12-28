@@ -53,6 +53,12 @@ type Locale struct {
 	UploadHint, UploadClick, UploadText, UploadRemove string
 	UploadDialog, UploadAcceptFormat                  string
 	UploadRemoveFormat                                string // fmt：%s
+	// UploadPreview / UploadDownload 文件预览 / 下载动作名（antd
+	// Upload.previewFile / downloadFile）；UploadPreviewFormat /
+	// UploadDownloadFormat 是列表行与图片卡片操作按钮的朗读名（fmt：%s =
+	// 文件名）。新增字段留空时控件回退到 DefaultLocale 的对应文案。
+	UploadPreview, UploadDownload             string
+	UploadPreviewFormat, UploadDownloadFormat string // fmt：%s
 	// UploadError 文件行处于 error 状态且未提供 Error 时的默认错误文案。
 	UploadError string
 	// OneTimeCodeLabelFormat 验证码输入框的默认占位与朗读名（fmt：%d = 位数）。
@@ -143,6 +149,10 @@ func DefaultLocale() Locale {
 		UploadDialog:                "选择文件",
 		UploadAcceptFormat:          "支持 %s",
 		UploadRemoveFormat:          "移除 %s",
+		UploadPreview:               "预览",
+		UploadDownload:              "下载",
+		UploadPreviewFormat:         "预览 %s",
+		UploadDownloadFormat:        "下载 %s",
 		UploadError:                 "上传错误",
 		OneTimeCodeLabelFormat:      "%d 位验证码",
 		ShortcutRecorderPlaceholder: "录制快捷键",

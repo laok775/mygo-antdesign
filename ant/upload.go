@@ -58,6 +58,15 @@ type uploadConfig struct {
 	maxCount int             // 最多文件数；0 表示不限
 	picture  bool            // 图片卡片样式（antd picture-card）
 	picker   func() []string // 自定义文件选择（注入）；nil 时用系统对话框
+	// 预览 / 下载操作（antd onPreview / onDownload）：本地 UploadFile 没有
+	// URL / thumbUrl，控件不内建打开链接或保存文件的动作，只在回调里交给
+	// 调用方处理。对应回调为 nil 时不渲染按钮。
+	onPreview  func(UploadFile)
+	onDownload func(UploadFile)
+	// 显式覆盖操作图标显隐（antd showPreviewIcon / showDownloadIcon）。
+	// nil 表示本地默认：仅当对应回调非 nil 时显示，保证旧画面零变化。
+	showPreviewIcon  *bool
+	showDownloadIcon *bool
 }
 
 // UploadPictureCard 图片卡片样式（antd listType="picture-card"）：
@@ -90,9 +99,10 @@ func UploadMaxCount(n int) UploadOption { return func(c *uploadConfig) { c.maxCo
 func UploadHint(s string) UploadOption { return func(c *uploadConfig) { c.hint = s } }
 
 // UploadDisabled 禁用整个上传（antd Upload disabled，默认 false）：拖放区 /
-// 图片卡片上传格变灰，不可点击、不可拖入、不进入焦点；已选文件的移除按钮
-// 与图片卡片的删除点击也一并禁用（文件仍显示）。状态由调用方在构建期决定；
-// 需要动态禁用请重建控件。
+// 图片卡片上传格变灰，不可点击、不可拖入、不进入焦点；已选文件的移除按钮、
+// 预览 / 下载操作按钮与图片卡片的预览 / 下载 / 删除点击也一并禁用（文件仍
+// 显示，卡片仍保留旧的占位提示）。状态由调用方在构建期决定；需要动态禁用
+// 请重建控件。
 func UploadDisabled() UploadOption { return func(c *uploadConfig) { c.disabled = true } }
 
 // UploadOnReject 被 UploadExtensions 过滤掉的已选文件回调（antd beforeUpload
@@ -117,6 +127,57 @@ func UploadOnChange(fn func(files []UploadFile)) UploadOption {
 	return func(c *uploadConfig) { c.onChange = fn }
 }
 
+// UploadOnPreview 点击文件列表行的预览按钮（或图片卡片本体的缩略图区域 /
+// 预览按钮）时回调，参数是点击当时列表中确切的那条 UploadFile（本地字段
+// Name / Path / Status / Percent / Error 原样传入）。不传或传 nil 时不渲染
+// 预览按钮（本地 UploadFile 没有 URL / thumbUrl，不会内建浏览器预览）。
+// 回调只读文件列表，不删除文件、不写回 files 信号，因此不会触发 UploadOnChange
+// 或 UploadOnReject；若在回调里自行修改 files 信号，那是调用方的行为。
+//
+// 预览按钮默认只在 UploadOnPreview 非 nil 时显示；状态规则：UploadDone /
+// UploadError 可预览，UploadUploading 不渲染；UploadDisabled 时不渲染也不
+// 触发。可用 UploadShowPreviewIcon 显式隐藏或重新显示。
+func UploadOnPreview(fn func(UploadFile)) UploadOption {
+	return func(c *uploadConfig) { c.onPreview = fn }
+}
+
+// UploadOnDownload 点击文件列表行的下载按钮（或图片卡片的下载按钮）时回调，
+// 参数是点击当时列表中确切的那条 UploadFile。不传或传 nil 时不渲染下载按钮
+// （本地不内建打开 URL / 保存文件的动作，请自行在回调里处理下载）。回调不会
+// 删除文件或写回 files 信号，因此不会触发 UploadOnChange 或 UploadOnReject。
+//
+// 下载按钮默认只在 UploadOnDownload 非 nil 时显示，且只在 UploadDone 状态渲染
+// （对齐 antd downloadIcon 仅 done）；UploadUploading / UploadError /
+// UploadDisabled 均不渲染也不触发。可用 UploadShowDownloadIcon 显式隐藏或
+// 重新显示。
+func UploadOnDownload(fn func(UploadFile)) UploadOption {
+	return func(c *uploadConfig) { c.onDownload = fn }
+}
+
+// UploadShowPreviewIcon 显式覆盖预览按钮的显隐（antd showPreviewIcon）。
+// 未调用本选项时采用本地默认：仅当 UploadOnPreview 非 nil 才显示预览按钮
+// ——上游 showPreviewIcon 默认 true，但上游只有 file.url / thumbUrl 存在时才
+// 渲染眼睛；本地 UploadFile 无 URL / 缩略图，默认渲染只会得到无操作按钮，且
+// 会破坏旧 Upload 画面，因此本地默认不显示，这是有意的兼容取舍。
+//
+// 显式 true 也不能凭空产生预览动作：仍须 UploadOnPreview 非 nil（否则不渲染
+// 无操作按钮）；显式 false 可隐藏已配置回调的预览按钮。无论布尔值如何，状态
+// 规则（UploadUploading 不渲染、UploadDisabled 不渲染）始终生效。
+func UploadShowPreviewIcon(b bool) UploadOption {
+	return func(c *uploadConfig) { c.showPreviewIcon = &b }
+}
+
+// UploadShowDownloadIcon 显式覆盖下载按钮的显隐（antd showDownloadIcon，上游
+// 默认 false）。未调用本选项时采用本地默认：仅当 UploadOnDownload 非 nil 才
+// 显示下载按钮，保证旧画面零变化。
+//
+// 显式 true 同样需要 UploadOnDownload 非 nil（本地没有内建下载动作，无回调时
+// 不渲染无操作按钮）；显式 false 可隐藏已配置回调的下载按钮。无论布尔值如何，
+// 状态规则（仅 UploadDone 渲染、UploadDisabled 不渲染）始终生效。
+func UploadShowDownloadIcon(b bool) UploadOption {
+	return func(c *uploadConfig) { c.showDownloadIcon = &b }
+}
+
 // Upload 上传控件（antd Upload）。files 为文件列表信号（antd fileList），由
 // 调用方持有：预置初始值直接给信号初值，用户增删文件时控件写回信号。点击
 // 拖放区打开系统文件对话框；接受从系统拖入的文件；每项可移除：
@@ -128,6 +189,18 @@ func UploadOnChange(fn func(files []UploadFile)) UploadOption {
 // UploadUploading 在行内显示进度条与百分比，UploadError 显示错误文案与
 // Danger 态并常显移除按钮；UploadDisabled 禁用全部交互。这些状态由调用方
 // 写入 files 信号（控件不自行推进进度）。
+//
+// 文件列表行与图片卡片可带预览 / 下载操作（antd onPreview / onDownload）：
+// 传 UploadOnPreview / UploadOnDownload 后，完成态列表行自左向右显示「预览
+// 眼睛、下载、移除」操作区（错误态只显示预览与移除，下载仅完成态）；上传中
+// 不显示预览 / 下载。操作按钮平时透明、悬停所在行或键盘聚焦时显现，仍可
+// Tab 到达；回调收到点击当时的 UploadFile，不改变列表、不触发 UploadOnChange。
+// 图片卡片传 UploadOnPreview 后，点击卡片本体（缩略图区域）或眼睛按钮预览，
+// 悬停 / 聚焦时在卡片底部操作行显示预览、下载与移除图标；只传下载回调则保
+// 留卡片本体点击移除的旧行为，并提供下载 / 移除按钮。未传回调时列表与卡片
+// 的画面、点击命中与旧版本完全一致；默认不渲染预览 / 下载按钮（上游
+// showPreviewIcon 默认 true，但本地没有 URL / 缩略图，见 UploadOnPreview）。
+// UploadDisabled 时所有操作按钮都不渲染且不触发。
 //
 // 与 v1 的差异：files 绑定由 *[]UploadFile 改为 *ui.Signal[[]UploadFile]
 // （切片不可比较，请用 ui.NewSignalFunc 创建；相等函数可用 slices.Equal 或
@@ -154,11 +227,31 @@ func Upload(files *ui.Signal[[]UploadFile], opts ...UploadOption) ui.Element {
 				// ForStore 保持同 key 行的身份：Percent 变化只更新行内绑定，
 				// 不再把整格/整行重建并重播 Enter（此前 ui.For 会重建行）。
 				ui.ForStore(files, uploadKey, func(store *ui.Store[UploadFile]) {
-					// 悬停时显示「移除」文字并把描边转为主色（antd picture-card 的
-					// mask 提示）；用行内信号跟随悬停，避免每帧轮询 Hovered()。
+					// 悬停时显示「移除」文字或操作按钮，并把描边转为主色（antd
+					// picture-card 的 mask 提示）；用行内信号跟随悬停，避免每帧轮询
+					// Hovered()。
 					// 状态行固定预留一行高度，hover 只改透明度，不再造成内容上移。
 					hovered := ui.NewSignal(false)
-					attrs := []s.Attr{
+					// 新增的预览 / 下载 / 移除图标按钮的聚焦态：任一聚焦时整行操作
+					// 按钮显现（与列表行一致），保证键盘 Tab 到透明按钮时可见。
+					previewFocused := ui.NewSignal(false)
+					downloadFocused := ui.NewSignal(false)
+					removeFocused := ui.NewSignal(false)
+					// 操作图标颜色沿用列表行：默认 TextMuted，错误态 Danger，300ms
+					// EaseCSS 过渡；只在配置了新回调时使用，不改变旧卡片。
+					actionColor := ui.AnimateColorTo(func() s.Color {
+						if store.Get().Status == UploadError {
+							return s.Palette.Danger
+						}
+						return s.Palette.TextMuted
+					}, uploadHoverColorMotion)
+					// 有新增操作入口（回调非 nil 且未显式关闭，且未禁用）时，卡片
+					// 结构改为 wrapper（悬停/进出场动画）+ 内层 ButtonBase 卡片本体
+					// + 平级操作按钮层：MyGo 把按钮的子节点按 presentational 处理，
+					// 操作按钮若嵌在卡片 ButtonBase 内就不进入无障碍树，键盘也
+					// 无法单独聚焦；平级后每个按钮各自可读、可 Tab、可命中。
+					hasNewActions := !cfg.disabled && (cfg.previewIconShown() || cfg.downloadIconShown())
+					baseAttrs := []s.Attr{
 						s.Width(t.Space(26)),
 						s.Height(t.Space(26)),
 						s.Radius(internal.ControlRadius(t, Large)),
@@ -169,99 +262,202 @@ func Upload(files *ui.Signal[[]UploadFile], opts ...UploadOption) ui.Element {
 						s.Background(s.Palette.Surface),
 						s.Align(s.Center),
 						s.Justify(s.Center),
+					}
+					cellAttrs := append([]s.Attr{}, baseAttrs...)
+					if !hasNewActions {
 						// antd picture-card 增删：300ms EaseInOutCirc 的 size/opacity
 						// （upload/style/motion.js:26-39 的 animate-inline）。
+						cellAttrs = append(cellAttrs,
+							ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 300 * time.Millisecond, Ease: internal.EaseInOutCirc}, Opacity: true, Size: true}),
+							s.Enter(s.Collapse(true), s.Opacity(0)),
+							s.Exit(s.Collapse(true), s.Opacity(0)),
+						)
+					}
+					buildCell := func() ui.Element {
+						cell := ui.ButtonBase().Style(cellAttrs...).Label(func() string {
+							f := store.Get()
+							if cfg.disabled {
+								return f.Name
+							}
+							// 存在可用的预览入口时，卡片本体的主点击是预览而不是移除
+							// （antd 点击缩略图预览）；朗读名用文件名，具体操作由平级
+							// 的眼睛 / 下载 / 移除按钮给出，避免与眼睛按钮重名。
+							if cfg.previewIconShown() && f.Status != UploadUploading {
+								return f.Name
+							}
+							return sprintf(loc().UploadRemoveFormat, f.Name)
+						})
+						if !hasNewActions {
+							cell.OnHover(func(in bool) { hovered.Set(in) })
+						}
+						cell.Children(func() {
+							ui.Dynamic(func() {
+								f := store.Get()
+								isErr := f.Status == UploadError
+								bodyAttrs := []s.Attr{s.Align(s.Center), s.Gap(t.Space(1)), s.Padding(t.Space(1))}
+								if hasNewActions && f.Status != UploadUploading {
+									// 操作按钮是卡片底部覆盖层：给内容留出底部内边距，
+									// 避免文件名 / 错误文案被操作行压住。
+									bodyAttrs = append(bodyAttrs, s.PaddingBottom(t.Space(6)))
+								}
+								body := ui.Column().Style(bodyAttrs...)
+								body.Children(func() {
+									iconColor := s.Palette.Accent
+									if isErr {
+										iconColor = s.Palette.Danger
+									}
+									Icon(File, IconSizeDIP(internal.Rem(t, 2.14)), IconColor(iconColor)) // antd 缩略图图标 30px 主色
+									nameColor := s.Palette.TextMuted
+									if isErr {
+										nameColor = s.Palette.Danger
+									}
+									ui.Text(trimName(f.Name, 7)).Style(s.TextColor(nameColor), s.FontSize(internal.FontText(t, 0.86)), s.SingleLine(true))
+									switch f.Status {
+									case UploadUploading:
+										ui.Text(fmt.Sprintf("%d%%", clampPercent(f.Percent))).Style(s.TextColor(s.Palette.Accent), s.FontSize(internal.FontText(t, 0.78)), s.SingleLine(true))
+									case UploadError:
+										msg := f.Error
+										if msg == "" {
+											msg = loc().UploadError
+										}
+										ui.Text(trimName(msg, 9)).Style(s.TextColor(s.Palette.Danger), s.FontSize(internal.FontText(t, 0.78)), s.SingleLine(true))
+									}
+									// 旧占位：没有新增操作入口时，Done 状态固定占位
+									// 「点击移除」文字（hover 只改透明度）。有新增操作
+									// 时底部改为平级操作覆盖层，不再渲染该文字。
+									if !hasNewActions && f.Status == UploadDone {
+										ui.Text(loc().UploadRemove).Style(
+											s.TextColor(s.Palette.Danger),
+											s.FontSize(internal.FontText(t, 0.78)),
+											s.SingleLine(true),
+											s.Opacity(func() float32 {
+												if hovered.Get() {
+													return 1
+												}
+												return 0
+											}),
+											// antd picture.js:162-170：actions 容器 transition: all 300ms，
+											// hover 时 opacity 0→1；文字占位固定、仅透明度渐变。
+											ui.Animate(&ui.Transition{Animation: uploadHoverColorMotion, Opacity: true}),
+										)
+									}
+								})
+							})
+							// 已选 picture-card 文件格的描边：antd picture.js:103
+							// border-color 300ms。覆盖层覆盖 cell 的透明 1px 边框，
+							// 独立 Colors 过渡不和 cell 的 Enter/Exit Transition 冲突。
+							// 状态驱动态：错误红实线、上传中虚线、其余灰实线；
+							// 错误行不挂主色 hover，hover 色为 colorPrimary。
+							ui.Box().Style(
+								s.Position(s.Absolute),
+								s.Left(-internal.LineWidth), s.Top(-internal.LineWidth),
+								s.Right(-internal.LineWidth), s.Bottom(-internal.LineWidth),
+								s.Radius(internal.ControlRadius(t, Large)),
+								s.BorderWidth(1),
+								s.Dynamic(func() s.Attr {
+									f := store.Get()
+									bc, bs := s.Palette.Border, s.Solid
+									switch f.Status {
+									case UploadError:
+										bc = s.Palette.Danger
+									case UploadUploading:
+										bs = s.Dashed
+									}
+									if !cfg.disabled && f.Status != UploadError && hovered.Get() {
+										bc = s.Palette.Accent
+									}
+									return s.Of(s.BorderColor(bc), s.BorderStyle(bs))
+								}),
+								ui.Animate(&ui.Transition{Animation: uploadHoverColorMotion, Colors: true}),
+							).PassThrough(true)
+						})
+						if !cfg.disabled {
+							cell.OnClick(func() {
+								f := store.Peek()
+								// 配置了可用的预览入口时，卡片本体主点击走预览（antd
+								// 点击缩略图预览）；只配下载 / 无回调时保留旧移除行为。
+								if cfg.previewIconShown() && f.Status != UploadUploading {
+									cfg.onPreview(f)
+									return
+								}
+								removeUploadFile(files, f)
+								fireUpload(cfg, files)
+							})
+						}
+						cell.Disabled(cfg.disabled)
+						return cell
+					}
+					if !hasNewActions {
+						buildCell()
+						return
+					}
+					// 新操作模式：wrapper 承担悬停状态与进出场动画；卡片本体和
+					// 底部操作覆盖层是兄弟节点，操作按钮才能进入无障碍树。
+					card := ui.Box().Style(
+						s.Width(t.Space(26)),
+						s.Height(t.Space(26)),
+						s.Position(s.Relative),
 						ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 300 * time.Millisecond, Ease: internal.EaseInOutCirc}, Opacity: true, Size: true}),
 						s.Enter(s.Collapse(true), s.Opacity(0)),
 						s.Exit(s.Collapse(true), s.Opacity(0)),
-					}
-					cell := ui.ButtonBase().Style(attrs...).Label(func() string {
-						f := store.Get()
-						if cfg.disabled {
-							return f.Name
-						}
-						return sprintf(loc().UploadRemoveFormat, f.Name)
-					})
-					cell.OnHover(func(in bool) { hovered.Set(in) })
-					cell.Children(func() {
+					)
+					card.OnHover(func(in bool) { hovered.Set(in) })
+					card.Children(func() {
+						buildCell()
 						ui.Dynamic(func() {
 							f := store.Get()
-							isErr := f.Status == UploadError
-							body := ui.Column().Style(s.Align(s.Center), s.Gap(t.Space(1)), s.Padding(t.Space(1)))
-							body.Children(func() {
-								iconColor := s.Palette.Accent
-								if isErr {
-									iconColor = s.Palette.Danger
+							// 上传中不显示操作（antd picture-card 的 actions 在
+							// uploading 隐藏）；错误态只显示预览 + 移除，下载仅 Done。
+							if f.Status == UploadUploading {
+								return
+							}
+							showPreview := cfg.previewIconShown()
+							showDownload := cfg.downloadIconShown() && f.Status == UploadDone
+							if !showPreview && !showDownload {
+								return
+							}
+							actionOpacity := func() float32 {
+								if hovered.Get() || previewFocused.Get() || downloadFocused.Get() || removeFocused.Get() {
+									return 1
 								}
-								Icon(File, IconSizeDIP(internal.Rem(t, 2.14)), IconColor(iconColor)) // antd 缩略图图标 30px 主色
-								nameColor := s.Palette.TextMuted
-								if isErr {
-									nameColor = s.Palette.Danger
+								return 0
+							}
+							actions := ui.Row().Style(
+								s.Position(s.Absolute),
+								s.Left(0), s.Right(0), s.Bottom(t.Space(1)),
+								s.Gap(t.Space(1)),
+								s.Align(s.Center),
+								s.Justify(s.Center),
+							)
+							actions.Children(func() {
+								if showPreview {
+									uploadIconAction(t, Eye, uploadPreviewLabel(f.Name),
+										func() s.Color { return actionColor.Get() },
+										actionOpacity,
+										internal.FillSecondary(t),
+										func(in bool) { previewFocused.Set(in) },
+										func() { cfg.onPreview(store.Peek()) })
 								}
-								ui.Text(trimName(f.Name, 7)).Style(s.TextColor(nameColor), s.FontSize(internal.FontText(t, 0.86)), s.SingleLine(true))
-								switch f.Status {
-								case UploadUploading:
-									ui.Text(fmt.Sprintf("%d%%", clampPercent(f.Percent))).Style(s.TextColor(s.Palette.Accent), s.FontSize(internal.FontText(t, 0.78)), s.SingleLine(true))
-								case UploadError:
-									msg := f.Error
-									if msg == "" {
-										msg = loc().UploadError
-									}
-									ui.Text(trimName(msg, 9)).Style(s.TextColor(s.Palette.Danger), s.FontSize(internal.FontText(t, 0.78)), s.SingleLine(true))
-								default:
-									// 永远占位，只切换透明度：hover 不再改变列内容高度。
-									ui.Text(loc().UploadRemove).Style(
-										s.TextColor(s.Palette.Danger),
-										s.FontSize(internal.FontText(t, 0.78)),
-										s.SingleLine(true),
-										s.Opacity(func() float32 {
-											if hovered.Get() {
-												return 1
-											}
-											return 0
-										}),
-										// antd picture.js:162-170：actions 容器 transition: all 300ms，
-										// hover 时 opacity 0→1；文字占位固定、仅透明度渐变。
-										ui.Animate(&ui.Transition{Animation: uploadHoverColorMotion, Opacity: true}),
-									)
+								if showDownload {
+									uploadIconAction(t, Download, uploadDownloadLabel(f.Name),
+										func() s.Color { return actionColor.Get() },
+										actionOpacity,
+										internal.FillSecondary(t),
+										func(in bool) { downloadFocused.Set(in) },
+										func() { cfg.onDownload(store.Peek()) })
 								}
+								uploadIconAction(t, Close, sprintf(loc().UploadRemoveFormat, f.Name),
+									func() s.Color { return actionColor.Get() },
+									actionOpacity,
+									t.Danger.Mix(t.Surface, 0.86),
+									func(in bool) { removeFocused.Set(in) },
+									func() {
+										removeUploadFile(files, store.Peek())
+										fireUpload(cfg, files)
+									})
 							})
 						})
-						// 已选 picture-card 文件格的描边：antd picture.js:103
-						// border-color 300ms。覆盖层覆盖 cell 的透明 1px 边框，
-						// 独立 Colors 过渡不和 cell 的 Enter/Exit Transition 冲突。
-						// 状态驱动态：错误红实线、上传中虚线、其余灰实线；
-						// 错误行不挂主色 hover，hover 色为 colorPrimary。
-						ui.Box().Style(
-							s.Position(s.Absolute),
-							s.Left(-internal.LineWidth), s.Top(-internal.LineWidth),
-							s.Right(-internal.LineWidth), s.Bottom(-internal.LineWidth),
-							s.Radius(internal.ControlRadius(t, Large)),
-							s.BorderWidth(1),
-							s.Dynamic(func() s.Attr {
-								f := store.Get()
-								bc, bs := s.Palette.Border, s.Solid
-								switch f.Status {
-								case UploadError:
-									bc = s.Palette.Danger
-								case UploadUploading:
-									bs = s.Dashed
-								}
-								if !cfg.disabled && f.Status != UploadError && hovered.Get() {
-									bc = s.Palette.Accent
-								}
-								return s.Of(s.BorderColor(bc), s.BorderStyle(bs))
-							}),
-							ui.Animate(&ui.Transition{Animation: uploadHoverColorMotion, Colors: true}),
-						).PassThrough(true)
 					})
-					if !cfg.disabled {
-						cell.OnClick(func() {
-							removeUploadFile(files, store.Peek())
-							fireUpload(cfg, files)
-						})
-					}
-					cell.Disabled(cfg.disabled)
 				})
 				// antd picture-card 上传格：1px 虚线描边 + colorFillAlter 底、主色上传图标。
 				addAttrs := []s.Attr{
@@ -390,6 +586,10 @@ func Upload(files *ui.Signal[[]UploadFile], opts ...UploadOption) ui.Element {
 			// 悬停状态把按钮设成 Disabled，否则键盘用户永远 Tab 不到、删不掉文件。
 			hovered := ui.NewSignal(false)
 			focused := ui.NewSignal(false)
+			// 新增预览 / 下载按钮各自的聚焦态：任一操作按钮聚焦时整组操作显现
+			// （与旧移除按钮的聚焦显形同一视觉规则）。
+			previewFocused := ui.NewSignal(false)
+			downloadFocused := ui.NewSignal(false)
 			// antd upload/style/list.js:49-51/85-89：操作区 icon color
 			// actionsColor（colorIcon）→ error 态 colorError，transition all
 			// 300ms。Close Icon 位于随 Status 重建的 ui.Dynamic 内，所以把颜色
@@ -489,28 +689,76 @@ func Upload(files *ui.Signal[[]UploadFile], opts ...UploadOption) ui.Element {
 						})
 					}
 					if !cfg.disabled {
-						x := ui.ButtonBase().Style(
-							s.Width(t.Space(5)),
-							s.Height(t.Space(5)),
-							s.Radius(t.Radius*0.67),
-							s.Align(s.Center),
-							s.Justify(s.Center),
-							s.Opacity(func() float32 {
-								if isErr || hovered.Get() || focused.Get() {
+						showPreview := cfg.previewIconShown() && f.Status != UploadUploading
+						showDownload := cfg.downloadIconShown() && f.Status == UploadDone
+						if !showPreview && !showDownload {
+							// 旧默认：没有新增操作入口时，保持原样的单个移除按钮
+							// （节点、尺寸、hover 色、聚焦显形都不变）。
+							x := ui.ButtonBase().Style(
+								s.Width(t.Space(5)),
+								s.Height(t.Space(5)),
+								s.Radius(t.Radius*0.67),
+								s.Align(s.Center),
+								s.Justify(s.Center),
+								s.Opacity(func() float32 {
+									if isErr || hovered.Get() || focused.Get() {
+										return 1
+									}
+									return 0
+								}),
+								s.Hover(s.Background(t.Danger.Mix(t.Surface, 0.86))),
+							).Label(sprintf(loc().UploadRemoveFormat, f.Name))
+							x.OnFocus(func(in bool) { focused.Set(in) })
+							x.Children(func() {
+								Icon(Close, IconSizeDIP(t.Space(2.5))).Style(s.TextColor(func() s.Color { return actionColor.Get() }))
+							})
+							x.OnClick(func() {
+								removeUploadFile(files, store.Peek())
+								fireUpload(cfg, files)
+							})
+						} else {
+							// 新增操作区：预览眼睛 → 下载 → 移除（antd 操作顺序），
+							// 图标按钮 20×20，与旧移除按钮同尺寸；平时透明、悬停
+							// 行或任一按钮聚焦时显现，Error 态常显（antd list.js:89）。
+							actionOpacity := func() float32 {
+								if isErr || hovered.Get() || focused.Get() || previewFocused.Get() || downloadFocused.Get() {
 									return 1
 								}
 								return 0
-							}),
-							s.Hover(s.Background(t.Danger.Mix(t.Surface, 0.86))),
-						).Label(sprintf(loc().UploadRemoveFormat, f.Name))
-						x.OnFocus(func(in bool) { focused.Set(in) })
-						x.Children(func() {
-							Icon(Close, IconSizeDIP(t.Space(2.5))).Style(s.TextColor(func() s.Color { return actionColor.Get() }))
-						})
-						x.OnClick(func() {
-							removeUploadFile(files, store.Peek())
-							fireUpload(cfg, files)
-						})
+							}
+							actions := ui.Row().Style(
+								s.Gap(t.Space(1)),
+								s.Align(s.Center),
+								s.Justify(s.End),
+							)
+							actions.Children(func() {
+								if showPreview {
+									uploadIconAction(t, Eye, uploadPreviewLabel(f.Name),
+										func() s.Color { return actionColor.Get() },
+										actionOpacity,
+										internal.FillSecondary(t),
+										func(in bool) { previewFocused.Set(in) },
+										func() { cfg.onPreview(store.Peek()) })
+								}
+								if showDownload {
+									uploadIconAction(t, Download, uploadDownloadLabel(f.Name),
+										func() s.Color { return actionColor.Get() },
+										actionOpacity,
+										internal.FillSecondary(t),
+										func(in bool) { downloadFocused.Set(in) },
+										func() { cfg.onDownload(store.Peek()) })
+								}
+								uploadIconAction(t, Close, sprintf(loc().UploadRemoveFormat, f.Name),
+									func() s.Color { return actionColor.Get() },
+									actionOpacity,
+									t.Danger.Mix(t.Surface, 0.86),
+									func(in bool) { focused.Set(in) },
+									func() {
+										removeUploadFile(files, store.Peek())
+										fireUpload(cfg, files)
+									})
+							})
+						}
 					}
 				})
 			})
@@ -528,6 +776,73 @@ func clampPercent(p int) int {
 		return 100
 	}
 	return p
+}
+
+// previewIconShown 返回是否应渲染预览按钮：默认跟随 UploadOnPreview 是否
+// 非 nil，显式 UploadShowPreviewIcon 可覆盖；但无论布尔值如何都要求回调存在
+// （本地无内建预览，避免无操作按钮）。
+func (cfg *uploadConfig) previewIconShown() bool {
+	if cfg.onPreview == nil {
+		return false
+	}
+	if cfg.showPreviewIcon != nil {
+		return *cfg.showPreviewIcon
+	}
+	return true
+}
+
+// downloadIconShown 返回是否应渲染下载按钮：默认跟随 UploadOnDownload 是否
+// 非 nil，显式 UploadShowDownloadIcon 可覆盖；同样要求回调存在。
+func (cfg *uploadConfig) downloadIconShown() bool {
+	if cfg.onDownload == nil {
+		return false
+	}
+	if cfg.showDownloadIcon != nil {
+		return *cfg.showDownloadIcon
+	}
+	return true
+}
+
+// uploadPreviewLabel 返回预览按钮的朗读名（含文件名）；自定义 Locale 漏填
+// UploadPreviewFormat 时回退 DefaultLocale，避免空朗读名。
+func uploadPreviewLabel(name string) string {
+	format := loc().UploadPreviewFormat
+	if format == "" {
+		format = DefaultLocale().UploadPreviewFormat
+	}
+	return sprintf(format, name)
+}
+
+// uploadDownloadLabel 返回下载按钮的朗读名（含文件名）；空字段回退默认。
+func uploadDownloadLabel(name string) string {
+	format := loc().UploadDownloadFormat
+	if format == "" {
+		format = DefaultLocale().UploadDownloadFormat
+	}
+	return sprintf(format, name)
+}
+
+// uploadIconAction 构造列表行 / 图片卡片里的图标操作按钮（预览、下载、
+// 移除共用）：20×20，与既有移除按钮同尺寸；图标用调用方给出的主题色 getter
+// （列表行沿用 TextMuted→Danger 300ms 过渡）；hover 背景由调用方按操作语义
+// 传入主题色；Label 是含文件名的朗读名，ButtonBase 提供 Enter / Space 激活、
+// 可聚焦与焦点环。平时可透明（由 opacity 驱动），但仍在无障碍树中可聚焦。
+func uploadIconAction(t *ui.Theme, icon, label string, color func() s.Color, opacity func() float32, hover s.Color, onFocus func(bool), onClick func()) ui.Element {
+	btn := ui.ButtonBase().Style(
+		s.Width(t.Space(5)),
+		s.Height(t.Space(5)),
+		s.Radius(t.Radius*0.67),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+		s.Opacity(opacity),
+		s.Hover(s.Background(hover)),
+	).Label(label)
+	btn.OnFocus(onFocus)
+	btn.Children(func() {
+		Icon(icon, IconSizeDIP(t.Space(2.5))).Style(s.TextColor(color))
+	})
+	btn.OnClick(onClick)
+	return btn
 }
 
 // trimName 截断过长的文件名：保留前 max-1 个字符并以省略号结尾
