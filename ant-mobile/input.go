@@ -256,6 +256,7 @@ type textAreaConfig struct {
 	autoFocus   bool
 	onFocus     func()
 	onBlur      func()
+	onEnter     func()
 	rows        int
 	maxLen      int
 	showCount   bool
@@ -280,6 +281,15 @@ func TextAreaOnFocus(fn func()) TextAreaOption { return func(c *textAreaConfig) 
 // TextAreaOnBlur 多行输入框失去焦点回调（对应 antd-mobile TextArea 继承原生
 // onBlur）。本地回调无事件对象、无参数；只读通知，不改输入/计数/焦点行为。
 func TextAreaOnBlur(fn func()) TextAreaOption { return func(c *textAreaConfig) { c.onBlur = fn } }
+
+// TextAreaOnEnterPress 多行输入框按 Enter 键的观察回调（对应 antd-mobile
+// TextArea onEnterPress；本地无事件对象/无 preventDefault）。字段聚焦时
+// 每次按下 Enter（含修饰键连按）先调用本回调，再让 MyGo TextArea 的默认
+// 换行/编辑逻辑继续；不消费按键、不阻止换行/提交、不改变信号/OnChange/
+// 计数/焦点/只读/禁用或其它 Option。nil 不挂 OnKey；本地回调不能取消默认行为。
+func TextAreaOnEnterPress(fn func()) TextAreaOption {
+	return func(c *textAreaConfig) { c.onEnter = fn }
+}
 
 // TextAreaAutoFocus 初始布局时自动聚焦多行输入框（antd-mobile TextArea 继承
 // 原生 autoFocus，默认 false）。通过 MyGo AutoFocus 于布局前请求焦点；未显示
@@ -353,6 +363,14 @@ func TextArea(value *ui.Signal[string], opts ...TextAreaOption) ui.Element {
 		}
 		if cfg.onChange != nil {
 			field.OnChange(cfg.onChange)
+		}
+		if cfg.onEnter != nil {
+			field.OnKey(func(k ui.KeyEvent) bool {
+				if k.Key == ui.KeyEnter {
+					cfg.onEnter()
+				}
+				return false
+			})
 		}
 		field.Style(
 			s.Padding(0),

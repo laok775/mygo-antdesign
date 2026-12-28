@@ -6275,3 +6275,27 @@
 
 - 只新增 `DialogImage(func() ui.Element)` 一个 builder Option；无 `image string` URL 便捷重载或 ReactNode/JSX；已挂载 ui.Element 不可跨 Popup For 生命周期 Reparent（因此不是 EmptyImage 的 element 直传签名）。builder 在 body 子构建期调用（不是应用组装视图时），无效返回时以未传处理；库只强制图片 Width Fill、AlignSelf Stretch、底12、Shrink0，**不自动设高度/填充/role/alt/无障碍名**（由 builder 返回元素配置）；未实现 max-height:40vh / overflow-y:auto 滚动；未内置网络图片占位/加载/失败回退（可直接在 builder 内用 antmobile.Image 自行配置，但本轮未测 URL 异步）。无其它 Dialog actions/onAction/closeOnAction/header ReactNode 等；不改 header/title/content/footer/回调/焦点/读屏。
 - 未测 builder 多次调用/重建、动态有效→无效切换、无效但返回部分已挂节点、nil builder 显式传、空 title/header+image、无 content/仅 image、DialogAlert/DialogConfirm/命令式宿主带 image、DialogBody+image、多个 image、图片高度超过 40vh/长图滚动/窄屏溢出、真实 antmobile.Image 的 URL/inline SVG/占位淡入、alt/读屏语义、点击图片、Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、真实窗口/键盘/触摸、动画中间帧、多 Dialog 嵌套。测试仅 Light390×500 open=true、title弹窗标题/content正文说明/header头部提示、一个 builder 返回 64×60 红块 RoleImage Label头部图、一次确认。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、Dialog actions、其它未移植API等）保留，整体 goal active。
+
+## 256. Round 248：ant-mobile TextArea 补齐 onEnterPress（新 Option TextAreaOnEnterPress(func())；本地无事件对象/preventDefault；字段聚焦时每次按 Enter（含 Shift/Ctrl）先调回调再让 MyGo 默认换行/编辑继续；返回 false 不拦键；nil 不挂 OnKey）（2026-12-28，goal round 248）
+
+### 256.1 对照、真实发现
+
+- antd-mobile 5.43.0 `text-area/text-area.d.ts:17` 有 `onEnterPress?: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void`；`text-area/text-area.js:34-36` 把 `props.onEnterPress` 传给 `useInputHandleKeyDown`，`:132` 挂 `onKeyDown: handleKeydown`；`input/useInputHandleKeyDown.js:5-9` 在 `onEnterPress` 存在且 `e.code === 'Enter' || e.keyCode === 13` 时调用 `onEnterPress(e)`，再调 `onKeyDown`（无修饰键/组合态过滤，自身不 preventDefault）。本地 TextArea 此前无 Enter 回调（Input 已有 InputOnSubmit 映射 MyGo OnSubmit）；旧 §231 `onEnterPress` 边界只指原生 Input，Round233 边界未列 TextArea onEnterPress。
+
+### 256.2 实现
+
+- `ant-mobile/input.go:252-264` textAreaConfig 增 `onEnter func()`（:259）；`:285-292` 新 `TextAreaOnEnterPress(fn func()) TextAreaOption`：对应上游 TextArea onEnterPress，本地无事件对象/无 preventDefault；nil 不挂任何 handler。
+- `:367-374` 仅在 cfg.onEnter 非 nil 时挂 `field.OnKey(func(k ui.KeyEvent) bool { if k.Key == ui.KeyEnter { cfg.onEnter() }; return false })`：MyGo OnKey 在元素自身按键处理之前运行，观察所有 Enter（不区分 Shift/Ctrl 修饰键），始终返回 false 把按键交回 MyGo TextArea 默认换行/编辑逻辑。因此回调先于换行插入（回调读取 q 仍为插入前文本），不消费按键、不阻止换行/提交、不改信号/OnChange/光标/行数/字数/焦点/禁用或其它 Option；未设置时完全不额外挂 OnKey。
+- 示例 `samples/mobile/demos_official.go:397` 原 TextArea 调用行尾追加 `TextAreaOnEnterPress(nil)`（默认无回调、无新增行/画面变化，覆盖导出）。
+
+### 256.3 实测与验证
+
+- 新正式测试 `ant-mobile/uiux_textarea_enterpress_test.go:12 TestUIUXMobileTextAreaOnEnterPress`：Light300×180、Column 内 TextArea(placeholder「描述」、OnChange/OnEnterPress 计数、回调记录 `during` 值) + Button「外部区域」。
+- 初始 enters=0/changes=0/不聚焦/q=""。Focus("描述")，Type("ab") → q="ab"、enters=0、changes>0。按 Enter（mods=0）→ enters=1、during=[\"ab\"]（回调早于换行）、q=\"ab\\n\"。继续 Type(\"c\") → q=\"ab\\nc\"。Shift+Enter → enters=2、during[1]=\"ab\\nc\"、q=\"ab\\nc\\n\"。Ctrl+Enter → enters=3、during[2]=\"ab\\nc\\n\"（Enter 观察回调均触发，默认行为不被消费）。
+- Click(\"外部区域\") → TextArea 失焦；记录 beforeVal/enters 后按 Enter → enters/q 均不变。TextAreaOnEnterPress(nil) 与未传整图 bytes.Equal；独立 nil Tester Focus(\"描述\")+Enter → 值变 \"\\n\"（nil 不拦默认换行、无 panic）。
+- 新测单独 PASS `0.11s`（包 `2.009s`）；TextArea/Input 组合回归中 `0.01s`、包 `0.983s`；samples/mobile `7.480s`、完整 ant-mobile `46.811s` 全过；gofmt、`git diff --check`、vet、internal check、golangci-lint 0 issues；apidiff 完整日志 123 行仅 Compatible changes（本轮新增 `TextAreaOnEnterPress: added`，另含前轮未入基线项）、无 Incompatible；docsite `13.599s` PASS；golden1556/16不变、无 r248 探针。
+- 第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant33.676s、ant-mobile62.068s、samples100.505s、samples/mobile5.646s、docs/tutorial234.878s、habit-mobile62.247s、gallery12.755s、gallery-mobile3.091s、tools/docsite60.705s，其它包均ok）；第二次首次全仓因 docs/tutorial TestCodeBlocksCompile 的 exec.Cmd.WaitForSingleObject 环境级挂起达 300s 超时（.audit/r248-final-all-tests-2.log；其它包均ok、无断言失败）；顺序单跑 `go test ./docs/tutorial -count=1 -timeout 300s` PASS `136.800s`，再次完整重跑 `go test ./... -count=1 -timeout 300s` 全绿（ant49.534s、ant-mobile92.941s、samples116.205s、samples/mobile3.750s、docs/tutorial163.176s、habit-mobile58.348s、gallery11.897s、gallery-mobile16.436s、tools/docsite87.878s，其它包均ok）。
+
+### 256.4 边界
+
+- 只新增 `TextAreaOnEnterPress(func())` 一个 Option；无 KeyboardEvent/按键码/修饰键参数、无 preventDefault/stopPropagation，回调不能取消默认换行或触发/阻止其它提交；只适用 TextArea（不改 Input/InputOnSubmit/SearchBar）；不暴露 onKeyDown/onKeyUp 通用键盘事件、onCompositionStart/End、TextAreaRef/clear/focus/blur 等。本地用既有 Element.OnKey 观察（挂在 field 上），不改变 MD 组件默认编辑行为；回调在默认编辑前运行，若回调自身改信号/使禁用等与后续默认编辑的交互未测。未覆盖按键 repeat/长按、IME 组合态下 Enter、Shift/Ctrl/Alt/Super 全部组合（仅测无修饰、Shift、Ctrl）、自动换行/普通换行提交区别（MyGo 没有独立提交，Ctrl+Enter 后实际值未作断言）、onEnter 与 OnChange/OnSubmit 同设、Disabled/ReadOnly 组合（只读字段能否聚焦按 Enter 未测）、AutoFocus+Enter、Form/Dialog/Overlay/窗口级键盘、读屏播报/焦点环/动画、动态 Option/重建。未测 Dark/Compact/HighContrast/自定义主题/RTL/RM/DPR、真实窗口/触摸/键盘、窄宽/多行滚动/ShowCount/MaxLength 组合。测试仅 Light300×180、初始空值、输 ab→Enter→c→Shift+Enter→Ctrl+Enter→外部点失焦→再 Enter、nil 整图与换行。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、Dialog actions、其它未移植API等）保留，整体 goal active。

@@ -394,7 +394,7 @@ func TextAreaOfficial() {
 			antmobile.TextAreaRows(4),
 			antmobile.TextAreaMaxLength(50),
 			antmobile.TextAreaShowCount(true),
-			antmobile.TextAreaAriaLabel("反馈内容"), antmobile.TextAreaAutoFocus(false), antmobile.TextAreaOnFocus(nil), antmobile.TextAreaOnBlur(nil),
+			antmobile.TextAreaAriaLabel("反馈内容"), antmobile.TextAreaAutoFocus(false), antmobile.TextAreaOnFocus(nil), antmobile.TextAreaOnBlur(nil), antmobile.TextAreaOnEnterPress(nil),
 		)
 		ui.Text(func() string {
 			n := len([]rune(text.Get()))
