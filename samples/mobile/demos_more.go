@@ -674,6 +674,7 @@ func CalendarDemo() {
 	ui.Column().Style(s.Gap(12)).Children(func() {
 		antmobile.Calendar(day, antmobile.CalendarOnChoose(func(time.Time) {}), antmobile.CalendarShouldDisableDate(nil),
 			antmobile.CalendarMinPage(time.Time{}), antmobile.CalendarMaxPage(time.Time{}), antmobile.CalendarRenderDate(nil),
+			antmobile.CalendarCellRender(nil),
 			antmobile.CalendarPrevYearButton(nil), antmobile.CalendarPrevMonthButton(nil),
 			antmobile.CalendarNextMonthButton(nil), antmobile.CalendarNextYearButton(nil))
 		antmobile.CalendarRange(start, end, antmobile.CalendarOnRange(func(time.Time, time.Time) {}))

@@ -509,6 +509,7 @@ func SelectorOfficial() {
 // SliderOfficial 受控滑块：拖动或键盘方向键调整音量，按钮写回信号并回显数值。
 func SliderOfficial() {
 	volume := ui.NewSignal(40.0)
+	priceLow, priceHigh := ui.NewSignal(20.0), ui.NewSignal(70.0)
 	ui.Column().Style(s.Gap(10), s.AlignSelf(s.Stretch)).Children(func() {
 		ui.Text(func() string {
 			return "当前音量：" + strconv.Itoa(int(volume.Get())) + " / 100"
@@ -521,6 +522,7 @@ func SliderOfficial() {
 			antmobile.SliderTicks(false), antmobile.SliderOnAfterChange(nil),
 			antmobile.SliderMarks(nil), antmobile.SliderPopover(false),
 			antmobile.SliderResidentPopover(false), antmobile.SliderPopoverFormat(nil),
+			antmobile.SliderIcon(antmobile.IconAudioOutline),
 		)
 		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
 			antmobile.Button("静音", antmobile.ButtonSize(antmobile.SizeSmall), antmobile.ButtonFill(antmobile.FillOutline),
@@ -529,6 +531,14 @@ func SliderOfficial() {
 				antmobile.ButtonOnClick(func() { volume.Set(40) }))
 			ui.Text("拖动滑块或聚焦后按方向键调整").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 		})
+		ui.Text(func() string {
+			return "价格区间：" + strconv.Itoa(int(priceLow.Get())) + " – " + strconv.Itoa(int(priceHigh.Get())) + " 元"
+		}).Style(s.FontSize(14), s.FontWeight(600), s.TextColor(s.Palette.Text))
+		antmobile.SliderPair(priceLow, priceHigh,
+			antmobile.SliderRange(0, 100), antmobile.SliderStep(5),
+			antmobile.SliderAriaLabel("价格区间"), antmobile.SliderTicks(true),
+			antmobile.SliderMarks(map[float64]string{0: "0", 50: "50", 100: "100"}),
+		)
 	})
 }
 

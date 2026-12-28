@@ -787,6 +787,8 @@ func CalendarPickerDemo() {
 		}).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 		antmobile.CalendarPicker(open, day,
 			antmobile.CalendarTitle("选择日期"),
+			antmobile.CalendarRenderTop(nil), antmobile.CalendarRenderBottom(nil),
+			antmobile.CalendarConfirmText(""),
 			antmobile.CalendarOnChoose(func(d time.Time) {}))
 	})
 }
@@ -806,6 +808,7 @@ func CalendarPickerViewDemo() {
 		}).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 		antmobile.CalendarPickerView(day,
 			antmobile.CalendarTitle("选择日期"),
+			antmobile.CalendarRenderTop(nil), antmobile.CalendarRenderBottom(nil),
 			antmobile.CalendarOnChoose(func(d time.Time) {}))
 	})
 }
@@ -944,6 +947,9 @@ func ImageUploaderDemo() {
 			antmobile.ImageUploaderShowUpload(true),
 			antmobile.ImageUploaderDeleteIcon(""),
 			antmobile.ImageUploaderOnPreview(nil), antmobile.ImageUploaderOnRetry(nil),
+			antmobile.ImageUploaderOnCountExceed(nil), antmobile.ImageUploaderDisableUpload(false),
+			antmobile.ImageUploaderBeforeAdd(nil), antmobile.ImageUploaderOnDelete(nil),
+			antmobile.ImageUploaderRenderItem(nil), antmobile.ImageUploaderUploadContent(nil),
 		)
 		ui.Text(func() string {
 			return "已选 " + strconv.Itoa(len(items.Get())) + " / 4 张：点加号追加，点右上角移除"

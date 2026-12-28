@@ -512,7 +512,21 @@ func PickerDemo() {
 	col.Children(func() {
 		ant.DateInput(date, ant.AriaLabel("日期"))
 		ant.TimeInput(start, ant.AriaLabel("开始时间"),
-			ant.TimeInputSteps(1, 1, 1), ant.TimeInputShowSecond(), ant.TimeInputShowNow())
+			ant.TimeInputSteps(1, 1, 1), ant.TimeInputShowSecond(), ant.TimeInputShowNow(),
+			ant.TimeInputNeedConfirm(),
+			ant.TimeInputDisabledHours(func() []int { return []int{0, 1, 2, 3, 4, 5, 6} }),
+			ant.TimeInputDisabledMinutes(func(hour int) []int {
+				if hour == 14 {
+					return []int{0, 10, 20}
+				}
+				return nil
+			}),
+			ant.TimeInputDisabledSeconds(func(hour, minute int) []int {
+				if hour == 14 && minute == 30 {
+					return []int{1, 2, 3}
+				}
+				return nil
+			}))
 	})
 }
 

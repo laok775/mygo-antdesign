@@ -361,7 +361,7 @@ func TreeDemo() {
 	checkedCount := ui.NewSignal(checked.Len())
 	col.Children(func() {
 		nodes := []ant.TreeNode{
-			{Label: "src", Children: []ant.TreeNode{
+			{Label: "src", Icon: ant.Folder, Children: []ant.TreeNode{
 				{Label: "main.go", Key: "main"},
 				{Label: "view.go", Key: "view"},
 				{Label: "widgets", Children: []ant.TreeNode{
@@ -369,12 +369,13 @@ func TreeDemo() {
 					{Label: "input.go", Key: "input", Disabled: true},
 				}},
 			}},
-			{Label: "theme", Children: []ant.TreeNode{
+			{Label: "theme", Icon: ant.Folder, Children: []ant.TreeNode{
 				{Label: "token.go", Key: "token"},
 			}},
 			{Label: "go.mod", Key: "gomod"},
 		}
 		ant.Tree(nodes, ant.TreeDefaultExpand(),
+			ant.TreeShowLine(), ant.TreeBlockNode(), ant.TreeSwitcherIcon(nil), ant.TreeLeafIcon(ant.File),
 			ant.TreeCheckable(), ant.TreeChecked(checked), ant.TreeCheckStrictly(false),
 			ant.TreeOnCheck(func(checkedKeys, halfChecked []string) { checkedCount.Set(len(checkedKeys)) }),
 			ant.TreeOnSelect(func(key string) { picked.Set(key) }))
