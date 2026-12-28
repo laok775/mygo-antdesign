@@ -35,6 +35,17 @@ type inputConfig struct {
 	onBlur                 func()
 	maxLen                 int
 	label                  string
+	keyboard               ui.KeyboardKind
+	keyboardSet            bool
+	returnKey              ui.ReturnKeyKind
+	returnKeySet           bool
+	capitalize             ui.CapitalizeKind
+	capitalizeSet          bool
+	autocorrect            bool
+	autocorrectSet         bool
+	autofill               ui.AutofillKind
+	autofillSet            bool
+	onPaste                func(text string) bool
 }
 
 // InputPlaceholder 占位文案。
@@ -108,6 +119,61 @@ func InputMaxLength(n int) InputOption { return func(c *inputConfig) { c.maxLen 
 // InputAriaLabel 无障碍朗读名。
 func InputAriaLabel(label string) InputOption { return func(c *inputConfig) { c.label = label } }
 
+// InputKeyboard 软键盘布局（对应 antd-mobile Input 的 inputMode，映射到
+// MyGo TextInputElement.Keyboard）。收 ui.KeyboardKind：KeyboardEmail/Number/
+// Decimal/Phone/URL/Search/ASCII 等；KeyboardDefault 表示不指定布局（系统
+// 默认）。上游 inputMode 的 text/none 没有同名常量，用 KeyboardDefault 表达
+// 不强制键盘布局。未传不调用 Keyboard，保持 MyGo 默认；不改输入、焦点或外观。
+func InputKeyboard(k ui.KeyboardKind) InputOption {
+	return func(c *inputConfig) { c.keyboard, c.keyboardSet = k, true }
+}
+
+// InputReturnKey 软键盘回车键文案（对应 antd-mobile enterKeyHint，映射到
+// MyGo TextInputElement.ReturnKey）。收 ui.ReturnKeyKind：ReturnDone/Go/Next/
+// Search/Send；ReturnDefault 不指定文案。上游 enterKeyHint 的 'enter' 与
+// 'previous' 在 MyGo 无对应常量，可用 ReturnDefault 回落。未传不调用
+// ReturnKey，保持 MyGo 默认（ReturnDefault）。
+func InputReturnKey(k ui.ReturnKeyKind) InputOption {
+	return func(c *inputConfig) { c.returnKey, c.returnKeySet = k, true }
+}
+
+// InputCapitalize 键入时自动大写规则（对应 antd-mobile autoCapitalize，映射到
+// MyGo TextInputElement.Capitalize）。收 ui.CapitalizeKind：CapitalizeNone/
+// Words/Sentences/Characters/Default。未传不调用 Capitalize，保持 MyGo 默认
+// （CapitalizeDefault，不覆盖系统行为）。
+func InputCapitalize(k ui.CapitalizeKind) InputOption {
+	return func(c *inputConfig) { c.capitalize, c.capitalizeSet = k, true }
+}
+
+// InputAutocorrect 是否开启软键盘自动纠错（对应 antd-mobile autoCorrect，
+// 映射到 MyGo TextInputElement.Autocorrect(b)）：true 为 AutocorrectOn，
+// false 为 AutocorrectOff。未传不调用 Autocorrect，保持 MyGo 默认
+// （AutocorrectDefault，既不强制开启也不强制关闭）。
+func InputAutocorrect(b bool) InputOption {
+	return func(c *inputConfig) { c.autocorrect, c.autocorrectSet = b, true }
+}
+
+// InputAutofill 系统自动填充建议（antd-mobile autoComplete 的本地近似，映射到
+// MyGo TextInputElement.Autofill）。收 ui.AutofillKind：AutofillUsername/
+// Password/NewPassword/OneTimeCode/Email/Name/Phone/Address/PostalCode/
+// CreditCard；AutofillNone 不给提示。上游 HTML autoComplete token 与 MyGo 的
+// 自动填充枚举语义不完全相同，因此不按字符串透传；未传不调用 Autofill，
+// 保持 MyGo 默认（无提示）。
+func InputAutofill(k ui.AutofillKind) InputOption {
+	return func(c *inputConfig) { c.autofill, c.autofillSet = k, true }
+}
+
+// InputOnPaste 在粘贴插入前观察/接管粘贴文本（对应 antd-mobile Input 的
+// onPaste，映射到 MyGo TextInputElement.OnPaste）。text 为剪贴板文本（空剪贴板
+// 传 ""）；返回 true 表示已接管：MyGo 不改文本、选区与撤销历史；返回 false
+// 按正常粘贴插入。上游 onPaste 是事件回调、需 preventDefault 才阻止插入；
+// 本地用 bool 返回值表达同一语义。fn 为 nil 时不挂 OnPaste。未传/传 nil 保持
+// 默认行为（空剪贴板不启用 Paste 命令）；传入非 nil 后 MyGo 即使剪贴板为空也
+// 允许 Edit › Paste 并调用 fn("")。
+func InputOnPaste(fn func(text string) bool) InputOption {
+	return func(c *inputConfig) { c.onPaste = fn }
+}
+
 // Input 受控单行输入框（值由信号绑定）：
 //
 //	text := ui.NewSignal("")
@@ -150,6 +216,24 @@ func Input(value *ui.Signal[string], opts ...InputOption) ui.Element {
 		}
 		if cfg.maxLen > 0 {
 			field.MaxLength(cfg.maxLen)
+		}
+		if cfg.keyboardSet {
+			field.Keyboard(cfg.keyboard)
+		}
+		if cfg.returnKeySet {
+			field.ReturnKey(cfg.returnKey)
+		}
+		if cfg.capitalizeSet {
+			field.Capitalize(cfg.capitalize)
+		}
+		if cfg.autocorrectSet {
+			field.Autocorrect(cfg.autocorrect)
+		}
+		if cfg.autofillSet {
+			field.Autofill(cfg.autofill)
+		}
+		if cfg.onPaste != nil {
+			field.OnPaste(cfg.onPaste)
 		}
 		if cfg.onChange != nil {
 			field.OnChange(cfg.onChange)
@@ -268,21 +352,32 @@ func Input(value *ui.Signal[string], opts ...InputOption) ui.Element {
 type TextAreaOption func(*textAreaConfig)
 
 type textAreaConfig struct {
-	placeholder string
-	disabled    bool
-	onChange    func()
-	autoFocus   bool
-	onFocus     func()
-	onBlur      func()
-	onEnter     func()
-	rows        int
-	autoSize    bool
-	minRows     int
-	maxRows     int
-	readOnly    bool
-	maxLen      int
-	showCount   bool
-	label       string
+	placeholder    string
+	disabled       bool
+	onChange       func()
+	autoFocus      bool
+	onFocus        func()
+	onBlur         func()
+	onEnter        func()
+	rows           int
+	autoSize       bool
+	minRows        int
+	maxRows        int
+	readOnly       bool
+	maxLen         int
+	showCount      bool
+	label          string
+	keyboard       ui.KeyboardKind
+	keyboardSet    bool
+	returnKey      ui.ReturnKeyKind
+	returnKeySet   bool
+	capitalize     ui.CapitalizeKind
+	capitalizeSet  bool
+	autocorrect    bool
+	autocorrectSet bool
+	autofill       ui.AutofillKind
+	autofillSet    bool
+	onPaste        func(text string) bool
 }
 
 // TextAreaPlaceholder 占位文案。
@@ -359,6 +454,60 @@ func TextAreaAriaLabel(label string) TextAreaOption {
 	return func(c *textAreaConfig) { c.label = label }
 }
 
+// TextAreaKeyboard 软键盘布局（映射到 MyGo TextAreaElement.Keyboard，能力同
+// InputKeyboard）。收 ui.KeyboardKind：KeyboardEmail/Number/Decimal/Phone/URL/
+// Search/ASCII 等；KeyboardDefault 不指定布局。上游 TextAreaProps 未暴露
+// inputMode，这里作为本地加法 Option 直接透传 MyGo 能力。未传不调用 Keyboard，
+// 保持 MyGo 默认；不改输入、换行、焦点或外观。
+func TextAreaKeyboard(k ui.KeyboardKind) TextAreaOption {
+	return func(c *textAreaConfig) { c.keyboard, c.keyboardSet = k, true }
+}
+
+// TextAreaReturnKey 软键盘回车键文案（对应 antd-mobile TextArea enterKeyHint，
+// 映射到 MyGo TextAreaElement.ReturnKey）。收 ui.ReturnKeyKind：ReturnDone/Go/
+// Next/Search/Send；ReturnDefault 不指定文案。上游 'enter'/'previous' 在 MyGo
+// 无对应常量，可用 ReturnDefault 回落。只改软键盘文案，Enter 仍按 MyGo 换行，
+// 不改变 TextAreaOnEnterPress/OnSubmit 行为。未传保持 MyGo 默认（ReturnDefault）。
+func TextAreaReturnKey(k ui.ReturnKeyKind) TextAreaOption {
+	return func(c *textAreaConfig) { c.returnKey, c.returnKeySet = k, true }
+}
+
+// TextAreaCapitalize 键入时自动大写规则（映射到 MyGo TextAreaElement.Capitalize，
+// 能力同 InputCapitalize）。收 ui.CapitalizeKind：CapitalizeNone/Words/Sentences/
+// Characters/Default。上游 TextAreaProps 未暴露 autoCapitalize，这里作为本地加法
+// Option 透传 MyGo 能力。未传不调用 Capitalize，保持 MyGo 默认。
+func TextAreaCapitalize(k ui.CapitalizeKind) TextAreaOption {
+	return func(c *textAreaConfig) { c.capitalize, c.capitalizeSet = k, true }
+}
+
+// TextAreaAutocorrect 是否开启软键盘自动纠错（映射到 MyGo
+// TextAreaElement.Autocorrect(b)，能力同 InputAutocorrect）：true 为
+// AutocorrectOn，false 为 AutocorrectOff。上游 TextAreaProps 未暴露 autoCorrect，
+// 这里作为本地加法 Option 透传 MyGo 能力。未传不调用 Autocorrect，保持 MyGo
+// 默认（AutocorrectDefault）。
+func TextAreaAutocorrect(b bool) TextAreaOption {
+	return func(c *textAreaConfig) { c.autocorrect, c.autocorrectSet = b, true }
+}
+
+// TextAreaAutofill 系统自动填充建议（antd-mobile TextArea autoComplete 的本地
+// 近似，映射到 MyGo TextAreaElement.Autofill）。收 ui.AutofillKind：
+// AutofillUsername/Password/NewPassword/OneTimeCode/Email/Name/Phone/Address/
+// PostalCode/CreditCard；AutofillNone 不给提示。上游 HTML autoComplete token
+// 与 MyGo 自动填充枚举语义不完全相同，因此不按字符串透传；未传保持 MyGo 默认。
+func TextAreaAutofill(k ui.AutofillKind) TextAreaOption {
+	return func(c *textAreaConfig) { c.autofill, c.autofillSet = k, true }
+}
+
+// TextAreaOnPaste 在粘贴插入前观察/接管粘贴文本（映射到 MyGo
+// TextAreaElement.OnPaste，语义同 InputOnPaste）。text 为剪贴板文本（空剪贴板
+// 传 ""）；返回 true 表示已接管（不改文本、选区与撤销历史），false 按正常粘贴
+// 插入。上游 TextAreaProps 未暴露 onPaste，这里作为本地加法 Option 透传 MyGo
+// 能力。fn 为 nil 时不挂 OnPaste；未传/传 nil 保持默认行为，传入非 nil 后
+// MyGo 即使剪贴板为空也允许 Edit › Paste 并调用 fn("")。
+func TextAreaOnPaste(fn func(text string) bool) TextAreaOption {
+	return func(c *textAreaConfig) { c.onPaste = fn }
+}
+
 // TextArea 受控多行输入框：
 //
 //	text := ui.NewSignal("")
@@ -431,6 +580,24 @@ func TextArea(value *ui.Signal[string], opts ...TextAreaOption) ui.Element {
 		}
 		if cfg.maxLen > 0 {
 			field.MaxLength(cfg.maxLen)
+		}
+		if cfg.keyboardSet {
+			field.Keyboard(cfg.keyboard)
+		}
+		if cfg.returnKeySet {
+			field.ReturnKey(cfg.returnKey)
+		}
+		if cfg.capitalizeSet {
+			field.Capitalize(cfg.capitalize)
+		}
+		if cfg.autocorrectSet {
+			field.Autocorrect(cfg.autocorrect)
+		}
+		if cfg.autofillSet {
+			field.Autofill(cfg.autofill)
+		}
+		if cfg.onPaste != nil {
+			field.OnPaste(cfg.onPaste)
 		}
 		if cfg.onChange != nil {
 			field.OnChange(cfg.onChange)
@@ -517,6 +684,7 @@ type searchBarConfig struct {
 	clearOnCancel    bool
 	cancelText       string
 	maxLen           int
+	returnKey        ui.ReturnKeyKind
 }
 
 // SearchBarPlaceholder 占位文案。
@@ -529,6 +697,16 @@ func SearchBarPlaceholder(text string) SearchBarOption {
 // 清除/取消/OnChange/OnSubmit/图标/焦点或静态视觉。
 func SearchBarMaxLength(n int) SearchBarOption {
 	return func(c *searchBarConfig) { c.maxLen = n }
+}
+
+// SearchBarReturnKey 覆盖搜索框软键盘回车键文案（默认 ui.ReturnSearch）。
+// antd-mobile SearchBar 未暴露 enterKeyHint 等输入法 props，但内部固定给
+// Input 传 enterKeyHint: 'search'；本地据此默认设置 MyGo
+// TextInputElement.ReturnKey(ui.ReturnSearch)，本选项只提供显式覆盖（如
+// ReturnSend/ReturnDone；ReturnDefault 还原 MyGo 默认）。只改软键盘 Traits，
+// 不改搜索图标/占位/清除取消按钮/布局、OnSearch 提交或失焦、OnFocus/OnBlur。
+func SearchBarReturnKey(k ui.ReturnKeyKind) SearchBarOption {
+	return func(c *searchBarConfig) { c.returnKey = k }
 }
 
 // SearchBarOnChange 输入变化回调。
@@ -651,7 +829,7 @@ func SearchBar(query *ui.Signal[string], opts ...SearchBarOption) ui.Element {
 	if query == nil {
 		panic("antmobile.SearchBar: query signal must not be nil")
 	}
-	cfg := searchBarConfig{clearable: true, clearOnCancel: true, showSearchIcon: true}
+	cfg := searchBarConfig{clearable: true, clearOnCancel: true, showSearchIcon: true, returnKey: ui.ReturnSearch}
 	for _, o := range opts {
 		if o != nil {
 			o(&cfg)
@@ -709,6 +887,10 @@ func SearchBar(query *ui.Signal[string], opts ...SearchBarOption) ui.Element {
 			if cfg.autoFocus {
 				field.AutoFocus()
 			}
+			// antd-mobile SearchBar 内部固定 enterKeyHint: 'search'
+			//（search-bar.js:105）；本地默认透传为 MyGo ReturnSearch，
+			// 可用 SearchBarReturnKey 显式覆盖。
+			field.ReturnKey(cfg.returnKey)
 			field.Placeholder(loc().Search)
 			if cfg.placeholder != "" {
 				field.Placeholder(cfg.placeholder)
