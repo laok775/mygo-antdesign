@@ -495,12 +495,15 @@ func TestUIUXMobileSliderMarksClampAndIgnore(t *testing.T) {
 	}
 }
 
-// SliderTicks keeps its step-based dots and marks add a separate text row;
-// marks never alter snapping/step/keyboard/a11y semantics.
-func TestUIUXMobileSliderMarksTicksCoexistAndNoInteraction(t *testing.T) {
+// With valid marks, SliderTicks draws its dots at the mark keys instead of the
+// step positions (upstream slider.js: pointList is the marks keys), and marks
+// replace Step as the pointer/keyboard snapping candidates. The marks text row
+// and callback rules (OnChange only on real changes, OnAfterChange once on
+// release) stay unchanged.
+func TestUIUXMobileSliderMarksTicksCoexistAndSnap(t *testing.T) {
 	light := Light()
 	changes, after := 0, 0
-	sig := ui.NewSignal(10.0)
+	sig := ui.NewSignal(0.0)
 	tt := ui.NewTester(func() {
 		Apply(Light())
 		Slider(sig, SliderRange(0, 20), SliderStep(5), SliderTicks(true),
@@ -516,18 +519,25 @@ func TestUIUXMobileSliderMarksTicksCoexistAndNoInteraction(t *testing.T) {
 	if !ok || r.H != 50 {
 		t.Fatalf("marks+ticks 应为高 50: r=%+v ok=%v", r, ok)
 	}
-	// Old tick dots stay on the track at their step positions.
-	for _, x := range []int{14, 82, 150} {
-		if !exactPixel(tt.Image(), x, 12, light.Primary) {
-			t.Fatalf("值 10 时激活刻度 x=%d 应为 Primary: %+v", x, tt.Image().RGBAAt(x, 12))
+	x0, w := r.X+14, r.W-28
+	trackY := r.Y + 5 + 8
+	// Check the tick dot band above the track (y=trackY-1), where only dots
+	// have fill: with marks 0/10/20 the three dots are at 0%, 50%, 100% of the
+	// track; step positions 10%/90% (5, 15) must have no dot.
+	tickHas := func(frac float32, c s.Color) bool {
+		cx := x0 + w*frac
+		return scanBox(tt.Image(), ui.Rect{X: cx - 4, Y: trackY - 1, W: 8, H: 1},
+			func(p color.RGBA) bool { return p == colorRGBA(c) }).n > 0
+	}
+	for _, frac := range []float32{0.1, 0.3, 0.9} {
+		if tickHas(frac, light.Primary) || tickHas(frac, light.FillContent) {
+			t.Fatalf("marks 有效时刻度点不应再按 step 画在 %.0f%%", frac*100)
 		}
 	}
-	for _, x := range []int{218, 286} {
-		if !exactPixel(tt.Image(), x, 12, light.FillContent) {
-			t.Fatalf("值 10 时未激活刻度 x=%d 应为 FillContent: %+v", x, tt.Image().RGBAAt(x, 12))
-		}
+	if !tickHas(0, light.Primary) || !tickHas(0.5, light.FillContent) || !tickHas(1, light.FillContent) {
+		t.Fatal("值 0 时 marks 键上的刻度点应为 0=激活、10/20=未激活")
 	}
-	// Marks are below, active 0/10 use Primary and inactive 20 uses Text.
+	// Marks are below: active 0 uses Primary, inactive 10/20 use Text.
 	box0 := markBoxAt(tt.Image(), r, 14+markLabelWidth(t, "0", r.W-28)/2, 12)
 	box20 := markBoxAt(tt.Image(), r, 286-markLabelWidth(t, "20", r.W-28)/2, 14)
 	if box0.n == 0 || countExact(tt.Image(), ui.Rect{X: float32(box0.x0), Y: r.Y + 36, W: float32(box0.x1 - box0.x0 + 1), H: 14}, light.Primary) == 0 {
@@ -537,52 +547,78 @@ func TestUIUXMobileSliderMarksTicksCoexistAndNoInteraction(t *testing.T) {
 		t.Fatal("非激活 mark 20 应为 Text")
 	}
 
-	// Clicking 35% of the track: step 5 snaps 7 -> 5, whereas snapping to the
-	// nearest mark would give 10. Marks do not take over interaction.
-	tt.ClickAt(ui.Point{X: r.X + 14 + (r.W-28)*0.35, Y: r.Y + 18})
-	if sig.Get() != 5 || after != 1 || changes == 0 {
-		t.Fatalf("点击 35%% 应按 step 吸附到 5 并回调: v=%v after=%d changes=%d", sig.Get(), after, changes)
+	// Click 35% of the track: 7 snaps to the nearest mark 10 (not step 5).
+	tt.ClickAt(ui.Point{X: x0 + w*0.35, Y: r.Y + 18})
+	if sig.Get() != 10 || after != 1 || changes != 1 {
+		t.Fatalf("点击 35%% 应吸附到最近的 mark 10: v=%v after=%d changes=%d", sig.Get(), after, changes)
 	}
-	if !exactPixel(tt.Image(), 82, 12, light.Primary) || !exactPixel(tt.Image(), 150, 12, light.FillContent) {
-		t.Fatalf("值 5 时刻度 5 应激活、10 应未激活: p5=%+v p10=%+v", tt.Image().RGBAAt(82, 12), tt.Image().RGBAAt(150, 12))
+	if !tickHas(0, light.Primary) || !tickHas(0.5, light.Primary) || !tickHas(1, light.FillContent) {
+		t.Fatal("值 10 时 marks 键上的刻度点应为 0/10 激活、20 未激活")
 	}
-	// mark 10 becomes inactive, the 0 mark stays active.
-	if n := countExact(tt.Image(), ui.Rect{X: 144, Y: r.Y + 36, W: 12, H: 14}, light.Primary); n != 0 {
-		t.Fatalf("值 5 时 mark 10 不应仍为 Primary: %d", n)
+	// mark 10 becomes active, the 0 mark stays active, 20 stays inactive.
+	if countExact(tt.Image(), ui.Rect{X: 144, Y: r.Y + 36, W: 12, H: 14}, light.Primary) == 0 {
+		t.Fatal("值 10 时 mark 10 应变为 Primary")
+	}
+	if countExact(tt.Image(), ui.Rect{X: 144, Y: r.Y + 36, W: 12, H: 14}, light.Text) != 0 {
+		t.Fatal("值 10 时 mark 10 不应仍为 Text")
+	}
+	// Clicking between 10 and 20 (45% = 9) stays at mark 10: OnChange does not
+	// fire again, OnAfterChange fires once per release.
+	tt.ClickAt(ui.Point{X: x0 + w*0.45, Y: r.Y + 18})
+	if sig.Get() != 10 || changes != 1 || after != 2 {
+		t.Fatalf("点击 45%% 应仍为 mark 10 且仅 after 增一: v=%v changes=%d after=%d", sig.Get(), changes, after)
 	}
 
 	if err := tt.Focus("刻度标注"); err != nil {
 		t.Fatalf("聚焦失败: %v", err)
 	}
 	tt.Key(0, ui.KeyRight)
-	if sig.Get() != 10 || after != 1 {
-		t.Fatalf("键盘 Right 应按 step 到 10 且不触发 after: v=%v after=%d", sig.Get(), after)
+	if sig.Get() != 20 || changes != 2 || after != 2 {
+		t.Fatalf("键盘 Right 应到下一个 mark 20 且不触发 after: v=%v changes=%d after=%d", sig.Get(), changes, after)
 	}
-	if n := countExact(tt.Image(), ui.Rect{X: 144, Y: r.Y + 36, W: 12, H: 14}, light.Primary); n == 0 {
-		t.Fatal("值 10 时 mark 10 应变为 Primary")
+	tt.Frame()
+	if !tickHas(0.5, light.Primary) || !tickHas(1, light.Primary) {
+		t.Fatal("值 20 时 marks 键上的刻度点应全部激活")
 	}
 	tt.Key(0, ui.KeyRight)
-	if sig.Get() != 15 {
-		t.Fatalf("再 Right 应到 15（不是跳到 mark 20）: %v", sig.Get())
+	if sig.Get() != 20 || changes != 2 {
+		t.Fatalf("在最后 mark 20 再 Right 应停住且不再回调: v=%v changes=%d", sig.Get(), changes)
+	}
+	tt.Key(0, ui.KeyLeft)
+	if sig.Get() != 10 || changes != 3 {
+		t.Fatalf("Left 应回到前一个 mark 10: v=%v changes=%d", sig.Get(), changes)
 	}
 	tt.Key(0, ui.KeyHome)
 	tt.Frame()
-	if sig.Get() != 0 || countExact(tt.Image(), ui.Rect{X: 144, Y: r.Y + 36, W: 12, H: 14}, light.Primary) != 0 {
-		t.Fatalf("Home 应回 0 且 mark 10 非激活: v=%v", sig.Get())
+	if sig.Get() != 0 || changes != 4 || countExact(tt.Image(), ui.Rect{X: 144, Y: r.Y + 36, W: 12, H: 14}, light.Primary) != 0 {
+		t.Fatalf("Home 应到首个 mark 0 且 mark 10 非激活: v=%v changes=%d", sig.Get(), changes)
 	}
 	tt.Key(0, ui.KeyEnd)
 	tt.Frame()
-	if sig.Get() != 20 || after != 1 {
-		t.Fatalf("End 应到 20 且不触发 after: v=%v after=%d", sig.Get(), after)
+	if sig.Get() != 20 || changes != 5 || after != 2 {
+		t.Fatalf("End 应到末个 mark 20 且不触发 after: v=%v changes=%d after=%d", sig.Get(), changes, after)
 	}
 	if countExact(tt.Image(), ui.Rect{X: 264, Y: r.Y + 36, W: 22, H: 14}, light.Primary) == 0 {
 		t.Fatal("值 20 时 mark 20 应变为 Primary")
 	}
+	tt.Key(0, ui.KeyUp)
+	if sig.Get() != 20 || changes != 5 {
+		t.Fatalf("末 mark 再 Up 应停住: v=%v changes=%d", sig.Get(), changes)
+	}
+	tt.Key(0, ui.KeyDown)
+	if sig.Get() != 10 || changes != 6 {
+		t.Fatalf("Down 应到前一个 mark 10: v=%v changes=%d", sig.Get(), changes)
+	}
+	tt.Key(0, ui.KeyLeft)
+	if sig.Get() != 0 || changes != 7 || after != 2 {
+		t.Fatalf("Left 应到首个 mark 0 且键盘不改 after: v=%v changes=%d after=%d", sig.Get(), changes, after)
+	}
 
-	// Marks are drawing only: no text nodes and no accessibility nodes; the
-	// slider exposes the same role/range/value as before.
+	// Marks are still self-drawn text only: no text nodes are added, and the
+	// slider exposes the same role/range/step/focusable metadata (only Now
+	// follows the new value).
 	info, ok := tt.AccessByRole(ui.RoleSlider, "刻度标注")
-	if !ok || info.Now != 20 || info.Min != 0 || info.Max != 20 || info.Step != 5 || !info.Focusable {
+	if !ok || info.Now != 0 || info.Min != 0 || info.Max != 20 || info.Step != 5 || !info.Focusable {
 		t.Fatalf("marks 不应改变 slider 无障碍语义: ok=%v info=%+v", ok, info)
 	}
 	for _, txt := range tt.Texts() {
@@ -1007,12 +1043,16 @@ func TestUIUXMobileSliderPopoverOffByDefaultAndDisabled(t *testing.T) {
 	}
 }
 
-// Resident popover shows from the first frame (implying popover), follows
-// keyboard/program changes, clamps at both ends, works when disabled and
-// together with marks, never changes layout height, and schedules no timers.
+// Resident popover only controls whether an enabled popover bubble stays
+// visible: it does not create one by itself. Only SliderPopover(true) enables
+// the bubble (upstream thumb.js renderPopoverContent), so resident alone or
+// popover(false)+resident(true) produce no bubble. With both true, the bubble
+// shows from the first frame, follows keyboard/program changes, clamps at both
+// ends, works when disabled and together with marks, never changes layout
+// height, and schedules no timers.
 func TestUIUXMobileSliderResidentPopover(t *testing.T) {
 	sig, refSig := ui.NewSignal(25.0), ui.NewSignal(25.0)
-	main, r := newHeadroomSlider(t, sig, SliderResidentPopover(true))
+	main, r := newHeadroomSlider(t, sig, SliderPopover(true), SliderResidentPopover(true))
 	ref, _ := newHeadroomSlider(t, refSig)
 	if r.H != 29 {
 		t.Fatalf("常驻气泡不应撑高控件: H=%v", r.H)
@@ -1021,11 +1061,35 @@ func TestUIUXMobileSliderResidentPopover(t *testing.T) {
 	if main.Timers() != 0 || ref.Timers() != 0 {
 		t.Fatal("常驻气泡不应创建 timer")
 	}
-	// SliderResidentPopover(true) implies the bubble even with Popover(false).
-	sig2 := ui.NewSignal(25.0)
-	explicitFalse, _ := newHeadroomSlider(t, sig2, SliderPopover(false), SliderResidentPopover(true))
-	if !pixelsEqual(explicitFalse.Image(), main.Image()) {
-		t.Fatal("SliderResidentPopover(true) 应隐含启用气泡（即使 SliderPopover(false)）")
+	// Resident alone, popover(false)+resident(true), and a formatter with
+	// resident(true) but no popover(true) all stay identical to the default
+	// bubble-less image (no content node, so no bubble).
+	for _, tc := range []struct {
+		name string
+		opts []SliderOption
+	}{
+		{"resident-alone", []SliderOption{SliderResidentPopover(true)}},
+		{"resident-with-popover-false", []SliderOption{SliderPopover(false), SliderResidentPopover(true)}},
+		{"resident-with-format-no-popover", []SliderOption{
+			SliderResidentPopover(true),
+			SliderPopoverFormat(func(float64) string { return "formatted" }),
+		}},
+		{"format-alone", []SliderOption{
+			SliderPopoverFormat(func(float64) string { return "formatted" }),
+		}},
+	} {
+		aloneSig := ui.NewSignal(25.0)
+		alone, ar := newHeadroomSlider(t, aloneSig, tc.opts...)
+		if !pixelsEqual(alone.Image(), ref.Image()) {
+			t.Fatalf("%s: resident/format 不应单独启用气泡，应与默认整图一致", tc.name)
+		}
+		above := ui.Rect{X: 0, Y: 0, W: 300, H: ar.Y}
+		if scanBox(alone.Image(), above, isDarkBubble).n != 0 {
+			t.Fatalf("%s: 不应出现深色气泡", tc.name)
+		}
+		if alone.Timers() != 0 {
+			t.Fatalf("%s: 不应创建 timer", tc.name)
+		}
 	}
 
 	// Keyboard follow.
@@ -1067,7 +1131,7 @@ func TestUIUXMobileSliderResidentPopover(t *testing.T) {
 
 	// Pointer still works and the resident bubble stays visible throughout.
 	after := 0
-	mainAfter, _ := newHeadroomSlider(t, ui.NewSignal(100.0), SliderResidentPopover(true), SliderOnAfterChange(func() { after++ }))
+	mainAfter, _ := newHeadroomSlider(t, ui.NewSignal(100.0), SliderPopover(true), SliderResidentPopover(true), SliderOnAfterChange(func() { after++ }))
 	refAfter, _ := newHeadroomSlider(t, ui.NewSignal(100.0))
 	x0, w := r.X+14, r.W-28
 	pStart := ui.Point{X: x0 + w, Y: r.Y + 18}
@@ -1096,7 +1160,7 @@ func TestUIUXMobileSliderResidentPopover(t *testing.T) {
 	// Disabled + resident: bubble still shows (upstream visible = resident ||
 	// dragging), pointer cannot change value.
 	dsig, drefSig := ui.NewSignal(25.0), ui.NewSignal(25.0)
-	dmain, dr := newHeadroomSlider(t, dsig, SliderDisabled(true), SliderResidentPopover(true))
+	dmain, dr := newHeadroomSlider(t, dsig, SliderDisabled(true), SliderPopover(true), SliderResidentPopover(true))
 	dref, _ := newHeadroomSlider(t, drefSig, SliderDisabled(true))
 	dx0, dw := dr.X+14, dr.W-28
 	assertBubbleDiff(t, dmain.Image(), dref.Image(), dr, "25", 0.25, "resident-disabled")
@@ -1118,7 +1182,7 @@ func TestUIUXMobileSliderResidentPopover(t *testing.T) {
 	// whole control.
 	msig, mrefSig := ui.NewSignal(10.0), ui.NewSignal(10.0)
 	marks := map[float64]string{0: "0", 10: "10", 20: "20"}
-	mmain, mr := newHeadroomSlider(t, msig, SliderRange(0, 20), SliderStep(5), SliderMarks(marks), SliderResidentPopover(true))
+	mmain, mr := newHeadroomSlider(t, msig, SliderRange(0, 20), SliderStep(5), SliderMarks(marks), SliderPopover(true), SliderResidentPopover(true))
 	mref, _ := newHeadroomSlider(t, mrefSig, SliderRange(0, 20), SliderStep(5), SliderMarks(marks))
 	if mr.H != 50 {
 		t.Fatalf("marks+resident 高度应为 50: %+v", mr)
@@ -1140,10 +1204,10 @@ func TestUIUXMobileSliderPopoverFormat(t *testing.T) {
 	}
 	// Format returning the default text is pixel-identical to the default.
 	sigDef, sigFmt, sigNil := ui.NewSignal(10.5), ui.NewSignal(10.5), ui.NewSignal(10.5)
-	defTT, _ := newHeadroomSlider(t, sigDef, SliderRange(0, 20), SliderStep(0.5), SliderResidentPopover(true))
-	fmtTT, _ := newHeadroomSlider(t, sigFmt, SliderRange(0, 20), SliderStep(0.5), SliderResidentPopover(true),
+	defTT, _ := newHeadroomSlider(t, sigDef, SliderRange(0, 20), SliderStep(0.5), SliderPopover(true), SliderResidentPopover(true))
+	fmtTT, _ := newHeadroomSlider(t, sigFmt, SliderRange(0, 20), SliderStep(0.5), SliderPopover(true), SliderResidentPopover(true),
 		SliderPopoverFormat(func(v float64) string { return formatStepper(v) }))
-	nilTT, _ := newHeadroomSlider(t, sigNil, SliderRange(0, 20), SliderStep(0.5), SliderResidentPopover(true), SliderPopoverFormat(nil))
+	nilTT, _ := newHeadroomSlider(t, sigNil, SliderRange(0, 20), SliderStep(0.5), SliderPopover(true), SliderResidentPopover(true), SliderPopoverFormat(nil))
 	if !pixelsEqual(defTT.Image(), fmtTT.Image()) {
 		t.Fatal("SliderPopoverFormat(formatStepper) 应与默认格式逐像素一致")
 	}
@@ -1154,7 +1218,7 @@ func TestUIUXMobileSliderPopoverFormat(t *testing.T) {
 	// Custom format changes the bubble text and width.
 	sig, refSig := ui.NewSignal(25.0), ui.NewSignal(25.0)
 	fmtFn := func(v float64) string { return fmt.Sprintf("%.1f pts", v) }
-	main, r := newHeadroomSlider(t, sig, SliderResidentPopover(true), SliderPopoverFormat(fmtFn))
+	main, r := newHeadroomSlider(t, sig, SliderPopover(true), SliderResidentPopover(true), SliderPopoverFormat(fmtFn))
 	ref, _ := newHeadroomSlider(t, refSig)
 	d := assertBubbleDiff(t, main.Image(), ref.Image(), r, "25.0 pts", 0.25, "format-custom")
 	gDef := expectedBubble(t, r, "25", 0.25)
@@ -1169,7 +1233,7 @@ func TestUIUXMobileSliderPopoverFormat(t *testing.T) {
 
 	// Empty formatted text still draws a minimum-width bubble (32px).
 	esig := ui.NewSignal(25.0)
-	empty, er := newHeadroomSlider(t, esig, SliderResidentPopover(true), SliderPopoverFormat(func(float64) string { return "" }))
+	empty, er := newHeadroomSlider(t, esig, SliderPopover(true), SliderResidentPopover(true), SliderPopoverFormat(func(float64) string { return "" }))
 	eref, _ := newHeadroomSlider(t, ui.NewSignal(25.0))
 	ge := expectedBubble(t, er, "", 0.25)
 	de := assertBubbleDiff(t, empty.Image(), eref.Image(), er, "", 0.25, "format-empty")
@@ -1182,7 +1246,7 @@ func TestUIUXMobileSliderPopoverFormat(t *testing.T) {
 
 	// Extremely long formatted text stays single-line and within the control.
 	lsig := ui.NewSignal(25.0)
-	longFmt, lr := newHeadroomSlider(t, lsig, SliderResidentPopover(true),
+	longFmt, lr := newHeadroomSlider(t, lsig, SliderPopover(true), SliderResidentPopover(true),
 		SliderPopoverFormat(func(float64) string { return strings.Repeat("W", 200) }))
 	lref, _ := newHeadroomSlider(t, ui.NewSignal(25.0))
 	ld := diffBox(longFmt.Image(), lref.Image())
@@ -1210,13 +1274,14 @@ func TestUIUXMobileSliderPopoverNonBlockingAndA11y(t *testing.T) {
 	light := Light()
 	sig := ui.NewSignal(25.0)
 	marks := map[float64]string{0: "MARK-ZERO", 100: "MARK-HUNDRED"}
-	ref, _ := newHeadroomSlider(t, ui.NewSignal(70.0), SliderRange(0, 100), SliderStep(1), SliderMarks(marks))
+	refSig := ui.NewSignal(100.0)
+	ref, _ := newHeadroomSlider(t, refSig, SliderRange(0, 100), SliderStep(1), SliderMarks(marks))
 	clicks := 0
 	tt := ui.NewTester(func() {
 		Apply(Light())
 		ui.Box().Style(s.Height(100), s.Width(300), s.Background(light.Background)).OnClick(func() { clicks++ })
 		Slider(sig, SliderRange(0, 100), SliderStep(1), SliderAriaLabel("气泡滑块"),
-			SliderMarks(marks), SliderResidentPopover(true))
+			SliderMarks(marks), SliderPopover(true), SliderResidentPopover(true))
 	}, 300, 220)
 	defer tt.Close()
 	tt.Frame()
@@ -1236,33 +1301,50 @@ func TestUIUXMobileSliderPopoverNonBlockingAndA11y(t *testing.T) {
 	if sig.Get() != 25 {
 		t.Fatalf("点击气泡不应改滑块值: %v", sig.Get())
 	}
-	// The slider still owns its track clicks, and the bubble follows.
+	// The slider still owns its track clicks, and the bubble follows. With
+	// marks 0/100, pressing 70% snaps to the nearest mark 100 (not step 70).
 	x0, w := r.X+14, r.W-28
 	tt.ClickAt(ui.Point{X: x0 + w*0.7, Y: r.Y + 18})
-	if sig.Get() != 70 || clicks != 1 {
-		t.Fatalf("点击轨道应改值为 70 且不触到底层 Box: sig=%v clicks=%d", sig.Get(), clicks)
+	if sig.Get() != 100 || clicks != 1 {
+		t.Fatalf("点击轨道 70%% 应吸附到 mark 100 且不触到底层 Box: sig=%v clicks=%d", sig.Get(), clicks)
 	}
-	assertBubbleDiff(t, tt.Image(), ref.Image(), r, "70", 0.7, "nonblocking-after-click")
+	assertBubbleDiff(t, tt.Image(), ref.Image(), r, "100", 1, "nonblocking-after-click")
 	tt.Frame()
 	info, ok := tt.AccessByRole(ui.RoleSlider, "气泡滑块")
-	if !ok || info.Now != 70 || info.Min != 0 || info.Max != 100 || info.Step != 1 || !info.Focusable {
+	if !ok || info.Now != 100 || info.Min != 0 || info.Max != 100 || info.Step != 1 || !info.Focusable {
 		t.Fatalf("marks/popover 不应改变 slider 语义: ok=%v info=%+v", ok, info)
 	}
 	for _, txt := range tt.Texts() {
-		if strings.Contains(txt, "MARK-") || txt == "25" || txt == "70" {
+		if strings.Contains(txt, "MARK-") || txt == "25" || txt == "100" {
 			t.Fatalf("marks/气泡文字不应作为文本节点暴露给读屏: %q", txt)
 		}
 	}
 	if tt.Timers() != 0 {
 		t.Fatal("常驻气泡不应创建 timer")
 	}
-	// Keyboard still works with marks+resident and the bubble follows.
+	// Keyboard moves among mark keys with marks+resident, and the bubble
+	// follows: at mark 100 Right stays, Left goes to the previous mark 0.
 	if err := tt.Focus("气泡滑块"); err != nil {
 		t.Fatalf("聚焦失败: %v", err)
 	}
+	if err := ref.Focus("气泡滑块"); err != nil {
+		t.Fatalf("聚焦参考失败: %v", err)
+	}
 	tt.Key(0, ui.KeyRight)
-	if sig.Get() != 71 {
-		t.Fatalf("键盘 Right 应到 71: %v", sig.Get())
+	if sig.Get() != 100 {
+		t.Fatalf("末 mark 100 再 Right 应停住: %v", sig.Get())
+	}
+	tt.Key(0, ui.KeyLeft)
+	if sig.Get() != 0 {
+		t.Fatalf("键盘 Left 应到前一个 mark 0: %v", sig.Get())
+	}
+	tt.Frame()
+	refSig.Set(0)
+	ref.Frame()
+	assertBubbleDiff(t, tt.Image(), ref.Image(), r, "0", 0, "nonblocking-keyboard-left")
+	tt.Key(0, ui.KeyRight)
+	if sig.Get() != 100 {
+		t.Fatalf("键盘 Right 应回到 mark 100: %v", sig.Get())
 	}
 	if tt.Timers() != 0 {
 		t.Fatal("键盘改值不应创建 timer")

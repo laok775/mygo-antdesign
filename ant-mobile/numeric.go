@@ -352,7 +352,10 @@ func SliderRange(lo, hi float64) SliderOption {
 	return func(c *sliderConfig) { c.lo, c.hi, c.hasRange = lo, hi, true }
 }
 
-// SliderStep 步长（默认 1，与 antd-mobile 一致；0 = 连续）。
+// SliderStep 步长（默认 1，与 antd-mobile 一致；0 = 连续）。无有效
+// SliderMarks 时按步长吸附（0 为连续），并作为读屏 Step（>0 时）；
+// 存在有效 marks 时按上游 pointList 语义由 marks 键替换取值点，Step
+// 不再参与吸附/键盘取值（>0 时仍作为读屏 Step 元数据）。
 func SliderStep(step float64) SliderOption { return func(c *sliderConfig) { c.step = step } }
 
 // SliderDisabled 禁用。
@@ -374,8 +377,12 @@ func SliderOnAfterChange(fn func()) SliderOption {
 func SliderAriaLabel(label string) SliderOption { return func(c *sliderConfig) { c.label = label } }
 
 // SliderTicks 显示轨道刻度点（antd-mobile Slider ticks，默认 false）。
-// 点在区间内按步长含端点等距分布；≤当前值的点为 fill 色（默认 Primary），其余为 FillContent。
-// 仅在 step>0、区间有效且点数不超过1001时显示；不改变吸附/拖动/键盘/信号。
+// 无有效 marks 时，点在区间内按步长含端点等距分布；仅在 step>0、区间
+// 有效且点数不超过1001时显示。存在有效 SliderMarks 时按上游 pointList
+// 语义，刻度点改画在 marks 键上（不再按步长分布，由 ticks 开关控制是否
+// 画点）。≤当前值的点为 fill 色（默认 Primary），其余为 FillContent。
+// ticks 本身不改变吸附/拖动/键盘/信号；marks 则按 SliderMarks 的吸附
+// 语义参与取值。
 func SliderTicks(b bool) SliderOption { return func(c *sliderConfig) { c.ticks = b } }
 
 // SliderFillColor 覆盖填充/激活刻度/thumb 图标色（antd-mobile Slider --fill-color，
@@ -421,6 +428,33 @@ func sliderMarksFor(marks map[float64]string, lo, hi float64) []sliderMark {
 	return out
 }
 
+// sliderNearestMark returns the mark nearest to v using antd-mobile's
+// nearest(): candidates are scanned in ascending order and a later candidate
+// replaces the earlier one unless the earlier is strictly closer, so an
+// equidistant value picks the larger mark. marks must be non-empty and sorted.
+func sliderNearestMark(marks []sliderMark, v float64) sliderMark {
+	best := 0
+	for i := 1; i < len(marks); i++ {
+		if math.Abs(marks[best].value-v) < math.Abs(marks[i].value-v) {
+			continue
+		}
+		best = i
+	}
+	return marks[best]
+}
+
+// sliderNearestMarkIndex is sliderNearestMark's index in marks.
+func sliderNearestMarkIndex(marks []sliderMark, v float64) int {
+	best := 0
+	for i := 1; i < len(marks); i++ {
+		if math.Abs(marks[best].value-v) < math.Abs(marks[i].value-v) {
+			continue
+		}
+		best = i
+	}
+	return best
+}
+
 // SliderMarks 在轨道下方绘制关键刻度文字（对应 antd-mobile Slider marks）：
 // 键为取值、值为文案；文字按区间比例居中对齐到轨道，再水平夹在轨道内
 // （两端不溢出控件），过长文案单行省略。区间外键值、空文案与 NaN/±Inf
@@ -429,23 +463,46 @@ func sliderMarksFor(marks map[float64]string, lo, hi float64) []sliderMark {
 // 禁用时整行文字按上游透明度 0.4 绘制。为容纳文字行，存在有效 marks 时
 // 控件高度由 29 增至 50，无 marks 时保持旧高度。
 //
-// 与 SliderTicks 同时使用时两者都画：刻度点仍在轨道上（原步长分布），
-// 标注文字在下方独立一行，互不遮挡。marks 只负责绘制：不改变拖动/点按/
-// 键盘/读屏取值语义，也不新增交互；与上游不同（上游有 marks 时会把吸附
-// 点替换为 marks 键），本地仍遵守 SliderStep 的吸附与步进。读屏不暴露
-// 这些自绘标注。极大 map 最多保留 100 个（按键值升序），见 sliderMarksMax。
-// 不提供自定义标注文字颜色；上游 marks.js 的 -text-active 类在发布 CSS
-// 中没有对应规则，本地按激活态填充色呈现（若需完全无色差可视为本地增强）。
+// 存在有效 marks 时按上游 pointList 语义参与取值（是交互吸附点，不再
+// 只是装饰）：
+//   - 指针点击轨道与拖动以指针位置对应的区间值取最近 marks 键（与上游
+//     getValueByPosition / nearest 一致；等距取较大值；区间夹到 lo..hi
+//     后吸附）。不额外包含 lo/hi 端点：只有 marks 键能作为写回值；只有
+//     1 个 mark 时所有指针位置都取该键。
+//   - 键盘（本地 SliderBase 键盘扩展；上游 slider.js 没有键盘 handler）
+//     在 marks 键之间移动：当前值恰为某 mark 时 ←/↓ 到前一个 mark、
+//     →/↑ 到后一个 mark（到两端停住）；当前值不在 marks 时，方向键先
+//     跳到最近 mark（同上游 nearest，等距取较大值），之后再按键才移到
+//     相邻 mark；Home/End 跳到首个/最后一个 mark（不额外用 lo/hi）。
+//     辅助技术的 increment/decrement 经同方向键路径，每次移动一个 mark。
+//   - SliderStep 在有效 marks 时不再约束取值（marks 键可为非 step 对齐
+//     值）；step=0 时同样按 marks 吸附。>0 的 Step 仍作为读屏 Step 元数据。
+//   - 与 SliderTicks 同时使用时，按上游 slider.js:Ticks.points=pointList，
+//     轨道刻度点画在 marks 键上，而不是 Step 点列；marks 文字仍在下方独立
+//     一行。marks 自身不画轨道点，需 SliderTicks(true) 才显示点。
+//   - 程序 Set 不被吸附：信号保留设定值，thumb/填充/激活态按该值显示
+//     （当前值可不在 marks 上）。OnChange 仅在交互实际改值（新旧值不同）
+//     时触发；OnAfterChange 仍按既有规则在指针释放时一次。禁用时无指针/
+//     键盘交互，marks 仍按 0.4 透明度绘制。
+//
+// 无效 marks（全部被过滤）回退到旧的 Step/键盘/读屏行为与高度 29；sliderMarksFor
+// 最多保留按键值升序的前 100 个。读屏不暴露这些自绘标注，marks 也不改变
+// Slider 既有的 Role/Range/Step/Focusable/Now 元数据。不提供自定义标注文字
+// 颜色；上游 marks.js 的 -text-active 类在发布 CSS 中没有对应规则，本地按
+// 激活态填充色呈现（若需完全无色差可视为本地增强）。
 func SliderMarks(marks map[float64]string) SliderOption {
 	return func(c *sliderConfig) { c.marks = marks }
 }
 
 // SliderPopover 控制拖动/点按数值气泡（对应 antd-mobile Slider popover，
-// 上游默认 false，本地同样默认 false 以保持旧画面）。true 时主指针按下
-// 或拖动期间在 thumb 上方显示当前值气泡，释放或 PointerCancel 隐藏；
-// 在轨道上点按（按下）同样显示，松手隐藏。气泡只在拖动/按下期间出现，
-// 键盘步进与程序 Set 不显示（常驻显示用 SliderResidentPopover）。禁用时
-// 不显示且不改变交互。气泡位于深色（rgba(0,0,0,.75)）圆角 RadiusM + 白字
+// 上游默认 false，本地同样默认 false 以保持旧画面）。只有 true 时气泡
+// 才可能显示；SliderResidentPopover 不能单独启用气泡。true 且未开常驻
+// 时，主指针按下或拖动期间在 thumb 上方显示当前值气泡，释放或 PointerCancel
+// 隐藏；在轨道上点按（按下）同样显示，松手隐藏。气泡只在拖动/按下期间
+// 出现，键盘步进与程序 Set 不显示（常驻显示需同时 SliderPopover(true)
+// 与 SliderResidentPopover(true)）。禁用时不显示且不改变交互（常驻+popover
+// 的禁用组合例外：与上游 visible=residentPopover||dragging 一致，常驻仍
+// 绘制；此时无拖动/改值）。气泡位于深色（rgba(0,0,0,.75)）圆角 RadiusM + 白字
 // + 8px 箭头、无阴影（上游 Slider 的 mode='dark'），水平跟随 thumb 并夹
 // 在控件左右边界内，垂直在 thumb/轨道上方 12px（加 8px 箭头）；纯绘制，
 // 不参与布局、不拦截指针、不改值/事件/OnChange/OnAfterChange，无动画与
@@ -457,20 +514,24 @@ func SliderPopover(b bool) SliderOption {
 	return func(c *sliderConfig) { c.popover = b }
 }
 
-// SliderResidentPopover 让数值气泡常驻显示（对应 antd-mobile Slider
-// residentPopover，上游默认 false）。true 时无论是否交互都显示当前值气泡，
+// SliderResidentPopover 控制数值气泡是否常驻显示（对应 antd-mobile Slider
+// residentPopover，上游默认 false）。它只控制 popover 气泡的显隐，不启用
+// 气泡：与上游 thumb.js 一致，只有 SliderPopover(true) 时才渲染气泡节点；
+// 单独 SliderResidentPopover(true)、或 SliderPopover(false)+Resident(true)
+// 都不显示气泡。同时 SliderPopover(true) 时，无论是否交互都显示当前值气泡，
 // 初始渲染、值变化、键盘步进与程序 Set 都跟随 thumb；禁用时仍显示（同上游
-// visible = residentPopover || dragging）。本地 true 隐含启用气泡（即使未传
-// SliderPopover(true) 或传了 false）；上游还需 popover 为真才有内容节点。
-// 同样纯绘制、无布局占位、不拦截指针、无动画/timer。
+// visible = residentPopover || dragging，禁用不启动拖动但常驻为真）。同样
+// 纯绘制、无布局占位、不拦截指针、无动画/timer。
 func SliderResidentPopover(b bool) SliderOption {
 	return func(c *sliderConfig) { c.residentPopover = b }
 }
 
 // SliderPopoverFormat 覆盖气泡文字格式（对应 antd-mobile popover 函数形式，
-// 本地收 float64 -> string，不支持返回节点）。仅影响气泡文字；nil 恢复默认
-// 格式（同 Stepper：整数省略小数、小数用最短十进制）。返回空串时仍按气泡
-// 最小宽度绘制空白；过长文字单行省略以不超出控件。
+// 本地收 float64 -> string，不支持返回节点，且不单独启用气泡：必须同时
+// SliderPopover(true)（或再配 Resident）才有气泡，单独传 format/nil 不显示
+// 气泡；这是与上游函数形式 popover 会自带内容节点的本地差异）。仅影响
+// 气泡文字；nil 恢复默认格式（同 Stepper：整数省略小数、小数用最短十进制）。
+// 返回空串时仍按气泡最小宽度绘制空白；过长文字单行省略以不超出控件。
 func SliderPopoverFormat(fn func(value float64) string) SliderOption {
 	return func(c *sliderConfig) { c.popoverFormat = fn }
 }
@@ -508,7 +569,15 @@ func Slider(value *ui.Signal[float64], opts ...SliderOption) ui.Element {
 	}
 	marks := sliderMarksFor(cfg.marks, lo, hi)
 	var ticks []sliderTick
-	if cfg.ticks && hi > lo && cfg.step > 0 && !math.IsNaN(hi) && !math.IsInf(hi, 0) && !math.IsNaN(lo) && !math.IsInf(lo, 0) {
+	if len(marks) > 0 {
+		// 上游 pointList：有 marks 时 ticks 也取 marks 键（替换 step 点列）。
+		if cfg.ticks {
+			ticks = make([]sliderTick, 0, len(marks))
+			for _, m := range marks {
+				ticks = append(ticks, sliderTick{value: m.value, pos: m.pos})
+			}
+		}
+	} else if cfg.ticks && hi > lo && cfg.step > 0 && !math.IsNaN(hi) && !math.IsInf(hi, 0) && !math.IsNaN(lo) && !math.IsInf(lo, 0) {
 		count := math.Floor((hi-lo)/cfg.step + 1e-9)
 		if count >= 0 && count <= 1000 {
 			ticks = make([]sliderTick, 0, int(count)+1)
@@ -518,7 +587,90 @@ func Slider(value *ui.Signal[float64], opts ...SliderOption) ui.Element {
 			}
 		}
 	}
-	el := ui.SliderBase(value, lo, hi, ui.SliderOptions{Step: cfg.step})
+	var el ui.Element
+	if len(marks) > 0 {
+		// 有有效 marks 时自建滑块交互：上游 getValueByPosition 以 pointList
+		// （marks 键）为吸附候选，不再按 Step 取整；这里保留本地 SliderBase
+		// 的 Role/Range/Step/Focusable/读屏 Now、指针绝对定位与键盘模型。
+		if cfg.step < 0 {
+			panic("antmobile.Slider: SliderStep must not be negative")
+		}
+		el = ui.Box().
+			Focusable().
+			Role(ui.RoleSlider).
+			Range(lo, hi, value).
+			DragAxis(s.Horizontal)
+		if cfg.step > 0 {
+			el = el.Step(cfg.step)
+		}
+		setMark := func(target float64) {
+			if value.Peek() == target {
+				return
+			}
+			value.Set(target)
+			el.SetChanged()
+		}
+		el.OnPointer(func(ev ui.PointerEvent) {
+			if cfg.disabled {
+				return
+			}
+			if (ev.Kind != ui.PointerPress && ev.Kind != ui.PointerMove) || ev.Button != 0 {
+				return
+			}
+			contentW := el.Bounds().W - 28
+			if contentW < 1 {
+				contentW = 1
+			}
+			f := (ev.X - 14) / contentW
+			if ui.Current().Direction() == ui.RightToLeft {
+				f = 1 - f
+			}
+			if f < 0 {
+				f = 0
+			} else if f > 1 {
+				f = 1
+			}
+			target := lo + float64(f)*(hi-lo)
+			setMark(sliderNearestMark(marks, target).value)
+		})
+		el.OnKey(func(k ui.KeyEvent) bool {
+			if cfg.disabled || k.Mods != 0 {
+				return false
+			}
+			key := k.Key
+			if ui.Current().Direction() == ui.RightToLeft {
+				switch key {
+				case ui.KeyLeft:
+					key = ui.KeyRight
+				case ui.KeyRight:
+					key = ui.KeyLeft
+				}
+			}
+			cur := value.Peek()
+			idx := sliderNearestMarkIndex(marks, cur)
+			exact := cur == marks[idx].value
+			switch key {
+			case ui.KeyLeft, ui.KeyDown:
+				if exact && idx > 0 {
+					idx--
+				}
+			case ui.KeyRight, ui.KeyUp:
+				if exact && idx < len(marks)-1 {
+					idx++
+				}
+			case ui.KeyHome:
+				idx = 0
+			case ui.KeyEnd:
+				idx = len(marks) - 1
+			default:
+				return false
+			}
+			setMark(marks[idx].value)
+			return true
+		})
+	} else {
+		el = ui.SliderBase(value, lo, hi, ui.SliderOptions{Step: cfg.step})
+	}
 	height := dip29
 	if len(marks) > 0 {
 		// 上游 mark 行：margin-top 10px + 高 11px；轨道容器底部 8、容器
@@ -611,11 +763,13 @@ func Slider(value *ui.Signal[float64], opts ...SliderOption) ui.Element {
 		p.Fill(ui.Rect{X: ix + 5, Y: iy, W: 2, H: 12}, iconColor, 1)
 		p.Fill(ui.Rect{X: ix, Y: iy + 2, W: 2, H: 8}, iconColor, 1)
 		p.Fill(ui.Rect{X: ix + 10, Y: iy + 2, W: 2, H: 8}, iconColor, 1)
-		// 数值气泡：常驻，或 popover 且主指针按下/拖动期间。跟随 thumb
+		// 数值气泡：popover 为真时，常驻或主指针按下/拖动期间显示（上游
+		// thumb.js 只有 popover 有内容节点时才渲染气泡，resident 只控制
+		// visible）。跟随 thumb
 		// 水平中心并夹在控件左右边界内；气泡底边在 thumb 顶上方 12px，
 		// 8px 箭头向下指向 thumb（同上游 Popover placement=top、offset 12、
 		// mode=dark、arrow-size 8）。纯绘制，不改布局/命中。
-		if cfg.residentPopover || (cfg.popover && pressing && !cfg.disabled) {
+		if cfg.popover && (cfg.residentPopover || (pressing && !cfg.disabled)) {
 			text := formatStepper(value.Peek())
 			if cfg.popoverFormat != nil {
 				text = cfg.popoverFormat(value.Peek())
