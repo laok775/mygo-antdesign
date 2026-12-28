@@ -1069,9 +1069,9 @@ func TestTableRTLFeatures(t *testing.T) {
 	})
 }
 
-// TestTableRTLFallback：构建期 RTL 下 TableVirtualHeightDIP>0 / TableExpandable
-// 仍回退旧路径（不启用固定/横向滚动）；Fixed+ScrollX 与剥离后不传的整图逐
-// 字节一致，滚轮不会横滚。
+// TestTableRTLFallback：构建期 RTL 下仅 TableVirtualHeightDIP>0 仍回退旧路径
+// （不启用固定/横向滚动）；Fixed+ScrollX 与剥离后不传的整图逐字节一致，滚轮
+// 不会横滚。TableExpandable 自 C1 起支持 RTL 固定/横滚（不再回退）。
 func TestTableRTLFallback(t *testing.T) {
 	t.Run("virtualIgnoresFixed", func(t *testing.T) {
 		cols := []ant.TableColumn{{Title: "编号", Width: 100, Fixed: ant.TableFixedLeft}, {Title: "名称"}, {Title: "备注", Width: 180}}
@@ -1099,7 +1099,7 @@ func TestTableRTLFallback(t *testing.T) {
 		}
 	})
 
-	t.Run("expandableIgnoresFixed", func(t *testing.T) {
+	t.Run("expandableNoLongerFallsBack", func(t *testing.T) {
 		cols := []ant.TableColumn{{Title: "编号", Width: 80, Fixed: ant.TableFixedLeft}, {Title: "名称", Width: 200}, {Title: "备注", Width: 220}}
 		rows := [][]string{{"1", "甲", "说明一"}, {"2", "子甲", "说明二"}, {"3", "乙", "说明三"}, {"4", "子乙", "说明四"}}
 		children := func(i int) []int {
@@ -1124,8 +1124,23 @@ func TestTableRTLFallback(t *testing.T) {
 		withFixed.Frame()
 		plain.Advance(400 * time.Millisecond)
 		plain.Frame()
-		if tfxHash(withFixed) != tfxHash(plain) {
-			t.Errorf("RTL TableExpandable + Fixed/ScrollX 应回退旧树形路径（整图一致）")
+		if tfxHash(withFixed) == tfxHash(plain) {
+			t.Errorf("RTL TableExpandable + Fixed/ScrollX 应启用固定模式（不再回退旧树形路径）")
+		}
+		// RTL 下展开列 + 编号贴物理右，横滚时中间列右移、固定列不动；旧路径无横滚。
+		num0, note0 := tfxRect(t, withFixed, "编号"), tfxRect(t, withFixed, "备注")
+		rtlScrollHeader(withFixed, 100)
+		num1, note1 := tfxRect(t, withFixed, "编号"), tfxRect(t, withFixed, "备注")
+		if !tfxNear(num1.X, num0.X, 0.75) {
+			t.Errorf("RTL 树形固定模式滚动后编号固定列应不动: %v→%v", num0.X, num1.X)
+		}
+		if got := note1.X - note0.X; !tfxNear(got, 100, 2.5) {
+			t.Errorf("RTL 树形固定模式滚动后中间列应右移≈100，实际 %v", got)
+		}
+		plainNote0 := tfxRect(t, plain, "备注")
+		rtlScrollHeader(plain, 100)
+		if got := tfxRect(t, plain, "备注").X - plainNote0.X; !tfxNear(got, 0, 0.75) {
+			t.Errorf("RTL 未传 Fixed/ScrollX 的树形旧路径不应横滚，实际位移 %v", got)
 		}
 	})
 }

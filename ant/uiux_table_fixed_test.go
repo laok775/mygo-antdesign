@@ -1573,10 +1573,10 @@ func tfxStripFixed(cols []ant.TableColumn) []ant.TableColumn {
 	return out
 }
 
-// TestTableFixedFallback：TableVirtualHeightDIP > 0、TableExpandable != nil
-// 与 Fixed / TableScrollXDIP 同用时回退旧路径：不 panic、不建横向内容宽模型/
-// 固定列；整图与同表不传 Fixed/ScrollX 完全一致。RightToLeft 不再回退：固定列
-// 在 RTL 下生效（逻辑起点✓ / 终点✓ 贴物理右/左，完整覆盖见 uiux_table_rtl_test.go）。
+// TestTableFixedFallback：仅 TableVirtualHeightDIP > 0 与 Fixed / ScrollX 同用
+// 时回退旧路径：不 panic、不建横向内容宽模型/固定列，整图与不传一致。
+// TableExpandable 自 C1 起支持固定列/横向滚动（不再回退；详细树形固定用例见
+// uiux_table_fixed_expand_test.go）；RightToLeft 自 B1 起同样生效。
 func TestTableFixedFallback(t *testing.T) {
 	strip := tfxStripFixed
 	t.Run("virtualIgnoresFixed", func(t *testing.T) {
@@ -1623,7 +1623,7 @@ func TestTableFixedFallback(t *testing.T) {
 		}
 	})
 
-	t.Run("expandableIgnoresFixed", func(t *testing.T) {
+	t.Run("expandableNoLongerFallsBack", func(t *testing.T) {
 		cols := []ant.TableColumn{{Title: "编号", Width: 80, Fixed: ant.TableFixedLeft}, {Title: "名称", Width: 200}, {Title: "备注", Width: 220}}
 		rows := [][]string{{"1", "甲", "说明一"}, {"2", "子甲", "说明二"}, {"3", "乙", "说明三"}, {"4", "子乙", "说明四"}}
 		children := func(i int) []int {
@@ -1648,8 +1648,24 @@ func TestTableFixedFallback(t *testing.T) {
 		withFixed.Frame()
 		plain.Advance(400 * time.Millisecond)
 		plain.Frame()
-		if tfxHash(withFixed) != tfxHash(plain) {
-			t.Errorf("TableExpandable + Fixed/ScrollX 应回退旧树形路径（整图一致）")
+		// C1：树形 + Fixed/ScrollX 启用固定模式，不再与旧树形路径等价。
+		if tfxHash(withFixed) == tfxHash(plain) {
+			t.Errorf("TableExpandable + Fixed/ScrollX 应启用固定模式（不再回退旧树形路径）")
+		}
+		// 展开列 + 编号随起点固定，横滚时中间列左移、固定列不动；旧路径无横滚。
+		num0, note0 := tfxRect(t, withFixed, "编号"), tfxRect(t, withFixed, "备注")
+		tfxScrollX(withFixed, 100)
+		num1, note1 := tfxRect(t, withFixed, "编号"), tfxRect(t, withFixed, "备注")
+		if !tfxNear(num1.X, num0.X, 0.75) {
+			t.Errorf("树形固定模式滚动后编号固定列应不动: %v→%v", num0.X, num1.X)
+		}
+		if got := note0.X - note1.X; !tfxNear(got, 100, 2.5) {
+			t.Errorf("树形固定模式滚动后中间列应左移≈100，实际 %v", got)
+		}
+		plainNote0 := tfxRect(t, plain, "备注")
+		tfxScrollX(plain, 100)
+		if got := plainNote0.X - tfxRect(t, plain, "备注").X; !tfxNear(got, 0, 0.75) {
+			t.Errorf("未传 Fixed/ScrollX 的树形旧路径不应横滚，实际位移 %v", got)
 		}
 	})
 
