@@ -50,11 +50,14 @@ func TimeInputShowSecond() ControlOption {
 //
 // 当前值不在候选集中时按「向下对齐」：该列选中 / 滚动 / 键盘起点取不大于当前
 // 值的最大候选（候选含 0，必有结果）；↑ 取前一项、↓ 取后一项并首尾循环。
+// 12 小时制（TimeInputUse12Hours）下小时先按当前值的半天筛选候选再对齐
+// （不足则取该半天最小候选；半天由当前/目标值决定，不交由全 24h 对齐结果）：
+// 初始草稿 / 打开快照（14:30 + Steps(5) → PM 15，而不是落到 AM 10）、普通列
+// 点击 / 键盘、Now、AM/PM 跨半天都优先保持当前/目标半天，不会静默翻半天；
+// 仅当前半天没有任何可用小时时才回退旧全 24h 禁用对齐。
 // 任一次改值（点击或键盘）还会把其它未落候选的列向下对齐，故写回 tm 的时 /
 // 分 / 秒（秒仅开启秒列时）都是候选值。只影响 TimeInput 面板，原生分段输入与
-// 其它控件不变。12 小时制（TimeInputUse12Hours）下点 AM/PM 或在其列 ↑↓ /
-// Home/End 跨半天后，新小时也先按本步进候选向下对齐（再级联分 / 秒并跳过
-// 禁用项），不会写回非候选小时；默认步长 1 时即原值。
+// 其它控件不变；默认步长 1 时对齐结果即原值。
 func TimeInputSteps(hour, minute, second int) ControlOption {
 	return func(c *controlConfig) {
 		c.timeHourStep, c.timeMinuteStep, c.timeSecondStep = hour, minute, second
@@ -230,6 +233,17 @@ func TimeInputHideDisabledOptions() ControlOption {
 //   - 小时候选仍由 0..23 按 TimeInputSteps 生成，再只展示当前草稿小时所在的半天
 //     （<12 为 AM：0..11；≥12 为 PM：12..23）。Step 候选被半天过滤后可能只剩
 //     一两个（如 hourStep 5：AM 为 12/05/10，PM 为 03/08），标签按上面的映射。
+//   - 初始草稿 / 打开快照（snapped）：12 小时制先按**当前值的半天**
+//     `halfOf(cur.Hour())` 筛选小时 Step 候选，再在该半天候选内按既有规则向下
+//     对齐（不大于当前值的最大候选；不足则取该半天最小候选）——半天由用户当前
+//     值决定，绝不由全 24h 向下对齐的结果决定。例：Steps(5,1,1) + tm=14:30 →
+//     PM 候选 15/20 → 初始草稿 15（面板选中 "03" / 下午；字段仍显示原值
+//     "2 下午"），只改分钟 31 提交 15:31 而不是 10:31；tm=08:30 → AM 候选
+//     0/5/10 → 05（"05" / 上午），改分钟提交 05:31。NeedConfirm 初始草稿 /
+//     重开 / 外部 tm 同步 / 复位用同一快照；当前半天没有任何 Step 候选（防御；
+//     有效步长下 AM 恒含 0、PM 恒含 ≥12 候选）时回退旧全 24h 对齐。当前半天
+//     候选被禁用 / 隐藏时的"空列 / 无选中 / 确定 Disabled / 当前禁用值"仍沿用
+//     既有特殊路径，不在快照阶段跨半天。
 //   - TimeInputDisabledHours 返回值仍是 **0..23**（上游 generateUnits(0,23,..)
 //     直接比较）；TimeInputDisabledMinutes(hour) / DisabledSeconds(hour, minute)
 //     收到的 hour 是**真实 24 小时值 0..23**（不是 1..12 的显示小时），minute
@@ -244,25 +258,31 @@ func TimeInputHideDisabledOptions() ControlOption {
 //     在小时候选里没有任何可用（未禁用）选项时，该 AM/PM 选项 Disabled（上游
 //     `rowHourUnits.every(h => h.disabled || !isAM(h.value))`），仍在列中（不因
 //     TimeInputHideDisabledOptions 隐藏），不可点击、键盘跳过。
-//   - 当前值：本地 TimeInputSteps 的旧规则仍是"当前值先向下对齐为草稿/选中候选"，
-//     12 小时制的半天与 AM/PM 选中由**对齐后的草稿小时**决定（默认步长 1 时即
-//     当前 tm 小时）。例：Steps(5,…) 且 tm=14:30 → 对齐小时 10（AM），面板小时
-//     列显示 AM 并选中 "10"，AM/PM 选中 AM；字段仍显示原值 "02:30 下午"。改任意
-//     列 / 点「此刻」按旧 normalize 规则写回 24 小时值（上面的例子点分钟后写
-//     10:45）。字段始终显示 tm 原值（与 24h 时字段显示 14、面板选中 10 的旧差异
-//     一致）。
+//   - 当前值与普通改值：12 小时制的半天与 AM/PM 选中由**当前半天内对齐后的
+//     草稿小时**决定（默认步长 1 时即当前 tm 小时；见上条 14:30 → 15 PM /
+//     08:30 → 05 AM）。点击小时 / 分钟 / 秒与普通列键盘改值后，normalize12 先
+//     在当前草稿半天内按 Steps + 生效禁用对齐小时并级联分 / 秒（保持半天；
+//     e.g. 当前 PM 草稿 15 被隐藏禁用而 PM 还有可用 20 → 对齐到 20，不落到
+//     AM 的 10）；只有当前半天**没有任何可用小时**时才回退旧的全 24h
+//     findValidateTime 禁用路径（可能落到另一半天；全无可用则 valid=false →
+//     不写 / 不关 / NeedConfirm 不可确认）。「此刻」同规则：先按当前时刻所在
+//     半天对齐小时，再半天内 Steps + 禁用级联；当前半天无可用小时时回退旧全
+//     24h 禁用对齐（小时间全禁用仍 no-op）。字段始终显示 tm 原值（如字段
+//     "2 下午" 对应面板 PM 15 "03 下午"，不再出现字段下午而面板上午的翻半天）。
 //   - 点击 AM/PM：把草稿小时改为"当前草稿小时 % 12 + 12×目标半天"（即 AM→PM 加
-//     12、PM→AM 减 12；23:30 点 AM → 11:30），保持分 / 秒；随后**无条件**按
-//     findValidateTime 规则向下对齐到小时 / 分钟 / 秒候选并跳过生效的禁用项
-//     （Steps 与禁用同时参与，级联到分 / 秒；没有禁用回调时 Steps 也照样对
-//     齐，不会写出 h%12+12×half 这种非候选小时），对齐不出合法组合同样 no-op
-//     （NeedConfirm 下保留对齐后的草稿；默认步长 1 且无禁用时 h%12+12×half
-//     本身就是候选，与旧行为一致）。非 NeedConfirm 下
+//     12、PM→AM 减 12；23:30 点 AM → 11:30），保持分 / 秒；随后**无条件**在
+//     **目标半天**的 Step 候选内按 findValidateTime 规则向下对齐并跳过生效的
+//     禁用项，再级联对齐分钟 / 秒（Steps 与禁用同时参与；没有禁用回调时 Steps
+//     也照样对齐，不会写出 h%12+12×half 这种非候选小时），且不会把目标半天
+//     交给全 24h 对齐结果（目标半天有可用候选时必落在该半天内；例如 0 AM 点
+//     下午 → 目标 12 → PM 最小候选 15，而非全量向下取到 10 AM），对齐不出合法
+//     组合同样 no-op（NeedConfirm 下保留对齐后的草稿；默认步长 1 且无禁用时
+//     h%12+12×half 本身就是候选，与旧行为一致）。非 NeedConfirm 下
 //     点 AM/PM 是最后一列：写值（真实变化才回调 OnChange）并关闭；NeedConfirm 下
 //     只改草稿、面板保持打开，「确定」按草稿提交。键盘上 AM/PM 列 ↑↓ 在可用
 //     半天间循环、Home/End 取首个 / 末个可用半天（目标半天 Disabled 则跳过），
-//     两条跨半天路径与点击一样**无条件**对齐候选并级联分 / 秒；←→ 在相邻列间
-//     移动，Enter 在最后一列关闭（NeedConfirm 下聚焦「确定」）。
+//     两条跨半天路径与点击一样在**目标半天内**无条件对齐候选并级联分 / 秒；
+//     ←→ 在相邻列间移动，Enter 在最后一列关闭（NeedConfirm 下聚焦「确定」）。
 //     AM/PM 列本身的 ↑↓ 不是"小时 ±1"——小时列 ↑↓ 只在当前半天内按候选循环
 //     （↑ 取上一项、↓ 取下一项并首尾循环；11 AM ↓ 回到 12 AM，与上游小时列只
 //     含当前半天候选一致），跨半天用 AM/PM 列。
@@ -270,8 +290,10 @@ func TimeInputHideDisabledOptions() ControlOption {
 //     TimeInputHideDisabledOptions 全部组合生效：秒列插在分钟和 AM/PM 之间；
 //     非 NeedConfirm 下点击保持打开的列是小时 / 分钟 / 秒（末列是 AM/PM，只有
 //     点 AM/PM 才提交关闭，无秒列时点分钟也不关闭）；Steps 只影响候选；「此刻」
-//     照旧按真实当前时刻取 24h 时 / 分 / 秒、Steps
-//     对齐、禁用对齐、NeedConfirm 下仍立即写值并关闭；隐藏只移除小时 / 分 /
+//     照旧按真实当前时刻取 24h 时 / 分 / 秒，先按当前时刻所在半天对齐 Steps
+//     候选（不足取该半天最小候选），再在该半天内做禁用对齐；当前半天无可用
+//     小时时才回退旧全 24h 禁用对齐（全禁用仍 no-op）；NeedConfirm 下仍立即
+//     写值并关闭；隐藏只移除小时 / 分 /
 //     秒里被禁用的项，小时列的空列 / 当前禁用值 / ActiveDescendant / reveal 策
 //     略同 TimeInputHideDisabledOptions；AM/PM 仍保留置灰。
 //   - 字段显示与编辑：MyGo 原生 ui.TimeInput 只能跟随窗口级 Context.Region 的
@@ -514,8 +536,11 @@ func timeInputEdgeEnabled(cands []int, disabled map[int]bool, last bool) (int, b
 //   - TimeInputUse12Hours()：启用 12 小时制——面板小时列显示 1–12 并多一列末尾
 //     AM/PM（上午 / 下午，文案取 Locale.TimeAM / TimePM）；字段切到本包自绘的
 //     12 小时分段输入（h:mm[:ss] AM/PM），tm 始终是 24 小时值，禁用回调小时参
-//     数仍是 0..23，Steps / ShowSecond / ShowNow / NeedConfirm / 隐藏选项全组合生
-//     效；详见该选项 godoc。默认关＝旧 24 小时面板与原生字段逐字节不变。
+//     数仍是 0..23；12h 的初始草稿 / 打开快照先按当前值的半天筛时候选再对齐
+//     （14:30 + Steps(5) → PM 15，不落到 AM 10），Now / 普通改值 / AM-PM 切换
+//     也优先保持当前 / 目标半天；Steps / ShowSecond / ShowNow / NeedConfirm /
+//     隐藏选项全组合生效；详见该选项 godoc。默认关＝旧 24 小时面板与原生字段
+//     逐字节不变。
 //
 // 默认模式下数值每次真实变化（包括面板选择、键盘与「此刻」）触发 OnChange 一次；
 // NeedConfirm 下仅「确定」与「此刻」提交时触发。Disabled / InputReadOnly 时不提供
@@ -613,10 +638,48 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 		columnCount++
 	}
 
+	// halfOf 把 24 小时值映射到半天：0=AM（0..11）、1=PM（12..23）。
+	halfOf := func(h int) int {
+		if h >= 12 {
+			return 1
+		}
+		return 0
+	}
+	// halfCandidates 返回 hourCands 中属于某半天的那部分候选（保持升序）。
+	// 12 小时制的初始快照 / 半天内对齐都只看这一半：不能先按全 24h 候选按
+	// 数值向下对齐，否则 14:30 + Steps(5) 会落到 10（AM），打开面板即静默把
+	// 下午翻成上午、只改分钟就提交 10:xx（R13-01）。有效步长（1..23）下 AM 必
+	// 含 0、PM 必含一个 ≥12 的候选；万一为空由调用方回退旧全量对齐。
+	halfCandidates := func(half int) []int {
+		out := make([]int, 0, len(hourCands))
+		for _, v := range hourCands {
+			if halfOf(v) == half {
+				out = append(out, v)
+			}
+		}
+		return out
+	}
+	// activeHour 返回 h 在候选中的向下对齐值（显示选中 / 滚动 / 键盘起点）。
+	// 12 小时制下先在 h 所在半天的候选里对齐（向下取不大于 h 的最大候选，不足
+	// 则取该半天最小候选）；当前半天没有任何 Step 候选时（防御；有效步长下不会
+	// 发生）回退旧的全 24h 对齐。
+	activeHour := func(h int) int {
+		if use12 {
+			if hc := halfCandidates(halfOf(h)); len(hc) > 0 {
+				return timeInputActive(hc, h)
+			}
+		}
+		return timeInputActive(hourCands, h)
+	}
 	// snapped 把当前 tm 的三列按候选向下对齐；未落候选的列取不大于当前值的
 	// 最大候选（显示选中 / 滚动 / 键盘起点），写回时也用它把其它列落到候选。
+	// 12 小时制的小时先按**当前值的半天**筛选候选再对齐（activeHour）：初始
+	// 草稿 / 打开快照 / 重开快照 / NeedConfirm 初始 memo 都保持当前半天（14:30
+	// + Steps(5) → PM 候选 15/20 → 15，而不是全量向下落 10/AM）；半天完全无
+	// 候选的特殊路径与禁用 / 隐藏的"无可用项"仍由后面的空列 / 禁用 / OK
+	// Disabled 规则处理，这里不跨半天。
 	snapped := func(cur time.Time) (h, m, sec int) {
-		h = timeInputActive(hourCands, cur.Hour())
+		h = activeHour(cur.Hour())
 		m = timeInputActive(minuteCands, cur.Minute())
 		if showSecond {
 			sec = timeInputActive(secondCands, cur.Second())
@@ -765,13 +828,6 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 	if timePM == "" {
 		timePM = DefaultLocale().TimePM
 	}
-	// halfOf 把 24 小时值映射到半天：0=AM（0..11）、1=PM（12..23）。
-	halfOf := func(h int) int {
-		if h >= 12 {
-			return 1
-		}
-		return 0
-	}
 	// visibleValues 返回某值列（小时 / 分 / 秒）当前应渲染的候选：12 小时制的
 	// 小时列只留当前草稿半天；hideDisabled 时再移除禁用集合里的值（Steps 空缺
 	// 本来就不在候选里，保持缺席）。ds 仅在 hideDisabled 时被读取。
@@ -830,15 +886,16 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 	//
 	// 它不因"没有禁用回调"短路——12 小时制的 AM/PM 跨半天入口（点击 / ↑↓ /
 	// Home/End）把小时改成 h%12+12×half 后不再天然落在 Step 候选里，三条路径
-	// 都无条件调用本函数把小时（及级联的分 / 秒）对齐回候选。默认 24 小时制
-	// 的旧调用点仍只经 normalize（保留 !hasDisabledVisible 短路），行为不变。
-	alignColumns := func(d [3]int) ([3]int, bool) {
+	// 都无条件经 alignColumnsInHalf（目标半天候选，底层同为 alignColumnsWithHours）
+	// 把小时（及级联的分 / 秒）对齐回候选。默认 24 小时制的旧调用点仍只经
+	// normalize（保留 !hasDisabledVisible 短路），行为不变。
+	alignColumnsWithHours := func(d [3]int, hourSrc []int) ([3]int, bool) {
 		out := d
 		var hourDis map[int]bool
 		if hasDisabledVisible {
 			hourDis = hourDisabledMap()
 		}
-		h, ok := timeInputAlignEnabled(hourCands, hourDis, d[0])
+		h, ok := timeInputAlignEnabled(hourSrc, hourDis, d[0])
 		if !ok {
 			return out, false
 		}
@@ -865,6 +922,22 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 		}
 		return out, true
 	}
+	// alignColumns 把小时对齐到全 24h 候选（旧 24h / 禁用回退语义）。
+	alignColumns := func(d [3]int) ([3]int, bool) {
+		return alignColumnsWithHours(d, hourCands)
+	}
+	// alignColumnsInHalf 是 12 小时制专用的"目标半天内对齐"：小时只在 half
+	// 对应的 Step 候选里向下 / 回绕对齐（Steps 与生效的禁用集合都参与），再按
+	// 对齐后的小时级联分钟 / 秒。AM/PM 点击 / ↑↓ / Home/End 用目标半天调用它，
+	// 这样点击 下午 不会被全 24h 对齐拉回上午（例如 0 AM 点 下午 → 目标 12：
+	// 全量向下会取到 10 AM，半天内取 PM 最小 15）；目标半天没有 Step 候选
+	// （防御；有效步长下不会发生）时回退全 24h 对齐。
+	alignColumnsInHalf := func(d [3]int, half int) ([3]int, bool) {
+		if hc := halfCandidates(half); len(hc) > 0 {
+			return alignColumnsWithHours(d, hc)
+		}
+		return alignColumns(d)
+	}
 	// normalize 在 24 小时制点击 / 键盘 / 此刻后按 findValidateTime 规则把三列
 	// 向下对齐到可用候选：无生效禁用回调时直接返回（旧默认路径的候选值本身来
 	// 自候选列表，无需再对齐；保持旧语义与调用点不变），有禁用回调时等同
@@ -874,6 +947,33 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 			return d, true
 		}
 		return alignColumns(d)
+	}
+	// normalize12 是 12 小时制下普通列点击 / 键盘 / Now 的规范化：先在**当前
+	// 草稿半天**的候选内按 Steps + 生效禁用对齐小时与级联分 / 秒（保持半天，
+	// 不会因全 24h 向下对齐静默翻半天）；只有当前半天没有任何可用小时时，才
+	// 回退 alignColumns 的旧全 24h 禁用对齐路径（可能落到另一半天；全无可用则
+	// valid=false → 不写 / 不关 / NeedConfirm 不可确认）。无禁用回调时只按
+	// Steps 对齐（默认步长 1 即原值）。
+	normalize12 := func(d [3]int) ([3]int, bool) {
+		half := halfOf(d[0])
+		if hc := halfCandidates(half); len(hc) > 0 {
+			var hourDis map[int]bool
+			if hasDisabledVisible {
+				hourDis = hourDisabledMap()
+			}
+			if _, ok := timeInputAlignEnabled(hc, hourDis, d[0]); ok {
+				return alignColumnsWithHours(d, hc)
+			}
+		}
+		return alignColumns(d)
+	}
+	// normalizeForTime：24 小时制仍走旧 normalize（保留 !hasDisabledVisible 短路
+	// 与全部旧调用语义）；12 小时制走半天优先的 normalize12。
+	normalizeForTime := func(d [3]int) ([3]int, bool) {
+		if use12 {
+			return normalize12(d)
+		}
+		return normalize(d)
 	}
 	// isValid 判断三列是否都是候选且不在禁用列表中（未开秒列时秒列不参与）。
 	isValid := func(d [3]int) bool {
@@ -943,9 +1043,11 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 
 	// setNow 写入当前时刻并提交关闭（TimeInputShowNow）。零值用今天日期承载当前
 	// H:M:S；非零值保留原日期与 location，按该 location 取当前 H:M:S；纳秒归零。
-	// 配置了步进时同列候选向下对齐（秒步进仅在秒列开启时参与）；配置了禁用时段
-	// 时再按 findValidateTime 规则对齐到可用候选，任一步无可用候选则不写、不
-	// 回调、也不关闭（对齐 rc-picker onPresetSubmit 只有提交成功才关面板）。
+	// 配置了步进时同列候选向下对齐（秒步进仅在秒列开启时参与）；12 小时制下
+	// 小时先按当前时刻所在半天筛选候选再对齐（activeHour），随后 normalizeForTime
+	// 优先在当前半天内按 Steps + 禁用级联对齐分钟 / 秒，只有当前半天完全无可用
+	// 小时时才回退旧的全 24h 禁用对齐；任一步无可用候选则不写、不回调、也不
+	// 关闭（对齐 rc-picker onPresetSubmit 只有提交成功才关面板）。
 	// 已有值等于目标时不写值、不回调 OnChange，但仍关闭面板。与 NeedConfirm 同用
 	// 时仍立即写值并关闭（上游 onNow 直接提交，不经过草稿确认）。
 	setNow := func() {
@@ -954,20 +1056,18 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 		if !cur.IsZero() {
 			now = now.In(cur.Location())
 		}
-		hour := timeInputActive(hourCands, now.Hour())
+		hour := activeHour(now.Hour())
 		minute := timeInputActive(minuteCands, now.Minute())
 		second := now.Second()
 		if showSecond {
 			second = timeInputActive(secondCands, second)
 		}
 		d := [3]int{hour, minute, second}
-		if hasDisabledVisible {
-			nd, ok := normalize(d)
-			if !ok {
-				return
-			}
-			d = nd
+		nd, ok := normalizeForTime(d)
+		if !ok {
+			return
 		}
+		d = nd
 		base := cur
 		if cur.IsZero() {
 			base = now
@@ -1133,10 +1233,9 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 							}
 							nd := cur
 							nd[col] = val
-							valid := true
-							if hasDisabledVisible {
-								nd, valid = normalize(nd)
-							}
+							// 12h：优先在当前半天内对齐（Steps + 禁用级联，保持半天）；
+							// 24h：仍走旧 normalize（无禁用回调时直接返回 d,true）。
+							nd, valid := normalizeForTime(nd)
 							if needConfirm {
 								// 草稿模式：只改草稿，不写 tm、不回调、不关闭；
 								// 对齐不出合法组合时也保留已点选列（确定保持禁用）。
@@ -1261,9 +1360,10 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 							nd := cur
 							nd[0] = nd[0]%12 + halfVal*12
 							// 跨半天后的小时（h%12+12×half）不再天然落在 Step 候选里：
-							// 无条件按候选向下对齐（Steps + 生效的禁用集合）并级联分 /
-							// 秒；没有禁用回调时也必须对齐 Steps（R12-01）。
-							nd, valid := alignColumns(nd)
+							// 在**目标半天**候选内无条件向下对齐（Steps + 生效的禁用集
+							// 合）并级联分 / 秒；没有禁用回调时也必须对齐 Steps
+							// （R12-01），且不得被全 24h 对齐拉回另一半天。
+							nd, valid := alignColumnsInHalf(nd, halfVal)
 							if needConfirm {
 								draft.Set(nd)
 								syncActive()
@@ -1518,8 +1618,8 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 						nd := d
 						nd[0] = nd[0]%12 + next*12
 						// 与点击相同：跨半天后无条件对齐候选（Steps + 禁用）并级联
-						// 分 / 秒（R12-01）。
-						nd, valid := alignColumns(nd)
+						// 分 / 秒（R12-01），且限定在目标半天内（不跨回另一半天）。
+						nd, valid := alignColumnsInHalf(nd, next)
 						applyDraft(nd, valid)
 						return true
 					case ui.KeyHome, ui.KeyEnd:
@@ -1532,8 +1632,8 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 						nd := d
 						nd[0] = nd[0]%12 + next*12
 						// 与点击 / ↑↓ 相同：跨半天后无条件对齐候选（Steps + 禁用）
-						// 并级联分 / 秒（R12-01）。
-						nd, valid := alignColumns(nd)
+						// 并级联分 / 秒（R12-01），且限定在目标半天内。
+						nd, valid := alignColumnsInHalf(nd, next)
 						applyDraft(nd, valid)
 						return true
 					case ui.KeyLeft:
@@ -1586,10 +1686,7 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 					}
 					nd := d
 					nd[col] = next
-					valid := true
-					if hasDisabledVisible {
-						nd, valid = normalize(nd)
-					}
+					nd, valid := normalizeForTime(nd)
 					applyDraft(nd, valid)
 					return true
 				case ui.KeyHome, ui.KeyEnd:
@@ -1604,7 +1701,7 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 					}
 					nd := d
 					nd[col] = next
-					nd, valid := normalize(nd)
+					nd, valid := normalizeForTime(nd)
 					applyDraft(nd, valid)
 					return true
 				case ui.KeyLeft:

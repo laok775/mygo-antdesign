@@ -1087,9 +1087,10 @@ func TestUIUXTimeInputUse12HoursPanelColumnsAndLabels(t *testing.T) {
 		}
 	})
 
-	t.Run("steps-align-current-value-to-am", func(t *testing.T) {
-		// 14:30 + Steps(5,1,1)：本地旧规则先向下对齐到 10（AM），故面板显示 AM
-		// 并选中 10；字段仍显示原始 14 点 → 2 下午。点分钟 31 → 写 10:31。
+	t.Run("steps-align-current-value-keeps-pm", func(t *testing.T) {
+		// R13-01：14:30 + Steps(5,1,1) 当前是 PM；初始草稿先按当前值半天筛候选
+		// （PM 15/20），向下不足则取该半天最小 15 → 面板显示 下午 并选中 03；
+		// 字段仍显示原始 14 点 → 2 下午。点分钟 31 → 写 15:31（绝不写 10:31）。
 		tm := ui.NewSignal(time.Date(2026, 11, 27, 14, 30, 0, 0, time.Local))
 		fired := 0
 		tt := t12Build(t, tm, ant.TimeInputUse12Hours(), ant.TimeInputSteps(5, 1, 1), ant.OnChange(func() { fired++ }))
@@ -1098,24 +1099,27 @@ func TestUIUXTimeInputUse12HoursPanelColumnsAndLabels(t *testing.T) {
 			t.Errorf("字段应显示原始 14 点的 12h 形式（2 下午），got %q", name)
 		}
 		tixOpenPanel(t, tt, "开始时间")
-		if got := t12Names(t, tt, "HH"); strings.Join(got, ",") != "12,05,10" {
-			t.Errorf("对齐到 10（AM）后小时列应为 12,05,10，got %v", got)
+		if got := t12Names(t, tt, "HH"); strings.Join(got, ",") != "03,08" {
+			t.Errorf("保持 PM 半天后小时列应为 03,08（15/20），got %v", got)
 		}
-		if sel := t12Selected(t, tt, "HH"); sel != "10" {
-			t.Errorf("小时列应选中 10，got %q", sel)
+		if sel := t12Selected(t, tt, "HH"); sel != "03" {
+			t.Errorf("小时列应选中 03（15），got %q", sel)
 		}
-		if sel := t12Selected(t, tt, "AM/PM"); sel != "上午" {
-			t.Errorf("AM/PM 应选中 上午（对齐后小时 10），got %q", sel)
+		if sel := t12Selected(t, tt, "AM/PM"); sel != "下午" {
+			t.Errorf("AM/PM 应选中 下午（保持当前半天），got %q", sel)
 		}
 		mtiClick(t, tt, "MM", "31")
-		if got := tm.Peek(); got.Hour() != 10 || got.Minute() != 31 || fired != 1 {
-			t.Errorf("点分钟 31 应按对齐值写 10:31：tm=%v fired=%d", got, fired)
+		if got := tm.Peek(); got.Hour() != 15 || got.Minute() != 31 || fired != 1 {
+			t.Errorf("点分钟 31 应写 15:31（不能静默翻成 10:31）：tm=%v fired=%d", got, fired)
 		}
-		// 12h 下末列是 AM/PM，点分钟只更新不关闭；点已选中的 上午 才关闭。
+		if name := t12FieldText(t, tt, "hours"); !strings.Contains(name, "hours 3 下午") {
+			t.Errorf("写 15:31 后字段应显示 3 下午（与面板同半天），got %q", name)
+		}
+		// 12h 下末列是 AM/PM，点分钟只更新不关闭；点已选中的 下午 才关闭。
 		if !mtiExpanded(tt, "开始时间") {
 			t.Error("12h 下点分钟应保持打开")
 		}
-		mtiClick(t, tt, "AM/PM", "上午")
+		mtiClick(t, tt, "AM/PM", "下午")
 		tixWait(tt)
 		if mtiExpanded(tt, "开始时间") {
 			t.Error("点 AM/PM（12h 末列）应提交关闭")
@@ -2501,58 +2505,63 @@ func TestUIUXTimeInput12HCompactGeometry(t *testing.T) {
 
 // ---------- 22. R12-01：12h + Steps 下 AM/PM 三条跨半天路径必须对齐候选 ----------
 
-// TestUIUXTimeInputUse12HoursStepsMeridiemAlign：修复 R12-01。12 小时制下点
-// AM/PM 或在其列 ↑↓ / Home/End 跨半天后，小时是 h%12+12×half，不再天然落在
-// Steps 候选里；三条路径现在都无条件按 hourCands（Steps + 生效的禁用集合）向
-// 下对齐，并级联对齐 minuteCands / secondCands（同样受 Steps + 禁用约束）：
-//   - Steps(5,1,1) + 14:30：打开时草稿对齐到 10（AM）；点 下午 应得 22→20，
-//     写 20:30 而非 22:30；字段显示 8 下午；重开选中 08（20），再点分钟不变。
+// TestUIUXTimeInputUse12HoursStepsMeridiemAlign：R12-01 + R13-01。12 小时制下
+// 初始快照先按当前值的半天筛候选（AM 08:30 + Steps(5) → 05；PM 14:30 → 15，
+// 见 steps-align-current-value-keeps-pm）；点 AM/PM 或在其列 ↑↓ / Home/End 跨
+// 半天后，小时是 h%12+12×half，不再天然落在 Steps 候选里：三条路径都无条件在
+// **目标半天**的 Step 候选内按 findValidateTime 向下 / 不足取最小对齐，并级联
+// 对齐 minuteCands / secondCands（Steps + 生效禁用都参与），不会跨回另一半天：
+//   - 08:30（AM，初始 05）+ Steps(5,1,1) 点 下午：17 → PM 候选 15/20 → 15，
+//     写 15:30；字段 3 下午；重开选中 03，再点分钟不变。
 //   - ShowSecond + Steps(5,15,10)：点 下午 后分 / 秒仍落 15 / 10 步格。
-//   - 键盘 ↑↓ / Home/End 跨半天同样对齐；默认步长 1 的旧行为由既有 12h 测试锁住。
-//   - NeedConfirm 下点 下午 后草稿是候选 20:30（小时列有选中、确定 Enabled），
-//     可提交；键盘跨半天同样把草稿对齐。
-//   - 禁用 + Steps 组合仍先对齐 Steps 再跳过禁用并级联分 / 秒；目标半天禁用 /
-//     整列禁用时仍 no-op。
+//   - 键盘 ↓/↑/End/Home 在目标半天内对齐（12 AM 点 End/下午取 PM 最小 15，
+//     不是全 24h 向下取到的 10 AM）；默认步长 1 旧行为由既有 12h 测试锁住。
+//   - NeedConfirm 点 下午 / 键盘跨半天后草稿是候选（小时列有选中、确定 Enabled），
+//     可提交；tm 不变。
+//   - 禁用 + Steps 组合仍先对齐 Steps 再跳过禁用并级联分 / 秒（保持目标半天）；
+//     目标半天禁用 / 整列禁用时仍 no-op。
 func TestUIUXTimeInputUse12HoursStepsMeridiemAlign(t *testing.T) {
 	t.Run("click-pm-steps-5-1-1", func(t *testing.T) {
-		tm := ui.NewSignal(time.Date(2026, 11, 27, 14, 30, 0, 0, time.Local))
+		// R13：初始按当前半天筛候选，08:30（AM）→ AM 候选 0/5/10 → 05（上午）；
+		// 点 下午：5%12+12=17 → 目标 PM 半天候选 15/20 → 15 → 15:30（不是 17:30，
+		// 也不是全 24h 的 10:30）；字段 3 下午；重开选中 03；再点分钟不变。
+		tm := ui.NewSignal(time.Date(2026, 11, 27, 8, 30, 0, 0, time.Local))
 		fired := 0
 		tt := t12Build(t, tm, ant.TimeInputUse12Hours(), ant.TimeInputSteps(5, 1, 1), ant.OnChange(func() { fired++ }))
 		defer tt.Close()
 		tixOpenPanel(t, tt, "开始时间")
-		// 打开时 14 向下对齐 10（AM）；点 下午 得 22，应再对齐到 PM 候选 20。
 		if got := t12Names(t, tt, "HH"); strings.Join(got, ",") != "12,05,10" {
 			t.Fatalf("打开时 AM 小时列应为 12,05,10，got %v", got)
 		}
-		if sel := t12Selected(t, tt, "HH"); sel != "10" {
-			t.Fatalf("打开时小时应选中 10，got %q", sel)
+		if sel := t12Selected(t, tt, "HH"); sel != "05" {
+			t.Fatalf("打开时小时应选中 05（AM 候选向下取 5），got %q", sel)
 		}
 		if sel := t12Selected(t, tt, "AM/PM"); sel != "上午" {
 			t.Fatalf("打开时应选中 上午，got %q", sel)
 		}
 		mtiClick(t, tt, "AM/PM", "下午")
-		if got := tm.Peek(); got.Hour() != 20 || got.Minute() != 30 || fired != 1 {
-			t.Fatalf("点 下午 应把 22 向下对齐到 20 并写 20:30（非 22:30）：tm=%v fired=%d", got, fired)
+		if got := tm.Peek(); got.Hour() != 15 || got.Minute() != 30 || fired != 1 {
+			t.Fatalf("点 下午 应把 17 在目标 PM 半天内对齐到 15 并写 15:30：tm=%v fired=%d", got, fired)
 		}
 		if mtiExpanded(tt, "开始时间") {
 			t.Error("点 AM/PM 应提交并关闭")
 		}
-		if name := t12FieldText(t, tt, "hours"); !strings.Contains(name, "hours 8 下午") {
-			t.Errorf("写 20:30 后字段应显示 8 下午（面板同值），got %q", name)
+		if name := t12FieldText(t, tt, "hours"); !strings.Contains(name, "hours 3 下午") {
+			t.Errorf("写 15:30 后字段应显示 3 下午（面板同值），got %q", name)
 		}
 		if strings.Contains(t12FieldText(t, tt, "hours"), "hours 10 下午") {
-			t.Error("字段不应仍显示旧缺陷的 10 下午（22 点）")
+			t.Error("字段不应显示全 24h 对齐结果 10 下午")
 		}
-		// 重开：小时列只剩 PM 候选 03/08，选中 / 活动项 08（20）。
+		// 重开：小时列只剩 PM 候选 03/08，选中 / 活动项 03（15）。
 		tixOpenPanel(t, tt, "开始时间")
 		if got := t12Names(t, tt, "HH"); strings.Join(got, ",") != "03,08" {
 			t.Errorf("重开 PM 小时列应为 03,08，got %v", got)
 		}
-		if sel := t12Selected(t, tt, "HH"); sel != "08" {
-			t.Errorf("重开小时列应选中 08（20），got %q", sel)
+		if sel := t12Selected(t, tt, "HH"); sel != "03" {
+			t.Errorf("重开小时列应选中 03（15），got %q", sel)
 		}
-		if f := t12Focused(t, tt, "HH"); f != "08" {
-			t.Errorf("重开活动项应为 08，got %q", f)
+		if f := t12Focused(t, tt, "HH"); f != "03" {
+			t.Errorf("重开活动项应为 03，got %q", f)
 		}
 		if sel := t12Selected(t, tt, "AM/PM"); sel != "下午" {
 			t.Errorf("重开 AM/PM 应选中 下午，got %q", sel)
@@ -2560,7 +2569,7 @@ func TestUIUXTimeInputUse12HoursStepsMeridiemAlign(t *testing.T) {
 		// 再点分钟 30：小时不得被静默改成别的值；同值不回调、保持打开（12h 末列
 		// 是 AM/PM），随后点已选中的 下午 关闭且不回调。
 		mtiClick(t, tt, "MM", "30")
-		if got := tm.Peek(); got.Hour() != 20 || got.Minute() != 30 || fired != 1 {
+		if got := tm.Peek(); got.Hour() != 15 || got.Minute() != 30 || fired != 1 {
 			t.Errorf("重开后点分钟 30 不应再改小时 / 回调：tm=%v fired=%d", got, fired)
 		}
 		if !mtiExpanded(tt, "开始时间") {
@@ -2568,46 +2577,57 @@ func TestUIUXTimeInputUse12HoursStepsMeridiemAlign(t *testing.T) {
 		}
 		mtiClick(t, tt, "AM/PM", "下午")
 		tixWait(tt)
-		if got := tm.Peek(); got.Hour() != 20 || got.Minute() != 30 || fired != 1 || mtiExpanded(tt, "开始时间") {
+		if got := tm.Peek(); got.Hour() != 15 || got.Minute() != 30 || fired != 1 || mtiExpanded(tt, "开始时间") {
 			t.Errorf("点已选中 下午 应关闭且不改值 / 不回调：tm=%v fired=%d open=%v", got, fired, mtiExpanded(tt, "开始时间"))
 		}
 	})
 
 	t.Run("click-steps-showsecond-steps", func(t *testing.T) {
-		// 原始 14:32:47 不在任何步格：打开对齐为 10:30:40（AM）；点 下午 → 22:30:40
-		// → 小时对齐 20、分 30 / 秒 40 仍在 15 / 10 步格 → 20:30:40。
-		tm := ui.NewSignal(time.Date(2026, 11, 27, 14, 32, 47, 0, time.Local))
+		// 原始 08:32:47 不在任何步格：初始在 AM 半天内对齐为 05:30:40；点 下午 →
+		// 5%12+12=17 → 目标 PM 候选 15/20 → 15，分 30 / 秒 40 仍在 15 / 10 步格
+		// → 15:30:40。
+		tm := ui.NewSignal(time.Date(2026, 11, 27, 8, 32, 47, 0, time.Local))
 		fired := 0
 		tt := t12Build(t, tm, ant.TimeInputUse12Hours(), ant.TimeInputShowSecond(), ant.TimeInputSteps(5, 15, 10),
 			ant.OnChange(func() { fired++ }))
 		defer tt.Close()
 		tixOpenPanel(t, tt, "开始时间")
+		if sel := t12Selected(t, tt, "HH"); sel != "05" {
+			t.Fatalf("打开时小时应在 AM 半天内对齐并选中 05，got %q", sel)
+		}
 		if sel := t12Selected(t, tt, "SS"); sel != "40" {
 			t.Fatalf("打开时秒应向下对齐并选中 40，got %q", sel)
 		}
 		mtiClick(t, tt, "AM/PM", "下午")
-		if got := tm.Peek(); got.Hour() != 20 || got.Minute() != 30 || got.Second() != 40 || fired != 1 {
-			t.Fatalf("点 下午 应得 20:30:40（小时 Steps(5)、分 15 / 秒 10 步格）：tm=%v fired=%d", got, fired)
+		if got := tm.Peek(); got.Hour() != 15 || got.Minute() != 30 || got.Second() != 40 || fired != 1 {
+			t.Fatalf("点 下午 应得 15:30:40（小时 Steps(5)、分 15 / 秒 10 步格）：tm=%v fired=%d", got, fired)
 		}
 		if mtiExpanded(tt, "开始时间") {
 			t.Error("点 AM/PM 应提交关闭")
 		}
-		if name := t12FieldText(t, tt, "hours"); !strings.Contains(name, "hours 8 下午") {
-			t.Errorf("字段小时应显示 8 下午，got %q", name)
+		if name := t12FieldText(t, tt, "hours"); !strings.Contains(name, "hours 3 下午") {
+			t.Errorf("字段小时应显示 3 下午，got %q", name)
 		}
 		if name := t12FieldText(t, tt, "seconds"); !strings.Contains(name, "seconds 40") {
 			t.Errorf("字段秒应显示 40，got %q", name)
 		}
 		// 重开：小时 / 分钟 / 秒选中都与写入值一致（字段 / 面板一致）。
 		tixOpenPanel(t, tt, "开始时间")
-		if t12Selected(t, tt, "HH") != "08" || t12Selected(t, tt, "MM") != "30" || t12Selected(t, tt, "SS") != "40" || t12Selected(t, tt, "AM/PM") != "下午" {
-			t.Errorf("重开选中应为 08 / 30 / 40 / 下午，got %q/%q/%q/%q",
+		if t12Selected(t, tt, "HH") != "03" || t12Selected(t, tt, "MM") != "30" || t12Selected(t, tt, "SS") != "40" || t12Selected(t, tt, "AM/PM") != "下午" {
+			t.Errorf("重开选中应为 03 / 30 / 40 / 下午，got %q/%q/%q/%q",
 				t12Selected(t, tt, "HH"), t12Selected(t, tt, "MM"), t12Selected(t, tt, "SS"), t12Selected(t, tt, "AM/PM"))
 		}
 	})
 
 	t.Run("keyboard-updown-home-end-steps", func(t *testing.T) {
-		tm := ui.NewSignal(time.Date(2026, 11, 27, 14, 30, 0, 0, time.Local))
+		// 08:30（AM）+ Steps(5,1,1)：初始 05（AM）。AM/PM 列跨半天都在**目标
+		// 半天**候选内对齐：
+		//   ↓ 5%12+12=17 → PM 候选 15/20 → 15（15:30，03 下午）
+		//   ↑ 15%12=3 → AM 候选 0/5/10 → 0（00:30，12 上午）
+		//   End 0%12+12=12 → PM 候选 15/20 → 最小 15（15:30，03 下午；不是全 24h
+		//       向下取到的 10 AM）
+		//   Home 15%12=3 → AM 候选 → 0（00:30，12 上午）
+		tm := ui.NewSignal(time.Date(2026, 11, 27, 8, 30, 0, 0, time.Local))
 		fired := 0
 		tt := t12Build(t, tm, ant.TimeInputUse12Hours(), ant.TimeInputSteps(5, 1, 1), ant.OnChange(func() { fired++ }))
 		defer tt.Close()
@@ -2617,35 +2637,36 @@ func TestUIUXTimeInputUse12HoursStepsMeridiemAlign(t *testing.T) {
 		if f := t12Focused(t, tt, "AM/PM"); f != "上午" {
 			t.Fatalf("应聚焦 AM/PM 的 上午，got %q", f)
 		}
-		// ↓：10 AM → PM，22 对齐到 20 → 20:30；字段 8 下午；选中 08。
+		// ↓：5 AM → PM，17 在 PM 半天内对齐到 15 → 15:30；字段 3 下午；选中 03。
 		t12Key(tt, ui.KeyDown)
-		if got := tm.Peek(); got.Hour() != 20 || got.Minute() != 30 || fired != 1 {
-			t.Fatalf("↓ 跨半天应写对齐后的 20:30：tm=%v fired=%d", got, fired)
+		if got := tm.Peek(); got.Hour() != 15 || got.Minute() != 30 || fired != 1 {
+			t.Fatalf("↓ 跨半天应写 15:30（目标 PM 半天对齐）：tm=%v fired=%d", got, fired)
 		}
 		if !mtiExpanded(tt, "开始时间") {
 			t.Error("键盘改值应保持面板打开")
 		}
-		if sel := t12Selected(t, tt, "HH"); sel != "08" {
-			t.Errorf("↓ 后小时应选中 08，got %q", sel)
+		if sel := t12Selected(t, tt, "HH"); sel != "03" {
+			t.Errorf("↓ 后小时应选中 03，got %q", sel)
 		}
-		if name := t12FieldText(t, tt, "hours"); !strings.Contains(name, "hours 8 下午") {
-			t.Errorf("↓ 后字段应显示 8 下午，got %q", name)
+		if name := t12FieldText(t, tt, "hours"); !strings.Contains(name, "hours 3 下午") {
+			t.Errorf("↓ 后字段应显示 3 下午，got %q", name)
 		}
-		// ↑：20 PM → AM：20%12=8 对齐到 AM 候选 5 → 05:30；选中 05；字段 5 上午。
+		// ↑：15 PM → AM：15%12=3 在 AM 半天内对齐到 0 → 00:30；选中 12；字段 12 上午。
 		t12Key(tt, ui.KeyUp)
-		if got := tm.Peek(); got.Hour() != 5 || got.Minute() != 30 || fired != 2 {
-			t.Fatalf("↑ 跨半天应把 8 对齐到 5 并写 05:30：tm=%v fired=%d", got, fired)
+		if got := tm.Peek(); got.Hour() != 0 || got.Minute() != 30 || fired != 2 {
+			t.Fatalf("↑ 跨半天应把 3 在 AM 半天内对齐到 0 并写 00:30：tm=%v fired=%d", got, fired)
 		}
-		if sel := t12Selected(t, tt, "HH"); sel != "05" {
-			t.Errorf("↑ 后小时应选中 05，got %q", sel)
+		if sel := t12Selected(t, tt, "HH"); sel != "12" {
+			t.Errorf("↑ 后小时应选中 12，got %q", sel)
 		}
-		if name := t12FieldText(t, tt, "hours"); !strings.Contains(name, "hours 5 上午") {
-			t.Errorf("↑ 后字段应显示 5 上午，got %q", name)
+		if name := t12FieldText(t, tt, "hours"); !strings.Contains(name, "hours 12 上午") {
+			t.Errorf("↑ 后字段应显示 12 上午，got %q", name)
 		}
-		// End：5 AM → PM：5%12+12=17 对齐到 PM 候选 15 → 15:30；选中 03；字段 3 下午。
+		// End：0 AM → PM：0%12+12=12 在 PM 半天候选 15/20 内不足则取最小 15
+		// → 15:30；选中 03；字段 3 下午。
 		t12Key(tt, ui.KeyEnd)
 		if got := tm.Peek(); got.Hour() != 15 || got.Minute() != 30 || fired != 3 {
-			t.Fatalf("End 跨半天应把 17 对齐到 15 并写 15:30：tm=%v fired=%d", got, fired)
+			t.Fatalf("End 跨半天应在 PM 半天内取最小候选 15 并写 15:30：tm=%v fired=%d", got, fired)
 		}
 		if sel := t12Selected(t, tt, "HH"); sel != "03" {
 			t.Errorf("End 后小时应选中 03，got %q", sel)
@@ -2653,7 +2674,7 @@ func TestUIUXTimeInputUse12HoursStepsMeridiemAlign(t *testing.T) {
 		if name := t12FieldText(t, tt, "hours"); !strings.Contains(name, "hours 3 下午") {
 			t.Errorf("End 后字段应显示 3 下午，got %q", name)
 		}
-		// Home：15 PM → AM：15%12=3 对齐到 AM 候选 0 → 00:30（12 AM）；选中 12；字段 12 上午。
+		// Home：15 PM → AM：15%12=3 在 AM 候选内对齐到 0 → 00:30（12 AM）；选中 12；字段 12 上午。
 		t12Key(tt, ui.KeyHome)
 		if got := tm.Peek(); got.Hour() != 0 || got.Minute() != 30 || fired != 4 {
 			t.Fatalf("Home 跨半天应把 3 对齐到 0 并写 00:30：tm=%v fired=%d", got, fired)
@@ -2673,47 +2694,60 @@ func TestUIUXTimeInputUse12HoursStepsMeridiemAlign(t *testing.T) {
 	})
 
 	t.Run("needconfirm-click-pm", func(t *testing.T) {
-		tm := ui.NewSignal(time.Date(2026, 11, 27, 14, 30, 0, 0, time.Local))
+		// 08:30（AM）+ Steps(5,1,1)：初始草稿按 AM 候选对齐为 05:30（05/上午，
+		// 确定可用）；点 下午：5%12+12=17 → 目标 PM 候选 15/20 → 草稿 15:30
+		// （选中 03/下午，确定仍可用），tm 不变；确定提交 15:30。
+		tm := ui.NewSignal(time.Date(2026, 11, 27, 8, 30, 0, 0, time.Local))
 		fired := 0
 		tt := t12Build(t, tm, ant.TimeInputUse12Hours(), ant.TimeInputSteps(5, 1, 1), ant.TimeInputNeedConfirm(),
 			ant.OnChange(func() { fired++ }))
 		defer tt.Close()
 		tixOpenPanel(t, tt, "开始时间")
 		if ok := mtiButton(t, tt, "确定"); ok.Disabled {
-			t.Fatal("初始草稿 10:30（AM）是候选，「确定」应可用")
+			t.Fatal("初始草稿 05:30（AM）是候选，「确定」应可用")
+		}
+		if sel := t12Selected(t, tt, "HH"); sel != "05" {
+			t.Fatalf("初始草稿应按当前 AM 半天选中 05，got %q", sel)
+		}
+		if sel := t12Selected(t, tt, "AM/PM"); sel != "上午" {
+			t.Fatalf("初始 AM/PM 应选中 上午，got %q", sel)
 		}
 		mtiClick(t, tt, "AM/PM", "下午")
-		// 草稿：10%12+12=22 → 对齐 PM 候选 20 → 20:30（不是 22:30）；只改草稿。
-		if got := tm.Peek(); got.Hour() != 14 || got.Minute() != 30 || fired != 0 || !mtiExpanded(tt, "开始时间") {
+		// 草稿：5%12+12=17 → 目标 PM 候选 15/20 → 15 → 15:30（不是 17:30）；只改草稿。
+		if got := tm.Peek(); got.Hour() != 8 || got.Minute() != 30 || fired != 0 || !mtiExpanded(tt, "开始时间") {
 			t.Fatalf("NeedConfirm 点 下午 只应改草稿：tm=%v fired=%d open=%v", got, fired, mtiExpanded(tt, "开始时间"))
 		}
-		if sel := t12Selected(t, tt, "HH"); sel != "08" {
-			t.Errorf("草稿对齐到 20 后小时列应选中 08（若仍 22 则无选中行），got %q", sel)
+		if sel := t12Selected(t, tt, "HH"); sel != "03" {
+			t.Errorf("草稿对齐到 15 后小时列应选中 03（若仍 17 则无选中行），got %q", sel)
 		}
 		if sel := t12Selected(t, tt, "AM/PM"); sel != "下午" {
 			t.Errorf("草稿 AM/PM 应选中 下午，got %q", sel)
 		}
-		// 点 AM/PM 后焦点在该列；←← 回小时列确认其 ActiveDescendant 指向 08。
+		// 点 AM/PM 后焦点在该列；←← 回小时列确认其 ActiveDescendant 指向 03。
 		t12Key(tt, ui.KeyLeft)
 		t12Key(tt, ui.KeyLeft)
-		if f := t12Focused(t, tt, "HH"); f != "08" {
-			t.Errorf("草稿对齐后活动项应为 08，got %q", f)
+		if f := t12Focused(t, tt, "HH"); f != "03" {
+			t.Errorf("草稿对齐后活动项应为 03，got %q", f)
 		}
 		if ok := mtiButton(t, tt, "确定"); ok.Disabled {
-			t.Error("草稿对齐为候选 20:30 后「确定」应可用（旧缺陷为 Disabled）")
+			t.Error("草稿对齐为候选 15:30 后「确定」应可用（旧缺陷为 Disabled）")
 		}
 		mtiClickButton(t, tt, "确定")
 		tixWait(tt)
-		if got := tm.Peek(); got.Hour() != 20 || got.Minute() != 30 || fired != 1 || mtiExpanded(tt, "开始时间") {
-			t.Errorf("确定应提交对齐后的 20:30 / fired 1 / 关闭：tm=%v fired=%d open=%v", got, fired, mtiExpanded(tt, "开始时间"))
+		if got := tm.Peek(); got.Hour() != 15 || got.Minute() != 30 || fired != 1 || mtiExpanded(tt, "开始时间") {
+			t.Errorf("确定应提交对齐后的 15:30 / fired 1 / 关闭：tm=%v fired=%d open=%v", got, fired, mtiExpanded(tt, "开始时间"))
 		}
-		if name := t12FieldText(t, tt, "hours"); !strings.Contains(name, "hours 8 下午") {
-			t.Errorf("提交后字段应显示 8 下午，got %q", name)
+		if name := t12FieldText(t, tt, "hours"); !strings.Contains(name, "hours 3 下午") {
+			t.Errorf("提交后字段应显示 3 下午，got %q", name)
 		}
 	})
 
 	t.Run("needconfirm-keyboard", func(t *testing.T) {
-		tm := ui.NewSignal(time.Date(2026, 11, 27, 14, 30, 0, 0, time.Local))
+		// 08:30（AM）+ Steps(5,1,1)：初始草稿 05:30（AM）。AM/PM 列键盘跨半天在
+		// 目标半天内对齐：↓ → 15:30（03 下午）、↑ → 00:30（12 上午）、End 从
+		// 12 AM → PM 取最小 15 → 15:30（03 下午）、Home → 00:30（12 上午）；全程
+		// 只改草稿、不动 tm、确定始终可用；最后提交 00:30。
+		tm := ui.NewSignal(time.Date(2026, 11, 27, 8, 30, 0, 0, time.Local))
 		fired := 0
 		tt := t12Build(t, tm, ant.TimeInputUse12Hours(), ant.TimeInputSteps(5, 1, 1), ant.TimeInputNeedConfirm(),
 			ant.OnChange(func() { fired++ }))
@@ -2721,23 +2755,23 @@ func TestUIUXTimeInputUse12HoursStepsMeridiemAlign(t *testing.T) {
 		tixOpenPanel(t, tt, "开始时间")
 		t12Key(tt, ui.KeyRight)
 		t12Key(tt, ui.KeyRight)
-		// ↓：草稿 10 AM → PM，22 对齐 20 → 20:30；tm 不变、确定可用。
+		// ↓：草稿 5 AM → PM，17 在 PM 半天内对齐 15 → 15:30；tm 不变、确定可用。
 		t12Key(tt, ui.KeyDown)
-		if tm.Peek().Hour() != 14 || fired != 0 || !mtiExpanded(tt, "开始时间") {
+		if tm.Peek().Hour() != 8 || fired != 0 || !mtiExpanded(tt, "开始时间") {
 			t.Fatalf("NeedConfirm 键盘只应改草稿：tm=%v fired=%d open=%v", tm.Peek(), fired, mtiExpanded(tt, "开始时间"))
 		}
-		if sel := t12Selected(t, tt, "HH"); sel != "08" {
-			t.Errorf("↓ 后草稿应选中 08，got %q", sel)
+		if sel := t12Selected(t, tt, "HH"); sel != "03" {
+			t.Errorf("↓ 后草稿应选中 03，got %q", sel)
 		}
 		if ok := mtiButton(t, tt, "确定"); ok.Disabled {
-			t.Error("草稿 20:30 是候选，「确定」应可用")
+			t.Error("草稿 15:30 是候选，「确定」应可用")
 		}
-		// ↑：草稿 20 PM → AM，8 对齐 5 → 05:30；选中 05。
+		// ↑：草稿 15 PM → AM，3 在 AM 半天内对齐 0 → 00:30；选中 12。
 		t12Key(tt, ui.KeyUp)
-		if sel := t12Selected(t, tt, "HH"); sel != "05" {
-			t.Errorf("↑ 后草稿应选中 05，got %q", sel)
+		if sel := t12Selected(t, tt, "HH"); sel != "12" {
+			t.Errorf("↑ 后草稿应选中 12，got %q", sel)
 		}
-		// End：草稿 5 AM → PM，17 对齐 15 → 15:30；选中 03。
+		// End：草稿 0 AM → PM，12 在 PM 半天候选内不足取最小 15 → 15:30；选中 03。
 		t12Key(tt, ui.KeyEnd)
 		if sel := t12Selected(t, tt, "HH"); sel != "03" {
 			t.Errorf("End 后草稿应选中 03，got %q", sel)
@@ -2753,7 +2787,7 @@ func TestUIUXTimeInputUse12HoursStepsMeridiemAlign(t *testing.T) {
 		if ok := mtiButton(t, tt, "确定"); ok.Disabled {
 			t.Error("草稿 00:30 是候选，「确定」应可用")
 		}
-		if tm.Peek().Hour() != 14 || fired != 0 {
+		if tm.Peek().Hour() != 8 || fired != 0 {
 			t.Fatalf("键盘全程不应写 tm / 回调：tm=%v fired=%d", tm.Peek(), fired)
 		}
 		mtiClickButton(t, tt, "确定")
@@ -2768,9 +2802,10 @@ func TestUIUXTimeInputUse12HoursStepsMeridiemAlign(t *testing.T) {
 
 	t.Run("disabled-steps-cascade-with-seconds", func(t *testing.T) {
 		// 分钟只允许 0（+Steps 15 候选中的 0）、秒只允许 10（+Steps 10 候选中的
-		// 10）：点 下午 后小时 22→20、分钟 30→0、秒 40→10 级联对齐，且
-		// disabledMinutes 收到真实 24h 小时。
-		tm := ui.NewSignal(time.Date(2026, 11, 27, 14, 30, 45, 0, time.Local))
+		// 10）：08:30:45（AM，初始在 AM 半天内对齐 05:30:40）；点 下午 → 17 在
+		// PM 半天内对齐 15、分钟 30→0、秒 40→10 级联对齐到 15:00:10（保持
+		// PM），且 disabledMinutes 收到真实 24h 小时 15。
+		tm := ui.NewSignal(time.Date(2026, 11, 27, 8, 30, 45, 0, time.Local))
 		fired := 0
 		var seenMinHours []int
 		tt := t12Build(t, tm, ant.TimeInputUse12Hours(), ant.TimeInputShowSecond(), ant.TimeInputSteps(5, 15, 10),
@@ -2783,20 +2818,20 @@ func TestUIUXTimeInputUse12HoursStepsMeridiemAlign(t *testing.T) {
 		defer tt.Close()
 		tixOpenPanel(t, tt, "开始时间")
 		mtiClick(t, tt, "AM/PM", "下午")
-		if got := tm.Peek(); got.Hour() != 20 || got.Minute() != 0 || got.Second() != 10 || fired != 1 {
-			t.Fatalf("禁用 + Steps 下点 下午 应级联对齐到 20:00:10：tm=%v fired=%d", got, fired)
+		if got := tm.Peek(); got.Hour() != 15 || got.Minute() != 0 || got.Second() != 10 || fired != 1 {
+			t.Fatalf("禁用 + Steps 下点 下午 应级联对齐到 15:00:10：tm=%v fired=%d", got, fired)
 		}
 		hasHour := false
 		for _, h := range seenMinHours {
-			if h == 20 {
+			if h == 15 {
 				hasHour = true
 			}
 		}
 		if !hasHour {
-			t.Errorf("对齐后 disabledMinutes 应收到真实 24h 小时 20，got %v", seenMinHours)
+			t.Errorf("对齐后 disabledMinutes 应收到真实 24h 小时 15，got %v", seenMinHours)
 		}
-		if name := t12FieldText(t, tt, "hours"); !strings.Contains(name, "hours 8 下午") {
-			t.Errorf("字段小时应为 8 下午，got %q", name)
+		if name := t12FieldText(t, tt, "hours"); !strings.Contains(name, "hours 3 下午") {
+			t.Errorf("字段小时应为 3 下午，got %q", name)
 		}
 		if name := t12FieldText(t, tt, "minutes"); !strings.Contains(name, "minutes 00") {
 			t.Errorf("字段分钟应为 00，got %q", name)
@@ -2804,10 +2839,10 @@ func TestUIUXTimeInputUse12HoursStepsMeridiemAlign(t *testing.T) {
 		if name := t12FieldText(t, tt, "seconds"); !strings.Contains(name, "seconds 10") {
 			t.Errorf("字段秒应为 10，got %q", name)
 		}
-		// 重开：选中 08 / 00 / 10 / 下午，且 00、10 为可用项。
+		// 重开：选中 03 / 00 / 10 / 下午，且 00、10 为可用项。
 		tixOpenPanel(t, tt, "开始时间")
-		if t12Selected(t, tt, "HH") != "08" || t12Selected(t, tt, "MM") != "00" || t12Selected(t, tt, "SS") != "10" || t12Selected(t, tt, "AM/PM") != "下午" {
-			t.Errorf("重开选中应为 08/00/10/下午，got %q/%q/%q/%q",
+		if t12Selected(t, tt, "HH") != "03" || t12Selected(t, tt, "MM") != "00" || t12Selected(t, tt, "SS") != "10" || t12Selected(t, tt, "AM/PM") != "下午" {
+			t.Errorf("重开选中应为 03/00/10/下午，got %q/%q/%q/%q",
 				t12Selected(t, tt, "HH"), t12Selected(t, tt, "MM"), t12Selected(t, tt, "SS"), t12Selected(t, tt, "AM/PM"))
 		}
 		if o := t12Opt(t, tt, "MM", "00"); o.Disabled {
@@ -2890,6 +2925,404 @@ func TestUIUXTimeInputUse12HoursStepsMeridiemAlign(t *testing.T) {
 		tixWait(tt)
 		if tm.Peek().Hour() != 15 || fired != 0 || mtiExpanded(tt, "开始时间") {
 			t.Errorf("点已选中 下午 应关闭且不改值 / 不回调：tm=%v fired=%d open=%v", tm.Peek(), fired, mtiExpanded(tt, "开始时间"))
+		}
+	})
+}
+
+// ---------- 23. R13-01：12h + Steps 初始快照 / Now / 隐藏 / 禁用级联保持半天 ----------
+
+// TestUIUXTimeInputUse12HoursInitialHalfAndSteps：修复 R13-01。12 小时制下初始
+// 草稿 / 打开快照先按当前值的半天 halfOf(cur.Hour()) 筛选 hourCands，再在该
+// 半天候选中按既有规则向下对齐（不足则取该半天最小候选）；半天由当前值决定，
+// 不由全 24h 向下对齐结果决定：
+//   - 14:30 + Steps(5,1,1)：PM 候选 15/20 → 初始草稿 15（面板选中 03/下午；
+//     字段仍显示原值 2 下午）；只改分钟 31 → 15:31（不能 10:31）；重开 03。
+//   - 08:30 + Steps(5)：AM 候选 0/5/10 → 初始 05（05/上午）；改分钟 → 05:31。
+//   - NeedConfirm 初始草稿 15:30（选中 03/下午、确定可用，可直接提交）；上午
+//     初始 05:30 同理。
+//   - Now：把"此刻"固定在本地 14 点（固定偏移时区，整小时平移）：Now 取 PM
+//     候选 15（不是全 24h 的 10 AM）；带 hide + disabled 分钟 / 秒时也先在
+//     当前/目标半天内对齐（15:00:10）。
+//   - hide + Steps：当前 PM 候选 15 被隐藏而 20 仍可用 → 初始仍 PM（无选中、
+//     活动项 08），点分钟 31 → 20:31 PM（不落到 AM 10:31）。
+//   - 禁用分钟级联：初始 PM 15:30 的分钟被禁用 → 点分钟 31 先把分钟对齐到
+//     可用 0 → 15:00（保持 PM）。
+//
+// 默认 24h 与 12h 步长 1 的旧行为由既有 hash / 12h 测试锁定。
+func TestUIUXTimeInputUse12HoursInitialHalfAndSteps(t *testing.T) {
+	t.Run("open-pm-14-30-keeps-pm", func(t *testing.T) {
+		tm := ui.NewSignal(time.Date(2026, 11, 27, 14, 30, 0, 0, time.Local))
+		fired := 0
+		tt := t12Build(t, tm, ant.TimeInputUse12Hours(), ant.TimeInputSteps(5, 1, 1), ant.OnChange(func() { fired++ }))
+		defer tt.Close()
+		if name := t12FieldText(t, tt, "hours"); !strings.Contains(name, "hours 2 下午") {
+			t.Fatalf("字段应显示原始 14 点 → 2 下午，got %q", name)
+		}
+		tixOpenPanel(t, tt, "开始时间")
+		// PM 候选 15/20；14 向下不足 → 取 PM 最小 15（03），半天仍 PM。
+		if got := t12Names(t, tt, "HH"); strings.Join(got, ",") != "03,08" {
+			t.Fatalf("初始 PM 小时列应为 03,08，got %v", got)
+		}
+		if sel := t12Selected(t, tt, "HH"); sel != "03" {
+			t.Errorf("初始小时应选中 03（15），got %q", sel)
+		}
+		if f := t12Focused(t, tt, "HH"); f != "03" {
+			t.Errorf("初始活动项应为 03，got %q", f)
+		}
+		if sel := t12Selected(t, tt, "AM/PM"); sel != "下午" {
+			t.Errorf("初始 AM/PM 应选中 下午（不能翻成上午），got %q", sel)
+		}
+		if name := t12FieldText(t, tt, "hours"); !strings.Contains(name, "hours 2 下午") {
+			t.Errorf("打开后字段仍应读原值 2 下午，got %q", name)
+		}
+		// 只改分钟 31 → 15:31（PM）；绝不能写 10:31。
+		mtiClick(t, tt, "MM", "31")
+		if got := tm.Peek(); got.Hour() != 15 || got.Minute() != 31 || got.Second() != 0 || fired != 1 {
+			t.Fatalf("只改分钟 31 应写 15:31（不能 10:31）：tm=%v fired=%d", got, fired)
+		}
+		if !mtiExpanded(tt, "开始时间") {
+			t.Error("12h 下点分钟应保持打开")
+		}
+		if sel := t12Selected(t, tt, "AM/PM"); sel != "下午" {
+			t.Errorf("改分钟后 AM/PM 应仍为 下午，got %q", sel)
+		}
+		if name := t12FieldText(t, tt, "hours"); !strings.Contains(name, "hours 3 下午") {
+			t.Errorf("写 15:31 后字段应显示 3 下午，got %q", name)
+		}
+		// 先关闭（点已选中的 下午，不改值 / 不回调），再重开：小时选中 03（15）、
+		// 分钟 31，字段 / 面板同半天。
+		mtiClick(t, tt, "AM/PM", "下午")
+		tixWait(tt)
+		if mtiExpanded(tt, "开始时间") {
+			t.Error("点 AM/PM（12h 末列）应关闭")
+		}
+		if got := tm.Peek(); got.Hour() != 15 || got.Minute() != 31 || fired != 1 {
+			t.Errorf("关闭不应改值 / 再回调：tm=%v fired=%d", got, fired)
+		}
+		tixOpenPanel(t, tt, "开始时间")
+		if t12Selected(t, tt, "HH") != "03" || t12Selected(t, tt, "MM") != "31" || t12Selected(t, tt, "AM/PM") != "下午" {
+			t.Errorf("重开应选中 03 / 31 / 下午，got %q/%q/%q",
+				t12Selected(t, tt, "HH"), t12Selected(t, tt, "MM"), t12Selected(t, tt, "AM/PM"))
+		}
+	})
+
+	t.Run("open-am-08-30-keeps-am", func(t *testing.T) {
+		tm := ui.NewSignal(time.Date(2026, 11, 27, 8, 30, 0, 0, time.Local))
+		fired := 0
+		tt := t12Build(t, tm, ant.TimeInputUse12Hours(), ant.TimeInputSteps(5, 1, 1), ant.OnChange(func() { fired++ }))
+		defer tt.Close()
+		tixOpenPanel(t, tt, "开始时间")
+		// AM 候选 0/5/10；8 向下 → 5（05），半天仍 AM。
+		if got := t12Names(t, tt, "HH"); strings.Join(got, ",") != "12,05,10" {
+			t.Fatalf("初始 AM 小时列应为 12,05,10，got %v", got)
+		}
+		if sel := t12Selected(t, tt, "HH"); sel != "05" {
+			t.Errorf("初始小时应选中 05（5），got %q", sel)
+		}
+		if sel := t12Selected(t, tt, "AM/PM"); sel != "上午" {
+			t.Errorf("初始 AM/PM 应选中 上午，got %q", sel)
+		}
+		if name := t12FieldText(t, tt, "hours"); !strings.Contains(name, "hours 8 上午") {
+			t.Errorf("字段应读原值 8 上午，got %q", name)
+		}
+		mtiClick(t, tt, "MM", "31")
+		if got := tm.Peek(); got.Hour() != 5 || got.Minute() != 31 || fired != 1 {
+			t.Fatalf("08:30 + Steps(5) 改分钟 31 应写 05:31：tm=%v fired=%d", got, fired)
+		}
+		if name := t12FieldText(t, tt, "hours"); !strings.Contains(name, "hours 5 上午") {
+			t.Errorf("写 05:31 后字段应显示 5 上午，got %q", name)
+		}
+		if sel := t12Selected(t, tt, "AM/PM"); sel != "上午" {
+			t.Errorf("改分钟后 AM/PM 应仍为 上午，got %q", sel)
+		}
+	})
+
+	t.Run("needconfirm-initial-pm-draft-and-submit", func(t *testing.T) {
+		tm := ui.NewSignal(time.Date(2026, 11, 27, 14, 30, 0, 0, time.Local))
+		fired := 0
+		tt := t12Build(t, tm, ant.TimeInputUse12Hours(), ant.TimeInputSteps(5, 1, 1), ant.TimeInputNeedConfirm(),
+			ant.OnChange(func() { fired++ }))
+		defer tt.Close()
+		tixOpenPanel(t, tt, "开始时间")
+		// 初始草稿应是 PM 候选 15:30（选中 03/下午、确定可用），不是 AM 10:30。
+		if sel := t12Selected(t, tt, "HH"); sel != "03" {
+			t.Fatalf("NeedConfirm 初始草稿应选中 03（15），got %q", sel)
+		}
+		if sel := t12Selected(t, tt, "AM/PM"); sel != "下午" {
+			t.Errorf("初始草稿 AM/PM 应选中 下午，got %q", sel)
+		}
+		if ok := mtiButton(t, tt, "确定"); ok.Disabled {
+			t.Fatal("初始草稿 15:30 是候选，「确定」应可用")
+		}
+		// 点分钟 31：草稿 15:31（tm 不变）。
+		mtiClick(t, tt, "MM", "31")
+		if tm.Peek().Hour() != 14 || tm.Peek().Minute() != 30 || fired != 0 || !mtiExpanded(tt, "开始时间") {
+			t.Fatalf("NeedConfirm 点分钟应只改草稿：tm=%v fired=%d open=%v", tm.Peek(), fired, mtiExpanded(tt, "开始时间"))
+		}
+		if t12Selected(t, tt, "HH") != "03" || t12Selected(t, tt, "MM") != "31" || t12Selected(t, tt, "AM/PM") != "下午" {
+			t.Errorf("草稿应选中 03 / 31 / 下午，got %q/%q/%q",
+				t12Selected(t, tt, "HH"), t12Selected(t, tt, "MM"), t12Selected(t, tt, "AM/PM"))
+		}
+		if ok := mtiButton(t, tt, "确定"); ok.Disabled {
+			t.Error("草稿 15:31 是候选，「确定」应可用")
+		}
+		mtiClickButton(t, tt, "确定")
+		tixWait(tt)
+		if got := tm.Peek(); got.Hour() != 15 || got.Minute() != 31 || fired != 1 || mtiExpanded(tt, "开始时间") {
+			t.Errorf("确定应提交 15:31 / fired 1 / 关闭：tm=%v fired=%d open=%v", got, fired, mtiExpanded(tt, "开始时间"))
+		}
+		if name := t12FieldText(t, tt, "hours"); !strings.Contains(name, "hours 3 下午") {
+			t.Errorf("提交后字段应显示 3 下午，got %q", name)
+		}
+	})
+
+	t.Run("needconfirm-initial-am", func(t *testing.T) {
+		tm := ui.NewSignal(time.Date(2026, 11, 27, 8, 30, 0, 0, time.Local))
+		fired := 0
+		tt := t12Build(t, tm, ant.TimeInputUse12Hours(), ant.TimeInputSteps(5, 1, 1), ant.TimeInputNeedConfirm(),
+			ant.OnChange(func() { fired++ }))
+		defer tt.Close()
+		tixOpenPanel(t, tt, "开始时间")
+		if sel := t12Selected(t, tt, "HH"); sel != "05" {
+			t.Fatalf("NeedConfirm 初始 AM 草稿应选中 05，got %q", sel)
+		}
+		if sel := t12Selected(t, tt, "AM/PM"); sel != "上午" {
+			t.Errorf("初始草稿应选中 上午，got %q", sel)
+		}
+		if ok := mtiButton(t, tt, "确定"); ok.Disabled {
+			t.Fatal("初始草稿 05:30 是候选，「确定」应可用")
+		}
+		mtiClickButton(t, tt, "确定")
+		tixWait(tt)
+		if got := tm.Peek(); got.Hour() != 5 || got.Minute() != 30 || fired != 1 || mtiExpanded(tt, "开始时间") {
+			t.Errorf("确定应提交对齐后的 05:30：tm=%v fired=%d open=%v", got, fired, mtiExpanded(tt, "开始时间"))
+		}
+		if name := t12FieldText(t, tt, "hours"); !strings.Contains(name, "hours 5 上午") {
+			t.Errorf("提交后字段应显示 5 上午，got %q", name)
+		}
+	})
+
+	t.Run("now-steps-keeps-now-half", func(t *testing.T) {
+		// 用固定偏移时区把"此刻"的本地小时稳定落到 14 点（PM；Step(5) 的 PM
+		// 候选是 15/20，全 24h 向下会错误落到 10/AM）。偏移按当前 UTC 小时整
+		// 小时平移，分钟 / 秒不变；若点击跨小时边界本地至多变 15 点，仍是 PM。
+		probe := time.Now().UTC()
+		loc := time.FixedZone("R13NowPM", (14-probe.Hour())*3600)
+		tm := ui.NewSignal(time.Date(2026, 11, 27, 8, 30, 0, 0, loc))
+		fired := 0
+		tt := t12Build(t, tm, ant.TimeInputUse12Hours(), ant.TimeInputSteps(5, 1, 1), ant.TimeInputShowNow(),
+			ant.OnChange(func() { fired++ }))
+		defer tt.Close()
+		if name := t12FieldText(t, tt, "hours"); !strings.Contains(name, "hours 8 上午") {
+			t.Fatalf("字段应显示原值 8 上午，got %q", name)
+		}
+		tixOpenPanel(t, tt, "开始时间")
+		mtiClickButton(t, tt, "此刻")
+		tixWait(tt)
+		got := tm.Peek()
+		// 本地 14 点（PM）→ PM 候选 15；不能是全 24h 的 10（AM）。
+		if got.Hour() != 15 {
+			t.Fatalf("Now（本地 14 点，PM）应保持 PM 半天并取候选 15，不能写 AM 10：tm=%v", got)
+		}
+		if got.Year() != 2026 || got.Month() != 11 || got.Day() != 27 || got.Location() != loc {
+			t.Errorf("Now 应保留原日期与 location：%v loc=%v", got, got.Location())
+		}
+		if got.Nanosecond() != 0 {
+			t.Errorf("Now 纳秒应归零，got %d", got.Nanosecond())
+		}
+		if fired != 1 || mtiExpanded(tt, "开始时间") {
+			t.Errorf("Now 应回调一次并关闭：fired=%d open=%v", fired, mtiExpanded(tt, "开始时间"))
+		}
+		if name := t12FieldText(t, tt, "hours"); !strings.Contains(name, "hours 3 下午") {
+			t.Errorf("Now 写 15 点后字段应显示 3 下午，got %q", name)
+		}
+	})
+
+	t.Run("now-steps-hide-disabled-cascade-keeps-half", func(t *testing.T) {
+		// 本地"此刻"=14/15 点（PM）固定偏移；Steps(5,15,10)+ShowSecond+hide，PM
+		// 候选只留 15（20 被禁用并隐藏），分钟只允许 0、秒只允许 10：Now 应先在
+		// PM 半天内对齐到 15，再级联 0 / 10 → 15:00:10（不翻到 AM）。
+		probe := time.Now().UTC()
+		loc := time.FixedZone("R13NowCascade", (14-probe.Hour())*3600)
+		tm := ui.NewSignal(time.Date(2026, 11, 27, 8, 30, 45, 0, loc))
+		fired := 0
+		var seenMinHours []int
+		tt := t12Build(t, tm, ant.TimeInputUse12Hours(), ant.TimeInputShowSecond(), ant.TimeInputShowNow(),
+			ant.TimeInputSteps(5, 15, 10), ant.TimeInputHideDisabledOptions(),
+			ant.TimeInputDisabledHours(func() []int { return []int{20} }),
+			ant.TimeInputDisabledMinutes(func(h int) []int {
+				seenMinHours = append(seenMinHours, h)
+				return t12DisabledAll(59, 0)
+			}),
+			ant.TimeInputDisabledSeconds(func(int, int) []int { return t12DisabledAll(59, 10) }),
+			ant.OnChange(func() { fired++ }))
+		defer tt.Close()
+		tixOpenPanel(t, tt, "开始时间")
+		mtiClickButton(t, tt, "此刻")
+		tixWait(tt)
+		got := tm.Peek()
+		if got.Hour() != 15 || got.Minute() != 0 || got.Second() != 10 {
+			t.Fatalf("Now + Steps + hide + 禁用应保持 PM 并级联到 15:00:10：tm=%v", got)
+		}
+		hasHour := false
+		for _, h := range seenMinHours {
+			if h == 15 {
+				hasHour = true
+			}
+		}
+		if !hasHour {
+			t.Errorf("Now 对齐后 disabledMinutes 应收到真实 24h 小时 15，got %v", seenMinHours)
+		}
+		if fired != 1 || mtiExpanded(tt, "开始时间") || got.Nanosecond() != 0 {
+			t.Errorf("Now 应回调一次 / 关闭 / 纳秒 0：fired=%d open=%v nsec=%d", fired, mtiExpanded(tt, "开始时间"), got.Nanosecond())
+		}
+		if got.Location() != loc || got.Day() != 27 {
+			t.Errorf("Now 应保留原日期 / location：%v loc=%v", got, got.Location())
+		}
+		if name := t12FieldText(t, tt, "hours"); !strings.Contains(name, "hours 3 下午") {
+			t.Errorf("字段小时应显示 3 下午，got %q", name)
+		}
+		if name := t12FieldText(t, tt, "minutes"); !strings.Contains(name, "minutes 00") {
+			t.Errorf("字段分钟应显示 00，got %q", name)
+		}
+		if name := t12FieldText(t, tt, "seconds"); !strings.Contains(name, "seconds 10") {
+			t.Errorf("字段秒应显示 10，got %q", name)
+		}
+	})
+
+	t.Run("hide-steps-initial-and-minute-keeps-pm", func(t *testing.T) {
+		// 14:30 + Steps(5,1,1) + hide，禁用 15（PM 候选只剩 20）：初始仍是 PM
+		// 草稿 15（被隐藏 → 无选中行、活动项落 08/20），不是 AM；点分钟 31 在
+		// 当前 PM 半天内对齐到可用 20 → 20:31（不能落到 AM 10:31）。
+		tm := ui.NewSignal(time.Date(2026, 11, 27, 14, 30, 0, 0, time.Local))
+		fired := 0
+		tt := t12Build(t, tm, ant.TimeInputUse12Hours(), ant.TimeInputHideDisabledOptions(),
+			ant.TimeInputSteps(5, 1, 1),
+			ant.TimeInputDisabledHours(func() []int { return []int{15} }),
+			ant.OnChange(func() { fired++ }))
+		defer tt.Close()
+		tixOpenPanel(t, tt, "开始时间")
+		if got := t12Names(t, tt, "HH"); strings.Join(got, ",") != "08" {
+			t.Fatalf("隐藏 15 后 PM 小时列应只剩 08（20），got %v", got)
+		}
+		if sel := t12Selected(t, tt, "HH"); sel != "" {
+			t.Errorf("当前 15 被隐藏时不应有选中行，got %q", sel)
+		}
+		if f := t12Focused(t, tt, "HH"); f != "08" {
+			t.Errorf("活动项应落在可见的 08（20），got %q", f)
+		}
+		if sel := t12Selected(t, tt, "AM/PM"); sel != "下午" {
+			t.Errorf("初始 AM/PM 应保持 下午，got %q", sel)
+		}
+		if name := t12FieldText(t, tt, "hours"); !strings.Contains(name, "hours 2 下午") {
+			t.Errorf("初始字段应读原值 2 下午，got %q", name)
+		}
+		mtiClick(t, tt, "MM", "31")
+		if got := tm.Peek(); got.Hour() != 20 || got.Minute() != 31 || fired != 1 {
+			t.Fatalf("隐藏 15 后点分钟 31 应在 PM 半天内对齐到 20:31（不能 10:31）：tm=%v fired=%d", got, fired)
+		}
+		if sel := t12Selected(t, tt, "HH"); sel != "08" {
+			t.Errorf("对齐到 20 后小时列应选中 08，got %q", sel)
+		}
+		if sel := t12Selected(t, tt, "AM/PM"); sel != "下午" {
+			t.Errorf("对齐后 AM/PM 应仍为 下午，got %q", sel)
+		}
+		if name := t12FieldText(t, tt, "hours"); !strings.Contains(name, "hours 8 下午") {
+			t.Errorf("写 20:31 后字段应显示 8 下午，got %q", name)
+		}
+	})
+
+	t.Run("disabled-minute-cascade-initial-pm", func(t *testing.T) {
+		// 14:30 + Steps(5,1,1)，disabledMinutes 在 15 / 20 点只允许 0：初始草稿
+		// 15:30（PM；分钟 30 被禁用但保留选中，不翻 AM）；点小时 08（20）→ 当前
+		// PM 半天内小时 20，分钟按新小时重读禁用集合并级联对齐到 0 → 20:00
+		// （保持 PM，不翻 AM 10）。
+		tm := ui.NewSignal(time.Date(2026, 11, 27, 14, 30, 0, 0, time.Local))
+		fired := 0
+		tt := t12Build(t, tm, ant.TimeInputUse12Hours(), ant.TimeInputSteps(5, 1, 1),
+			ant.TimeInputDisabledMinutes(func(h int) []int {
+				if h == 15 || h == 20 {
+					return t12DisabledAll(59, 0)
+				}
+				return nil
+			}),
+			ant.OnChange(func() { fired++ }))
+		defer tt.Close()
+		tixOpenPanel(t, tt, "开始时间")
+		if sel := t12Selected(t, tt, "HH"); sel != "03" {
+			t.Fatalf("初始 PM 小时应选中 03（15），got %q", sel)
+		}
+		if o := t12Opt(t, tt, "MM", "30"); !o.Selected || !o.Disabled {
+			t.Errorf("初始分钟 30 应选中且 Disabled（当前禁用值策略）：%+v", o)
+		}
+		if sel := t12Selected(t, tt, "AM/PM"); sel != "下午" {
+			t.Errorf("初始 AM/PM 应选中 下午，got %q", sel)
+		}
+		mtiClick(t, tt, "HH", "08")
+		if got := tm.Peek(); got.Hour() != 20 || got.Minute() != 0 || fired != 1 {
+			t.Fatalf("改小时 08（20）后禁用分钟应级联对齐到 20:00（保持 PM）：tm=%v fired=%d", got, fired)
+		}
+		if sel := t12Selected(t, tt, "HH"); sel != "08" {
+			t.Errorf("级联后小时应选中 08，got %q", sel)
+		}
+		if sel := t12Selected(t, tt, "MM"); sel != "00" {
+			t.Errorf("级联后分钟应选中 00，got %q", sel)
+		}
+		if sel := t12Selected(t, tt, "AM/PM"); sel != "下午" {
+			t.Errorf("级联后 AM/PM 应仍为 下午，got %q", sel)
+		}
+		if name := t12FieldText(t, tt, "hours"); !strings.Contains(name, "hours 8 下午") {
+			t.Errorf("字段应显示 8 下午，got %q", name)
+		}
+		if name := t12FieldText(t, tt, "minutes"); !strings.Contains(name, "minutes 00") {
+			t.Errorf("字段分钟应显示 00，got %q", name)
+		}
+	})
+
+	t.Run("needconfirm-hide-steps-initial-pm", func(t *testing.T) {
+		// NeedConfirm + hide + Steps(5,1,1)：14:30 → 初始草稿 15:30（PM；15 被
+		// 隐藏禁用 → 无选中行、活动项 08/20，确定 Disabled），不会翻 AM 10；
+		// 点可见小时 08（20）→ 草稿 20:30（选中 08、确定 Enabled）→ 提交 20:30。
+		tm := ui.NewSignal(time.Date(2026, 11, 27, 14, 30, 0, 0, time.Local))
+		fired := 0
+		tt := t12Build(t, tm, ant.TimeInputUse12Hours(), ant.TimeInputSteps(5, 1, 1),
+			ant.TimeInputHideDisabledOptions(), ant.TimeInputNeedConfirm(),
+			ant.TimeInputDisabledHours(func() []int { return []int{15} }),
+			ant.OnChange(func() { fired++ }))
+		defer tt.Close()
+		tixOpenPanel(t, tt, "开始时间")
+		if got := t12Names(t, tt, "HH"); strings.Join(got, ",") != "08" {
+			t.Fatalf("hide 15 后 PM 小时列应只剩 08（20），got %v", got)
+		}
+		if sel := t12Selected(t, tt, "HH"); sel != "" {
+			t.Errorf("初始草稿 15 被隐藏时不应有选中行，got %q", sel)
+		}
+		if sel := t12Selected(t, tt, "AM/PM"); sel != "下午" {
+			t.Errorf("初始草稿 AM/PM 应保持 下午，got %q", sel)
+		}
+		if ok := mtiButton(t, tt, "确定"); !ok.Disabled {
+			t.Error("草稿小时 15 被禁用时「确定」应 Disabled")
+		}
+		if tm.Peek().Hour() != 14 || fired != 0 || !mtiExpanded(tt, "开始时间") {
+			t.Fatalf("打开只初始化草稿，不应改 tm：tm=%v fired=%d open=%v", tm.Peek(), fired, mtiExpanded(tt, "开始时间"))
+		}
+		mtiClick(t, tt, "HH", "08")
+		if sel := t12Selected(t, tt, "HH"); sel != "08" {
+			t.Errorf("点 08（20）后草稿应选中 08，got %q", sel)
+		}
+		if sel := t12Selected(t, tt, "AM/PM"); sel != "下午" {
+			t.Errorf("草稿应保持 下午，got %q", sel)
+		}
+		if ok := mtiButton(t, tt, "确定"); ok.Disabled {
+			t.Error("草稿 20:30 合法，「确定」应可用")
+		}
+		mtiClickButton(t, tt, "确定")
+		tixWait(tt)
+		if got := tm.Peek(); got.Hour() != 20 || got.Minute() != 30 || fired != 1 || mtiExpanded(tt, "开始时间") {
+			t.Errorf("确定应提交 20:30 / fired 1 / 关闭：tm=%v fired=%d open=%v", got, fired, mtiExpanded(tt, "开始时间"))
+		}
+		if name := t12FieldText(t, tt, "hours"); !strings.Contains(name, "hours 8 下午") {
+			t.Errorf("提交后字段应显示 8 下午，got %q", name)
 		}
 	})
 }
