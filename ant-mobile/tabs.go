@@ -42,6 +42,7 @@ type tabsConfig struct {
 	titleContent   func(index int) ui.Element
 	activeLineMode TabsActiveLineModeKind
 	stretch        bool
+	autoScroll     bool
 	forceRender    []bool
 	destroyOnClose []bool
 }
@@ -111,6 +112,23 @@ func TabsActiveLineMode(mode TabsActiveLineModeKind) TabsOption {
 	return func(c *tabsConfig) { c.activeLineMode = mode }
 }
 
+// TabsAutoScroll 控制页签行在 header 内容/宽度变化时是否自动横向滚动（对应
+// antd-mobile TabsProps.autoScroll，默认 true；上游标注 experimental，仅用于
+// 关闭「Tabs header 内容变化」触发的自动滚动）。true 或未传时保持既有行为：
+// 首次布局与选中变化（点击、方向键、外部改信号）后把当前页签滚到居中/可见
+// 位置，页签宽度或富标题文字变化后重新定位，墨条、遮罩与滚动弹簧不变。
+//
+// false 时仅抑制 header 宽度/标题内容变化触发的自动滚动（相当于上游
+// MutationObserver 的 fromMutation=true 路径）：此时只更新布局与墨条，不再
+// 发起新的 ScrollTo，保持当前滚动目标（正在进行的滚动照常结束）。初始 active
+// 页的首次定位（即使靠后）、选中/
+// 键盘左右切页（含焦点项在视口外）与容器 resize 的自动滚动仍保留（对应上游
+// fromMutation=false 的 animate 调用）；选中内容、OnChange 与焦点照常更新，
+// 用户手动拖动/滚轮横向滚动与点击当前可见页签始终正常。
+func TabsAutoScroll(b bool) TabsOption {
+	return func(c *tabsConfig) { c.autoScroll = b }
+}
+
 // tabsContentPanels 在页签行下方按 count 个页构建常驻面板，语义对齐 antd-mobile
 // tabs.js + utils/should-render.js：每页首次激活时构建一次；ForceRender 的页
 // 首帧即构建；非当前页用 Hidden + AccessHidden 隐藏（不占布局/不绘制/不拦截
@@ -169,7 +187,7 @@ func Tabs(selected *ui.Signal[int], items []string, opts ...TabsOption) ui.Eleme
 	if selected == nil {
 		panic("antmobile.Tabs: selected signal must not be nil")
 	}
-	cfg := tabsConfig{contentPadding: true, stretch: true}
+	cfg := tabsConfig{contentPadding: true, stretch: true, autoScroll: true}
 	for _, o := range opts {
 		if o != nil {
 			o(&cfg)
@@ -392,6 +410,13 @@ func Tabs(selected *ui.Signal[int], items []string, opts ...TabsOption) ui.Eleme
 
 			// 测量同步：尺寸 / 选中变化时更新墨条（首次直接到位）并滚动居中。
 			inited := false
+			// autoScroll=false 时区分 fromMutation：记录上次滚动决策时的选中、
+			// 视口（resize）与是否已完成首次布局定位；仅初始定位、选中/键盘
+			// 变化与 resize 允许重新 ScrollTo，selected 未变且视口未变（如
+			// header 宽度/富标题变化）只更新墨条并保持 scroll X。
+			autoScrollInited := false
+			autoScrollSel := -1
+			autoScrollViewW, autoScrollWinW := float32(0), float32(0)
 			ui.Effect(func() {
 				_ = selected.Get()
 				if len(items) == 0 || len(tabs) != len(items) {
@@ -483,7 +508,18 @@ func Tabs(selected *ui.Signal[int], items []string, opts ...TabsOption) ui.Eleme
 					if target > maxScroll {
 						target = maxScroll
 					}
-					scrollState.ScrollTo(target, 0, inkSpring)
+					// 对齐 antd-mobile tabs.js：autoScroll=false 仅拦截
+					// fromMutation=true（header 内容/宽度变化）的滚动；初始
+					// 布局、选中/键盘切换、容器 resize 仍重新定位。
+					selChanged := idx != autoScrollSel
+					viewportChanged := viewW != autoScrollViewW || windowWidth != autoScrollWinW
+					if cfg.autoScroll || !autoScrollInited || selChanged || viewportChanged {
+						scrollState.ScrollTo(target, 0, inkSpring)
+					}
+					autoScrollInited = true
+					autoScrollSel = idx
+					autoScrollViewW = viewW
+					autoScrollWinW = windowWidth
 				}
 			})
 			ui.Effect(func() {
