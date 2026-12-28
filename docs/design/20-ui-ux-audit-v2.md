@@ -6825,3 +6825,99 @@
 - 子智能体与 Lead 分工：`fix-button-loading-motion`（§278）、`fix-mobile-tabs-persist`（§279）、`fix-toast-replace`（§280）、`fix-swiper-drag-autoplay`（§281）在互不重叠文件实现并各自补回归；Lead 完成桌面 `PopoverHover`（§282）、示例/API 覆盖、基线重生、golden/全仓集成、门禁与文档。全部子智能体已 inactive，临时 probe 文件已清理（工作区仅保留 5 个正式新测试文件）；无未跟踪临时文件。
 - 拆分提交（每任务一提交，最终推送 `origin/main`）：Button 运行时 loading；Tabs 面板保活/构造选项；Toast 同 key 原地替换；Swiper 拖动暂停与示例指示点；Popover 可选悬停；API 基线；本台账文档。
 - 仍保留 backlog（整体 goal active）：Tree 展开/收起子树高度 200ms（需 MyGo TreeBase/List 支持）、Tooltip 离开 100ms（上游 tipState 边界）、Notification 共享容器 600ms+200ms（需重构列表容器）、ContextMenu 箭头去描边（§273 边界）、Popconfirm 可选 hover trigger、PageView/Swiper 过冲与真实触摸手势、Tabs 富标题与 JumboTabs 保活、ant-mobile 未映射 API（Form rules、DatePicker min/max/precision、List.Item 富内容、Picker 回调/按钮文案、Switch 异步等）；未完成真实读屏/触屏/高对比/RTL 全量人工验收。整体目标继续保持 active。
+
+## 284. Round 260 续 1：ant-mobile List.Item 富内容槽位、显式 Clickable 与箭头控制（2026-12-28，goal round 4）
+
+### 284.1 对照与实现
+
+- 承接 `.audit/r257/audit-mobile-props.md` 第 3 节：上游 `list/list-item.js:18-20` 定义 `clickable = props.clickable ?? !!onClick`、`showArrow = props.arrow ?? props.arrowIcon ?? clickable`，`:21-35` 的 DOM 顺序为 prefix → title → children → description → extra → arrow；`list-item.d.ts:4-18` 的 title/children/description/prefix/extra 均为 ReactNode，`extra` 可放 Switch/Badge/Button/Icon，`arrow`/`arrowIcon` 也支持节点（arrow 已废弃仍工作）。旧本地 `ListItem` 的 Title/Description/Extra 只能是字符串，任意内容只能改写 Card/手排布局，且 `OnClick` 行无法隐藏箭头。
+- `ant-mobile/list.go` 的 `ListItem` 增加法字段（旧字段全部保留）：`Children func()`（Title 下、Description 上自定义块）、`DescriptionContent func()`、`ExtraContent func()`（右侧任意节点，沿用 12px 左内边距、弱色/15px/行高1.5、最大宽 70%、不伸缩；非 nil 优先于对应字符串）、`ArrowContent func()`（自定义箭头节点，优先于 `ArrowIcon`/默认箭头）、`Clickable bool`（可点 = Clickable || OnClick != nil）、`HideArrow bool`（显式隐藏箭头，对应上游 `arrow=false`）。`Arrow:true` 单独仍只显示箭头不变成可点；`Clickable=true` 无 OnClick 时仍显示箭头/按压态/可聚焦/Enter-Space（激活为空操作）。`HideArrow` 隐藏时 `Arrow`/`ArrowIcon`/`ArrowContent`/可点默认箭头都不画。
+- 可访问性/事件细节：探针确认 MyGo 点击只派发给命中最内层元素，`ExtraContent` 内 Switch/Button/图标按钮点击不会触发父行 OnClick；同时发现 `RoleButton` 会把子树按 presentational 从读屏树抹掉（但内层仍可 Tab 聚焦），因此**旧字段可点行保持 `RoleButton` 不变**，使用新富内容槽位的可点行改用 `RoleLink`（与上游可点行渲染 `<a>` 一致）并保留 Label/Focusable/Enter-Space；隐藏/禁用时读屏仍可读到 Disabled，Focus/Tab/点击被拦截。Disabled 时 Extra/Arrow 整槽 40% 不透明（实测合成精度，非 0.5/0.16）。
+
+### 284.2 测试、基线与边界
+
+- 新增 `ant-mobile/uiux_list_rich_test.go` 7 个测试：富槽位顺序与布局（Title < Children < Description）、字符串回退/闭包优先级、ExtraContent 内 Switch/Button/小图标按钮各自只触发自身、可点行默认箭头与 HideArrow、Clickable 无 OnClick 语义、ArrowContent 自定义节点、Disabled 40%/拦截/焦点、旧字符串槽位整图像素基线、富内容改变行高时只按内容自然撑高。`go test ./ant-mobile -run 'List' -count=1` 与完整 `go test ./ant-mobile -count=1` PASS；移动端固定 golden 不变，旧字段/旧样例像素不变。
+- 边界：`Clickable bool` 零值无法区分未设置与显式 false，不能用 `Clickable:false` 关闭已有 OnClick（要不可点请不传 OnClick）；非 nil 空闭包仍启用槽位（空槽请传 nil）；Title 仍只支持 string（节点标题可留空 Title 用 Children）；Prefix 内交互控件沿用旧 RoleButton 行为（未改既有语义）；未测真实读屏/触摸/嵌套滚动；整体 goal active。
+
+## 285. Round 260 续 2：ant-mobile Picker / DatePicker 回调拆分与按钮文案（2026-12-28，goal round 4）
+
+### 285.1 对照与实现
+
+- 承接 `.audit/r257/audit-mobile-props.md` 第 4 节：上游 `picker.js:52-58,71-77,82-100,33-39` 区分实时 `onSelect`、确认 `onConfirm`、取消 `onCancel`、关闭 `onClose`，`confirmText/cancelText`（`:26-29`）覆盖默认 Locale；`date-picker.js:42-50,56-64` 同理。旧本地只有确认时触发的 `PickerOnSelect`/`DatePickerOnSelect` 与混合时机的 `OnClose`，按钮文案固定 Locale。
+- `ant-mobile/picker.go` 新增 10 个 options（`PickerOption` / `DatePickerOption` 共用形态）：`PickerOnConfirm(func([]int))`、`PickerOnCancel(func())`、`PickerOnChange(func([]int))`、`PickerConfirmText(string)`、`PickerCancelText(string)`；`DatePickerOnConfirm(func(time.Time))`、`DatePickerOnCancel(func())`、`DatePickerOnChange(func(time.Time))`、`DatePickerConfirmText(string)`、`DatePickerCancelText(string)`。旧 `PickerOnSelect` / `DatePickerOnSelect` 保持原确认时机作为兼容别名；新确认回调与旧回调同设时都调用。空字符串/nil Options 回退 Locale 默认「取消」「确定」；Change/PickerView 形态无按钮时忽略文案/取消确认类 Option。
+- 时序（已写入 godoc 与测试）：Picker 确定 = 写回 `selected`（仅变化时）→ 旧 OnSelect → OnConfirm → OnClose，各一次；取消 = 复位草稿（不写回、不改 Change）→ OnCancel → OnClose；Picker 实时 OnChange 仅在任一列草稿有效变化时调用一次，初始挂载/取消复位/确认/外部同步不调。PickerView 有效值变化（滚轮或外部写信号）→ 旧 OnSelect → OnChange，初始不调。DatePicker 确认/取消顺序同构（确认参数为提交日期，旧无参 OnSelect 先于 OnConfirm）；DatePickerView 有效日期变化用 `time.Equal` 去重后旧 OnSelect → OnChange。回调收到独立切片副本，防互相污染。
+- 按钮长文案最小适配：`pickerHeader` 两按钮由 `Shrink(0)` 改 `Shrink(1)`（与上游 flex-shrink 默认一致），`title != ""` 时标题盒加 `MinWidth(20%)`。实测 390 宽超长文案旧实现确认文字 x=246 w=240 被挤出到 486 裁切；新实现自动换行（头部约 55.6 高），按钮文字均在按钮与窗口内，标题仍可见；默认文案/常规短文几何不变（CascadePicker 共用 header，只影响超长溢出场景）。
+
+### 285.2 测试、基线与边界
+
+- 新增 `ant-mobile/uiux_picker_actions_test.go`（约 981 行）覆盖中文/英文自定义文案、Locale 回退、超长换行与可见性、取消仅 OnCancel+OnClose 不改信号、确认 OnSelect+OnConfirm+OnClose、实时 OnChange 去重与取消复位、DatePicker 全流程、PickerView/DatePickerView 实时回调、多列草稿、loading 路径、nil 回调。`go test ./ant-mobile -run 'Picker|DatePicker'` 与完整 `go test ./ant-mobile -count=1` PASS；移动端固定 golden 不变。
+- 边界：未做 `renderLabel`、`mouseWheel`、`min/max/precision/filter/tillNow`（后续轮次）；滚轮弹簧未稳定时快速点选可能产生两次真实值变化（各触发一次 OnChange，既有 wheel 行为）；Picker 仍仅第一列绑 `selected`（既有模型）；未测真实滚轮触摸/读屏；整体 goal active。
+
+## 286. Round 260 续 3：ant-mobile Switch 异步确认与自动 changing/loading（2026-12-28，goal round 4）
+
+### 286.1 对照与实现
+
+- 承接 `.audit/r257/audit-mobile-props.md` 第 8 节：上游 `switch.js:26-53` 点击先查 `disabled/loading/changing`；`beforeChange` 成功后才 `setChecked(next)`，reject 则不切换；`onChange` 返回 Promise 时期间 `changing=true`、显示 SpinIcon、应用 `adm-switch-disabled` 类；`aria-disabled` 仍只跟 `disabled/loading`（`:16,64,69`）；Promise reject 仅结束 changing，不回滚 checked。
+- `ant-mobile/switch.go` 新增 `SwitchBeforeChange(fn func(next bool, done func(ok bool))) SwitchOption`、`SwitchOnChangeAsync(fn func(checked bool, done func(err error))) SwitchOption`；旧 `SwitchOnChange`/`SwitchOnChangeValue` 与 `SwitchLoading`/`SwitchDisabled` 全部保留。异步阶段内部 `changing` 信号与静态 loading 合流：任一为真时转圈（复用既有 SpinIcon 16ms 重绘）、整颗 Switch 40% 淡化、点击/键盘切换拦截；`aria-disabled` 不因 changing 置 true，changing 中仍 Focusable。
+- 语义：beforeChange 点击即 changing（信号仍旧值），`done(true)` 才写 next 并运行同步/异步回调，`done(false)` 保持原值、无回调；成功路径模拟上游先结束旧 changing 再切换，若还有异步 onChange 则再进入 changing 直到异步 done。异步 onChange 顺序固定：先更新信号 → 旧同步回调（onChangeValue 优先，否则 onChange）→ changing=true → 异步回调；`done(nil)`/`done(err≠nil)` 都只结束 changing、不回滚；`done` 幂等（sync.Once）。`done` 可在任意 goroutine 调用：内部检查 `atomic.Bool disposed` 后 `c.Post` 回主线程，再检查 disposed 才写信号；组件卸载/窗口关闭后迟到 done 直接忽略。beforeChange 等待中信号若已被程序化写成 next，则按上游 usePropsValue 不重复切换/不触发 onChange。
+
+### 286.2 实测、测试与边界
+
+- 实测：转圈旋钮 14×14 主色弧像素 idle=0 → changing/loading >0 → 恢复后 0；changing 期间 `tt.Timers()>0`，完成后 `Timers()==0`、`FrameRequested()==false`；40% 淡化使轨道亮度在 changing 时明显上升、done 后恢复；挂起中重复点击与 Space 不改值、不再进 beforeChange/不重复异步回调；`done(err)` 后 checked 保持切换后的 true、转圈结束且可继续点击；beforeChange 真→异步回调期间转圈/拦截持续；access `Disabled=false && Focusable=true`（changing），静态 disabled/loading 为 true。
+- 新增 `ant-mobile/uiux_switch_async_test.go`（4 个测试函数、18 个子测，含像素/定时器、跨 goroutine done、卸载与关窗后迟到 done、beforeChange→async 串联、aria）。`go test ./ant-mobile -run 'Switch'` 与完整 `go test ./ant-mobile -count=1` PASS；`go test ./ant-mobile -run TestMobileScreenshots` PASS，golden 未改。`-race` 因本机 runtime/cgo stddef.h 缺失未能构建（环境限制，跨线程路径用 goroutine 测试覆盖）。
+- 边界：`SwitchLoading` 仍是构建期静态 bool（无运行时 loading 信号；静态 loading 点击本就拦截）；changing 由异步流程驱动；done(err) 错误对象仅用于完成，不打印/不回滚（与上游一致）；未测真实网络异步时序/读屏人工验收；整体 goal active。
+
+## 287. Round 260 续 4：Tabs 富标题与 JumboTabs 面板保活（2026-12-28，goal round 4）
+
+### 287.1 对照与实现
+
+- 承接 `.audit/r257/audit-mobile-props.md` 第 5 节与 §279 边界：上游 `tabs.d.ts:3-10` 的 `title: ReactNode`、`forceRender`、`destroyOnClose` 及 `utils/should-render.js` 默认 visited 保活；上一轮 Tabs/CapsuleTabs 已保活，但 JumboTabs（`misc.go`）仍用 `ui.Dynamic` 重建内容，Tabs 家族标题仍只接受字符串。
+- `ant-mobile/tabs.go` 将内部 `tabsContentPanels` 从 `items []string` 泛化为 `count int`，Tabs/CapsuleTabs/JumboTabs 共用：每页常驻 `RoleTabPanel`、visited 懒构建、默认切走保活、ForceRender 首帧预构建仍隐藏、DestroyOnClose 切走销毁/切回重建、ForceRender 优先、Hidden+AccessHidden（不占布局/不绘制/不可聚焦/不读屏）。`ant-mobile/misc.go` 新增 `JumboTabsForceRender([]bool) JumboTabsOption`、`JumboTabsDestroyOnClose([]bool) JumboTabsOption`（逐页 `[]bool`，缺省 false）并接入 helper。
+- 新增富标题 Option：`TabsTitleContent(fn func(index int) ui.Element) TabsOption`、`CapsuleTabsTitleContent(...) CapsuleTabsOption`、`JumboTabsTitleContent(...) JumboTabsOption`。未传/nil 回退原 `ui.Text` 像素路径；自定义标题槽施加可继承样式（Tabs 17px/行高25px 选中主色/非选中正文色；Capsule `tok.FontSize7` 选中白字/非选中正文色；Jumbo 17px/行高24px/左右4px padding，Description 保留），节点自身显式样式优先；`items[i]`/`JumboTab.Title` 始终保留为 `RoleTab.Label` 与可访问名。Tabs 的 `labelWidths` 改为自定义槽实际宽度，stretch 等分与 auto 墨条宽度/居中按实际测量；回调返回零值 `ui.Element{}` 时槽内回退原文本。
+
+### 287.2 测试、基线与边界
+
+- 新增 `ant-mobile/uiux_tabs_rich_jumbo_test.go`：`TestUIUXMobileJumboTabsContentPersists`、`...ForceRender`、`...DestroyOnClose`（默认保活/预构建隐藏/销毁重建/force 优先/隐藏页不布局不可聚焦不读屏/点击键盘保留状态），`TestUIUXMobileTabsRichTitle`（Tabs/CapsuleTabs/JumboTabs 自定义 Badge/图标/文字节点、选中主色、禁用、RoleTab Label 保持、点击/方向键），`...StretchAndInk`（stretch/墨条测量），`...Fallback`（nil/零值返回回退逐像素）。`go test ./ant-mobile -run 'Tabs|Capsule|Jumbo'` 与完整 `go test ./ant-mobile -count=1` PASS；既有 persist 测试无需改断言；移动端 golden 不变。
+- 边界：标题槽只继承字体/行高/颜色，`SingleLine` 不继承（长标题需 builder 自行设或内部截断）；`Tabs` 的 `autoScroll=false` 与 `direction` 仍未映射；未为 Capsule/Jumbo 富标题单独新增横向滚动回归（复用实际 wrap 宽度测量，现有 motion 测试通过）；未做 TitleContent 标题内交互子控件的键盘事件接管（沿用按钮整体点击）；未测真实触摸/读屏；整体 goal active。
+
+## 288. Round 260 续 5：Input / TextArea / SearchBar 软键盘 Traits 映射（2026-12-28，goal round 4）
+
+### 288.1 对照与实现
+
+- 承接 `.audit/r257/audit-mobile-props.md` 第 7 节：上游 `input.js:88,99-107` 有 `enterKeyHint/inputMode/autoCapitalize/autoCorrect/autoComplete/onPaste`；`text-area.d.ts:4-19` 有 `enterKeyHint` 等；`search-bar.js:81-124` 内部固定 `enterKeyHint:'search'`（`:105`）。MyGo beta.14 的 `TextInputElement`/`TextAreaElement` 已有 `Keyboard`、`ReturnKey`、`Capitalize`、`Autocorrect`、`Autofill`、`OnPaste`（`ui/keyboard.go:73-135`、`ui/textlimit.go:27,36`），只缺 ant-mobile 的公开选项。
+- `ant-mobile/input.go` 新增 13 个 Options：
+  - Input：`InputKeyboard(ui.KeyboardKind)`、`InputReturnKey(ui.ReturnKeyKind)`、`InputCapitalize(ui.CapitalizeKind)`、`InputAutocorrect(bool)`、`InputAutofill(ui.AutofillKind)`、`InputOnPaste(func(text string) bool)`。
+  - TextArea：`TextAreaKeyboard`、`TextAreaReturnKey`、`TextAreaCapitalize`、`TextAreaAutocorrect`、`TextAreaAutofill`、`TextAreaOnPaste`（参数/语义同上，透传 MyGo TextArea 能力）。
+  - SearchBar：`SearchBarReturnKey(ui.ReturnKeyKind)`；`searchBarConfig` 默认 `returnKey=ui.ReturnSearch`，构建时固定 `.ReturnKey(cfg.returnKey)` 对齐上游搜索键，可显式覆盖（`ReturnDefault` 还原 MyGo 默认）。
+- 所有 Input/TextArea traits 采用 `*Set` 标记：未传不调用 MyGo setter，保持默认（KeyboardDefault/ReturnDefault/CapitalizeDefault/AutocorrectDefault/AutofillNone）；不触碰现有密码/只读/禁用/行数/清除/焦点/视觉。`OnPaste` 返回 bool：true 表示接管（不改文本/选区/撤销），false 正常插入；nil/未传不挂载；非 nil 后 MyGo 在空剪贴板也启用 Paste 并调用 `fn("")`（godoc 说明，上游事件形态与本地 bool 返回差异已登记）。
+
+### 288.2 实测、测试与边界
+
+- Tester `tt.TextInputState().Traits` 实测（Light390 宽 focus 后）：Input 默认 `Keyboard=0 ReturnKey=0 Capitalize=0 Autocorrect=0 Autofill=0 Secure=false Multiline=false Active=true`；全选项组合 `Keyboard=3(Decimal) ReturnKey=5(Send) Capitalize=3(Sentences) Autocorrect=2(Off) Autofill=4(OneTimeCode)`；TextArea 默认同零值且 `Multiline=true`，组合 `Keyboard=1(Email) ReturnKey=4(Search) Capitalize=2(Words) Autocorrect=1(On) Autofill=8(Address)`；SearchBar 默认 `ReturnKey=4(ReturnSearch)`，6 种 ReturnKey 值均可覆盖（含 ReturnDefault=0）；`InputPassword` 仍 `Secure=true` 且密码值不进输入法 Text。遍历验证 8 个 KeyboardKind/6 ReturnKey/5 Capitalize/2 Autocorrect/11 Autofill。默认与全选项组合在初始/聚焦后的整图像素一致（无视觉变化）。
+- 编辑回退：Input 组合下 `"ab"+Left+"X"→"aXb"`，Enter 仍触发 OnEnterPress/OnSubmit 各一次并保持焦点；TextArea 组合下 Enter 仍换行、`TextAreaOnEnterPress` 一次、Left/X 编辑正常（ReturnKey 只改 Traits）；Input/TextArea OnPaste：空剪贴板注册后调 `fn("")` 且不插入；true 接管（值保持 `"hi"`）不插入；false 正常插入（`"hithere"`）；nil 与未传整图一致。
+- 新增 `ant-mobile/uiux_input_keyboard_test.go`（5 个测试函数：Input/TextArea KeyboardTraits、SearchBarReturnKeyTraits、InputOnPaste、TextAreaOnPaste）；`go test ./ant-mobile -run 'Input|TextArea|SearchBar'` 与完整 `go test ./ant-mobile -count=1` PASS；移动端 golden 不变。
+- 边界：MyGo 无 `previous`/`enter` ReturnKey 常量与 `inputMode:none` 对应语义，分别用 ReturnDefault/KeyboardDefault 回落并注明；HTML `autoComplete` token 不按字符串透传，改为明确 `AutofillKind`；`onCompositionStart/End`、`onKeyDown/Up` 事件对象未映射；TextArea 的 keyboard/capitalize/autocorrect/onPaste 为本地加法透传（上游未声明）；未做真实手机软键盘验收；整体 goal active。
+
+## 289. Round 260 续 6：Popover / Popconfirm 箭头去除 1px 描边（2026-12-28，goal round 4）
+
+### 289.1 对照与实现
+
+- 承接 §273 遗留“箭头边界”：Round 258 面板已去描边并切三层阴影，但 `ant/overlay.go::drawPanelArrow` 仍对 Popover/Popconfirm 传 `t.Border` 并 `StrokePath` 1px 灰线（Tooltip 原先已传 Transparent）。上游 `tooltip/style/index.js:105-107` 与 `popover/style/index.js:84-85` 均显式 `arrowShadow:false`，`style/roundedArrow.js` 的箭头本体只有 bg 填充 + clip-path，无 1px 描边；柔和轮廓来自根节点 `dropShadowPopover`（`popover/style/index.js:44`）。本地三层阴影在箭头后方已提供 247–249 阴影底，无需硬灰轮廓。
+- `ant/overlay.go::drawPanelArrow` 去掉 `border` 参数与 `p.StrokePath`，三个调用点（Tooltip、Popconfirm、Popover）同步只 `FillPath(arrowPath, bg)`；亮/暗色都不再单独描箭头灰线（面板暗色 1px 边框仍保留）。保留方向、位置、12px 偏移夹取、圆角轮廓（外弧4/尖弧2）、基线内 1px 叠合与面板 bg 填充。ContextMenu 不使用箭头，未改。未额外叠伪阴影（上游 `arrowShadow:false`，避免重新引入硬轮廓）。
+
+### 289.2 实测、测试与基线
+
+- 实测 Light 480×260（Popover 与 Popconfirm 一致）：箭头四行行首阴影底 R=249/248/247/247，白色箭头填充 255 的亮核为 2/4/6/8 宽，全行最大“比行首阴影更暗”仅 1；旧实现四行各有 4 个暗轮廓像素且亮核为轮廓形。暗色：底 20、箭头填充 31、面板边框 66；箭头区最高像素 31，无 66/55/52 旧描边/抗锯齿像素，交接行中心为 31，边框 66 仅留在两侧；暗/亮交接均无灰线/裂缝。
+- `ant/uiux_popover_panel_arrows_test.go` 适配新规范（亮核 `##/####/######/########` + 每行禁止比阴影底暗 >2、旧实现必失败），新增 `ant/uiux_popover_arrow_clean_test.go::TestUIUXPopoverArrowNoHardStroke`（Popover/Popconfirm × Light/Dark 四子测）；RED 用 `git stash push -- ant/overlay.go` 回退旧实现后两个测试均 FAIL，恢复后 PASS。`go test ./ant -run 'Popover|Popconfirm|Tooltip|PanelArrow|Arrow'`、完整 `go test ./ant -count=1`、`golangci-lint run ./ant/...` 均通过；`ant/uiux_panel_shadow_test.go` 过期注释同步更新。
+- 逐示例 golden：**恰好 20 张变化**（5 组 × 4 主题组合）：`feedback-13-*`（确认文案/Popconfirm）、`feedback-15-*`（文字提示与气泡确认，仅 Popconfirm 箭头变、Tooltip 箭头不变）、`feedback-16-*`、`feedback-33-*`（Popover）、`theme-05-*`（Locale 文案替换/Popconfirm）；每张 diff bbox 仅 17×7 或 18×7（42–54 像素），均为箭头局部；其余 1536 张逐字节不变。移动端 16 张固定 golden 不变。基线已按 `.audit/r259-new` 重渲染并核对更新；`TestControlScreenshots` 全过见 §290。
+- 边界：未额外绘制箭头 drop shadow（依赖面板阴影底）；Dark 无独立箭头描边（面板边框保留）；未测 HighContrast 逐像素与四方向新像素断言（方向/旋转/夹取未动，既有 Tooltip/PanelArrow 测试全过）；未测紧凑档自定义像素（间距不影响 DIP 箭头几何）；整体 goal active。
+
+## 290. Round 260 最终验证、基线与后续（2026-12-28）
+
+- 全量 `go test ./... -count=1 -timeout 480s`：**全部通过**（ant 44.172s、ant-mobile 70.294s、samples 71.872s、samples/mobile 2.729s、docs/tutorial 65.399s、gallery 11.374s、gallery-mobile 4.022s、habit-mobile 23.424s、tools/docsite 44.984s、tools/pages 11.588s，其余包均 ok）。各子智能体完成后先各自跑过目标回归与完整 ant/ant-mobile；Lead 在集成工作区复跑 `go test ./ant`(23.537s)、`go test ./ant-mobile`(53.596s) 与完整全仓。
+- 静态/门禁：`gofmt -l ant ant-mobile internal samples gallery tools` 空；`go vet ./...` 无输出；`go run ./internal/check` 通过；`git diff --check` 无输出；`golangci-lint run ./...` **0 issues**；`go run ./tools/tokens -out tokens -check` 最新；`tools/docsite` 统计与覆盖检查全过（构造数 147 / 控件页 105 / 示例片段 389 不变）。
+- API 基线：`api/ant.txt` 本轮无变化（箭头函数未导出）；`api/ant-mobile.txt` 已重生，新增兼容导出 **30 个**：Input 6 + TextArea 6 + SearchBarReturnKey、JumboTabsForceRender/JumboTabsDestroyOnClose/JumboTabsTitleContent、TabsTitleContent、CapsuleTabsTitleContent、Picker 5、DatePicker 5、SwitchBeforeChange/SwitchOnChangeAsync；另含 `ListItem` 的 6 个新字段（Children/DescriptionContent/ExtraContent/ArrowContent/Clickable/HideArrow）。重生后不带 `-w` 的 apidiff 对 ant 与 ant-mobile 均无输出（无 Incompatible），`api/internal.txt` 未动。
+- 视觉基线：逐示例 1556 张中仅 §289 的 20 张箭头局部更新，其余 1536 张不变；移动端 16 张固定 golden 不变；`gallery`/`gallery-mobile`/`samples/mobile` 全过。示例更新（`samples/mobile/demos.go`/`demos_extra.go`/`demos_more.go`/`demos_official.go`）：ListDemo 增加 Children/ExtraContent 行（消息通知 Switch 行、HideArrow 可点行）、InputBasicDemo 增加邮箱键盘示例、SearchBar 加 ReturnSearch、TextAreaOfficial 加 Traits 选项、SwitchCheck 加异步 Options（nil 回退）、PickerDemo/DatePickerDemo 显式默认按钮文案与回调（保持既有「取消」「确定」示例测试通过）、Tabs/JumboTabs/CapsuleTabs 加富标题与生命周期 nil Options（默认外观不变）。
+- 子智能体与 Lead 分工：`fix-mobile-list-rich`（§284）、`fix-mobile-picker-actions`（§285）、`fix-mobile-switch-async`（§286）、`fix-mobile-tabs-rich-jumbo`（§287）、`fix-mobile-input-keyboard`（§288）、`fix-desktop-arrow-stroke`（§289）在互不重叠文件实现并各自补回归；Lead 完成示例接线、API 基线、golden 重渲染核对、全仓集成、静态门禁与台账。全部子智能体已 inactive，临时 probe 已清理（工作区仅保留 6 个新测试文件，无未跟踪临时文件）。
+- 拆分提交（每任务一提交并推送 `origin/main`）：List.Item 富内容；Picker/DatePicker 回调与文案；Switch 异步；Tabs 富标题/JumboTabs 保活；Input 软键盘；桌面箭头去描边；移动端示例展示；API 基线；本台账文档。
+- 仍保留 backlog（整体 goal active）：Tree 子树展开高度 200ms / Tooltip 离开 100ms（均受 MyGo 上游能力边界）、Notification 共享容器过渡（低收益）、ContextMenu 无箭头（已核实，原 backlog 项实际为 Popover/Popconfirm 箭头并已于 §289 关闭）、Popconfirm 可选 hover trigger、DatePicker `min/max/precision/filter/tillNow/renderLabel`、Picker `renderLabel/mouseWheel`、List Item 节点化 Title、Tabs `autoScroll=false`/`direction`、Popup `afterShow/afterClose/destroyOnClose`、PullToRefresh 阶段文案/headHeight、Stepper allowEmpty/stringMode、NavBar 自定义 back 节点、Card/Checkbox/Radio 富槽位、Form 校验引擎与 rules、PageView/Swiper 过冲与真实触摸；以及真实读屏/触屏/高对比/RTL 人工验收。整体目标继续保持 active。
