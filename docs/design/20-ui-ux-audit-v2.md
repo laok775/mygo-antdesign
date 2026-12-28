@@ -5865,7 +5865,7 @@
 
 ### 239.4 边界
 
-- 只新增 `InputAutoFocus(bool)` 与 `TextAreaAutoFocus(bool)`（均默认 false）；true 在构建时调用一次 MyGo AutoFocus，由 beforeLayout 在元素已显示/可聚焦/非禁用时请求初始焦点；不实现持续抢焦/每次更新重聚焦。与 Round227 `SearchBarAutoFocus` 的机制相同但互不影响；Input 聚焦后可驱动既有 OnlyShowClearWhenFocus/清除显隐与 KeepFocus，未改 OnChange/OnSubmit/OnClear/ReadOnly/MaxLength/Password/ShowCount/Disabled/Form/样式/颜色/边框/布局；TextArea 不改 rows/count/maxLength 等。未新增原生 Input 的 onFocus/onBlur/onCompositionStart/onCompositionEnd/min/max/enterKeyHint/onEnterPress 等其它属性，也不改 SearchBar 的其它 props。（注：Round233 §241 已新增 InputOnFocus/InputOnBlur/TextAreaOnFocus/TextAreaOnBlur；此处 onFocus/onBlur 边界仅指 Round231 当轮。）
+- 只新增 `InputAutoFocus(bool)` 与 `TextAreaAutoFocus(bool)`（均默认 false）；true 在构建时调用一次 MyGo AutoFocus，由 beforeLayout 在元素已显示/可聚焦/非禁用时请求初始焦点；不实现持续抢焦/每次更新重聚焦。与 Round227 `SearchBarAutoFocus` 的机制相同但互不影响；Input 聚焦后可驱动既有 OnlyShowClearWhenFocus/清除显隐与 KeepFocus，未改 OnChange/OnSubmit/OnClear/ReadOnly/MaxLength/Password/ShowCount/Disabled/Form/样式/颜色/边框/布局；TextArea 不改 rows/count/maxLength 等。未新增原生 Input 的 onFocus/onBlur/onCompositionStart/onCompositionEnd/min/max/enterKeyHint/onEnterPress 等其它属性，也不改 SearchBar 的其它 props。（注：Round233 §241 已新增 InputOnFocus/InputOnBlur/TextAreaOnFocus/TextAreaOnBlur；Round250 §258 已新增 InputOnEnterPress（无事件对象观察）；此处 onFocus/onBlur/onEnterPress 边界仅指 Round231 当轮。）
 - 未测 Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、初始隐藏后条件显示/AutoFocus 重来、多个 Input/TextArea/SearchBar 同时 AutoFocus 竞争、ReadOnly+AutoFocus、Password+AutoFocus、MaxLength/ShowCount/rows 与 AutoFocus 组合、Form/Dialog/Overlay/真实窗口焦点、真实 IME、外部按钮失焦/再次聚焦、按住清除时的焦点/回调计数、动态 Option、disabled 下 Type 尝试、键盘读屏及动画中间帧。测试仅 Light300×100 Input 与 Light300×140 TextArea（空值初始、一次 Type/Frame，Input 预填 abc+AllowClear 的清除显隐，Input/TextArea Disabled 不聚焦）；无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
 
 ## 240. Round 232：ant-mobile Empty 补齐自定义 image（新 Option EmptyImage(ui.Element)；有效节点替换内置插图并居中保留描述布局，零值/无效回落默认；不改 description/OnClick）（2026-12-28，goal round 232）
@@ -6327,3 +6327,28 @@
 - 禁用项实现为 Weak 文字、ButtonBase Disabled(true)/DimDisabled(false)、无点击与键盘 handler，不增加禁用原因提示、tooltip、aria-describedby 或自定义禁用样式；未测 Weak 色对比度、hover/pressed/focus 中间态、动画中间帧、方向键按住 repeat/长按/其他键、空 items、单个可用项、全禁用时 Access/键盘/动画（全禁用只比对整图）。
 - selected 受控信号未被校验或迁移：若 selected 指向禁用项、或运行中把已选项改为禁用，其 thumb/文字/ARIA Selected/Disabled 组合未测，也未实现强制改选。只测从可用项起始的点击和键盘；未测仅键盘能否聚焦禁用项、Tab 顺序、读屏播报、disabled 项能否被 programmatic Focus。
 - 动态修改 disabledItems/selected（未重建）/Option 复用/多实例、深窄宽度与溢出、block 模式、未选中的按压/拖动/滑动、触摸/鼠标真实窗口、键盘全局快捷键/Overlay/Form、RTL/ReduceMotion/DPR、Dark/Compact/HighContrast/自定义主题 token 均未测；未改 Segmented 的其它上游 props（icon、block 之外的自定义样式、禁用的上游 DOM/类名、rc-segmented 行为细节）。测试仅 Light390×140 两个 Tester、Light 全图两两对比，无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、Dialog actions、其它未移植API等）保留，整体 goal active。
+
+## 258. Round 250：ant-mobile Input 补齐 onEnterPress（新 Option InputOnEnterPress(func())；本地无事件对象/preventDefault；字段聚焦时每次按 Enter（含 Shift/Ctrl）先观察回调，再继续 MyGo 默认编辑/既有 InputOnSubmit；返回 false 不拦键；nil 不挂 OnKey；不改值）（2026-12-28，goal round 250）
+
+### 258.1 对照、真实发现
+
+- antd-mobile 5.43.0 `input/input.d.ts:7,16` 的 InputProps 有 `onEnterPress?: (e: React.KeyboardEvent<HTMLInputElement>) => void`；`input/input.js:10,27-29,108` import `useInputHandleKeyDown`，用 `mergedProps.onEnterPress`/`onKeyDown` 生成 handleKeydown 并挂 `onKeyDown`；`input/useInputHandleKeyDown.js:5-9` 在 onEnterPress 存在且 `e.code === 'Enter' || e.keyCode === 13` 时调用 `onEnterPress(e)` 再调 `onKeyDown`（无修饰键/组合态过滤，自身不 preventDefault）。本地 Input 此前只有 `InputOnSubmit`（`input.go:58-59`，挂 MyGo TextInput OnSubmit），无独立 Enter 观察入口；Round248 §256 已补 TextAreaOnEnterPress，Round231 §239 旧边界列过 Input `onEnterPress` 未新增，本轮补 Input。
+
+### 258.2 实现
+
+- `ant-mobile/input.go:21-38` inputConfig 增 `onEnter func()`（:26），保留既有 onSubmit 等字段；`:61-68` 新 `InputOnEnterPress(fn func()) InputOption`：对应 antd-mobile Input onEnterPress，本地无 KeyboardEvent/事件对象、无 preventDefault，nil 不挂任何 handler。
+- `:157-167` 在既有 `field.OnSubmit(cfg.onSubmit)`（:157-159）之后，仅 cfg.onEnter 非 nil 时挂 `field.OnKey(func(k ui.KeyEvent) bool { if k.Key == ui.KeyEnter { cfg.onEnter() }; return false })`。MyGo Element.OnKey 在元素自身按键处理之前运行，所以聚焦时每次 Enter（含 Shift/Ctrl 修饰、连按）先调用观察回调，随后交回 MyGo TextInput 的默认编辑与既有 InputOnSubmit 回调；始终返回 false，不消费按键、不阻止/替代提交、不改信号/OnChange/InputOnSubmit/清除/焦点/只读/禁用或其它 Option。未设置时不额外挂 OnKey；仅改 Input，不改 TextArea/SearchBar。
+- 示例 `samples/mobile/demos_more.go:81` 原 Input 的清除图标/AutoFocus/OnFocus/OnBlur 选项行尾追加 `InputOnEnterPress(nil)`，无新增行/画面变化，覆盖导出。
+
+### 258.3 实测与验证
+
+- 新正式测试 `ant-mobile/uiux_input_enterpress_test.go:11 TestUIUXMobileInputOnEnterPress`：Light300×180、Column 内 Input(q、placeholder「输入」、OnChange 计数、OnEnterPress 计数并 append 当前 q 到 during、InputOnSubmit 计数) + Button「外部区域」。
+- 初始 enters=0/changes=0/submits=0、不聚焦、q=""。Focus("输入")，Type("ab") → q="ab"、changes>0、enters=0/submits=0。Enter（mods=0）→ enters=1、during=["ab"]（观察时值仍为提交前文本）、submits=1（既有 InputOnSubmit 仍触发一次）、q 保持 "ab"。再 Type("c") → q="abc"。Shift+Enter → enters=2、during[1]="abc"、q 保持 "abc"；Ctrl+Enter → enters=3、during[2]="abc"、q 保持 "abc"（单行值未被更改；未单独断言修饰键 Enter 的 submit 次数）。
+- Click("外部区域") → Input 失焦；记录 beforeVal/beforeEnter/beforeSubmit 后按 Enter → enters/submits/q 均不变。`InputOnEnterPress(nil)` 与未传整图 bytes.Equal；独立 nil Tester 配 InputOnSubmit：Focus("输入")、Type("z")、Enter → q="z"、nilSubmits=1（nil 不拦默认提交、无 panic）。
+- 新测单独 PASS `0.08s`（包 `2.161s`）；Input/TextArea/SearchBar 组合回归中新测 `0.02s`、包 `0.940s` 全过；samples/mobile `1.911s`、完整 ant-mobile `18.016s` 全过；gofmt、`git diff --check`、vet、internal check、golangci-lint 0 issues；apidiff 完整日志 125 行仅 Compatible changes（本轮新增 `InputOnEnterPress: added`，另含前轮未入基线项）、无 Incompatible；docsite `11.336s` PASS；golden 桌面1556/移动16 不变、无 r250 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant23.712s、ant-mobile37.253s、samples40.842s、samples/mobile4.974s、docs/tutorial55.708s、habit-mobile15.311s、gallery10.727s、gallery-mobile7.217s、tools/docsite16.380s，其它包均ok）；第二次最终全仓全绿（ant23.300s、ant-mobile39.629s、samples41.689s、samples/mobile5.343s、docs/tutorial54.017s、habit-mobile16.869s、gallery8.411s、gallery-mobile2.906s、tools/docsite21.263s，其它包均ok）。
+
+### 258.4 边界
+
+- 只新增 `InputOnEnterPress(func())` 一个 Option；无 KeyboardEvent/按键码/修饰键参数、无 `preventDefault`/`stopPropagation`，回调不能取消默认提交或其它行为，不能阻止既有 InputOnSubmit；只适用单行 Input，不改 TextArea/SearchBar 或其它组件，不暴露通用 onKeyDown/onKeyUp、onCompositionStart/End、InputRef focus/blur 等。`InputOnSubmit` 继续映射 MyGo TextInput OnSubmit，与本 Option 同槽独立可并存；只测纯 Enter 同时有 OnEnterPress 与 OnSubmit 时两者均触发，未测 OnSubmit 内改信号/禁用/重入与后续默认编辑的交互。
+- 未覆盖按键 repeat/长按、IME 组合态 Enter、Alt/Super 等其余修饰、修饰键 Enter 的 submit 计数断言、Disabled/ReadOnly 组合（只读字段是否可聚焦并按 Enter 未测）、AutoFocus+Enter、Clear/OnlyShowClearWhenFocus/密码/最大长度组合、Form/Dialog/Overlay/窗口级键盘、回调内改信号/重入/抛错、回调先后覆盖多个 OnKey、读屏播报/焦点环/动画中间帧。
+- 未测动态 Option/重建、一次传多个 OnEnterPress（后传覆盖）/nil 清空后再设、Dark/Compact/HighContrast/自定义主题、RTL/ReduceMotion/DPR、真实窗口触摸/鼠标/键盘、窄宽溢出/边框/布局/可清除图标视觉、其它上游 Input props 与 DOM 细节。测试仅 Light300×180、初始空值、输 ab→Enter→c→Shift+Enter→Ctrl+Enter→外部点失焦→再 Enter、nil 整图与默认提交。无新截图/golden；旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、Dialog actions、其它未移植API等）保留，整体 goal active。

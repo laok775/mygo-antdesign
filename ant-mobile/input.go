@@ -23,6 +23,7 @@ type inputConfig struct {
 	disabled               bool
 	onChange               func()
 	onSubmit               func()
+	onEnter                func()
 	clear                  bool
 	onlyShowClearWhenFocus bool
 	onClear                func()
@@ -56,6 +57,15 @@ func InputOnBlur(fn func()) InputOption { return func(c *inputConfig) { c.onBlur
 
 // InputOnSubmit 键盘确认（Enter）。
 func InputOnSubmit(fn func()) InputOption { return func(c *inputConfig) { c.onSubmit = fn } }
+
+// InputOnEnterPress 单行输入框按 Enter 键的观察回调（对应 antd-mobile Input
+// onEnterPress；本地无事件对象/无 preventDefault）。字段聚焦时每次按下 Enter
+// （含修饰键/连按）先调用本回调，再让 MyGo TextInput 的默认编辑/既有 InputOnSubmit
+// 继续；不消费按键、不阻止提交、不改变值/OnChange/OnSubmit/清除/焦点/只读/禁用
+// 或其它 Option。nil 不挂 OnKey；本地回调不能取消默认行为。
+func InputOnEnterPress(fn func()) InputOption {
+	return func(c *inputConfig) { c.onEnter = fn }
+}
 
 // InputAllowClear 显示清除按钮（默认有内容且聚焦时；可用
 // InputOnlyShowClearWhenFocus(false) 改为未聚焦也显示）。
@@ -146,6 +156,14 @@ func Input(value *ui.Signal[string], opts ...InputOption) ui.Element {
 		}
 		if cfg.onSubmit != nil {
 			field.OnSubmit(cfg.onSubmit)
+		}
+		if cfg.onEnter != nil {
+			field.OnKey(func(k ui.KeyEvent) bool {
+				if k.Key == ui.KeyEnter {
+					cfg.onEnter()
+				}
+				return false
+			})
 		}
 		field.Style(
 			s.Padding(0),
