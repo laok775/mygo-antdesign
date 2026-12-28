@@ -52,7 +52,9 @@ func TimeInputShowSecond() ControlOption {
 // 值的最大候选（候选含 0，必有结果）；↑ 取前一项、↓ 取后一项并首尾循环。
 // 任一次改值（点击或键盘）还会把其它未落候选的列向下对齐，故写回 tm 的时 /
 // 分 / 秒（秒仅开启秒列时）都是候选值。只影响 TimeInput 面板，原生分段输入与
-// 其它控件不变。
+// 其它控件不变。12 小时制（TimeInputUse12Hours）下点 AM/PM 或在其列 ↑↓ /
+// Home/End 跨半天后，新小时也先按本步进候选向下对齐（再级联分 / 秒并跳过
+// 禁用项），不会写回非候选小时；默认步长 1 时即原值。
 func TimeInputSteps(hour, minute, second int) ControlOption {
 	return func(c *controlConfig) {
 		c.timeHourStep, c.timeMinuteStep, c.timeSecondStep = hour, minute, second
@@ -250,12 +252,17 @@ func TimeInputHideDisabledOptions() ControlOption {
 //     10:45）。字段始终显示 tm 原值（与 24h 时字段显示 14、面板选中 10 的旧差异
 //     一致）。
 //   - 点击 AM/PM：把草稿小时改为"当前草稿小时 % 12 + 12×目标半天"（即 AM→PM 加
-//     12、PM→AM 减 12；23:30 点 AM → 11:30），保持分 / 秒，再走旧 normalize
-//     （禁用 + Steps 向下对齐），对齐不出合法组合同样 no-op。非 NeedConfirm 下
+//     12、PM→AM 减 12；23:30 点 AM → 11:30），保持分 / 秒；随后**无条件**按
+//     findValidateTime 规则向下对齐到小时 / 分钟 / 秒候选并跳过生效的禁用项
+//     （Steps 与禁用同时参与，级联到分 / 秒；没有禁用回调时 Steps 也照样对
+//     齐，不会写出 h%12+12×half 这种非候选小时），对齐不出合法组合同样 no-op
+//     （NeedConfirm 下保留对齐后的草稿；默认步长 1 且无禁用时 h%12+12×half
+//     本身就是候选，与旧行为一致）。非 NeedConfirm 下
 //     点 AM/PM 是最后一列：写值（真实变化才回调 OnChange）并关闭；NeedConfirm 下
 //     只改草稿、面板保持打开，「确定」按草稿提交。键盘上 AM/PM 列 ↑↓ 在可用
 //     半天间循环、Home/End 取首个 / 末个可用半天（目标半天 Disabled 则跳过），
-//     ←→ 在相邻列间移动，Enter 在最后一列关闭（NeedConfirm 下聚焦「确定」）。
+//     两条跨半天路径与点击一样**无条件**对齐候选并级联分 / 秒；←→ 在相邻列间
+//     移动，Enter 在最后一列关闭（NeedConfirm 下聚焦「确定」）。
 //     AM/PM 列本身的 ↑↓ 不是"小时 ±1"——小时列 ↑↓ 只在当前半天内按候选循环
 //     （↑ 取上一项、↓ 取下一项并首尾循环；11 AM ↓ 回到 12 AM，与上游小时列只
 //     含当前半天候选一致），跨半天用 AM/PM 列。
@@ -815,32 +822,58 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 		return m
 	}
 
-	// normalize 在点击 / 键盘 / 此刻后按 findValidateTime 规则把三列向下对齐到
-	// 可用候选（必要时回绕到最小可用候选）；任一步整列无可用候选时返回已对齐
-	// 的前几列与 valid=false（该列及之后保持原值）。
-	normalize := func(d [3]int) ([3]int, bool) {
-		if !hasDisabledVisible {
-			return d, true
-		}
+	// alignColumns 把三列按 findValidateTime 规则向下对齐到"可用候选"：候选
+	// 始终受 Steps 约束（hourCands / minuteCands / secondCands），存在生效的
+	// 禁用回调时再跳过禁用项（按对齐后的 hour / hour+minute 级联求值），必要时
+	// 回绕到最小可用候选；任一步整列无候选 / 无可用项时返回已对齐的前几列与
+	// valid=false（该列及之后保持原值）。与 rc-picker alignValidate 一致。
+	//
+	// 它不因"没有禁用回调"短路——12 小时制的 AM/PM 跨半天入口（点击 / ↑↓ /
+	// Home/End）把小时改成 h%12+12×half 后不再天然落在 Step 候选里，三条路径
+	// 都无条件调用本函数把小时（及级联的分 / 秒）对齐回候选。默认 24 小时制
+	// 的旧调用点仍只经 normalize（保留 !hasDisabledVisible 短路），行为不变。
+	alignColumns := func(d [3]int) ([3]int, bool) {
 		out := d
-		h, ok := timeInputAlignEnabled(hourCands, hourDisabledMap(), d[0])
+		var hourDis map[int]bool
+		if hasDisabledVisible {
+			hourDis = hourDisabledMap()
+		}
+		h, ok := timeInputAlignEnabled(hourCands, hourDis, d[0])
 		if !ok {
 			return out, false
 		}
 		out[0] = h
-		m, ok := timeInputAlignEnabled(minuteCands, minuteDisabledMap(h), d[1])
+		var minuteDis map[int]bool
+		if hasDisabledVisible {
+			minuteDis = minuteDisabledMap(h)
+		}
+		m, ok := timeInputAlignEnabled(minuteCands, minuteDis, d[1])
 		if !ok {
 			return out, false
 		}
 		out[1] = m
 		if showSecond {
-			s, ok := timeInputAlignEnabled(secondCands, secondDisabledMap(h, m), d[2])
+			var secondDis map[int]bool
+			if hasDisabledVisible {
+				secondDis = secondDisabledMap(h, m)
+			}
+			s, ok := timeInputAlignEnabled(secondCands, secondDis, d[2])
 			if !ok {
 				return out, false
 			}
 			out[2] = s
 		}
 		return out, true
+	}
+	// normalize 在 24 小时制点击 / 键盘 / 此刻后按 findValidateTime 规则把三列
+	// 向下对齐到可用候选：无生效禁用回调时直接返回（旧默认路径的候选值本身来
+	// 自候选列表，无需再对齐；保持旧语义与调用点不变），有禁用回调时等同
+	// alignColumns。
+	normalize := func(d [3]int) ([3]int, bool) {
+		if !hasDisabledVisible {
+			return d, true
+		}
+		return alignColumns(d)
 	}
 	// isValid 判断三列是否都是候选且不在禁用列表中（未开秒列时秒列不参与）。
 	isValid := func(d [3]int) bool {
@@ -1227,10 +1260,10 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 							}
 							nd := cur
 							nd[0] = nd[0]%12 + halfVal*12
-							valid := true
-							if hasDisabledVisible {
-								nd, valid = normalize(nd)
-							}
+							// 跨半天后的小时（h%12+12×half）不再天然落在 Step 候选里：
+							// 无条件按候选向下对齐（Steps + 生效的禁用集合）并级联分 /
+							// 秒；没有禁用回调时也必须对齐 Steps（R12-01）。
+							nd, valid := alignColumns(nd)
 							if needConfirm {
 								draft.Set(nd)
 								syncActive()
@@ -1484,10 +1517,9 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 						}
 						nd := d
 						nd[0] = nd[0]%12 + next*12
-						valid := true
-						if hasDisabledVisible {
-							nd, valid = normalize(nd)
-						}
+						// 与点击相同：跨半天后无条件对齐候选（Steps + 禁用）并级联
+						// 分 / 秒（R12-01）。
+						nd, valid := alignColumns(nd)
 						applyDraft(nd, valid)
 						return true
 					case ui.KeyHome, ui.KeyEnd:
@@ -1499,10 +1531,9 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 						}
 						nd := d
 						nd[0] = nd[0]%12 + next*12
-						valid := true
-						if hasDisabledVisible {
-							nd, valid = normalize(nd)
-						}
+						// 与点击 / ↑↓ 相同：跨半天后无条件对齐候选（Steps + 禁用）
+						// 并级联分 / 秒（R12-01）。
+						nd, valid := alignColumns(nd)
 						applyDraft(nd, valid)
 						return true
 					case ui.KeyLeft:
