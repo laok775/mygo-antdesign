@@ -29,6 +29,8 @@ import (
 // 图标，只是在 description 下追加 Errors（Danger）/ Warnings（Warning）列表；
 // LabelHelp 才是 label 文本后的 QuestionCircle 帮助按钮与深色 Popover
 // （mode=dark、trigger=click），与本地既有描述区 Help 文案是不同语义。
+// LabelContent 只替换 label 位置的视觉节点：Label 仍提供字段名/读屏名与
+// LabelHelp 文案，不改变校验、错误快照、Reset 或提交行为。
 
 // FormItemConfig 描述一个表单项。
 type FormItemConfig struct {
@@ -85,9 +87,9 @@ type FormItemConfig struct {
 	//
 	// 字段顺序：Value / Rules 仅追加在 FormItemConfig 末尾，以保持既有字段的
 	// 相对顺序与类型不变（Value / Rules 之后的 Errors / Warnings / HasFeedback /
-	// LabelHelp / HelpIcon 同样只在既有字段之后追加）；旧的未键名字面量需在
-	// 末尾补齐这些后加字段的零值才能继续编译（Go 要求未键名字面量列出全部
-	// 字段），后续新增字段同样只能追加在末尾。
+	// LabelHelp / HelpIcon / LabelContent 同样只在既有字段之后追加）；旧的
+	// 未键名字面量需在末尾补齐这些后加字段的零值才能继续编译（Go 要求未键名
+	// 字面量列出全部字段），后续新增字段同样只能追加在末尾。
 	Value func() string
 	// Rules 同步字符串校验规则（见 FormRule），仅在 Form 提交或
 	// FormInstance.ValidateFields / ValidateField 显式校验时按 items 顺序
@@ -143,6 +145,40 @@ type FormItemConfig struct {
 	// 仍为当前 label 字号（水平 17 DIP、垂直 15 DIP）、Weak 色、左间距 4px。
 	// LabelHelp 为空时忽略本字段（不渲染图标，旧图不变）。
 	HelpIcon string
+	// LabelContent 自定义 label 位置的视觉节点（对应 antd-mobile FormItem 的
+	// label ReactNode；本地 Label 仍为 string）。非 nil 时先调用闭包：返回有效
+	// ui.Element（Valid）则替换 label 位置的可见文本（旧 Label 文本不再绘制）；
+	// nil 或返回零值 Element 时回退旧 Label 文本，整图/行为与未传逐像素一致。
+	//
+	// Label 仍必填并继续作为字段键/错误归属、控件 LabelledBy 的读屏名，以及
+	// LabelHelp 组合时的 FormLabelHelpFormat（%s = Label）文案；不因自定义节点
+	// 内的可见文字或图标改变读屏名。Required 红星仍绝对定位在 label 前（左
+	// -0.6em），LabelHelp 帮助按钮仍是其后的独立可聚焦 RoleButton，气泡内容、
+	// 外部关闭与定位不变；水平布局 label 列宽仍为 6.8em + 右内边距 12px
+	// （空 Label 但自定义节点有效时同样占该列），垂直布局仍在主列顶部、help
+	// 行下边距 4px。不改变控件列宽、行内对齐、Extra/Arrow 槽或反馈文案布局。
+	//
+	// 自定义节点位于 label 文本盒内，仅替换视觉：继承 label 的 TextSecondary
+	// 色、当前字号与 1.5 行高（节点自身的显式样式优先），不继承单行截断，也
+	// 不强制为特定控件样式；节点宽度受现有 label 槽约束（可收缩、MaxWidth
+	// 100%、横向 Clip），长文本在列内折行或裁剪，不撑破 320/窄窗，不挤压
+	// 控件列或右侧 Extra/Arrow 槽。多节点请自行用 Row/Column 组合。
+	//
+	// 读屏与交互边界：label 文本盒（含自定义节点）标记 AccessHidden，读屏名
+	// 仍只由 Label 提供；本字段不会为自定义节点新增 Role、焦点或读屏节点。
+	// Label=="" 且 LabelContent 有效时仍绘制视觉节点并占水平 label 列，但不
+	// 构造可命名锚点（LabelledBy 仍为空），因此不宣称完整可访问名；需要朗读名
+	// 请同时给 Label 或给控件显式 AriaLabel（如 InputAriaLabel）。若自定义节点
+	// 内包含可交互控件（如 Button/Switch），按 MyGo 最内层命中规则，点击/键盘
+	// 只由该控件自身处理，不冒泡触发行/label 聚焦、表单校验或提交；但该控件在
+	// AccessHidden 子树内，不独立进入读屏树，请不要把嵌套交互控件当作无障碍
+	// 可达的唯一入口，需要独立读屏操作时请把按钮放在 label 外。
+	//
+	// LabelContent 只做渲染层替换：不改变 Rules / FormInstance 校验、错误快照、
+	// ResetFields、成功提交与 Invalid/InvalidSignal/Help/Errors/Warnings 的
+	// 优先级和布局；不涉及 validateTrigger/dependencies/initialValues/normalize
+	// 或非字符串值。闭包在每次 FormItem 构建/动态或主题重建时各调用一次。
+	LabelContent func() ui.Element
 }
 
 // FormRule 一条同步字符串校验规则。Form 提交时按表单 items 顺序、每项按
@@ -171,12 +207,13 @@ type FormItemConfig struct {
 // 本阶段仅支持同步字符串规则；可编程控制器见 FormInstance（ValidateFields /
 // Submit / GetFieldError / GetFieldsError / ResetFields / ValidateField）。
 // 反馈/帮助第一包（FormItemConfig.Errors / Warnings / HasFeedback /
-// LabelHelp / HelpIcon）只是渲染层加法，不参与校验。异步校验、字段依赖
+// LabelHelp / HelpIcon）与 label 视觉节点（LabelContent，仅替换可见内容，
+// Label 仍为读屏名/字段键）都只是渲染层加法，不参与校验。异步校验、字段依赖
 // （dependencies）、初始值（initialValues）、blur/change 实时校验
-// （validateTrigger）、validateFirst、normalize、非字符串类型、label 节点
-// （LabelContent）与帮助节点内容，以及 setFieldValue / setFieldsValue 等
-// 应用侧值写入接口均未实现。Required 只负责校验，label 前的必填星号仍由
-// FormItemConfig.Required 控制，不会从 Rules 自动推导。
+// （validateTrigger）、validateFirst、normalize、非字符串类型、帮助节点内容，
+// 以及 setFieldValue / setFieldsValue 等应用侧值写入接口均未实现。Required
+// 只负责校验，label 前的必填星号仍由 FormItemConfig.Required 控制，不会从
+// Rules 自动推导。
 type FormRule struct {
 	// Required 必填：仅 value == "" 失败（不 trim，纯空格算非空）。
 	Required bool
@@ -1341,6 +1378,95 @@ func formItemLabel(text string, required bool, fontSize float32, tok *MobileToke
 	return box
 }
 
+// formItemLabelVisual 渲染 label 位置的视觉盒：LabelContent 非 nil 时在旧
+// label 盒内尝试自定义节点；返回有效 Element 时替换旧 Label 文本，否则（或
+// 未设置时）回退旧 formItemLabel 文本路径。返回视觉盒、作为 LabelledBy 锚点
+// 的盒子（仅 Label 非空时非零）以及是否存在可显示的 label 内容。
+//
+// 自定义路径沿用旧盒的定位/字号/行高/TextSecondary 色与 Required 星号结构，
+// 并在盒内以 MinWidth(0)+MaxWidth(Fill)+ClipX 的自适应槽包裹节点，使长内容
+// 只占已有 label 槽宽度。Label 仍写入盒的 Label 并 AccessHidden(true)，作为
+// LabelledBy 名称；自定义节点因此不单独进入读屏树。Label 为空时同样
+// AccessHidden(true) 但不设置 Label，调用方不把该盒作为 LabelledBy 锚点
+// （与旧空 Label 一样不宣称可访问名）。
+func formItemLabelVisual(item *FormItemConfig, fontSize float32, tok *MobileToken) (ui.Element, ui.Element, bool) {
+	if item.LabelContent == nil {
+		if item.Label == "" {
+			return ui.Element{}, ui.Element{}, false
+		}
+		box := formItemLabel(item.Label, item.Required, fontSize, tok)
+		return box, box, true
+	}
+	box := ui.Box().Style(
+		s.Position(s.Relative),
+		s.TextColor(tok.TextSecondary),
+		s.FontSize(fontSize),
+		s.LineHeight(1.5),
+		s.AlignSelf(s.Start),
+	)
+	if item.Label != "" {
+		box.Label(item.Label).AccessHidden(true)
+	} else {
+		box.AccessHidden(true)
+	}
+	usedCustom := false
+	box.Children(func() {
+		if item.Required {
+			ui.Text("*").Style(
+				s.Position(s.Absolute),
+				s.Left(-fontSize*0.6),
+				s.Top(0),
+				s.TextColor(tok.Danger),
+				s.FontSize(fontSize),
+				s.LineHeight(1.5),
+			).AccessHidden(true) // 装饰星号不进入 LabelledBy 计算的朗读名
+		}
+		if item.LabelContent != nil {
+			// 纯视觉槽：继承 label 文字色/字号/行高，不强制截断；宽度受 label
+			// 槽约束（可收缩 + MaxWidth(Fill) + ClipX），长内容折行或横向裁剪，
+			// 不撑破容器。ClipX 只裁自定义节点，星号在盒外绝对定位不受影响。
+			slot := ui.Box().Style(
+				s.TextColor(tok.TextSecondary),
+				s.FontSize(fontSize),
+				s.LineHeight(1.5),
+				s.MinWidth(0),
+				s.MaxWidth(s.Fill),
+				s.Shrink(1),
+				s.Overflow(s.ClipX),
+			)
+			var built ui.Element
+			slot.Children(func() { built = item.LabelContent() })
+			if built.Valid() {
+				usedCustom = true
+				return
+			}
+			// 零值 Element = builder 未产出节点：移除空槽，回退旧文本路径。
+			slot.Remove()
+		}
+		if item.Label == "" {
+			return
+		}
+		ui.Text(item.Label).Style(
+			s.TextColor(tok.TextSecondary),
+			s.FontSize(fontSize),
+			s.LineHeight(1.5),
+		)
+	})
+	if !usedCustom && item.Label == "" {
+		return box, ui.Element{}, false
+	}
+	anchor := ui.Element{}
+	if item.Label != "" {
+		anchor = box
+	}
+	if usedCustom {
+		// 自定义节点可能自带较大的固有宽度（长字符串/Row）；与父 label 槽
+		// 同宽上限，保证水平列内收缩、垂直主列内折行而不撑破窄窗。
+		box.Style(s.MaxWidth(s.Fill))
+	}
+	return box, anchor, true
+}
+
 // formItemLabelHelpName 返回 label 侧帮助按钮的朗读名：有 label 时套
 // FormLabelHelpFormat（%s = label），label 为空时用 FormLabelHelp；空字段
 // 经 locOr 回退 DefaultLocale。
@@ -1352,29 +1478,37 @@ func formItemLabelHelpName(label string) string {
 	return fmt.Sprintf(locOr(l.FormLabelHelpFormat, def.FormLabelHelpFormat), label)
 }
 
-// formItemLabelRow 渲染 label 文本与 LabelHelp 对应的帮助图标按钮（仅在
-// LabelHelp 非空时由 formItem 使用）。返回整行与作为 LabelledBy 目标的纯
-// label 元素；label 为空时不构造 label 文本盒，第二个返回值为零值 Element。
-// label 文本盒保持旧 formItemLabel 的结构（星号绝对定位仍以它为参照），帮助
-// 按钮是独立 sibling：不进入 AccessHidden 的 label 文本盒，读屏可单独到达，
-// 也不会改变控件名称/描述（LabelledBy 仍取 label 文本盒的 Label）。
-func formItemLabelRow(item *FormItemConfig, text string, fontSize float32, tok *MobileToken, c *ui.Context) (ui.Element, ui.Element) {
+// formItemLabelRow 渲染 label 视觉节点与 LabelHelp 对应的帮助图标按钮（仅在
+// LabelHelp 非空时由 formItem 使用）。返回整行、作为 LabelledBy 目标的纯
+// label 元素与是否存在可显示的 label 内容；label 为空且自定义节点无效时不
+// 构造 label 视觉盒，第二个返回值为零值 Element。label 视觉盒保持旧
+// formItemLabel 的结构（星号绝对定位仍以它为参照），自定义节点只替换盒内
+// 文本；帮助按钮是独立 sibling：不进入 AccessHidden 的 label 盒，读屏可单独
+// 到达，也不会改变控件名称/描述（LabelledBy 仍取 label 盒的 Label）。
+func formItemLabelRow(item *FormItemConfig, text string, fontSize float32, tok *MobileToken, c *ui.Context) (ui.Element, ui.Element, bool) {
 	row := ui.Row().Style(s.AlignSelf(s.Start))
 	var labelEl ui.Element
+	hasLabel := false
 	row.Children(func() {
-		if text != "" {
-			labelEl = formItemLabel(text, item.Required, fontSize, tok)
-			// 放进 Row 后覆盖旧 AlignSelf(Start)（列布局的横向起点）：与帮助
-			// 图标垂直居中；长 label 可在剩余宽度内折行，不挤出图标。
-			labelEl.Style(
-				s.AlignSelf(s.Center),
-				s.Shrink(1),
-				s.MinWidth(0),
-			)
+		if text != "" || item.LabelContent != nil {
+			visual, anchor, has := formItemLabelVisual(item, fontSize, tok)
+			if has {
+				hasLabel = true
+				labelEl = anchor
+				// 放进 Row 后覆盖旧 AlignSelf(Start)（列布局的横向起点）：与
+				// 帮助图标垂直居中；长 label 可在剩余宽度内折行，不挤出图标。
+				visual.Style(
+					s.AlignSelf(s.Center),
+					s.Shrink(1),
+					s.MinWidth(0),
+				)
+			} else {
+				visual.Remove()
+			}
 		}
 		formItemHelpButton(item, fontSize, tok, c, formItemLabelHelpName(item.Label))
 	})
-	return row, labelEl
+	return row, labelEl, hasLabel
 }
 
 // formItemHelpButton 渲染 label 侧帮助图标按钮并挂接深色 Popover（对齐上游
@@ -1586,30 +1720,37 @@ func formItem(item *FormItemConfig, tok *MobileToken, vertical bool, withTopBord
 		}
 		content.Children(func() {
 			var labelEl ui.Element
-			switch {
-			case !vertical && item.LabelHelp != "":
-				// LabelHelp 非空：label 行（文本 + 独立帮助按钮）。label 为空时
-				// 只渲染帮助图标，prefix 收窄为图标宽度 + 右内边距 12px。
+			if !vertical && (item.Label != "" || item.LabelContent != nil || item.LabelHelp != "") {
 				labelCol := ui.Box().Style(
 					s.Shrink(0),
 					s.Padding(dip12, dip12, dip12, 0),
 				)
-				if item.Label != "" {
+				hasLabel := false
+				labelCol.Children(func() {
+					switch {
+					case item.LabelHelp != "":
+						// LabelHelp 非空：label 行（视觉节点 + 独立帮助按钮）。无
+						// 可显示 label 内容时只渲染帮助图标，prefix 收窄为图标
+						// 宽度 + 右内边距 12px（保持旧空 Label 路径）。
+						_, labelEl, hasLabel = formItemLabelRow(item, item.Label, font17, tok, c)
+					case item.Label != "" || item.LabelContent != nil:
+						visual, anchor, has := formItemLabelVisual(item, font17, tok)
+						hasLabel = has
+						if has {
+							labelEl = anchor
+						} else {
+							visual.Remove()
+						}
+					}
+				})
+				if hasLabel {
+					// 水平布局：label 作 prefix，内容宽 6.8em + 右内边距 12px。
+					// 空 Label 但 LabelContent 有效时同样占该列，保证控件列宽不变。
 					labelCol.Style(s.Width(font17*6.8 + dip12))
+				} else if item.LabelHelp == "" {
+					// 无任何可显示 label 内容：不占 prefix 列，保持旧空 Label 路径。
+					labelCol.Remove()
 				}
-				labelCol.Children(func() {
-					_, labelEl = formItemLabelRow(item, item.Label, font17, tok, c)
-				})
-			case !vertical && item.Label != "":
-				// 水平布局：label 作 prefix，内容宽 6.8em + 右内边距 12px。
-				labelCol := ui.Box().Style(
-					s.Width(font17*6.8+dip12),
-					s.Shrink(0),
-					s.Padding(dip12, dip12, dip12, 0),
-				)
-				labelCol.Children(func() {
-					labelEl = formItemLabel(item.Label, item.Required, font17, tok)
-				})
 			}
 			buildMain := func() ui.Element {
 				main := ui.Column().Style(
@@ -1621,14 +1762,20 @@ func formItem(item *FormItemConfig, tok *MobileToken, vertical bool, withTopBord
 					if vertical {
 						switch {
 						case item.LabelHelp != "":
-							// 垂直布局标题行：label 文本 + 帮助按钮，行下边距 4px。
-							labelRow, rowLabel := formItemLabelRow(item, item.Label, font15, tok, c)
+							// 垂直布局标题行：label 视觉节点 + 帮助按钮，行下边距 4px。
+							labelRow, rowLabel, hasLabel := formItemLabelRow(item, item.Label, font15, tok, c)
 							labelRow.Style(s.MarginBottom(dip4))
-							labelEl = rowLabel
-						case item.Label != "":
-							label := formItemLabel(item.Label, item.Required, font15, tok)
-							label.Style(s.MarginBottom(dip4))
-							labelEl = label
+							if hasLabel {
+								labelEl = rowLabel
+							}
+						case item.Label != "" || item.LabelContent != nil:
+							visual, anchor, has := formItemLabelVisual(item, font15, tok)
+							if has {
+								visual.Style(s.MarginBottom(dip4))
+								labelEl = anchor
+							} else {
+								visual.Remove()
+							}
 						}
 					}
 					if item.Child != nil {

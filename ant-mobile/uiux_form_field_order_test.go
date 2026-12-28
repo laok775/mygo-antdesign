@@ -16,8 +16,9 @@ import (
 
 // TestFormItemConfigUnkeyedLiteralFieldOrder 用未键名字面量按旧字段顺序构造
 // FormItemConfig（Value / Rules 与反馈/帮助第一包的 Errors / Warnings /
-// HasFeedback / LabelHelp / HelpIcon 只在末尾以零值占位），验证旧字段全部
-// 落在旧位置，后续字段确实位于末尾；并验证只写旧字段的键值字面量无需改动。
+// HasFeedback / LabelHelp / HelpIcon 与 LabelContent 只在末尾占位），验证旧
+// 字段全部落在旧位置，后续字段确实位于末尾；并验证只写旧字段的键值字面量
+// 无需改动。
 func TestFormItemConfigUnkeyedLiteralFieldOrder(t *testing.T) {
 	invalidSig := ui.NewSignal(false)
 	child := func() {}
@@ -25,11 +26,12 @@ func TestFormItemConfigUnkeyedLiteralFieldOrder(t *testing.T) {
 	arrowContent := func() {}
 	// 旧字段顺序：Label, Required, Invalid, InvalidSignal, InvalidText, Help,
 	// Child, Extra, ExtraContent, Arrow, ArrowIcon, ArrowContent；随后是依次
-	// 追加的 Value, Rules, Errors, Warnings, HasFeedback, LabelHelp, HelpIcon。
+	// 追加的 Value, Rules, Errors, Warnings, HasFeedback, LabelHelp, HelpIcon,
+	// LabelContent。
 	cfg := FormItemConfig{
 		"姓名", true, true, invalidSig, "错误文案", "帮助文案",
 		child, "额外文案", extraContent, true, IconRightOutline, arrowContent,
-		nil, nil, nil, nil, false, "", "",
+		nil, nil, nil, nil, false, "", "", nil,
 	}
 	if cfg.Label != "姓名" || !cfg.Required || !cfg.Invalid {
 		t.Errorf("旧位置 Label/Required/Invalid 落位错误: %+v", cfg)
@@ -52,14 +54,20 @@ func TestFormItemConfigUnkeyedLiteralFieldOrder(t *testing.T) {
 	if cfg.Errors != nil || cfg.Warnings != nil || cfg.HasFeedback || cfg.LabelHelp != "" || cfg.HelpIcon != "" {
 		t.Error("末尾的 Errors / Warnings / HasFeedback / LabelHelp / HelpIcon 零值占位落位错误")
 	}
+	if cfg.LabelContent != nil {
+		t.Error("末尾的 LabelContent 零值占位落位错误")
+	}
 
-	// 未键名写法把后加字段值放在末尾时，Value / Rules 及反馈/帮助字段应正确落位。
+	// 未键名写法把后加字段值放在末尾时，Value / Rules、反馈/帮助及
+	// LabelContent 字段应正确落位。
 	reads := 0
+	contentCalls := 0
 	withNew := FormItemConfig{
 		"邮箱", false, false, nil, "", "", nil, "", nil, false, "", nil,
 		func() string { reads++; return "a@b.c" },
 		[]FormRule{{Required: true}},
 		[]string{"错误一", "错误二"}, []string{"警告一"}, true, "邮箱格式说明", IconExclamationCircleOutline,
+		func() ui.Element { contentCalls++; return ui.Element{} },
 	}
 	if withNew.Label != "邮箱" || withNew.Value == nil || len(withNew.Rules) != 1 {
 		t.Fatal("未键名末尾 Value / Rules 未正确落位")
@@ -73,6 +81,13 @@ func TestFormItemConfigUnkeyedLiteralFieldOrder(t *testing.T) {
 	if len(withNew.Errors) != 2 || len(withNew.Warnings) != 1 || !withNew.HasFeedback ||
 		withNew.LabelHelp != "邮箱格式说明" || withNew.HelpIcon != IconExclamationCircleOutline {
 		t.Errorf("末尾的 Errors/Warnings/HasFeedback/LabelHelp/HelpIcon 落位错误: %+v", withNew)
+	}
+	if withNew.LabelContent == nil {
+		t.Fatal("未键名末尾 LabelContent 未正确落位")
+	}
+	withNew.LabelContent()
+	if contentCalls != 1 {
+		t.Errorf("LabelContent 调用次数=%d，want 1", contentCalls)
 	}
 
 	// 只写旧字段的键值字面量（Round 7 之前的常见写法）无需任何改动。
@@ -90,6 +105,9 @@ func TestFormItemConfigUnkeyedLiteralFieldOrder(t *testing.T) {
 	}
 	if keyed.Errors != nil || keyed.Warnings != nil || keyed.HasFeedback || keyed.LabelHelp != "" || keyed.HelpIcon != "" {
 		t.Error("旧键值字面量未设置的反馈/帮助字段应为零值")
+	}
+	if keyed.LabelContent != nil {
+		t.Error("旧键值字面量未设置的 LabelContent 应为零值")
 	}
 }
 
