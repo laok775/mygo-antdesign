@@ -31,20 +31,22 @@ const (
 type PopupOption func(*popupConfig)
 
 type popupConfig struct {
-	position       PopupPosition
-	closeOnMask    bool
-	showCloseIcon  bool
-	closeIcon      string
-	onClose        func()
-	onMaskClick    func()
-	afterShow      func()
-	afterClose     func()
-	topRadius      float32 // Picker / Cascader 弹层顶部 8px 圆角
-	closeOnMaskFn  func()
-	closeOnSwipe   bool
-	showMask       bool
-	destroyOnClose bool
-	forceRender    bool
+	position         PopupPosition
+	closeOnMask      bool
+	showCloseIcon    bool
+	closeIcon        string
+	closeIconContent func() ui.Element
+	onClose          func()
+	onMaskClick      func()
+	onClick          func()
+	afterShow        func()
+	afterClose       func()
+	topRadius        float32 // Picker / Cascader 弹层顶部 8px 圆角
+	closeOnMaskFn    func()
+	closeOnSwipe     bool
+	showMask         bool
+	destroyOnClose   bool
+	forceRender      bool
 }
 
 // PopupPositionOf 设置弹出方向（默认 bottom；center 即 CenterPopup）。
@@ -88,8 +90,33 @@ func PopupForceRender(b bool) PopupOption { return func(c *popupConfig) { c.forc
 // PopupCloseIcon 自定义关闭图标（SVG 源码字符串；对应 antd-mobile closeIcon，
 // 但本地只收 SVG 字符串）。空串或解析失败回落 IconCloseOutline；不改变既有
 // 26×26 命中区、距角 8 DIP、Weak 色与 18 DIP 尺寸，仅在 PopupShowCloseIcon(true)
-// 时渲染。
+// 时渲染。与 PopupCloseIconContent 同时设置时，非 nil 的 Content 优先
+// （与传入顺序无关）；Content(nil) 或返回零值 Element 时回退到这里。
 func PopupCloseIcon(svg string) PopupOption { return func(c *popupConfig) { c.closeIcon = svg } }
+
+// PopupCloseIconContent 自定义关闭图标节点（对应 antd-mobile closeIcon 的
+// ReactNode 形态）：fn 在关闭按钮的 18×18 内容槽中构建任意 ui.Element（图标、
+// 文字或自绘图形）。仅在 PopupShowCloseIcon(true) 时调用；非 nil 时优先于
+// PopupCloseIcon(svg)，与两者传入顺序无关，PopupCloseIconContent(nil) 等同
+// 未设置并回退 PopupCloseIcon / 默认 IconCloseOutline（空串或无效 SVG 仍回退
+// 默认图标）。回调返回零值 Element（!Valid()）时按本次未产出节点处理，同样
+// 回退；返回有效但视觉为空的节点（如空 Box）则占槽替换默认图标，不再画旧
+// icon。
+//
+// 关闭按钮保留原 26×26 命中区（18×18 内容槽 + 4 DIP 内边距）、原方位与距角
+// 8 DIP、Tab 聚焦与 Enter/Space 激活、RoleButton 与朗读名 loc().Close、关闭
+// 动画、PopupOnClose 与关闭信号逻辑；默认 Weak 文字色由槽继承（内容里的
+// IconColor/TextColor 等显式颜色仍覆盖），尺寸也由节点自身决定。自定义节点置于
+// 居中且 Overflow Clip 的 18×18 槽：内容按自身宽高布局，超过 18×18 的部分
+// 被裁剪而不撑大或位移关闭按钮，也不影响弹层布局。槽内 IgnoreInput(true)：
+// 自定义节点只作装饰，整块 26×26 的指针命中（包括节点内的空白/图形/嵌套控件）
+// 都交给外层 ButtonBase 处理并关闭一次；不要在节点内放需要独立点击或聚焦的
+// 控件（交互内容请放弹层内容区）。点击关闭不会触发 PopupOnClick。保活关闭
+// 重开沿用同一节点；destroyOnClose 重开重建时再次调用 fn；forceRender 的隐藏
+// 态只构建不显示，不进入读屏/不可点击。
+func PopupCloseIconContent(fn func() ui.Element) PopupOption {
+	return func(c *popupConfig) { c.closeIconContent = fn }
+}
 
 // PopupOnClose 用户交互关闭回调（遮罩点击 / 关闭图标 / 启用后的轻扫均触发；
 // 仅应用侧 Set(false) 不触发），与 antd-mobile 的 onClose 一致。
@@ -102,6 +129,34 @@ func PopupOnClose(fn func()) PopupOption { return func(c *popupConfig) { c.onClo
 func PopupOnMaskClick(fn func()) PopupOption {
 	return func(c *popupConfig) { c.onMaskClick = fn }
 }
+
+// PopupOnClick 点击弹层内容区时的回调（对应 antd-mobile Popup 的 onClick；
+// 本地没有 React 合成事件对象和参数）。仅在弹层内容区（正文、空白或内容中
+// 的普通文本/布局）被命中时调用一次，回调本身不关闭弹层，也不触发
+// PopupOnClose（应用可在回调里 open.Set(false) / 触发自身关闭逻辑）。
+//
+// 遮罩点击只走 PopupOnMaskClick / PopupCloseOnMaskClick(+PopupOnClose)，
+// 关闭图标只走 PopupOnClose 与关闭信号，二者都不触发 PopupOnClick；弹层
+// 内容区以外的点击（含 PopupShowMask(false) 时露出的舞台/背景）也不触发。
+// 隐藏、从未打开或 forceRender 的隐藏内容不接收点击，空闲时不会误触发；
+// 保活重开、初始 open=true、销毁后重开都只在真正点击内容时触发。
+//
+// 嵌套交互控件按 MyGo 最内层命中规则只触发自身：点击 Button/Switch/Input
+// 等控件（及其内部文本）走其自身回调/切换/聚焦，不冒泡到 PopupOnClick。这
+// 与上游 React 冒泡有差异：上游根 div 的 onClick 也会收到内容里 Button 等
+// 的冒泡事件，关闭图标（<a onClick> 未 stopPropagation）同样会冒泡触发根
+// onClick；上游 Mask 根 withStopPropagation(['click']) 阻止遮罩冒泡，与本地
+// 遮罩不触发一致。本地按 UI/UX 审计约定采用“仅内容区命中”，关闭图标与嵌套
+// 控件不触发；需要整块可点请把可点内容做成 Button/可点行并把逻辑放其自身。
+//
+// 该选项不注册任何样式，未传时不增加任何点击处理，默认画面与行为不变；
+// 传入后内容命中包装用 RoleNone 从读屏树排除，不新增节点、不改变 Tab 序与
+// 子控件语义。
+// CenterPopup 与 Popup 共用实现，同样支持本选项（上游 center-popup.js 声明
+// 了 onClick 却未接到 DOM；本地统一生效）。nil 等同未设置，后传覆盖先传。
+// 与 PopupCloseOnSwipe 组合时，鼠标/触摸垂直轻扫仍按阈值关闭且不触发
+// PopupOnClick，普通点击仍只触发 PopupOnClick。
+func PopupOnClick(fn func()) PopupOption { return func(c *popupConfig) { c.onClick = fn } }
 
 // PopupAfterShow 入场停稳后回调（对应 antd-mobile Popup afterShow；本地无参数、
 // 无事件对象，默认 nil）。仅在 open 由 false 变为 true、内容层已真正显示且本
@@ -398,6 +453,50 @@ func Popup(open *ui.Signal[bool], content func(), opts ...PopupOption) ui.Elemen
 			// 显示时重新取得焦点，关闭后背景/读屏/键盘完全恢复可达。
 			stage.Modal()
 			var movers []ui.Reader[bool]
+			var (
+				swipeStart    ui.Point
+				swipeAt       time.Time
+				swipeOn       bool
+				swipeConsumed bool // 本次轻扫已关闭，吞掉松手后的那一次点击
+			)
+			// attachSwipe 把 closeOnSwipe 的纵向拖拽处理挂到 target。默认只挂
+			// stage（覆盖内容普通文本/空白与未带点击回调的遮罩）；同时传入
+			// PopupOnClick 时，body 成为最内层可点击目标，鼠标拖拽的指针事件
+			// 不再送到 stage，所以还要把同一处理挂到 body（见下方）。两层共享
+			// swipe 状态，一次手势只会命中其一，不会重复关闭。
+			attachSwipe := func(target ui.Element) {
+				target.DragAxis(s.Vertical).OnPointer(func(ev ui.PointerEvent) {
+					switch ev.Kind {
+					case ui.PointerPress:
+						if ev.Button != 0 {
+							return
+						}
+						swipeConsumed = false
+						swipeStart = ev.Window
+						swipeAt = c.Now()
+						swipeOn = true
+					case ui.PointerRelease, ui.PointerCancel:
+						if !swipeOn {
+							return
+						}
+						swipeOn = false
+						if ev.Kind != ui.PointerRelease || !open.Peek() {
+							return
+						}
+						if !popupSwipeCloses(cfg.position, ev.Window.Y-swipeStart.Y, c.Now().Sub(swipeAt)) {
+							return
+						}
+						// 松手后 MyGo 仍会按最内层可点击目标派发一次 click；
+						// 关闭成功后由 body 的 OnClick 包装吞掉本次点击，避免
+						// 轻扫关闭同时误触发 PopupOnClick。
+						swipeConsumed = true
+						if cfg.onClose != nil {
+							cfg.onClose()
+						}
+						open.Set(false)
+					}
+				})
+			}
 			stage.Children(func() {
 				if cfg.showMask {
 					mask := Mask()
@@ -474,6 +573,26 @@ func Popup(open *ui.Signal[bool], content func(), opts ...PopupOption) ui.Elemen
 						// 此前 (r, 0, r, 0) 按 TL,TR,BR,BL 解释圆的是对角，顶部两角
 						// 仍是直角。
 						body.Style(s.Radius(cfg.topRadius, cfg.topRadius, 0, 0), s.Overflow(s.Clip))
+					}
+					if cfg.onClick != nil {
+						// 内容区（含空白）命中即触发一次；遮罩是兄弟层，关闭图标与
+						// 嵌套控件按 MyGo 最内层命中各自处理，不会传到这里。RoleNone
+						// 让纯点击包装不新增读屏节点（与上游根 div 无 ARIA 角色一致），
+						// 也不改变默认画面/布局/子控件命中与焦点。
+						body.Role(ui.RoleNone).OnClick(func() {
+							if swipeConsumed {
+								swipeConsumed = false
+								return
+							}
+							cfg.onClick()
+						})
+						if cfg.closeOnSwipe &&
+							(cfg.position == PopupBottom || cfg.position == PopupTop) {
+							// body 现在是最内层可点击目标：鼠标拖拽的指针事件不再
+							// 送到 stage。把同一轻扫处理也挂到 body，使两个选项可以
+							// 组合：轻扫关闭且不触发 OnClick，普通点击触发 OnClick。
+							attachSwipe(body)
+						}
 					}
 					// 内容先挂、关闭图标后挂：后画的兄弟在上层，否则满宽 header /
 					// 按钮会盖住图标（既看不见也点不到）。
@@ -628,37 +747,7 @@ func Popup(open *ui.Signal[bool], content func(), opts ...PopupOption) ui.Elemen
 				}
 			})
 			if cfg.closeOnSwipe && (cfg.position == PopupBottom || cfg.position == PopupTop) {
-				var (
-					swipeStart ui.Point
-					swipeAt    time.Time
-					swipeOn    bool
-				)
-				stage.DragAxis(s.Vertical).OnPointer(func(ev ui.PointerEvent) {
-					switch ev.Kind {
-					case ui.PointerPress:
-						if ev.Button != 0 {
-							return
-						}
-						swipeStart = ev.Window
-						swipeAt = c.Now()
-						swipeOn = true
-					case ui.PointerRelease, ui.PointerCancel:
-						if !swipeOn {
-							return
-						}
-						swipeOn = false
-						if ev.Kind != ui.PointerRelease || !open.Peek() {
-							return
-						}
-						if !popupSwipeCloses(cfg.position, ev.Window.Y-swipeStart.Y, c.Now().Sub(swipeAt)) {
-							return
-						}
-						if cfg.onClose != nil {
-							cfg.onClose()
-						}
-						open.Set(false)
-					}
-				})
+				attachSwipe(stage)
 			}
 		})
 	})
@@ -732,6 +821,11 @@ func buildCenterPopup(cfg popupConfig, content func(), tok *MobileToken, open *u
 			s.Shrink(0),
 			s.Position(s.Relative),
 		)
+		if cfg.onClick != nil {
+			// 居中卡片只在卡片表面（内容区）触发；卡片外的遮罩/空白不属于内容。
+			// RoleNone 理由同普通弹层。
+			surface.Role(ui.RoleNone).OnClick(cfg.onClick)
+		}
 		surface.Children(func() {
 			inner := ui.Column().Style(
 				s.Width(s.Fill),
@@ -768,6 +862,25 @@ func popupCloseIcon(body ui.Element, tok *MobileToken, spot closeSpot, open *ui.
 		icon := ui.ButtonBase().Style(attrs...)
 		icon.Label(loc().Close)
 		icon.Children(func() {
+			if cfg.closeIconContent != nil {
+				// 自定义节点占原 18×18 图标槽：固定槽大小 + 居中裁剪，保证外层
+				// ButtonBase 仍是原 26×26 命中区/位置，不让大节点撑开布局。继承
+				// Weak 文字色（显式颜色优先）；IgnoreInput 使节点只作装饰，整块
+				// 命中由外层关闭按钮处理（嵌套交互不会截走点击或改变关闭行为）。
+				slot := ui.Box().Style(
+					s.Width(dip18), s.Height(dip18),
+					s.Align(s.Center), s.Justify(s.Center),
+					s.Overflow(s.Clip),
+					s.TextColor(tok.Weak),
+				).IgnoreInput(true)
+				var built ui.Element
+				slot.Children(func() { built = cfg.closeIconContent() })
+				if built.Valid() {
+					return
+				}
+				// 零值 Element = builder 未产出节点：移除空槽并回退 SVG/默认图标。
+				slot.Remove()
+			}
 			closeIcon := cfg.closeIcon
 			if _, ok := parseSVG(closeIcon); !ok {
 				closeIcon = IconCloseOutline
