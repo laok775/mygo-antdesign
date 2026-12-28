@@ -743,7 +743,7 @@ func TestUIUXMobileDatePickerViewRenderLabel(t *testing.T) {
 }
 
 // TestUIUXMobileDatePickerRenderLabelPrecision 自定义标签不改变精度列数：
-// Year 只调用/显示年，Month 只调用/显示年+月，未知精度仍按 Day 处理并显示三列。
+// Year 只调用/显示年，Month 只调用/显示年+月，未知精度（bogus）仍按 Day 处理并显示三列。
 func TestUIUXMobileDatePickerRenderLabelPrecision(t *testing.T) {
 	withPickerDefaultLocale(t)
 	tz := time.Local
@@ -774,7 +774,7 @@ func TestUIUXMobileDatePickerRenderLabelPrecision(t *testing.T) {
 			absentCols: []string{loc().WheelDay}, wantTexts: []string{"2026 年", "3 月", "4 月"},
 		},
 		{
-			name: "unknown-week-falls-back-day", precision: DatePickerPrecisionKind("week"),
+			name: "unknown-bogus-falls-back-day", precision: DatePickerPrecisionKind("bogus"),
 			wantYears: []int{2026}, wantMonths: []int{3, 4}, wantDays: prlIntRange(15, 31),
 			wantCols:  []string{loc().WheelYear, loc().WheelMonth, loc().WheelDay},
 			wantTexts: []string{"2026 年", "3 月", "4 月", "15 日", "31 日"},

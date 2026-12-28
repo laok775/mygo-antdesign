@@ -1,6 +1,7 @@
 package antmobile
 
 import (
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -68,7 +69,7 @@ func PickerCancelText(text string) PickerOption {
 
 // PickerAriaLabel 滚轮列的无障碍朗读名（单列直接使用；多列时第 2 列起追加
 // " 2" / " 3" 序号；未设置时回退用 PickerTitle）。DatePicker 自带年 / 月 / 日 /
-// 时 / 分 / 秒朗读名，不读本项。
+// 时 / 分 / 秒 / 周 / 星期 / 季度朗读名，不读本项。
 func PickerAriaLabel(label string) PickerOption { return func(c *pickerConfig) { c.label = label } }
 
 // PickerOnSelect 选择回调（兼容旧 API，参数为各列选中索引）：Picker 在确定时
@@ -562,27 +563,40 @@ func PickerView(selected *ui.Signal[int], options []string, opts ...PickerOption
 type DatePickerOption func(*datePickerConfig)
 
 // DatePickerPrecisionKind 日期选择器的精度（antd-mobile DatePickerProps.precision
-// 的日期子集，week / quarter 尚未实现）。零值（""）与 DatePickerPrecisionDay
-// 等价，保持旧默认的三列年 / 月 / 日；未知值（包括 week / quarter）按
-// DatePickerPrecisionDay 处理，不 panic。
+// 的完整集合）。零值（""）与 DatePickerPrecisionDay 等价，保持旧默认的三列
+// 年 / 月 / 日；未知值（如 "bogus"）按 DatePickerPrecisionDay 处理，不 panic。
 //
-// 精度语义（DatePicker 与 DatePickerView 一致，时间精度按 Go time.Time 的
-// 本地日历字段处理，不做跨时区瞬时换算）：
-//   - Year：只显示年列；回调 / 写回日期归一到所选年的 1 月 1 日 00:00:00。
-//   - Month：显示年 / 月两列；日期归一到所选月的 1 日 00:00:00。
-//   - Day（默认）：显示年 / 月 / 日三列；保留当前值 / 草稿的时分秒、纳秒与
+// 各常量的字符串值与列含义（注意 TypeScript 直觉：字符串 "week" 是 2 列的周
+// 精度，3 列“周 + 星期”的字符串值是 "week-day"）：
+//   - Year（"year"）：1 列年；输出当年 1 月 1 日 00:00:00。
+//   - Month（"month"）：2 列年 / 月；输出当月 1 日 00:00:00。
+//   - Day（"day"，默认）：3 列年 / 月 / 日；保留当前值 / 草稿的时分秒、纳秒与
 //     location（本地旧行为；上游 convertStringArrayToDate 会把缺失字段归零，这里
 //     为不破坏既有默认行为而保留时分秒）。
-//   - Hour：显示年 / 月 / 日 / 时四列（时 0–23）；输出所选日期与小时，分钟、秒
-//     与纳秒归零。
-//   - Minute：显示年 / 月 / 日 / 时 / 分五列（分 0–59）；输出所选日期、时、分，
-//     秒与纳秒归零。
-//   - Second：显示年 / 月 / 日 / 时 / 分 / 秒六列（秒 0–59）；输出精确到秒，
-//     纳秒归零（对齐上游 convertStringArrayToDate 只取到秒、不带毫秒）。
+//   - Hour（"hour"）：4 列年 / 月 / 日 / 时（0–23）；分钟、秒与纳秒归零。
+//   - Minute（"minute"）：5 列年 / 月 / 日 / 时 / 分（0–59）；秒与纳秒归零。
+//   - Second（"second"）：6 列年 / 月 / 日 / 时 / 分 / 秒（0–59）；纳秒归零
+//     （对齐上游 convertStringArrayToDate 只取到秒、不带毫秒）。
+//   - Week（"week"）：2 列 ISO 周年 / ISO 周（1–53）；输出该 ISO 周的周一
+//     00:00:00（本地 location）。"week" 只有 2 列、不选星期；需要 3 列的 ISO
+//     周年 / ISO 周 / ISO 星期请用 DatePickerPrecisionWeekDay。
+//   - WeekDay（"week-day"）：3 列 ISO 周年 / ISO 周 / ISO 星期（1=周一..7=周日）；
+//     输出所选 ISO 星期几 00:00:00（本地 location）。
+//   - Quarter（"quarter"）：2 列公历年 / 季度（1–4）；输出该季度第一天
+//     （1/1、4/1、7/1、10/1）00:00:00（本地 location）。
+//
+// ISO 周年 / ISO 周 / ISO 星期用 time.Time.ISOWeek 与本地日历字段计算，不做
+// 跨时区瞬时换算；跨年周按 ISO 规则（如 2026-12-31 属于 ISO 2026-W53，
+// 2027-01-01 仍属于 ISO 2026-W53），每年 ISO 周数为 52 或 53。Week / WeekDay /
+// Quarter 的第一列在 DatePickerRenderLabel 与 DatePickerFilter 中的 kind 仍为
+// DatePickerPrecisionYear（对齐上游 week / quarter utils 的 'year'）；后续列
+// 分别为 DatePickerPrecisionWeek / DatePickerPrecisionWeekDay（仅 WeekDay 第
+// 三列）/ DatePickerPrecisionQuarter。
 //
 // 年 / 月 / 时 / 分 / 秒精度的归一规则对齐上游 convertStringArrayToDate 对缺失
 // 字段的默认值（月默认 1、日默认 1、时分秒默认 0）；Go 的纳秒在 Hour /
-// Minute / Second 下归零，Day 默认兼容路径则保留输入值已有纳秒。
+// Minute / Second 下归零，Week / WeekDay / Quarter 归零到对应日 00:00:00，
+// Day 默认兼容路径则保留输入值已有纳秒。
 type DatePickerPrecisionKind string
 
 const (
@@ -598,6 +612,15 @@ const (
 	DatePickerPrecisionMinute DatePickerPrecisionKind = "minute"
 	// DatePickerPrecisionSecond 选择年、月、日、时、分、秒（纳秒归零）。
 	DatePickerPrecisionSecond DatePickerPrecisionKind = "second"
+	// DatePickerPrecisionWeek 选择 ISO 周年与 ISO 周（2 列，周 1–53）；输出该
+	// ISO 周的周一 00:00:00。字符串值 "week"（注意不是 3 列的 week-day）。
+	DatePickerPrecisionWeek DatePickerPrecisionKind = "week"
+	// DatePickerPrecisionWeekDay 选择 ISO 周年、ISO 周与 ISO 星期（3 列，星期
+	// 1=周一..7=周日）；输出所选 ISO 星期几 00:00:00。字符串值 "week-day"。
+	DatePickerPrecisionWeekDay DatePickerPrecisionKind = "week-day"
+	// DatePickerPrecisionQuarter 选择公历年与季度（2 列，季度 1–4）；输出该季度
+	// 第一天（1/1、4/1、7/1、10/1）00:00:00。字符串值 "quarter"。
+	DatePickerPrecisionQuarter DatePickerPrecisionKind = "quarter"
 )
 
 type datePickerConfig struct {
@@ -617,16 +640,17 @@ type datePickerConfig struct {
 	hasMax         bool
 	precision      DatePickerPrecisionKind
 	renderLabel    func(kind DatePickerPrecisionKind, value int) ui.Element
+	filter         func(kind DatePickerPrecisionKind, value int, date time.Time) bool
 }
 
-// DatePickerPrecision 设置日期精度（antd-mobile DatePickerProps.precision 的
-// year / month / day / hour / minute / second 子集，DatePicker 与
-// DatePickerView 共用）。零值或空字符串与 DatePickerPrecisionDay 等价，保持旧
-// 默认的三列年 / 月 / 日；week / quarter 等未知值也回退 Day。Year 只显示年列
-// 并输出 1 月 1 日 00:00:00；Month 显示年 / 月两列并输出当月 1 日 00:00:00；
-// Day 保留输入值 / 草稿的时分秒与 location；Hour 显示到时的四列并归零分 / 秒 /
-// 纳秒；Minute 显示到分的五列并归零秒 / 纳秒；Second 显示到秒的六列并归零
-// 纳秒（见 DatePickerPrecisionKind）。week / quarter 与 tillNow 尚未实现。
+// DatePickerPrecision 设置日期精度（antd-mobile DatePickerProps.precision，
+// DatePicker 与 DatePickerView 共用）。零值或空字符串与 DatePickerPrecisionDay
+// 等价；未知值（如 "bogus"）回退 Day。可选取值、字符串值与列数：Year(1 列) /
+// Month(2) / Day(3，默认) / Hour(4) / Minute(5) / Second(6) / Week(2：
+// ISO 周年、ISO 周) / WeekDay(3：ISO 周年、ISO 周、ISO 星期 1=周一..7=周日) /
+// Quarter(2：公历年、季度 1–4)；输出与归零规则见 DatePickerPrecisionKind。
+// "week" 是 2 列，3 列请用 "week-day"。tillNow 未提供：本地值为纯
+// *ui.Signal[time.Time]，没有“至今”状态位，重开时无法区分“至今”与具体时间。
 func DatePickerPrecision(kind DatePickerPrecisionKind) DatePickerOption {
 	return func(c *datePickerConfig) { c.precision = kind }
 }
@@ -654,11 +678,27 @@ func DatePickerPrecision(kind DatePickerPrecisionKind) DatePickerOption {
 //     依次把边界截断到对应单位（忽略更小的字段，例如 Hour 精度下
 //     min=10:30 只取 10:00、max=08:45 只取 08:00；Second 精度下忽略纳秒）。
 //     比较始终使用各自 time.Time 的日历字段，不做跨时区瞬时换算。
+//   - Week / WeekDay：按 ISO 周年与 ISO 周（WeekDay 再加 ISO 星期，1=周一..
+//     7=周日）比较，边界取 min / max 各自所在 ISO 周（WeekDay 取所在 ISO
+//     星期几），不先折算到当周周一；比较不做跨时区瞬时换算。缺省一侧回退
+//     当前 ISO 周年 ±10 的完整 ISO 年（第 1 周周一 00:00:00 到末周周日
+//     23:59:59）。因此 min=2026-12-31（ISO 2026-W53-4）在 Week 下只允许
+//     2026-W53，在 WeekDay 下为 W53 周四..周日；max=2027-01-01（ISO
+//     2026-W53-5）仍属 2026-W53，Week 下允许 2026-W53，WeekDay 下到 W53
+//     周五为止。注意 Week 输出总是该 ISO 周的周一 00:00:00，所以“min 所在
+//     周的周一”可能早于 min 时刻（对齐上游：DatePicker 先按时间戳夹取再转
+//     成 ISO 周 / 星期；Week 下同一 ISO 周视为同一点，WeekDay 下同周不同
+//     星期仍按星期比较）。
+//   - Quarter：按公历年与季度（季度 = (月-1)/3+1，1..4）比较，边界取 min /
+//     max 所在公历年与季度；缺省一侧回退当前公历年 ±10 的完整年份
+//     （1 月 1 日 00:00:00 到 12 月 31 日 23:59:59.999999999）。
 //     min / max 所指的当年 / 当月 / 当天 / 当时 / 当分 / 当秒都包含在闭区间内；
 //     边界不要求传入字段已归一，超出精度的字段会被忽略。
 //   - 缺省一侧的时间精度边界仍覆盖完整年份：未设置 Max 时回退当前年+10 的
 //     12 月 31 日 23:59:59（Hour 精度候选时可到 23 时、Minute 到 23:59、Second
 //     到 23:59:59）；未设置 Min 时为当前年-10 的 1 月 1 日 00:00:00。
+//     对 Week / WeekDay“当前年”为 ISO 周年，缺省边界覆盖该 ISO 年的完整
+//     周；对 Quarter 为公历年（Q1..Q4）。
 //   - 列候选：年列恒为 min.Year..max.Year；月列在最小年份从 min.Month 起、
 //     最大年份到 max.Month 止，中间年份 1..12；日列在最小年月的 min.Day 起、
 //     最大年月的 max.Day 止，其它月份按当月实际天数。切年 / 切月会把已选月 /
@@ -670,10 +710,21 @@ func DatePickerPrecision(kind DatePickerPrecisionKind) DatePickerOption {
 //     max.Hour:max.Minute 到 max.Second 止，其它 0..59）。切日 / 时 / 分时把已选
 //     时 / 分 / 秒夹进新候选范围（例如在最大日期把时切到较小的 max.Hour 时分钟
 //     夹到 max.Minute，在最小日期把时切回 min.Hour 时分钟夹到 min.Minute）。
+//   - Week / WeekDay 列候选：年列为 min..max 的 ISO 周年；周列按所选 ISO 周年
+//     取 1..该年 ISO 周数（52 或 53），最小 ISO 周年从 min 的 ISO 周起、最大
+//     ISO 周年到 max 的 ISO 周止；WeekDay 的星期列 1..7，仅在最小 ISO 周年
+//     的 min 所在周从 min 的 ISO 星期几起、最大 ISO 周年的 max 所在周到
+//     max 的 ISO 星期几止，其它周为 1..7。切年 / 切周时把已选周 / 星期夹进
+//     新候选范围。Quarter 列候选：年列为 min..max 公历年（默认兼容模式恒为
+//     当前公历年±10）；季度列 1..4，最小年份从 min 的季度起、最大年份到 max
+//     的季度止，其它完整年份 1..4。切年时把已选季度夹进新范围。
 //   - Day 精度夹取保留输入值的时分秒、纳秒与 location；Year / Month 精度归一
 //     到 1 月 1 日 / 当月 1 日 00:00:00；Hour / Minute / Second 夹取与写回值中
 //     未选中的更小时间字段归零（Hour：分 / 秒 / 纳秒 0；Minute：秒 / 纳秒 0；
 //     Second：纳秒 0）。
+//     Week 夹取与写回归一为所选 ISO 周的周一 00:00:00；WeekDay 为所选 ISO
+//     星期几 00:00:00；Quarter 为所选季度首日 00:00:00；三者均归零时分秒
+//     纳秒并保留输入值的 location。
 //   - DatePicker：初始值与外部 value 只更新夹取 / 归一后的草稿，确认前不写回
 //     value；确认时写回夹取后的日期并按旧顺序触发 OnSelect / OnConfirm /
 //     OnClose（参数与顺序见各回调 godoc）；取消保持 value 原样。
@@ -743,26 +794,30 @@ func DatePickerLoadingContent(content func() ui.Element) DatePickerOption {
 // DatePickerRenderLabel 自定义 DatePicker / DatePickerView 各日期时间列每项的
 // 显示标签（对齐 antd-mobile DatePickerProps.renderLabel /
 // DatePickerViewProps.renderLabel）。回调参数：kind 为列对应的精度类型
-// （DatePickerPrecisionYear / Month / Day / Hour / Minute / Second），value 为
-// 该列的数值（年份如 2026、月份 1–12、日 1–31、时 0–23、分 0–59、秒 0–59），
-// 不是带单位后缀的显示字符串。DatePicker 与 DatePickerView 共用本 Option：
-// 两者都生效。
+// （DatePickerPrecisionYear / Month / Day / Hour / Minute / Second / Week /
+// WeekDay / Quarter），value 为该列的数值（公历年 / ISO 周年如 2026、月份
+// 1–12、日 1–31、时 0–23、分 0–59、秒 0–59、ISO 周 1–53、ISO 星期 1=周一..
+// 7=周日、季度 1–4），不是带单位后缀的显示字符串。DatePicker 与
+// DatePickerView 共用本 Option：两者都生效。
 //
 // 精度与列：Year 只调用 Year 列；Month 依次调用 Year / Month；Day（默认；
-// 零值或 week / quarter 等未知精度按 Day 归一）依次调用 Year / Month / Day；
-// Hour 追加 Hour 列；Minute 追加 Minute 列；Second 追加 Second 列（依次为
-// Year / Month / Day / Hour / Minute / Second，六列）。候选列仍由
-// DatePickerMin / DatePickerMax / DatePickerPrecision 决定，自定义标签不会
-// 新增、删除或改变列数、候选范围与联动夹取。week / quarter 与 tillNow 的
-// 'now' 项不会传给回调（尚未实现）。
+// 零值或未知精度按 Day 归一）依次调用 Year / Month / Day；Hour 追加 Hour 列；
+// Minute 追加 Minute 列；Second 追加 Second 列（依次为 Year / Month / Day /
+// Hour / Minute / Second，六列）；Week 依次调用 Year / Week（第一列 ISO 周年
+// 的 kind 与上游一致仍为 Year）；WeekDay 依次调用 Year / Week / WeekDay；
+// Quarter 依次调用 Year / Quarter（第一列公历年的 kind 仍为 Year）。候选列仍
+// 由 DatePickerMin / DatePickerMax / DatePickerPrecision 决定，自定义标签不会
+// 新增、删除或改变列数、候选范围与联动夹取。当前不提供 tillNow，不会出现
+// 'now' 类型回调。
 //
 // 与上游差异：antd-mobile RenderLabel(type, data, { selected }) 额外提供
 // selected 布尔以及 'now' 类型；本地标签在候选列构建时逐项构建，选中变化只
 // 移动滚轮（选中带 / 上下边框标示选中行），不会为 selected 重建标签，因此
-// 不提供 selected 参数，标签不应依赖选中态。年 / 月 / 日 / 时 / 分 / 秒数值
-// 与上游一致；上游默认对 hour / minute / second 补零、对 now 用 Locale 文案，
-// 本地各数值列默认文本均使用十进制整数（滚轮选项字符串同时也是值与 ARIA
-// 当前值，故不单独补零；需要补零或单位后缀时用本回调自定义显示）。
+// 不提供 selected 参数，标签不应依赖选中态。年 / 月 / 日 / 时 / 分 / 秒 / 周 /
+// 星期 / 季度数值与上游一致；上游默认对 hour / minute / second 补零、对 now
+// 用 Locale 文案，本地各数值列默认文本均使用十进制整数（滚轮选项字符串同时
+// 也是值与 ARIA 当前值，故不单独补零；需要补零或单位后缀时用本回调自定义
+// 显示）。
 //
 // 返回的节点只替换标签槽内容：槽继承原 ui.Text 的文字色、tok.FontSize8（16）
 // 字号与行高，并把 NoWrap 继承到子文本保持单行（子文本显式 NoWrap(false) 可
@@ -777,6 +832,39 @@ func DatePickerLoadingContent(content func() ui.Element) DatePickerOption {
 // 不构建滚轮，不调用回调。nil Option 无效。
 func DatePickerRenderLabel(fn func(kind DatePickerPrecisionKind, value int) ui.Element) DatePickerOption {
 	return func(c *datePickerConfig) { c.renderLabel = fn }
+}
+
+// DatePickerFilter 过滤 DatePicker / DatePickerView 各列候选（对齐 antd-mobile
+// DatePickerProps.filter / DatePickerViewProps.filter，DatePicker 与
+// DatePickerView 共用）。fn 为 nil 或未设置时不过滤。回调参数：kind 为列对应
+// 的 DatePickerPrecisionKind（Year / Month / Day / Hour / Minute / Second /
+// Week / WeekDay / Quarter；Week / WeekDay / Quarter 的第一列年列 kind 仍为
+// Year），value 为该列候选数值，date 为“当前前缀 + 该候选值”按上游
+// convertStringArrayToDate 规则构造的日期（缺失字段默认 1 月 1 日 00:00:00；
+// 如 year 列为该年 1 月 1 日、week 年列为该 ISO 周年的第 1 周周一、week-day
+// 的星期列为所选 ISO 周该星期几 00:00:00、季度列为该季度首日 00:00:00），
+// 保留当前值的 location。返回 true 保留该候选；返回 false 从滚轮候选列移除。
+//
+// 过滤只作用于“已按 DatePickerMin / DatePickerMax 收紧后的候选范围”，不改变
+// 列范围本身与联动规则。过滤后候选集合用于滚轮列、无障碍范围与 RenderLabel。
+// 若某列过滤后仍有候选、但命中选中值 / 边界夹取值的项被排除，则把它夹到最近
+// 的可选项：优先取 >= 当前值的第一个候选项，否则取最后一个候选项（确定性
+// “向上就近，否则取末项”）；该夹取视为正常选择变化——DatePicker 进入草稿并
+// 触发 DatePickerOnChange，确认时写回夹取后的日期；DatePickerView 写回有效
+// 值并触发 OnSelect / OnChange。DatePickerView 构建时对非零初值静默写回夹取
+// 结果（不回调）；构建后外部写入被夹取 / 被过滤排除时写回夹取后的有效值并
+// 回调一次。DatePicker 初值只进入草稿，确认前不写回。
+//
+// 若某列过滤后为空：该列滚轮无任何选项（不绘制行、无障碍当前值为空、不
+// panic）；该列保留按 min/max 夹取后的原选中数值，其它列继续联动；确认 /
+// 回调按该保留数值构造日期，不会强制写回被过滤掉的值。需要“至少一项”的调用
+// 方应在回调中保证返回 true。过滤只改变候选，不在选中变化时重建未受影响的
+// 标签（与 RenderLabel 一样按候选列构建）。加载态（DatePickerLoading）不构建
+// 滚轮，也不调用 filter。
+//
+// 传 nil 或未设置时不过滤，保持旧行为与像素不变。
+func DatePickerFilter(fn func(kind DatePickerPrecisionKind, value int, date time.Time) bool) DatePickerOption {
+	return func(c *datePickerConfig) { c.filter = fn }
 }
 
 // DatePickerOnSelect 选择回调（兼容旧 API，值由信号持有）：DatePicker 在确定时
@@ -810,6 +898,10 @@ func DatePickerOnConfirm(fn func(time.Time)) DatePickerOption {
 // DatePickerOnChange；随后按 DatePickerOnCancel → DatePickerOnClose 的顺序调用。
 // 取消不会触发 DatePickerOnSelect / DatePickerOnConfirm / DatePickerOnChange。
 // DatePickerView 无取消动作，本选项不生效。
+// 注意：只覆盖 DatePicker 自身「取消」按钮；宿主 Popup 的遮罩 / 关闭图标 /
+// Esc 等外部关闭不会触发本回调，也不会重置未确认草稿——在默认保活的 Popup
+// 中使用 DatePicker 请给宿主 Popup 传 PopupDestroyOnClose(true)（详见
+// DatePicker 的“保活 Popup 边界”说明）。
 func DatePickerOnCancel(fn func()) DatePickerOption {
 	return func(c *datePickerConfig) { c.onCancel = fn }
 }
@@ -821,7 +913,10 @@ func DatePickerOnCancel(fn func()) DatePickerOption {
 // 挂载不触发；与 DatePickerOnSelect 同时设置时每次有效变化先调用
 // DatePickerOnSelect，再调用 DatePickerOnChange。一次有效变化只回调一次。
 // 回调日期按当前 precision 归一：Year / Month 归零隐藏字段；Day 保留时分秒；
-// Hour 归零分钟 / 秒 / 纳秒；Minute 归零秒 / 纳秒；Second 归零纳秒。
+// Hour 归零分钟 / 秒 / 纳秒；Minute 归零秒 / 纳秒；Second 归零纳秒；Week 归到
+// 该 ISO 周周一 00:00:00；WeekDay 归到所选 ISO 星期几 00:00:00；Quarter 归到
+// 该季度首日 00:00:00。设置了 DatePickerFilter 时，回调参数为过滤夹取后的
+// 有效日期。
 func DatePickerOnChange(fn func(time.Time)) DatePickerOption {
 	return func(c *datePickerConfig) { c.onChange = fn }
 }
@@ -835,12 +930,14 @@ func DatePickerOnClose(fn func()) DatePickerOption {
 
 const datePickerDefaultSpanYears = 10
 
-// normalizeDatePickerPrecision 把零值 / 未知精度（含尚未实现的 week / quarter）
-// 归一为 Day（默认旧行为）；year / month / day / hour / minute / second 原样返回。
+// normalizeDatePickerPrecision 把零值 / 未知精度归一为 Day（默认旧行为）；
+// year / month / day / hour / minute / second / week / week-day / quarter
+// 原样返回。
 func normalizeDatePickerPrecision(kind DatePickerPrecisionKind) DatePickerPrecisionKind {
 	switch kind {
 	case DatePickerPrecisionYear, DatePickerPrecisionMonth, DatePickerPrecisionDay,
-		DatePickerPrecisionHour, DatePickerPrecisionMinute, DatePickerPrecisionSecond:
+		DatePickerPrecisionHour, DatePickerPrecisionMinute, DatePickerPrecisionSecond,
+		DatePickerPrecisionWeek, DatePickerPrecisionWeekDay, DatePickerPrecisionQuarter:
 		return kind
 	default:
 		return DatePickerPrecisionDay
@@ -859,8 +956,14 @@ func datePickerColumnCount(kind DatePickerPrecisionKind) int {
 		return 4
 	case DatePickerPrecisionMinute:
 		return 5
-	default:
+	case DatePickerPrecisionSecond:
 		return 6
+	case DatePickerPrecisionWeek, DatePickerPrecisionQuarter:
+		return 2
+	case DatePickerPrecisionWeekDay:
+		return 3
+	default:
+		return 3
 	}
 }
 
@@ -874,6 +977,7 @@ type datePickerModel struct {
 	strict    bool
 	min       time.Time
 	max       time.Time
+	filter    func(kind DatePickerPrecisionKind, value int, date time.Time) bool
 }
 
 func datePickerMonthDays(year, month int) int {
@@ -890,9 +994,87 @@ func datePickerDefaultBounds(now time.Time) (time.Time, time.Time) {
 	return lo, hi
 }
 
+// datePickerDefaultBoundsFor 按精度给出默认兼容模式的完整年份边界：既有精度
+// 沿用 datePickerDefaultBounds（当前公历年±10）；Week / WeekDay 以当前 ISO
+// 周年±10 的完整 ISO 年（第 1 周周一 00:00:00 到末周周日 23:59:59.999999999）
+// 为边界；Quarter 沿用当前公历年±10 的完整年份。
+func datePickerDefaultBoundsFor(kind DatePickerPrecisionKind, now time.Time) (time.Time, time.Time) {
+	switch normalizeDatePickerPrecision(kind) {
+	case DatePickerPrecisionWeek, DatePickerPrecisionWeekDay:
+		loc := now.Location()
+		isoYear := datePickerISOYear(now)
+		lo := datePickerISOWeekMonday(isoYear-datePickerDefaultSpanYears, 1, loc)
+		hiMonday := datePickerISOWeekMonday(
+			isoYear+datePickerDefaultSpanYears,
+			datePickerISOYearWeeks(isoYear+datePickerDefaultSpanYears),
+			loc,
+		)
+		last := hiMonday.AddDate(0, 0, 6)
+		hi := time.Date(last.Year(), last.Month(), last.Day(), 23, 59, 59, 999999999, loc)
+		return lo, hi
+	default:
+		return datePickerDefaultBounds(now)
+	}
+}
+
+// datePickerISOWeekday 返回 ISO 星期（1=周一..7=周日）。
+func datePickerISOWeekday(t time.Time) int {
+	wd := int(t.Weekday())
+	if wd == 0 {
+		return 7
+	}
+	return wd
+}
+
+func datePickerISOYear(t time.Time) int {
+	y, _ := t.ISOWeek()
+	return y
+}
+
+func datePickerISOWeek(t time.Time) int {
+	_, w := t.ISOWeek()
+	return w
+}
+
+// datePickerISOYearWeeks 返回某 ISO 周年的周数（52 或 53）：12 月 28 日恒在
+// 该年最后一个 ISO 周内。
+func datePickerISOYearWeeks(year int) int {
+	_, w := time.Date(year, 12, 28, 0, 0, 0, 0, time.UTC).ISOWeek()
+	return w
+}
+
+// datePickerISOWeekMonday 返回指定 ISO 周年 / ISO 周的周一 00:00:00（loc）。
+// 1 月 4 日恒在 ISO 第 1 周，等价于 dayjs(`${year}-01-04`).isoWeek(w) 的周一。
+func datePickerISOWeekMonday(isoYear, isoWeek int, loc *time.Location) time.Time {
+	jan4 := time.Date(isoYear, 1, 4, 0, 0, 0, 0, loc)
+	return jan4.AddDate(0, 0, -(datePickerISOWeekday(jan4)-1)+(isoWeek-1)*7)
+}
+
+func datePickerQuarterOf(t time.Time) int {
+	return (int(t.Month())-1)/3 + 1
+}
+
+// datePickerQuarterStart 返回公历年 + 季度（1..4）的第一天 00:00:00（loc）。
+func datePickerQuarterStart(year, quarter int, loc *time.Location) time.Time {
+	return time.Date(year, time.Month((quarter-1)*3+1), 1, 0, 0, 0, 0, loc)
+}
+
+// datePickerYearOf 返回用于年列范围的“年”：Week / WeekDay 为 ISO 周年，其它
+// 精度（含 Quarter）为公历年。
+func datePickerYearOf(t time.Time, kind DatePickerPrecisionKind) int {
+	switch normalizeDatePickerPrecision(kind) {
+	case DatePickerPrecisionWeek, DatePickerPrecisionWeekDay:
+		return datePickerISOYear(t)
+	default:
+		return t.Year()
+	}
+}
+
 // datePickerBoundAt 把边界截断到精度粒度（只影响比较与候选，不改原字段的
 // location）：年精度取 1 月 1 日、月精度取当月 1 日、日精度取当天 0 点；
-// Hour 取当时 0 分、Minute 取当分 0 秒、Second 取当秒 0 纳秒。
+// Hour 取当时 0 分、Minute 取当分 0 秒、Second 取当秒 0 纳秒；Week 取所在
+// ISO 周的周一 0 点；WeekDay 取当天 0 点（保留 ISO 星期）；Quarter 取所在
+// 季度首日 0 点。
 func datePickerBoundAt(t time.Time, kind DatePickerPrecisionKind) time.Time {
 	loc := t.Location()
 	switch kind {
@@ -906,12 +1088,20 @@ func datePickerBoundAt(t time.Time, kind DatePickerPrecisionKind) time.Time {
 		return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), 0, 0, loc)
 	case DatePickerPrecisionSecond:
 		return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), 0, loc)
+	case DatePickerPrecisionWeek:
+		return datePickerISOWeekMonday(datePickerISOYear(t), datePickerISOWeek(t), loc)
+	case DatePickerPrecisionWeekDay:
+		return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, loc)
+	case DatePickerPrecisionQuarter:
+		return datePickerQuarterStart(t.Year(), datePickerQuarterOf(t), loc)
 	default:
 		return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, loc)
 	}
 }
 
-// datePickerKey 把日期映射成可按精度比较的日历序号（年 < 月 < 日 < 时 < 分 < 秒）。
+// datePickerKey 把日期映射成可按精度比较的日历序号（年 < 月 < 日 < 时 < 分 <
+// 秒；周 / 季度使用各自的 ISO 周年+周(+星期) / 公历年+季度序号，同一精度内
+// 严格按时间先后单调）。
 func datePickerKey(t time.Time, kind DatePickerPrecisionKind) int64 {
 	year := int64(t.Year()) * 10000000000
 	month := int64(t.Month()) * 100000000
@@ -930,6 +1120,12 @@ func datePickerKey(t time.Time, kind DatePickerPrecisionKind) int64 {
 		return year + month + day + hour + minute
 	case DatePickerPrecisionSecond:
 		return year + month + day + hour + minute + second
+	case DatePickerPrecisionWeek:
+		return int64(datePickerISOYear(t))*100 + int64(datePickerISOWeek(t))
+	case DatePickerPrecisionWeekDay:
+		return int64(datePickerISOYear(t))*10000 + int64(datePickerISOWeek(t))*10 + int64(datePickerISOWeekday(t))
+	case DatePickerPrecisionQuarter:
+		return int64(t.Year())*10 + int64(datePickerQuarterOf(t))
 	default:
 		return year + month + day
 	}
@@ -937,10 +1133,11 @@ func datePickerKey(t time.Time, kind DatePickerPrecisionKind) int64 {
 
 func newDatePickerModel(cfg datePickerConfig, now time.Time) datePickerModel {
 	kind := normalizeDatePickerPrecision(cfg.precision)
-	lo, hi := datePickerDefaultBounds(now)
+	lo, hi := datePickerDefaultBoundsFor(kind, now)
 	m := datePickerModel{
 		precision: kind,
 		strict:    cfg.hasMin || cfg.hasMax,
+		filter:    cfg.filter,
 	}
 	if cfg.hasMin {
 		lo = cfg.min
@@ -1064,6 +1261,69 @@ func (m datePickerModel) secondRange(year, month, day, hour, minute int) (int, i
 	return lo, hi
 }
 
+// isoWeekRange 返回给定 ISO 周年在模型下可选的 ISO 周闭区间。默认兼容模式
+// 恒为 1..该年 ISO 周数（52 / 53）；严格模式在最小 ISO 周年从 min 的 ISO 周
+// 起、最大 ISO 周年到 max 的 ISO 周止。
+func (m datePickerModel) isoWeekRange(isoYear int) (int, int) {
+	lo, hi := 1, datePickerISOYearWeeks(isoYear)
+	if !m.strict {
+		return lo, hi
+	}
+	minYear, minWeek := datePickerISOYear(m.min), datePickerISOWeek(m.min)
+	maxYear, maxWeek := datePickerISOYear(m.max), datePickerISOWeek(m.max)
+	if isoYear == minYear {
+		lo = minWeek
+	}
+	if isoYear == maxYear {
+		hi = maxWeek
+	}
+	if lo > hi {
+		hi = lo
+	}
+	return lo, hi
+}
+
+// isoWeekDayRange 返回给定 ISO 周年与周在模型下可选的 ISO 星期闭区间
+// （1=周一..7=周日）。默认兼容模式恒为 1..7；严格模式仅在包含 min / max 的
+// 那一周收紧：最小周的星期从 min 的 ISO 星期几起、最大周到 max 的 ISO 星期
+// 几止。
+func (m datePickerModel) isoWeekDayRange(isoYear, isoWeek int) (int, int) {
+	lo, hi := 1, 7
+	if !m.strict {
+		return lo, hi
+	}
+	if isoYear == datePickerISOYear(m.min) && isoWeek == datePickerISOWeek(m.min) {
+		lo = datePickerISOWeekday(m.min)
+	}
+	if isoYear == datePickerISOYear(m.max) && isoWeek == datePickerISOWeek(m.max) {
+		hi = datePickerISOWeekday(m.max)
+	}
+	if lo > hi {
+		hi = lo
+	}
+	return lo, hi
+}
+
+// quarterRange 返回给定公历年在模型下可选的季度闭区间（1..4）。默认兼容
+// 模式恒为 1..4；严格模式在最小年份从 min 的季度起、最大年份到 max 的季度
+// 止。
+func (m datePickerModel) quarterRange(year int) (int, int) {
+	lo, hi := 1, 4
+	if !m.strict {
+		return lo, hi
+	}
+	if year == m.min.Year() {
+		lo = datePickerQuarterOf(m.min)
+	}
+	if year == m.max.Year() {
+		hi = datePickerQuarterOf(m.max)
+	}
+	if lo > hi {
+		hi = lo
+	}
+	return lo, hi
+}
+
 func datePickerAtPrecision(t time.Time, kind DatePickerPrecisionKind) time.Time {
 	loc := t.Location()
 	switch kind {
@@ -1077,6 +1337,12 @@ func datePickerAtPrecision(t time.Time, kind DatePickerPrecisionKind) time.Time 
 		return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), 0, 0, loc)
 	case DatePickerPrecisionSecond:
 		return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), 0, loc)
+	case DatePickerPrecisionWeek:
+		return datePickerISOWeekMonday(datePickerISOYear(t), datePickerISOWeek(t), loc)
+	case DatePickerPrecisionWeekDay:
+		return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, loc)
+	case DatePickerPrecisionQuarter:
+		return datePickerQuarterStart(t.Year(), datePickerQuarterOf(t), loc)
 	default:
 		return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), loc)
 	}
@@ -1098,6 +1364,12 @@ func datePickerMerge(base, target time.Time, kind DatePickerPrecisionKind) time.
 		return time.Date(target.Year(), target.Month(), target.Day(), target.Hour(), target.Minute(), 0, 0, loc)
 	case DatePickerPrecisionSecond:
 		return time.Date(target.Year(), target.Month(), target.Day(), target.Hour(), target.Minute(), target.Second(), 0, loc)
+	case DatePickerPrecisionWeek:
+		return datePickerISOWeekMonday(datePickerISOYear(target), datePickerISOWeek(target), loc)
+	case DatePickerPrecisionWeekDay:
+		return time.Date(target.Year(), target.Month(), target.Day(), 0, 0, 0, 0, loc)
+	case DatePickerPrecisionQuarter:
+		return datePickerQuarterStart(target.Year(), datePickerQuarterOf(target), loc)
 	default:
 		return time.Date(target.Year(), target.Month(), target.Day(), base.Hour(), base.Minute(), base.Second(), base.Nanosecond(), loc)
 	}
@@ -1132,6 +1404,294 @@ func (m datePickerModel) outOfRange(t time.Time) bool {
 	return key < datePickerKey(m.min, m.precision) || key > datePickerKey(m.max, m.precision)
 }
 
+// columns 返回当前精度各列的 DatePickerPrecisionKind。Week / WeekDay / Quarter
+// 的第一列年列（ISO 周年 / 公历年）kind 仍为 DatePickerPrecisionYear，与上游
+// week / quarter utils 传给 renderLabel / filter 的 'year' 一致。
+func (m datePickerModel) columns() []DatePickerPrecisionKind {
+	switch m.precision {
+	case DatePickerPrecisionYear:
+		return []DatePickerPrecisionKind{DatePickerPrecisionYear}
+	case DatePickerPrecisionMonth:
+		return []DatePickerPrecisionKind{DatePickerPrecisionYear, DatePickerPrecisionMonth}
+	case DatePickerPrecisionHour:
+		return []DatePickerPrecisionKind{
+			DatePickerPrecisionYear, DatePickerPrecisionMonth, DatePickerPrecisionDay, DatePickerPrecisionHour,
+		}
+	case DatePickerPrecisionMinute:
+		return []DatePickerPrecisionKind{
+			DatePickerPrecisionYear, DatePickerPrecisionMonth, DatePickerPrecisionDay, DatePickerPrecisionHour,
+			DatePickerPrecisionMinute,
+		}
+	case DatePickerPrecisionSecond:
+		return []DatePickerPrecisionKind{
+			DatePickerPrecisionYear, DatePickerPrecisionMonth, DatePickerPrecisionDay, DatePickerPrecisionHour,
+			DatePickerPrecisionMinute, DatePickerPrecisionSecond,
+		}
+	case DatePickerPrecisionWeek:
+		return []DatePickerPrecisionKind{DatePickerPrecisionYear, DatePickerPrecisionWeek}
+	case DatePickerPrecisionWeekDay:
+		return []DatePickerPrecisionKind{
+			DatePickerPrecisionYear, DatePickerPrecisionWeek, DatePickerPrecisionWeekDay,
+		}
+	case DatePickerPrecisionQuarter:
+		return []DatePickerPrecisionKind{DatePickerPrecisionYear, DatePickerPrecisionQuarter}
+	default:
+		return []DatePickerPrecisionKind{
+			DatePickerPrecisionYear, DatePickerPrecisionMonth, DatePickerPrecisionDay,
+		}
+	}
+}
+
+// datePickerValuesOf 把日期转换成当前精度各列的原始数值（年 / ISO 周年 / 周 /
+// 星期 / 季度等）。Week 只取前两列，WeekDay 取三列；标准精度按列数截取。
+func datePickerValuesOf(t time.Time, kind DatePickerPrecisionKind) []int {
+	switch normalizeDatePickerPrecision(kind) {
+	case DatePickerPrecisionYear:
+		return []int{t.Year()}
+	case DatePickerPrecisionMonth:
+		return []int{t.Year(), int(t.Month())}
+	case DatePickerPrecisionHour:
+		return []int{t.Year(), int(t.Month()), t.Day(), t.Hour()}
+	case DatePickerPrecisionMinute:
+		return []int{t.Year(), int(t.Month()), t.Day(), t.Hour(), t.Minute()}
+	case DatePickerPrecisionSecond:
+		return []int{t.Year(), int(t.Month()), t.Day(), t.Hour(), t.Minute(), t.Second()}
+	case DatePickerPrecisionWeek:
+		return []int{datePickerISOYear(t), datePickerISOWeek(t)}
+	case DatePickerPrecisionWeekDay:
+		return []int{datePickerISOYear(t), datePickerISOWeek(t), datePickerISOWeekday(t)}
+	case DatePickerPrecisionQuarter:
+		return []int{t.Year(), datePickerQuarterOf(t)}
+	default:
+		return []int{t.Year(), int(t.Month()), t.Day()}
+	}
+}
+
+// rawRangeAt 返回第 c 列在当前前缀与年列范围下的原始候选闭区间（未过滤）。
+// ylo / yhi 仅对第 0 列（年 / ISO 周年 / 公历年）生效，默认兼容模式下由调用方
+// 按初始值或外部写入扩展；其余列直接复用模型的 min / max 收紧函数。
+func (m datePickerModel) rawRangeAt(c int, prefix []int, ylo, yhi int) (int, int) {
+	if c == 0 {
+		return ylo, yhi
+	}
+	switch m.precision {
+	case DatePickerPrecisionMonth:
+		return m.monthRange(prefix[0])
+	case DatePickerPrecisionDay, DatePickerPrecisionHour, DatePickerPrecisionMinute, DatePickerPrecisionSecond:
+		switch c {
+		case 1:
+			return m.monthRange(prefix[0])
+		case 2:
+			return m.dayRange(prefix[0], prefix[1])
+		case 3:
+			return m.hourRange(prefix[0], prefix[1], prefix[2])
+		case 4:
+			return m.minuteRange(prefix[0], prefix[1], prefix[2], prefix[3])
+		default:
+			return m.secondRange(prefix[0], prefix[1], prefix[2], prefix[3], prefix[4])
+		}
+	case DatePickerPrecisionWeek:
+		return m.isoWeekRange(prefix[0])
+	case DatePickerPrecisionWeekDay:
+		if c == 1 {
+			return m.isoWeekRange(prefix[0])
+		}
+		return m.isoWeekDayRange(prefix[0], prefix[1])
+	case DatePickerPrecisionQuarter:
+		return m.quarterRange(prefix[0])
+	default:
+		return ylo, yhi
+	}
+}
+
+// candidateDate 把“当前前缀 + 第 c 列候选值”构造为日期，供 filter 回调使用；
+// 缺失字段的默认规则对齐上游 convertStringArrayToDate（月 / 日默认 1，时分秒
+// 默认 0），周 / 季度使用各自的转换（周为 ISO 周周一 00:00:00，星期列为该日
+// 00:00:00，季度为季度首日 00:00:00）。loc 为当前选择值或初始显示值的
+// location。
+func (m datePickerModel) candidateDate(c int, prefix []int, v int, loc *time.Location) time.Time {
+	switch m.precision {
+	case DatePickerPrecisionYear:
+		return time.Date(v, 1, 1, 0, 0, 0, 0, loc)
+	case DatePickerPrecisionMonth, DatePickerPrecisionDay, DatePickerPrecisionHour,
+		DatePickerPrecisionMinute, DatePickerPrecisionSecond:
+		// 对齐上游 date-picker-date-utils 的 convertStringArrayToDate：缺失的
+		// 月 / 日默认 1，时 / 分 / 秒默认 0；只使用前缀中已选出的更粗列。
+		switch c {
+		case 0:
+			return time.Date(v, 1, 1, 0, 0, 0, 0, loc)
+		case 1:
+			return time.Date(prefix[0], time.Month(v), 1, 0, 0, 0, 0, loc)
+		case 2:
+			return time.Date(prefix[0], time.Month(prefix[1]), v, 0, 0, 0, 0, loc)
+		case 3:
+			return time.Date(prefix[0], time.Month(prefix[1]), prefix[2], v, 0, 0, 0, loc)
+		case 4:
+			return time.Date(prefix[0], time.Month(prefix[1]), prefix[2], prefix[3], v, 0, 0, loc)
+		default:
+			return time.Date(prefix[0], time.Month(prefix[1]), prefix[2], prefix[3], prefix[4], v, 0, loc)
+		}
+	case DatePickerPrecisionWeek:
+		if c == 0 {
+			return datePickerISOWeekMonday(v, 1, loc)
+		}
+		return datePickerISOWeekMonday(prefix[0], v, loc)
+	case DatePickerPrecisionWeekDay:
+		switch c {
+		case 0:
+			return datePickerISOWeekMonday(v, 1, loc)
+		case 1:
+			return datePickerISOWeekMonday(prefix[0], v, loc)
+		default:
+			return datePickerISOWeekMonday(prefix[0], prefix[1], loc).AddDate(0, 0, v-1)
+		}
+	case DatePickerPrecisionQuarter:
+		if c == 0 {
+			return time.Date(v, 1, 1, 0, 0, 0, 0, loc)
+		}
+		return datePickerQuarterStart(prefix[0], v, loc)
+	default:
+		return time.Date(v, 1, 1, 0, 0, 0, 0, loc)
+	}
+}
+
+// columnValuesAt 返回第 c 列在原始候选范围上经 filter 过滤后的候选值列表
+// （升序）。filter 为 nil 时即连续整数范围；过滤后为空返回空切片（不是 nil
+// 语义，调用方以 len 判断）。
+func (m datePickerModel) columnValuesAt(c int, prefix []int, ylo, yhi int, loc *time.Location) []int {
+	lo, hi := m.rawRangeAt(c, prefix, ylo, yhi)
+	if hi < lo {
+		return nil
+	}
+	cols := m.columns()
+	kind := cols[c]
+	out := make([]int, 0, hi-lo+1)
+	for v := lo; v <= hi; v++ {
+		if m.filter != nil && !m.filter(kind, v, m.candidateDate(c, prefix, v, loc)) {
+			continue
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+// datePickerSnapValue 返回候选列表中对 v 的确定性夹取结果：若 v 在列表中则
+// 原样返回；否则取 >= v 的第一个候选；不存在时取最后一个候选。空列表返回 v
+// （由调用方保留原值）。
+func datePickerSnapValue(v int, cands []int) int {
+	if len(cands) == 0 {
+		return v
+	}
+	i := sort.SearchInts(cands, v)
+	if i < len(cands) {
+		return cands[i]
+	}
+	return cands[len(cands)-1]
+}
+
+// normalizeValues 按列顺序把原始选择归一为当前模型下的有效选择：每列先夹进
+// min/max 收紧后的范围，若设置了 filter 且该列过滤后仍有候选，则把值夹到
+// 最近的可选候选（见 datePickerSnapValue）；过滤后为空的列保留范围夹取后的
+// 原值。前缀使用前面列归一后的结果，与滚轮联动 / filter 的“当前前缀”一致。
+func (m datePickerModel) normalizeValues(vals []int, ylo, yhi int, loc *time.Location) []int {
+	n := len(m.columns())
+	out := make([]int, n)
+	prefix := make([]int, 0, n)
+	for c := 0; c < n; c++ {
+		v := 0
+		if c < len(vals) {
+			v = vals[c]
+		}
+		lo, hi := m.rawRangeAt(c, prefix, ylo, yhi)
+		v = clampInt(v, lo, hi)
+		if m.filter != nil {
+			cands := m.columnValuesAt(c, prefix, ylo, yhi, loc)
+			if len(cands) > 0 {
+				v = datePickerSnapValue(v, cands)
+			}
+		}
+		out[c] = v
+		prefix = append(prefix, v)
+	}
+	return out
+}
+
+// dateFromValues 用归一后的各列数值构造输出日期。src 提供 location；Day 精度
+// 还保留 src 的时分秒与纳秒（旧兼容行为）。Week 输出该 ISO 周周一 00:00:00，
+// WeekDay 输出所选 ISO 星期几 00:00:00，Quarter 输出季度首日 00:00:00。
+func (m datePickerModel) dateFromValues(vals []int, src time.Time) time.Time {
+	loc := src.Location()
+	switch m.precision {
+	case DatePickerPrecisionYear:
+		return time.Date(vals[0], 1, 1, 0, 0, 0, 0, loc)
+	case DatePickerPrecisionMonth:
+		return time.Date(vals[0], time.Month(vals[1]), 1, 0, 0, 0, 0, loc)
+	case DatePickerPrecisionDay:
+		return time.Date(vals[0], time.Month(vals[1]), vals[2], src.Hour(), src.Minute(), src.Second(), src.Nanosecond(), loc)
+	case DatePickerPrecisionHour:
+		return time.Date(vals[0], time.Month(vals[1]), vals[2], vals[3], 0, 0, 0, loc)
+	case DatePickerPrecisionMinute:
+		return time.Date(vals[0], time.Month(vals[1]), vals[2], vals[3], vals[4], 0, 0, loc)
+	case DatePickerPrecisionSecond:
+		return time.Date(vals[0], time.Month(vals[1]), vals[2], vals[3], vals[4], vals[5], 0, loc)
+	case DatePickerPrecisionWeek:
+		return datePickerISOWeekMonday(vals[0], vals[1], loc)
+	case DatePickerPrecisionWeekDay:
+		return datePickerISOWeekMonday(vals[0], vals[1], loc).AddDate(0, 0, vals[2]-1)
+	case DatePickerPrecisionQuarter:
+		return datePickerQuarterStart(vals[0], vals[1], loc)
+	default:
+		return time.Date(vals[0], 1, 1, 0, 0, 0, 0, loc)
+	}
+}
+
+// yearRangeFor 返回年列（年 / ISO 周年 / 公历年）候选范围。严格模式为 min /
+// max 的年；默认兼容模式为当前精度下的“当前年±10”，并把 t 的年扩展纳入
+// （t 为零时不扩展）。
+func (m datePickerModel) yearRangeFor(now, t time.Time) (int, int) {
+	if m.strict {
+		return datePickerYearOf(m.min, m.precision), datePickerYearOf(m.max, m.precision)
+	}
+	base := datePickerYearOf(now, m.precision)
+	lo, hi := base-datePickerDefaultSpanYears, base+datePickerDefaultSpanYears
+	if !t.IsZero() {
+		y := datePickerYearOf(t, m.precision)
+		if y < lo {
+			lo = y
+		}
+		if y > hi {
+			hi = y
+		}
+	}
+	return lo, hi
+}
+
+// effectiveFiltered 返回 t 在模型（含 filter）下的有效日期：零值取 now；先按
+// 精度 / 严格范围得到 effective，再在 filter 存在时逐列夹到最近可选项，并按
+// 精度构造输出。filter 为 nil 时与 effective 完全等价。
+func (m datePickerModel) effectiveFiltered(t, now time.Time) time.Time {
+	if m.filter == nil {
+		return m.effective(t, now)
+	}
+	if t.IsZero() {
+		t = now
+	}
+	eff := m.effective(t, now)
+	vals := datePickerValuesOf(eff, m.precision)
+	ylo, yhi := m.yearRangeFor(now, t)
+	vals = m.normalizeValues(vals, ylo, yhi, t.Location())
+	return m.dateFromValues(vals, t)
+}
+
+// filterChanged 报告非零 t 的有效日期是否因 filter 夹取而不同于仅按精度 /
+// 范围归一的结果（用于 DatePickerView 构建 / 外部写入的静默 / 回调写回判断）。
+func (m datePickerModel) filterChanged(t, now time.Time) bool {
+	if m.filter == nil || t.IsZero() {
+		return false
+	}
+	return !m.effectiveFiltered(t, now).Equal(m.effective(t, now))
+}
+
 func datePickerRangeLabels(lo, hi int) []string {
 	if hi < lo {
 		return nil
@@ -1143,9 +1703,12 @@ func datePickerRangeLabels(lo, hi int) []string {
 	return out
 }
 
-// datePickerWheelColumnLabel 返回日期时间滚轮的朗读名。年 / 月 / 日走 Locale
-// 的既有字段（本地化）；Hour / Minute / Second 没有独立 Locale 字段，为保持
-// Locale 公开面不变而沿用精度名（与 antd-mobile 的 precision 字符串一致）。
+// datePickerWheelColumnLabel 返回日期时间滚轮的朗读名，全部走 Locale：
+// 年 / 月 / 日沿用既有 WheelYear / WheelMonth / WheelDay；Week / WeekDay /
+// Quarter 与 Hour / Minute / Second 分别使用新增的 WheelWeek / WheelWeekDay /
+// WheelQuarter 与 WheelHour / WheelMinute / WheelSecond（默认「周 / 星期 /
+// 季度 / 时 / 分 / 秒」），自定义 Locale 漏填时经 locOr 回退 DefaultLocale。
+// Week / WeekDay / Quarter 的第一列年列 kind 为 Year，朗读名仍为年。
 func datePickerWheelColumnLabel(kind DatePickerPrecisionKind) string {
 	switch normalizeDatePickerPrecision(kind) {
 	case DatePickerPrecisionYear:
@@ -1154,6 +1717,18 @@ func datePickerWheelColumnLabel(kind DatePickerPrecisionKind) string {
 		return loc().WheelMonth
 	case DatePickerPrecisionDay:
 		return loc().WheelDay
+	case DatePickerPrecisionHour:
+		return locOr(loc().WheelHour, DefaultLocale().WheelHour)
+	case DatePickerPrecisionMinute:
+		return locOr(loc().WheelMinute, DefaultLocale().WheelMinute)
+	case DatePickerPrecisionSecond:
+		return locOr(loc().WheelSecond, DefaultLocale().WheelSecond)
+	case DatePickerPrecisionWeek:
+		return locOr(loc().WheelWeek, DefaultLocale().WheelWeek)
+	case DatePickerPrecisionWeekDay:
+		return locOr(loc().WheelWeekDay, DefaultLocale().WheelWeekDay)
+	case DatePickerPrecisionQuarter:
+		return locOr(loc().WheelQuarter, DefaultLocale().WheelQuarter)
 	default:
 		return string(kind)
 	}
@@ -1168,6 +1743,13 @@ func datePickerWheelColumnLabel(kind DatePickerPrecisionKind) string {
 // 额外接受可选的日期标签 builder（kind 为列精度，value 为数值）；nil 时完全
 // 保持旧文本 / 像素路径，builder 返回零值 Element 的项回退旧数字文本。
 func datePickerWheelsWithLabel(value *ui.Signal[time.Time], fill bool, model datePickerModel, now time.Time, renderLabel func(kind DatePickerPrecisionKind, value int) ui.Element) ui.Element {
+	switch model.precision {
+	case DatePickerPrecisionWeek, DatePickerPrecisionWeekDay, DatePickerPrecisionQuarter:
+		return datePickerFilteredWheelsWithLabel(value, fill, model, now, renderLabel)
+	}
+	if model.filter != nil {
+		return datePickerFilteredWheelsWithLabel(value, fill, model, now, renderLabel)
+	}
 	init := value.Peek()
 	initEff := model.effective(init, now)
 	baseLo, baseHi := datePickerDefaultBounds(now)
@@ -1518,12 +2100,242 @@ func datePickerWheelsWithLabel(value *ui.Signal[time.Time], fill bool, model dat
 	return row
 }
 
+// datePickerFilteredWheelsWithLabel 是日期时间滚轮的通用（过滤 / 周 / 季度）
+// 实现：用于 Week / WeekDay / Quarter 精度，以及任意精度设置了 DatePickerFilter
+// 的情形（未设置 filter 的旧精度仍走 datePickerWheelsWithLabel 的原路径，保证
+// 旧像素与行为不变）。
+//
+// 状态模型：valsS 保存各列已归一的有效选中数值（供后续列候选的前缀与输出
+// 构造），idxs 为对应滚轮列在当前候选列表中的索引。候选列表由
+// datePickerModel.columnValuesAt 按“当前前缀 + min/max 收紧 + filter”生成；
+// 过滤后为空的列保留范围夹取后的原选中值，滚轮收到 0 项（不绘制行、无障碍
+// 当前值为空、不 panic）。用户改某列滚轮索引时只把该列索引映射为候选数值，
+// 其余列保留原选中值后逐列归一（范围夹取 + filter 最近候选夹取），再构造日期
+// 写回 value（DatePicker 为草稿信号，DatePickerView 为受控值）。value 外部变化
+// 时把日期转为各列数值并归一（含非严格模式扩展年列）。程序内同步索引使用
+// knownKey 去重，避免再次当作滚轮选择。
+func datePickerFilteredWheelsWithLabel(value *ui.Signal[time.Time], fill bool, model datePickerModel, now time.Time, renderLabel func(kind DatePickerPrecisionKind, value int) ui.Element) ui.Element {
+	cols := model.columns()
+	n := len(cols)
+	init := value.Peek()
+	initEff := model.effectiveFiltered(init, now)
+	loc := init.Location()
+	if init.IsZero() {
+		loc = initEff.Location()
+	}
+	srcTime := func() time.Time {
+		s := value.Peek()
+		if s.IsZero() {
+			return initEff
+		}
+		return s
+	}
+
+	ylo, yhi := model.yearRangeFor(now, init)
+	loYearS := ui.NewSignal(ylo)
+	hiYearS := ui.NewSignal(yhi)
+
+	vals := model.normalizeValues(datePickerValuesOf(initEff, model.precision), ylo, yhi, loc)
+
+	valsS := make([]*ui.Signal[int], n)
+	idxs := make([]*ui.Signal[int], n)
+	initIdxs := make([]int, n)
+	for c := 0; c < n; c++ {
+		valsS[c] = ui.NewSignal(vals[c])
+		cands := model.columnValuesAt(c, vals[:c], ylo, yhi, loc)
+		idx := 0
+		if len(cands) > 0 {
+			idx = sort.SearchInts(cands, vals[c])
+			if idx >= len(cands) || cands[idx] != vals[c] {
+				idx = clampPickerIndex(idx, len(cands))
+			}
+		}
+		initIdxs[c] = idx
+	}
+	for c := 0; c < n; c++ {
+		idxs[c] = ui.NewSignal(initIdxs[c])
+	}
+	knownKey := pickerIndicesKeyOf(initIdxs)
+	syncing := false
+
+	// setState 把归一后的选择写入 valsS（前缀）与 idxs（滚轮索引），并先更新
+	// knownKey，使程序写入引发的索引 watcher 不会当作滚轮变化。
+	setState := func(next []int, ylo, yhi int) {
+		next = model.normalizeValues(next, ylo, yhi, loc)
+		newIdxs := make([]int, n)
+		for c := 0; c < n; c++ {
+			cands := model.columnValuesAt(c, next[:c], ylo, yhi, loc)
+			idx := 0
+			if len(cands) > 0 {
+				idx = sort.SearchInts(cands, next[c])
+				if idx >= len(cands) || cands[idx] != next[c] {
+					idx = clampPickerIndex(idx, len(cands))
+				}
+			}
+			newIdxs[c] = idx
+		}
+		knownKey = pickerIndicesKeyOf(newIdxs)
+		syncing = true
+		for c := 0; c < n; c++ {
+			if valsS[c].Peek() != next[c] {
+				valsS[c].Set(next[c])
+			}
+		}
+		for c := 0; c < n; c++ {
+			if idxs[c].Peek() != newIdxs[c] {
+				idxs[c].Set(newIdxs[c])
+			}
+		}
+		syncing = false
+	}
+
+	parseKey := func(key string) []int {
+		parts := strings.Split(key, ",")
+		out := make([]int, len(parts))
+		for i, p := range parts {
+			out[i], _ = strconv.Atoi(p)
+		}
+		return out
+	}
+
+	// 滚轮索引变化：区分程序同步与真实用户选择。真实选择发生时，把变化列
+	// 索引映射为候选数值；前面列保持当前数值；后面列先保留原选中数值，再
+	// 由 normalizeValues 按新的前缀做 min/max + filter 联动夹取。
+	ui.Watch(func() string {
+		cur := make([]int, n)
+		for c := 0; c < n; c++ {
+			cur[c] = idxs[c].Get()
+		}
+		return pickerIndicesKeyOf(cur)
+	}, func(key, _ string) {
+		if syncing || key == knownKey {
+			return
+		}
+		oldIdx := parseKey(knownKey)
+		newIdx := parseKey(key)
+		changed := -1
+		for c := 0; c < n; c++ {
+			if c >= len(newIdx) {
+				break
+			}
+			if c >= len(oldIdx) || oldIdx[c] != newIdx[c] {
+				changed = c
+				break
+			}
+		}
+		if changed < 0 {
+			return
+		}
+		desired := make([]int, n)
+		for c := 0; c < n; c++ {
+			desired[c] = valsS[c].Peek()
+		}
+		for c := 0; c <= changed; c++ {
+			cands := model.columnValuesAt(c, desired[:c], loYearS.Peek(), hiYearS.Peek(), loc)
+			if len(cands) == 0 || c >= len(newIdx) {
+				continue
+			}
+			desired[c] = cands[clampPickerIndex(newIdx[c], len(cands))]
+		}
+		final := model.normalizeValues(desired, loYearS.Peek(), hiYearS.Peek(), loc)
+		setState(final, loYearS.Peek(), hiYearS.Peek())
+		next := model.dateFromValues(final, srcTime())
+		if !next.Equal(value.Peek()) {
+			value.Set(next)
+		}
+	})
+
+	// 外部写入 value：非严格模式扩展年列；把日期转成各列数值并按当前年列范围
+	// 归一（严格夹取与 filter 夹取在 effective / normalize 中完成），同步滚轮。
+	firstValue := true
+	ui.WatchFunc(value.Get, func(v, _ time.Time) {
+		if firstValue {
+			firstValue = false
+			return
+		}
+		if v.IsZero() {
+			return
+		}
+		ylo, yhi := loYearS.Peek(), hiYearS.Peek()
+		if !model.strict {
+			y := datePickerYearOf(v, model.precision)
+			if y < ylo {
+				loYearS.Set(y)
+				ylo = y
+			}
+			if y > yhi {
+				hiYearS.Set(y)
+				yhi = y
+			}
+		}
+		eff := model.effective(v, now)
+		next := model.normalizeValues(datePickerValuesOf(eff, model.precision), ylo, yhi, loc)
+		setState(next, ylo, yhi)
+	}, func(a, b time.Time) bool { return a.Equal(b) })
+
+	row := ui.Row().Style(s.AlignSelf(s.Stretch))
+	if fill {
+		row.Style(s.Grow(1), s.Shrink(1), s.Height(s.Fill))
+	} else {
+		row.Style(s.Height(pickerWheelHeightDIP))
+	}
+	row.Children(func() {
+		for col := 0; col < n; col++ {
+			idx := col
+			cell := ui.Box().Style(
+				s.Grow(1), s.Shrink(1),
+				s.Height(s.Fill),
+				s.Overflow(s.Clip),
+			)
+			cell.Children(func() {
+				ui.Dynamic(func() {
+					ylo, yhi := loYearS.Get(), hiYearS.Get()
+					prefix := make([]int, idx)
+					for j := 0; j < idx; j++ {
+						prefix[j] = valsS[j].Get()
+					}
+					cands := model.columnValuesAt(idx, prefix, ylo, yhi, loc)
+					items := make([]string, len(cands))
+					for i, v := range cands {
+						items[i] = strconv.Itoa(v)
+					}
+					kind := cols[idx]
+					label := datePickerWheelColumnLabel(kind)
+					if renderLabel == nil {
+						pickerWheelFillLabeled(idxs[idx], items, label)
+						return
+					}
+					pickerWheelFillLabeledBuilder(idxs[idx], items, label, idx, func(_ int, option string) ui.Element {
+						v, err := strconv.Atoi(option)
+						if err != nil {
+							return ui.Element{}
+						}
+						return renderLabel(kind, v)
+					})
+				})
+			})
+		}
+	})
+	return row
+}
+
 // DatePicker 受控日期滚轮 + 头部 cancel / title / confirm（高 300）。范围与
 // 精度用 DatePickerMin / DatePickerMax / DatePickerPrecision 配置（默认兼容
 // 模式与显式严格范围的语义详见 DatePickerMin godoc）：
 //
 //	date := ui.NewSignal(time.Now())
 //	antmobile.DatePicker(date, antmobile.DatePickerTitle("选择日期"))
+//
+// 草稿与取消：滚轮只改内部草稿，点「取消」回滚到 value 的有效值且不写回，
+// 点「确定」才写回。**保活 Popup 边界**：若把 DatePicker 放进默认保活的
+// Popup（未传 PopupDestroyOnClose(true)），经遮罩点击 / 关闭图标 / Esc 等
+// Popup 侧路径关闭时 DatePicker 内容不会被卸载，其未确认草稿不会自动复位，
+// 重开会保留上次未确认的草稿（仅 DatePicker 自身的「取消」按钮会回滚）。
+// 本地 DatePicker 拿不到宿主 Popup 的可见性信号，MyGo 也没有可靠入口供其
+// 感知外部关闭，因此无法在库内通用重置；在默认保活的 Popup 中使用
+// DatePicker 请给该 Popup 传 PopupDestroyOnClose(true)（或自行在关闭时重新
+// 挂载 DatePicker / 重置草稿）。宿主 Popup 关闭后重开重建 DatePicker 时草稿
+// 会按 value 的有效值重新开始。
 func DatePicker(value *ui.Signal[time.Time], opts ...DatePickerOption) ui.Element {
 	if value == nil {
 		panic("antmobile.DatePicker: value signal must not be nil")
@@ -1544,7 +2356,14 @@ func DatePicker(value *ui.Signal[time.Time], opts ...DatePickerOption) ui.Elemen
 	// 导致取消也回不去）。
 	now := time.Now()
 	model := newDatePickerModel(cfg, now)
-	initial := model.effective(value.Peek(), now)
+	// 加载态不构建滚轮，也不调用 DatePickerFilter；按精度 / 范围归一即可。
+	effValue := func(t time.Time) time.Time {
+		if cfg.loading {
+			return model.effective(t, now)
+		}
+		return model.effectiveFiltered(t, now)
+	}
+	initial := effValue(value.Peek())
 	draft := ui.NewSignal(initial)
 	// 实时回调只在滚轮草稿真正变化时触发：knownDraft 记录最后一次已通知或
 	// 由程序写入的草稿日期，初始挂载、取消复位与外部 value 同步都只更新它，
@@ -1554,7 +2373,7 @@ func DatePicker(value *ui.Signal[time.Time], opts ...DatePickerOption) ui.Elemen
 		if v.IsZero() {
 			return
 		}
-		target := model.effective(v, now)
+		target := effValue(v)
 		if !draft.Peek().Equal(target) {
 			knownDraft = target
 			draft.Set(target)
@@ -1574,7 +2393,7 @@ func DatePicker(value *ui.Signal[time.Time], opts ...DatePickerOption) ui.Elemen
 		if cur.IsZero() {
 			cur = initial
 		} else {
-			cur = model.effective(cur, now)
+			cur = effValue(cur)
 		}
 		if !draft.Peek().Equal(cur) {
 			knownDraft = cur
@@ -1668,13 +2487,14 @@ func DatePickerView(value *ui.Signal[time.Time], opts ...DatePickerOption) ui.El
 	}
 	now := time.Now()
 	model := newDatePickerModel(cfg, now)
-	if initial := value.Peek(); model.outOfRange(initial) {
-		// 显式范围下初始非零值也夹进 [min,max]；构建期静默写回，回调 watcher
-		// 尚未安装，因此不触发 OnSelect / OnChange。
-		value.Set(model.effective(initial, now))
+	if initial := value.Peek(); model.outOfRange(initial) || model.filterChanged(initial, now) {
+		// 显式范围下初始非零值也夹进 [min,max]；filter 把初始值夹到另一可选
+		// 项时同样静默写回。构建期回调 watcher 尚未安装，因此不触发
+		// OnSelect / OnChange。
+		value.Set(model.effectiveFiltered(initial, now))
 	}
 	el := datePickerWheelsWithLabel(value, false, model, now, cfg.renderLabel)
-	if model.strict || cfg.onSelect != nil || cfg.onChange != nil {
+	if model.strict || model.filter != nil || cfg.onSelect != nil || cfg.onChange != nil {
 		first := true
 		last := time.Time{}
 		fire := func(eff time.Time) {
@@ -1689,7 +2509,7 @@ func DatePickerView(value *ui.Signal[time.Time], opts ...DatePickerOption) ui.El
 			if first {
 				first = false
 				if !v.IsZero() {
-					last = model.effective(v, now)
+					last = model.effectiveFiltered(v, now)
 				}
 				return
 			}
@@ -1701,9 +2521,18 @@ func DatePickerView(value *ui.Signal[time.Time], opts ...DatePickerOption) ui.El
 				// 显式范围：外部写入超界日期时夹取并写回；即便夹取后与上次
 				// 有效选择相同，也按旧回调语义对这次真实值变化通知一次。
 				// last 先更新，写回引发的再次回调不会重复通知。
+				eff = model.effectiveFiltered(v, now)
 				last = eff
 				value.Set(eff)
 				fire(eff)
+				return
+			}
+			if filtered := model.effectiveFiltered(v, now); !filtered.Equal(eff) {
+				// filter 把范围内值夹到另一可选值：同严格夹取一样写回并通知
+				// 一次；last 先更新，写回引发的再次回调不会重复通知。
+				last = filtered
+				value.Set(filtered)
+				fire(filtered)
 				return
 			}
 			if eff.Equal(last) {

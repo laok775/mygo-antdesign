@@ -17,13 +17,14 @@ type dpTimeCall struct {
 }
 
 // dpTimeLabels 返回某精度下六列顺序对应的滚动列朗读名：前三列沿用 Locale 的
-// 年 / 月 / 日，时间列使用精度名 hour / minute / second。
+// 年 / 月 / 日，时间列使用 Locale 的时 / 分 / 秒（WheelHour / WheelMinute /
+// WheelSecond）。
 func dpTimeLabels(kind DatePickerPrecisionKind) []string {
 	all := []string{
 		loc().WheelYear, loc().WheelMonth, loc().WheelDay,
-		string(DatePickerPrecisionHour),
-		string(DatePickerPrecisionMinute),
-		string(DatePickerPrecisionSecond),
+		loc().WheelHour,
+		loc().WheelMinute,
+		loc().WheelSecond,
 	}
 	return all[:datePickerColumnCount(kind)]
 }
@@ -198,7 +199,7 @@ func TestUIUXDatePickerTimeConstantsAndModel(t *testing.T) {
 			t.Errorf("datePickerColumnCount(%q)=%d，want %d", tc.kind, got, tc.cols)
 		}
 	}
-	for _, kind := range []DatePickerPrecisionKind{"", "week", "quarter", "bogus"} {
+	for _, kind := range []DatePickerPrecisionKind{"", "bogus"} {
 		if got := normalizeDatePickerPrecision(kind); got != DatePickerPrecisionDay {
 			t.Errorf("未知/零值精度 %q 应回退 Day，得到 %q", kind, got)
 		}
@@ -420,7 +421,7 @@ func TestUIUXDatePickerTimeViewColumnsAndInteraction(t *testing.T) {
 		afterDrag  time.Time
 	}{
 		{
-			name: "hour", kind: DatePickerPrecisionHour, target: "hour",
+			name: "hour", kind: DatePickerPrecisionHour, target: loc().WheelHour,
 			initHour: 9, initMinute: 0, initSecond: 0,
 			afterClick: time.Date(year, 3, 15, 10, 0, 0, 0, tz),
 			afterHome:  time.Date(year, 3, 15, 0, 0, 0, 0, tz),
@@ -428,7 +429,7 @@ func TestUIUXDatePickerTimeViewColumnsAndInteraction(t *testing.T) {
 			afterDrag:  time.Date(year, 3, 15, 22, 0, 0, 0, tz),
 		},
 		{
-			name: "minute", kind: DatePickerPrecisionMinute, target: "minute",
+			name: "minute", kind: DatePickerPrecisionMinute, target: loc().WheelMinute,
 			initHour: 9, initMinute: 15, initSecond: 0,
 			afterClick: time.Date(year, 3, 15, 9, 16, 0, 0, tz),
 			afterHome:  time.Date(year, 3, 15, 9, 0, 0, 0, tz),
@@ -436,7 +437,7 @@ func TestUIUXDatePickerTimeViewColumnsAndInteraction(t *testing.T) {
 			afterDrag:  time.Date(year, 3, 15, 9, 58, 0, 0, tz),
 		},
 		{
-			name: "second", kind: DatePickerPrecisionSecond, target: "second",
+			name: "second", kind: DatePickerPrecisionSecond, target: loc().WheelSecond,
 			initHour: 9, initMinute: 15, initSecond: 30,
 			afterClick: time.Date(year, 3, 15, 9, 15, 31, 0, tz),
 			afterHome:  time.Date(year, 3, 15, 9, 15, 0, 0, tz),
@@ -485,10 +486,10 @@ func TestUIUXDatePickerTimeViewColumnsAndInteraction(t *testing.T) {
 				if !slices.Equal(gotCols[3], dpRangeNums(0, 23)) {
 					t.Errorf("Hour 列默认标签应为十进制 0..23，得到 %q", gotCols[3])
 				}
-				dpTimeNoSlider(t, tt, "minute")
-				dpTimeNoSlider(t, tt, "second")
+				dpTimeNoSlider(t, tt, loc().WheelMinute)
+				dpTimeNoSlider(t, tt, loc().WheelSecond)
 			case DatePickerPrecisionMinute:
-				dpTimeNoSlider(t, tt, "second")
+				dpTimeNoSlider(t, tt, loc().WheelSecond)
 			}
 
 			// 列几何沿用同一滚轮：等宽铺满 390、高 240，时间列同样是 34 DIP 行高。
@@ -505,14 +506,14 @@ func TestUIUXDatePickerTimeViewColumnsAndInteraction(t *testing.T) {
 			dpTimeAssertSlider(t, tt, loc().WheelDay, "15", 0, 30, 14)
 			switch tc.kind {
 			case DatePickerPrecisionHour:
-				dpTimeAssertSlider(t, tt, "hour", strconv.Itoa(tc.initHour), 0, 23, tc.initHour)
+				dpTimeAssertSlider(t, tt, loc().WheelHour, strconv.Itoa(tc.initHour), 0, 23, tc.initHour)
 			case DatePickerPrecisionMinute:
-				dpTimeAssertSlider(t, tt, "hour", strconv.Itoa(tc.initHour), 0, 23, tc.initHour)
-				dpTimeAssertSlider(t, tt, "minute", strconv.Itoa(tc.initMinute), 0, 59, tc.initMinute)
+				dpTimeAssertSlider(t, tt, loc().WheelHour, strconv.Itoa(tc.initHour), 0, 23, tc.initHour)
+				dpTimeAssertSlider(t, tt, loc().WheelMinute, strconv.Itoa(tc.initMinute), 0, 59, tc.initMinute)
 			case DatePickerPrecisionSecond:
-				dpTimeAssertSlider(t, tt, "hour", strconv.Itoa(tc.initHour), 0, 23, tc.initHour)
-				dpTimeAssertSlider(t, tt, "minute", strconv.Itoa(tc.initMinute), 0, 59, tc.initMinute)
-				dpTimeAssertSlider(t, tt, "second", strconv.Itoa(tc.initSecond), 0, 59, tc.initSecond)
+				dpTimeAssertSlider(t, tt, loc().WheelHour, strconv.Itoa(tc.initHour), 0, 23, tc.initHour)
+				dpTimeAssertSlider(t, tt, loc().WheelMinute, strconv.Itoa(tc.initMinute), 0, 59, tc.initMinute)
+				dpTimeAssertSlider(t, tt, loc().WheelSecond, strconv.Itoa(tc.initSecond), 0, 59, tc.initSecond)
 			}
 
 			check := func(step string, want time.Time, wantSelects int) {
@@ -591,8 +592,8 @@ func TestUIUXDatePickerTimeMinuteBoundaryLinkage(t *testing.T) {
 	dpTimeAssertSlider(t, tt, loc().WheelYear, "2026", 0, 0, 0)
 	dpTimeAssertSlider(t, tt, loc().WheelMonth, "3", 0, 1, 0)
 	dpTimeAssertSlider(t, tt, loc().WheelDay, "15", 0, 16, 0)
-	dpTimeAssertSlider(t, tt, "hour", "10", 0, 13, 0)
-	dpTimeAssertSlider(t, tt, "minute", "30", 0, 29, 0)
+	dpTimeAssertSlider(t, tt, loc().WheelHour, "10", 0, 13, 0)
+	dpTimeAssertSlider(t, tt, loc().WheelMinute, "30", 0, 29, 0)
 
 	check := func(step string, want time.Time, count int) {
 		t.Helper()
@@ -608,7 +609,7 @@ func TestUIUXDatePickerTimeMinuteBoundaryLinkage(t *testing.T) {
 	}
 
 	// 1) 在最小日期把时从 10 切到 11：分列 30..59 变为 0..59，原 30 分保留。
-	dpTimeClickIndex(t, tt, "hour", 1)
+	dpTimeClickIndex(t, tt, loc().WheelHour, 1)
 	check("min 日期切到 11 时", time.Date(2026, 3, 15, 11, 30, 0, 0, tz), 1)
 	dpTimeAssertColumns(t, tt, DatePickerPrecisionMinute, [][]string{
 		{"2026"}, {"3", "4"}, dpRangeNums(15, 31), dpRangeNums(10, 23), dpRangeNums(0, 59),
@@ -616,14 +617,14 @@ func TestUIUXDatePickerTimeMinuteBoundaryLinkage(t *testing.T) {
 	dpTimeSettle(tt)
 
 	// 2) 键盘 Home 把分切到 0。
-	dpTimeKey(t, tt, "minute", ui.KeyHome)
+	dpTimeKey(t, tt, loc().WheelMinute, ui.KeyHome)
 	check("11 时切分到 0", time.Date(2026, 3, 15, 11, 0, 0, 0, tz), 2)
 	dpTimeSettle(tt)
 
 	// 3) 切回最小日期的 10 时：分候选收紧回 30..59，当前 0 分被夹到 30。
-	dpTimeClickIndex(t, tt, "hour", 0)
+	dpTimeClickIndex(t, tt, loc().WheelHour, 0)
 	check("min 日期切回 10 时夹分", time.Date(2026, 3, 15, 10, 30, 0, 0, tz), 3)
-	dpTimeAssertSlider(t, tt, "minute", "30", 0, 29, 0)
+	dpTimeAssertSlider(t, tt, loc().WheelMinute, "30", 0, 29, 0)
 	dpTimeSettle(tt)
 
 	// 4) 切到最大月份 4 月：日 15→10、时 10→8、分 30 保留（<= max.Minute 45）。
@@ -634,12 +635,12 @@ func TestUIUXDatePickerTimeMinuteBoundaryLinkage(t *testing.T) {
 	})
 	dpTimeAssertSlider(t, tt, loc().WheelMonth, "4", 0, 1, 1)
 	dpTimeAssertSlider(t, tt, loc().WheelDay, "10", 0, 9, 9)
-	dpTimeAssertSlider(t, tt, "hour", "8", 0, 8, 8)
-	dpTimeAssertSlider(t, tt, "minute", "30", 0, 45, 30)
+	dpTimeAssertSlider(t, tt, loc().WheelHour, "8", 0, 8, 8)
+	dpTimeAssertSlider(t, tt, loc().WheelMinute, "30", 0, 45, 30)
 	dpTimeSettle(tt)
 
 	// 5) 最大日期把时 8 切到 7：分列恢复 0..59。
-	dpTimeClickIndex(t, tt, "hour", 7)
+	dpTimeClickIndex(t, tt, loc().WheelHour, 7)
 	check("max 日期切到 7 时", time.Date(2026, 4, 10, 7, 30, 0, 0, tz), 5)
 	dpTimeAssertColumns(t, tt, DatePickerPrecisionMinute, [][]string{
 		{"2026"}, {"3", "4"}, dpRangeNums(1, 10), dpRangeNums(0, 8), dpRangeNums(0, 59),
@@ -647,17 +648,17 @@ func TestUIUXDatePickerTimeMinuteBoundaryLinkage(t *testing.T) {
 	dpTimeSettle(tt)
 
 	// 6) 键盘 End 把分切到 59。
-	dpTimeKey(t, tt, "minute", ui.KeyEnd)
+	dpTimeKey(t, tt, loc().WheelMinute, ui.KeyEnd)
 	check("7 时切分到 59", time.Date(2026, 4, 10, 7, 59, 0, 0, tz), 6)
 	dpTimeSettle(tt)
 
 	// 7) 再切回最大日期的 8 时：分候选收紧到 45，当前 59 分被夹到 45。
-	dpTimeClickIndex(t, tt, "hour", 8)
+	dpTimeClickIndex(t, tt, loc().WheelHour, 8)
 	check("max 日期切回 8 时夹分", time.Date(2026, 4, 10, 8, 45, 0, 0, tz), 7)
 	dpTimeAssertColumns(t, tt, DatePickerPrecisionMinute, [][]string{
 		{"2026"}, {"3", "4"}, dpRangeNums(1, 10), dpRangeNums(0, 8), dpRangeNums(0, 45),
 	})
-	dpTimeAssertSlider(t, tt, "minute", "45", 0, 45, 45)
+	dpTimeAssertSlider(t, tt, loc().WheelMinute, "45", 0, 45, 45)
 	dpTimeSettle(tt)
 
 	// 8) 切回 3 月：日 10→15、时 8→10；分 45 仍在 30..59 内保留。
@@ -668,8 +669,8 @@ func TestUIUXDatePickerTimeMinuteBoundaryLinkage(t *testing.T) {
 	})
 	dpTimeAssertSlider(t, tt, loc().WheelMonth, "3", 0, 1, 0)
 	dpTimeAssertSlider(t, tt, loc().WheelDay, "15", 0, 16, 0)
-	dpTimeAssertSlider(t, tt, "hour", "10", 0, 13, 0)
-	dpTimeAssertSlider(t, tt, "minute", "45", 0, 29, 15)
+	dpTimeAssertSlider(t, tt, loc().WheelHour, "10", 0, 13, 0)
+	dpTimeAssertSlider(t, tt, loc().WheelMinute, "45", 0, 29, 15)
 	dpTimeAssertSettled(t, tt)
 }
 
@@ -701,9 +702,9 @@ func TestUIUXDatePickerTimeHourBoundary(t *testing.T) {
 	dpTimeAssertColumns(t, tt, DatePickerPrecisionHour, [][]string{
 		{"2026"}, {"3", "4"}, dpRangeNums(15, 31), dpRangeNums(10, 23),
 	})
-	dpTimeNoSlider(t, tt, "minute")
-	dpTimeNoSlider(t, tt, "second")
-	dpTimeAssertSlider(t, tt, "hour", "10", 0, 13, 0)
+	dpTimeNoSlider(t, tt, loc().WheelMinute)
+	dpTimeNoSlider(t, tt, loc().WheelSecond)
+	dpTimeAssertSlider(t, tt, loc().WheelHour, "10", 0, 13, 0)
 
 	dpTimeClickIndex(t, tt, loc().WheelMonth, 1)
 	want := time.Date(2026, 4, 10, 8, 0, 0, 0, tz)
@@ -713,7 +714,7 @@ func TestUIUXDatePickerTimeHourBoundary(t *testing.T) {
 	dpTimeAssertColumns(t, tt, DatePickerPrecisionHour, [][]string{
 		{"2026"}, {"3", "4"}, dpRangeNums(1, 10), dpRangeNums(0, 8),
 	})
-	dpTimeAssertSlider(t, tt, "hour", "8", 0, 8, 8)
+	dpTimeAssertSlider(t, tt, loc().WheelHour, "8", 0, 8, 8)
 	dpTimeSettle(tt)
 
 	dpTimeClickIndex(t, tt, loc().WheelMonth, 0)
@@ -753,7 +754,7 @@ func TestUIUXDatePickerTimeSecondBoundaryLinkage(t *testing.T) {
 		{"2026"}, {"3", "4"}, dpRangeNums(15, 31), dpRangeNums(10, 23),
 		dpRangeNums(30, 59), dpRangeNums(15, 59),
 	})
-	dpTimeAssertSlider(t, tt, "second", "15", 0, 44, 0)
+	dpTimeAssertSlider(t, tt, loc().WheelSecond, "15", 0, 44, 0)
 
 	check := func(step string, want time.Time, count int) {
 		t.Helper()
@@ -769,15 +770,15 @@ func TestUIUXDatePickerTimeSecondBoundaryLinkage(t *testing.T) {
 	}
 
 	// 1) 点击秒列下一项 16；2) Home 回 15。
-	dpTimeClickIndex(t, tt, "second", 1)
+	dpTimeClickIndex(t, tt, loc().WheelSecond, 1)
 	check("click second 16", time.Date(2026, 3, 15, 10, 30, 16, 0, tz), 1)
 	dpTimeSettle(tt)
-	dpTimeKey(t, tt, "second", ui.KeyHome)
+	dpTimeKey(t, tt, loc().WheelSecond, ui.KeyHome)
 	check("Home second 15", time.Date(2026, 3, 15, 10, 30, 15, 0, tz), 2)
 	dpTimeSettle(tt)
 
 	// 3) 分切到 31：秒候选从 15..59 放宽至 0..59，原 15 秒保留。
-	dpTimeClickIndex(t, tt, "minute", 1)
+	dpTimeClickIndex(t, tt, loc().WheelMinute, 1)
 	check("minute 30 -> 31", time.Date(2026, 3, 15, 10, 31, 15, 0, tz), 3)
 	dpTimeAssertColumns(t, tt, DatePickerPrecisionSecond, [][]string{
 		{"2026"}, {"3", "4"}, dpRangeNums(15, 31), dpRangeNums(10, 23),
@@ -786,16 +787,16 @@ func TestUIUXDatePickerTimeSecondBoundaryLinkage(t *testing.T) {
 	dpTimeSettle(tt)
 
 	// 4) 在非边界分钟把秒切到 0；5) 分切回 30：秒候选收紧到 15..59，0 被夹到 15。
-	dpTimeKey(t, tt, "second", ui.KeyHome)
+	dpTimeKey(t, tt, loc().WheelSecond, ui.KeyHome)
 	check("minute 31 second Home 0", time.Date(2026, 3, 15, 10, 31, 0, 0, tz), 4)
 	dpTimeSettle(tt)
-	dpTimeClickIndex(t, tt, "minute", 0)
+	dpTimeClickIndex(t, tt, loc().WheelMinute, 0)
 	check("minute 31 -> 30 clamps second", time.Date(2026, 3, 15, 10, 30, 15, 0, tz), 5)
 	dpTimeAssertColumns(t, tt, DatePickerPrecisionSecond, [][]string{
 		{"2026"}, {"3", "4"}, dpRangeNums(15, 31), dpRangeNums(10, 23),
 		dpRangeNums(30, 59), dpRangeNums(15, 59),
 	})
-	dpTimeAssertSlider(t, tt, "second", "15", 0, 44, 0)
+	dpTimeAssertSlider(t, tt, loc().WheelSecond, "15", 0, 44, 0)
 	dpTimeSettle(tt)
 
 	// 6) 切到 4 月最大日期：秒列在 08:30 仍是 0..59（尚未到 max.Minute 45）。
@@ -808,23 +809,23 @@ func TestUIUXDatePickerTimeSecondBoundaryLinkage(t *testing.T) {
 	dpTimeSettle(tt)
 
 	// 7) 9) 分切到 45（max.Minute）：秒候选收紧到 0..45，原 15 秒保留；秒 End 到 45。
-	dpTimeKey(t, tt, "minute", ui.KeyEnd)
+	dpTimeKey(t, tt, loc().WheelMinute, ui.KeyEnd)
 	check("max date minute End 45", time.Date(2026, 4, 10, 8, 45, 15, 0, tz), 7)
 	dpTimeAssertColumns(t, tt, DatePickerPrecisionSecond, [][]string{
 		{"2026"}, {"3", "4"}, dpRangeNums(1, 10), dpRangeNums(0, 8),
 		dpRangeNums(0, 45), dpRangeNums(0, 45),
 	})
-	dpTimeAssertSlider(t, tt, "second", "15", 0, 45, 15)
+	dpTimeAssertSlider(t, tt, loc().WheelSecond, "15", 0, 45, 15)
 	dpTimeSettle(tt)
-	dpTimeKey(t, tt, "second", ui.KeyEnd)
+	dpTimeKey(t, tt, loc().WheelSecond, ui.KeyEnd)
 	check("max date second End 45", time.Date(2026, 4, 10, 8, 45, 45, 0, tz), 8)
 	dpTimeSettle(tt)
 
 	// 8) 从秒列最大值向下拖一行 → 44 秒。
-	dpTimeDragRows(t, tt, "second", 1)
+	dpTimeDragRows(t, tt, loc().WheelSecond, 1)
 	dpTimeSettle(tt)
 	check("drag second 45 -> 44", time.Date(2026, 4, 10, 8, 45, 44, 0, tz), 9)
-	dpTimeAssertSlider(t, tt, "second", "44", 0, 45, 44)
+	dpTimeAssertSlider(t, tt, loc().WheelSecond, "44", 0, 45, 44)
 	dpTimeAssertSettled(t, tt)
 }
 
@@ -861,9 +862,9 @@ func TestUIUXDatePickerTimeCrossMidnightYear(t *testing.T) {
 	dpTimeAssertSlider(t, tt, loc().WheelYear, "2025", 0, 1, 0)
 	dpTimeAssertSlider(t, tt, loc().WheelMonth, "12", 0, 0, 0)
 	dpTimeAssertSlider(t, tt, loc().WheelDay, "31", 0, 0, 0)
-	dpTimeAssertSlider(t, tt, "hour", "23", 0, 1, 1)
-	dpTimeAssertSlider(t, tt, "minute", "59", 0, 59, 59)
-	dpTimeAssertSlider(t, tt, "second", "50", 0, 59, 50)
+	dpTimeAssertSlider(t, tt, loc().WheelHour, "23", 0, 1, 1)
+	dpTimeAssertSlider(t, tt, loc().WheelMinute, "59", 0, 59, 59)
+	dpTimeAssertSlider(t, tt, loc().WheelSecond, "50", 0, 59, 50)
 
 	// 切到 2026 年：月→1、日→1、时→1、分→15、秒→45（max 点）。
 	dpTimeClickIndex(t, tt, loc().WheelYear, 1)
@@ -878,9 +879,9 @@ func TestUIUXDatePickerTimeCrossMidnightYear(t *testing.T) {
 	dpTimeAssertSlider(t, tt, loc().WheelYear, "2026", 0, 1, 1)
 	dpTimeAssertSlider(t, tt, loc().WheelMonth, "1", 0, 0, 0)
 	dpTimeAssertSlider(t, tt, loc().WheelDay, "1", 0, 0, 0)
-	dpTimeAssertSlider(t, tt, "hour", "1", 0, 1, 1)
-	dpTimeAssertSlider(t, tt, "minute", "15", 0, 15, 15)
-	dpTimeAssertSlider(t, tt, "second", "45", 0, 45, 45)
+	dpTimeAssertSlider(t, tt, loc().WheelHour, "1", 0, 1, 1)
+	dpTimeAssertSlider(t, tt, loc().WheelMinute, "15", 0, 15, 15)
+	dpTimeAssertSlider(t, tt, loc().WheelSecond, "45", 0, 45, 45)
 	dpTimeSettle(tt)
 
 	// 切回 2025 年：月→12、日→31、时→22、分→30；秒 45 仍在 15..59 内保留。
@@ -896,9 +897,9 @@ func TestUIUXDatePickerTimeCrossMidnightYear(t *testing.T) {
 	dpTimeAssertSlider(t, tt, loc().WheelYear, "2025", 0, 1, 0)
 	dpTimeAssertSlider(t, tt, loc().WheelMonth, "12", 0, 0, 0)
 	dpTimeAssertSlider(t, tt, loc().WheelDay, "31", 0, 0, 0)
-	dpTimeAssertSlider(t, tt, "hour", "22", 0, 1, 0)
-	dpTimeAssertSlider(t, tt, "minute", "30", 0, 29, 0)
-	dpTimeAssertSlider(t, tt, "second", "45", 0, 44, 30)
+	dpTimeAssertSlider(t, tt, loc().WheelHour, "22", 0, 1, 0)
+	dpTimeAssertSlider(t, tt, loc().WheelMinute, "30", 0, 29, 0)
+	dpTimeAssertSlider(t, tt, loc().WheelSecond, "45", 0, 44, 30)
 	dpTimeAssertSettled(t, tt)
 }
 
@@ -935,9 +936,9 @@ func TestUIUXDatePickerTimeMinEqualsMax(t *testing.T) {
 		dpTimeAssertSlider(t, tt, loc().WheelYear, "2026", 0, 0, 0)
 		dpTimeAssertSlider(t, tt, loc().WheelMonth, "4", 0, 0, 0)
 		dpTimeAssertSlider(t, tt, loc().WheelDay, "10", 0, 0, 0)
-		dpTimeAssertSlider(t, tt, "hour", "8", 0, 0, 0)
-		dpTimeAssertSlider(t, tt, "minute", "45", 0, 0, 0)
-		dpTimeAssertSlider(t, tt, "second", "30", 0, 0, 0)
+		dpTimeAssertSlider(t, tt, loc().WheelHour, "8", 0, 0, 0)
+		dpTimeAssertSlider(t, tt, loc().WheelMinute, "45", 0, 0, 0)
+		dpTimeAssertSlider(t, tt, loc().WheelSecond, "30", 0, 0, 0)
 	})
 
 	t.Run("hour popup confirm trims to hour", func(t *testing.T) {
@@ -962,8 +963,8 @@ func TestUIUXDatePickerTimeMinEqualsMax(t *testing.T) {
 		dpTimeAssertColumns(t, tt, DatePickerPrecisionHour, [][]string{
 			{"2026"}, {"4"}, {"10"}, {"8"},
 		})
-		dpTimeNoSlider(t, tt, "minute")
-		dpTimeNoSlider(t, tt, "second")
+		dpTimeNoSlider(t, tt, loc().WheelMinute)
+		dpTimeNoSlider(t, tt, loc().WheelSecond)
 		if err := tt.Click(loc().ConfirmPicker); err != nil {
 			t.Fatalf("点击确定失败：%v", err)
 		}
@@ -1006,8 +1007,8 @@ func TestUIUXDatePickerTimeViewExternalSet(t *testing.T) {
 		if selects != 0 || len(changes) != 0 || !date.Peek().Equal(initial) {
 			t.Fatalf("Minute 显式范围初始范围内值应保留且不回调：selects=%d changes=%v date=%v", selects, changes, date.Peek())
 		}
-		dpTimeAssertSlider(t, tt, "hour", "9", 0, 23, 9)
-		dpTimeAssertSlider(t, tt, "minute", "0", 0, 59, 0)
+		dpTimeAssertSlider(t, tt, loc().WheelHour, "9", 0, 23, 9)
+		dpTimeAssertSlider(t, tt, loc().WheelMinute, "0", 0, 59, 0)
 
 		below := time.Date(2026, 3, 15, 10, 29, 59, 999, tz)
 		wantBelow := time.Date(2026, 3, 15, 10, 30, 0, 0, tz)
@@ -1022,7 +1023,7 @@ func TestUIUXDatePickerTimeViewExternalSet(t *testing.T) {
 		dpTimeAssertColumns(t, tt, DatePickerPrecisionMinute, [][]string{
 			{"2026"}, {"3", "4"}, dpRangeNums(15, 31), dpRangeNums(10, 23), dpRangeNums(30, 59),
 		})
-		dpTimeAssertSlider(t, tt, "minute", "30", 0, 29, 0)
+		dpTimeAssertSlider(t, tt, loc().WheelMinute, "30", 0, 29, 0)
 		dpTimeSettle(tt)
 
 		inRange := time.Date(2026, 3, 16, 9, 45, 30, 999, tz)
@@ -1035,7 +1036,7 @@ func TestUIUXDatePickerTimeViewExternalSet(t *testing.T) {
 			t.Fatalf("Minute 范围内外部 Set 应保留原值、回调归零秒：date=%v selects=%d changes=%v sees=%v",
 				date.Peek(), selects, changes, changeSees)
 		}
-		dpTimeAssertSlider(t, tt, "minute", "45", 0, 59, 45)
+		dpTimeAssertSlider(t, tt, loc().WheelMinute, "45", 0, 59, 45)
 		dpTimeSettle(tt)
 
 		above := time.Date(2026, 4, 10, 8, 46, 0, 0, tz)
@@ -1053,8 +1054,8 @@ func TestUIUXDatePickerTimeViewExternalSet(t *testing.T) {
 		})
 		dpTimeAssertSlider(t, tt, loc().WheelMonth, "4", 0, 1, 1)
 		dpTimeAssertSlider(t, tt, loc().WheelDay, "10", 0, 9, 9)
-		dpTimeAssertSlider(t, tt, "hour", "8", 0, 8, 8)
-		dpTimeAssertSlider(t, tt, "minute", "45", 0, 45, 45)
+		dpTimeAssertSlider(t, tt, loc().WheelHour, "8", 0, 8, 8)
+		dpTimeAssertSlider(t, tt, loc().WheelMinute, "45", 0, 45, 45)
 		dpTimeAssertSettled(t, tt)
 	})
 
@@ -1079,9 +1080,9 @@ func TestUIUXDatePickerTimeViewExternalSet(t *testing.T) {
 		if !date.Peek().Equal(initial) || selects != 0 || len(changes) != 0 {
 			t.Fatalf("Hour 显式范围初始范围内原值应保留且不回调：date=%v selects=%d changes=%v", date.Peek(), selects, changes)
 		}
-		dpTimeNoSlider(t, tt, "minute")
-		dpTimeNoSlider(t, tt, "second")
-		dpTimeAssertSlider(t, tt, "hour", "9", 0, 23, 9)
+		dpTimeNoSlider(t, tt, loc().WheelMinute)
+		dpTimeNoSlider(t, tt, loc().WheelSecond)
+		dpTimeAssertSlider(t, tt, loc().WheelHour, "9", 0, 23, 9)
 
 		below := time.Date(2026, 3, 15, 9, 59, 59, 999, tz)
 		wantBelow := time.Date(2026, 3, 15, 10, 0, 0, 0, tz)
@@ -1112,7 +1113,7 @@ func TestUIUXDatePickerTimeViewExternalSet(t *testing.T) {
 		if !date.Peek().Equal(wantAbove) || selects != 3 || len(changes) != 3 || !changes[2].Equal(wantAbove) {
 			t.Fatalf("Hour 外部超上限应夹到 08:00 并写回：date=%v selects=%d changes=%v", date.Peek(), selects, changes)
 		}
-		dpTimeAssertSlider(t, tt, "hour", "8", 0, 8, 8)
+		dpTimeAssertSlider(t, tt, loc().WheelHour, "8", 0, 8, 8)
 		dpTimeAssertSettled(t, tt)
 	})
 
@@ -1151,7 +1152,7 @@ func TestUIUXDatePickerTimeViewExternalSet(t *testing.T) {
 		dpTimeAssertSlider(t, tt, loc().WheelYear, strconv.Itoa(year+20), 0, 30, 30)
 		dpTimeAssertSlider(t, tt, loc().WheelMonth, "5", 0, 11, 4)
 		dpTimeAssertSlider(t, tt, loc().WheelDay, "6", 0, 30, 5)
-		dpTimeAssertSlider(t, tt, "hour", "7", 0, 23, 7)
+		dpTimeAssertSlider(t, tt, loc().WheelHour, "7", 0, 23, 7)
 		dpTimeAssertSettled(t, tt)
 	})
 }
@@ -1275,8 +1276,8 @@ func TestUIUXDatePickerTimeRenderLabel(t *testing.T) {
 				t.Errorf("Hour 精度自定义标签 %q 未显示，texts=%q", text, tt.Texts())
 			}
 		}
-		dpTimeNoSlider(t, tt, "minute")
-		dpTimeNoSlider(t, tt, "second")
+		dpTimeNoSlider(t, tt, loc().WheelMinute)
+		dpTimeNoSlider(t, tt, loc().WheelSecond)
 	})
 }
 
@@ -1297,11 +1298,11 @@ func TestUIUXDatePickerTimePopupMinuteAndSecond(t *testing.T) {
 		wantDraft time.Time
 	}{
 		{
-			name: "minute", kind: DatePickerPrecisionMinute, target: "minute",
+			name: "minute", kind: DatePickerPrecisionMinute, target: loc().WheelMinute,
 			wantDraft: time.Date(2026, 3, 16, 9, 16, 0, 0, tz),
 		},
 		{
-			name: "second", kind: DatePickerPrecisionSecond, target: "second",
+			name: "second", kind: DatePickerPrecisionSecond, target: loc().WheelSecond,
 			wantDraft: time.Date(2026, 3, 16, 9, 15, 31, 0, tz),
 		},
 	} {
@@ -1365,14 +1366,14 @@ func TestUIUXDatePickerTimeZeroSignalStrict(t *testing.T) {
 	})
 	dpTimeAssertSlider(t, tt, loc().WheelMonth, "4", 0, 1, 1)
 	dpTimeAssertSlider(t, tt, loc().WheelDay, "10", 0, 9, 9)
-	dpTimeAssertSlider(t, tt, "hour", "8", 0, 8, 8)
-	dpTimeAssertSlider(t, tt, "minute", "45", 0, 45, 45)
+	dpTimeAssertSlider(t, tt, loc().WheelHour, "8", 0, 8, 8)
+	dpTimeAssertSlider(t, tt, loc().WheelMinute, "45", 0, 45, 45)
 
-	dpTimeKey(t, tt, "minute", ui.KeyHome)
+	dpTimeKey(t, tt, loc().WheelMinute, ui.KeyHome)
 	want := time.Date(2026, 4, 10, 8, 0, 0, 0, tz)
 	if !date.Peek().Equal(want) || selects != 1 || len(changes) != 1 || !changes[0].Equal(want) {
 		t.Fatalf("零值首次滚动应写回夹取后的有效日期并回调一次：date=%v selects=%d changes=%v", date.Peek(), selects, changes)
 	}
-	dpTimeAssertSlider(t, tt, "minute", "0", 0, 45, 0)
+	dpTimeAssertSlider(t, tt, loc().WheelMinute, "0", 0, 45, 0)
 	dpTimeAssertSettled(t, tt)
 }

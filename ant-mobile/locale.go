@@ -111,6 +111,16 @@ type Locale struct {
 	FormPattern      string
 	FormMinLenFormat string
 	FormMaxLenFormat string
+	// DatePicker Week / WeekDay / Quarter 精度的滚轮列朗读名（ISO 周 1–53、
+	// ISO 星期 1=周一..7=周日、季度 1–4）；年列沿用 WheelYear。
+	WheelWeek    string
+	WheelWeekDay string
+	WheelQuarter string
+	// DatePicker Hour / Minute / Second 精度的滚轮列朗读名（默认「时 / 分 /
+	// 秒」）；漏填时经 locOr 回退默认文案。
+	WheelHour   string
+	WheelMinute string
+	WheelSecond string
 }
 
 // DefaultLocale 返回简体中文默认文案（真源；控件代码经 installedLocale()
@@ -185,6 +195,12 @@ func DefaultLocale() *Locale {
 		FormPattern:              "格式不正确",
 		FormMinLenFormat:         "至少 %d 个字符",
 		FormMaxLenFormat:         "最多 %d 个字符",
+		WheelWeek:                "周",
+		WheelWeekDay:             "星期",
+		WheelQuarter:             "季度",
+		WheelHour:                "时",
+		WheelMinute:              "分",
+		WheelSecond:              "秒",
 	}
 }
 
