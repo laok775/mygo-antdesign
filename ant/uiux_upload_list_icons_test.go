@@ -1897,3 +1897,281 @@ func TestUploadCustomIconsKeyboardAndTabOrderList(t *testing.T) {
 			previews, downloads, removes, changes, files.Peek())
 	}
 }
+
+// TestUploadShowRemoveIconPictureCardUploadingInteraction：Round 12 复查 R12-03
+// ——隐藏移除 + OnPreview 时卡片本体的可交互性按文件状态收口：Uploading 时为
+// 纯展示 Box（无按钮语义、不可聚焦/Tab、点击无动作，不因预览回调构造死按钮），
+// Done / Error 且有预览时重建为可预览 ButtonBase（点击/Enter 预览、Tab 顺序
+// 卡片本体 → 预览 → 上传格）；状态回到 Uploading 再次变回静态。显式 true /
+// 自定义 RemoveIcon 的上传中旧移除本体保持原样；仅下载 + 隐藏移除在上传中与
+// Done/Error 时卡片本体都保持静态（下载只在 Done 由操作按钮承担）。
+func TestUploadShowRemoveIconPictureCardUploadingInteraction(t *testing.T) {
+	dl := ant.DefaultLocale()
+	up := ant.UploadFile{Name: "up.png", Path: "/tmp/up.png", Status: ant.UploadUploading, Percent: 40}
+	done := up
+	done.Status = ant.UploadDone
+	done.Percent = 100
+	failed := up
+	failed.Status = ant.UploadError
+	failed.Error = "网络中断"
+	noopPreview := func(ant.UploadFile) {}
+
+	t.Run("hidden remove uploading static then done error and uploading again", func(t *testing.T) {
+		baseFiles := ui.NewSignalFunc([]ant.UploadFile{up}, slices.Equal)
+		base := uploadActionsTester(420, 280, baseFiles, ant.UploadPictureCard(),
+			ant.UploadOnPreview(noopPreview),
+			ant.UploadOnRemove(func(ant.UploadFile) bool { return true }))
+		defer base.Close()
+		baseCard := uploadIconsButton(t, base, uploadGuardRemoveLabel(up.Name)).Bounds
+
+		files := ui.NewSignalFunc([]ant.UploadFile{up}, slices.Equal)
+		previews, removes, changes := 0, 0, 0
+		tt := uploadActionsTester(420, 280, files, ant.UploadPictureCard(),
+			ant.UploadShowRemoveIcon(false),
+			ant.UploadOnPreview(func(ant.UploadFile) { previews++ }),
+			ant.UploadOnRemove(func(ant.UploadFile) bool { removes++; return true }),
+			ant.UploadOnChange(func([]ant.UploadFile) { changes++ }))
+		defer tt.Close()
+
+		// Uploading：没有可用的预览/移除动作，卡片本体不作为按钮存在。
+		uploadIconsNoButton(t, tt, up.Name)
+		uploadIconsNoButton(t, tt, uploadGuardRemoveLabel(up.Name))
+		uploadIconsNoButton(t, tt, uploadGuardPreviewLabel(up.Name))
+		uploadIconsNoButton(t, tt, uploadGuardDownloadLabel(up.Name))
+		if err := tt.Focus(up.Name); err == nil && tt.Focused(up.Name) {
+			t.Error("上传中隐藏移除的卡片本体不应可聚焦")
+		}
+		tt.Key(0, ui.KeyTab)
+		uploadActionsSettle(tt)
+		if !tt.Focused(dl.UploadClick) {
+			t.Errorf("上传中卡片本体不可 Tab，首次 Tab 应到上传格 %q，focused=%v",
+				dl.UploadClick, uploadIconsFocusedNames(tt))
+		}
+		for _, name := range uploadIconsFocusedNames(tt) {
+			if name == up.Name || name == uploadGuardRemoveLabel(up.Name) || name == uploadGuardPreviewLabel(up.Name) {
+				t.Errorf("上传中隐藏移除的卡片不应获得焦点：%q", name)
+			}
+		}
+		tt.ClickAt(baseCard.Center())
+		tt.Frame()
+		if previews != 0 || removes != 0 || changes != 0 || len(files.Peek()) != 1 {
+			t.Errorf("上传中隐藏移除+预览卡片点击不应有动作：previews=%d removes=%d changes=%d files=%v",
+				previews, removes, changes, files.Peek())
+		}
+
+		// Done：恢复为可预览的卡片本体 ButtonBase（104×104），点击 / Enter 预览。
+		files.Set([]ant.UploadFile{done})
+		uploadActionsSettle(tt)
+		card := uploadIconsButton(t, tt, done.Name)
+		if card.Bounds.W != 104 || card.Bounds.H != 104 {
+			t.Fatalf("完成后卡片本体 bounds=%+v，want 104×104", card.Bounds)
+		}
+		if card.Disabled || !card.Focusable {
+			t.Errorf("完成后预览卡片本体应可用且可聚焦：%+v", card)
+		}
+		uploadIconsNoButton(t, tt, uploadGuardRemoveLabel(done.Name))
+		previewInfo := uploadIconsButton(t, tt, uploadGuardPreviewLabel(done.Name))
+		uploadIconsNoButton(t, tt, uploadGuardDownloadLabel(done.Name))
+
+		uploadIconsClickButton(t, tt, card)
+		if previews != 1 || removes != 0 || changes != 0 || len(files.Peek()) != 1 {
+			t.Errorf("完成后点击卡片本体应预览一次：previews=%d removes=%d changes=%d files=%v",
+				previews, removes, changes, files.Peek())
+		}
+		if err := tt.Focus(done.Name); err != nil {
+			t.Fatalf("聚焦完成后卡片本体失败: %v", err)
+		}
+		uploadActionsSettle(tt)
+		if !tt.Focused(done.Name) {
+			t.Fatal("完成后卡片本体未获得焦点")
+		}
+		tt.Key(0, ui.KeyEnter)
+		tt.Frame()
+		if previews != 2 || removes != 0 || changes != 0 || len(files.Peek()) != 1 {
+			t.Errorf("完成后 Enter 卡片本体应预览：previews=%d removes=%d changes=%d files=%v",
+				previews, removes, changes, files.Peek())
+		}
+		// Tab：卡片本体 → 预览按钮 → 上传格（无移除/下载按钮）。
+		if err := tt.Focus(done.Name); err != nil {
+			t.Fatalf("重新聚焦卡片本体失败: %v", err)
+		}
+		uploadActionsSettle(tt)
+		tt.Key(0, ui.KeyTab)
+		uploadActionsSettle(tt)
+		if !tt.Focused(uploadGuardPreviewLabel(done.Name)) {
+			t.Errorf("Tab 应从卡片本体到预览按钮，focused=%v", uploadIconsFocusedNames(tt))
+		}
+		tt.Key(0, ui.KeyTab)
+		uploadActionsSettle(tt)
+		if !tt.Focused(dl.UploadClick) {
+			t.Errorf("Tab 应从预览按钮到上传格 %q，focused=%v", dl.UploadClick, uploadIconsFocusedNames(tt))
+		}
+		uploadIconsHover(t, tt, done.Name)
+		uploadIconsClickButton(t, tt, previewInfo)
+		if previews != 3 || removes != 0 || changes != 0 || len(files.Peek()) != 1 {
+			t.Errorf("完成后预览按钮应仍可点击：previews=%d removes=%d changes=%d files=%v",
+				previews, removes, changes, files.Peek())
+		}
+
+		// Error：同样恢复预览按钮，点击卡片本体预览。
+		files.Set([]ant.UploadFile{failed})
+		uploadActionsSettle(tt)
+		failedCard := uploadIconsButton(t, tt, failed.Name)
+		if failedCard.Disabled || !failedCard.Focusable {
+			t.Errorf("失败后预览卡片本体应可用且可聚焦：%+v", failedCard)
+		}
+		uploadIconsNoButton(t, tt, uploadGuardRemoveLabel(failed.Name))
+		uploadIconsButton(t, tt, uploadGuardPreviewLabel(failed.Name))
+		uploadIconsClickButton(t, tt, failedCard)
+		if previews != 4 || removes != 0 || changes != 0 || len(files.Peek()) != 1 {
+			t.Errorf("失败后点击卡片本体应恢复预览：previews=%d removes=%d changes=%d files=%v",
+				previews, removes, changes, files.Peek())
+		}
+
+		// 状态回到 Uploading：本体再次变为纯展示，不再有按钮/焦点语义。
+		files.Set([]ant.UploadFile{up})
+		uploadActionsSettle(tt)
+		uploadIconsNoButton(t, tt, up.Name)
+		uploadIconsNoButton(t, tt, uploadGuardRemoveLabel(up.Name))
+		uploadIconsNoButton(t, tt, uploadGuardPreviewLabel(up.Name))
+		tt.ClickAt(failedCard.Bounds.Center())
+		tt.Frame()
+		if previews != 4 || removes != 0 || changes != 0 || len(files.Peek()) != 1 {
+			t.Errorf("状态回到上传中后卡片本体点击不应有动作：previews=%d removes=%d changes=%d files=%v",
+				previews, removes, changes, files.Peek())
+		}
+	})
+
+	t.Run("uploading explicit true and custom remove icon keep old remove body", func(t *testing.T) {
+		baseFiles := ui.NewSignalFunc([]ant.UploadFile{up}, slices.Equal)
+		base := uploadActionsTester(420, 280, baseFiles, ant.UploadPictureCard(),
+			ant.UploadOnPreview(noopPreview),
+			ant.UploadOnRemove(func(ant.UploadFile) bool { return true }))
+		defer base.Close()
+
+		files := ui.NewSignalFunc([]ant.UploadFile{up}, slices.Equal)
+		removes, changes := 0, 0
+		tt := uploadActionsTester(420, 280, files, ant.UploadPictureCard(),
+			ant.UploadShowRemoveIcon(true),
+			ant.UploadRemoveIcon(uploadTestSquareSVG),
+			ant.UploadOnPreview(noopPreview),
+			ant.UploadOnRemove(func(ant.UploadFile) bool { removes++; return true }),
+			ant.UploadOnChange(func([]ant.UploadFile) { changes++ }))
+		defer tt.Close()
+		if d := uiuxDiff(base.Image(), tt.Image()); d != 0 {
+			t.Errorf("上传中显式 true+自定义 RemoveIcon 与旧上传中卡片相差 %d 像素，want 0", d)
+		}
+		card := uploadIconsButton(t, tt, uploadGuardRemoveLabel(up.Name))
+		if card.Bounds.W != 104 || card.Bounds.H != 104 {
+			t.Fatalf("上传中旧移除卡片本体 bounds=%+v，want 104×104", card.Bounds)
+		}
+		if card.Disabled || !card.Focusable {
+			t.Errorf("上传中显式 true 卡片本体应保留旧移除按钮语义：%+v", card)
+		}
+		uploadIconsNoButton(t, tt, up.Name)
+		uploadIconsNoButton(t, tt, uploadGuardPreviewLabel(up.Name))
+		uploadIconsNoButton(t, tt, uploadGuardDownloadLabel(up.Name))
+		if err := tt.Focus(uploadGuardRemoveLabel(up.Name)); err != nil {
+			t.Fatalf("聚焦上传中旧移除卡片本体失败: %v", err)
+		}
+		uploadActionsSettle(tt)
+		if !tt.Focused(uploadGuardRemoveLabel(up.Name)) {
+			t.Fatal("上传中旧移除卡片本体未获得焦点")
+		}
+		tt.Key(0, ui.KeyEnter)
+		tt.Frame()
+		if removes != 1 || changes != 1 || len(files.Peek()) != 0 {
+			t.Errorf("上传中显式 true 的 Enter 旧移除应生效：removes=%d changes=%d files=%v",
+				removes, changes, files.Peek())
+		}
+
+		// 鼠标点击同样保留旧移除路径（显式 true + 自定义 RemoveIcon）。
+		files2 := ui.NewSignalFunc([]ant.UploadFile{up}, slices.Equal)
+		removes2, changes2 := 0, 0
+		tt2 := uploadActionsTester(420, 280, files2, ant.UploadPictureCard(),
+			ant.UploadShowRemoveIcon(true),
+			ant.UploadRemoveIcon(uploadTestSquareSVG),
+			ant.UploadOnPreview(noopPreview),
+			ant.UploadOnRemove(func(ant.UploadFile) bool { removes2++; return true }),
+			ant.UploadOnChange(func([]ant.UploadFile) { changes2++ }))
+		defer tt2.Close()
+		uploadIconsHover(t, tt2, uploadGuardRemoveLabel(up.Name))
+		uploadIconsClickButton(t, tt2, uploadIconsButton(t, tt2, uploadGuardRemoveLabel(up.Name)))
+		if removes2 != 1 || changes2 != 1 || len(files2.Peek()) != 0 {
+			t.Errorf("上传中显式 true 点击旧移除应生效：removes=%d changes=%d files=%v",
+				removes2, changes2, files2.Peek())
+		}
+	})
+
+	t.Run("uploading download only hidden stays static after done and error", func(t *testing.T) {
+		baseFiles := ui.NewSignalFunc([]ant.UploadFile{up}, slices.Equal)
+		base := uploadActionsTester(420, 280, baseFiles, ant.UploadPictureCard(),
+			ant.UploadOnDownload(func(ant.UploadFile) {}),
+			ant.UploadOnRemove(func(ant.UploadFile) bool { return true }))
+		defer base.Close()
+		baseCard := uploadIconsButton(t, base, uploadGuardRemoveLabel(up.Name)).Bounds
+
+		files := ui.NewSignalFunc([]ant.UploadFile{up}, slices.Equal)
+		downloads, removes, changes := 0, 0, 0
+		tt := uploadActionsTester(420, 280, files, ant.UploadPictureCard(),
+			ant.UploadShowRemoveIcon(false),
+			ant.UploadOnDownload(func(ant.UploadFile) { downloads++ }),
+			ant.UploadOnRemove(func(ant.UploadFile) bool { removes++; return true }),
+			ant.UploadOnChange(func([]ant.UploadFile) { changes++ }))
+		defer tt.Close()
+
+		uploadIconsNoButton(t, tt, up.Name)
+		uploadIconsNoButton(t, tt, uploadGuardRemoveLabel(up.Name))
+		uploadIconsNoButton(t, tt, uploadGuardPreviewLabel(up.Name))
+		uploadIconsNoButton(t, tt, uploadGuardDownloadLabel(up.Name))
+		tt.Key(0, ui.KeyTab)
+		uploadActionsSettle(tt)
+		if !tt.Focused(dl.UploadClick) {
+			t.Errorf("上传中仅下载+隐藏移除时卡片本体不可 Tab，首次 Tab 应到上传格 %q，focused=%v",
+				dl.UploadClick, uploadIconsFocusedNames(tt))
+		}
+		tt.ClickAt(baseCard.Center())
+		tt.Frame()
+		if downloads != 0 || removes != 0 || changes != 0 || len(files.Peek()) != 1 {
+			t.Errorf("上传中仅下载卡片本体点击不应有动作：downloads=%d removes=%d changes=%d files=%v",
+				downloads, removes, changes, files.Peek())
+		}
+
+		// Done：操作行出现下载按钮，但卡片本体仍是纯展示（不会恢复为移除/预览按钮）。
+		files.Set([]ant.UploadFile{done})
+		uploadActionsSettle(tt)
+		uploadIconsNoButton(t, tt, done.Name)
+		uploadIconsNoButton(t, tt, uploadGuardRemoveLabel(done.Name))
+		uploadIconsNoButton(t, tt, uploadGuardPreviewLabel(done.Name))
+		downloadInfo := uploadIconsButton(t, tt, uploadGuardDownloadLabel(done.Name))
+		tt.ClickAt(baseCard.Center())
+		tt.Frame()
+		if downloads != 0 || removes != 0 || changes != 0 || len(files.Peek()) != 1 {
+			t.Errorf("Done 仅下载卡片本体点击不应有动作：downloads=%d removes=%d changes=%d files=%v",
+				downloads, removes, changes, files.Peek())
+		}
+		if err := tt.Focus(uploadGuardDownloadLabel(done.Name)); err != nil {
+			t.Fatalf("聚焦下载按钮失败: %v", err)
+		}
+		uploadActionsSettle(tt)
+		uploadIconsClickButton(t, tt, downloadInfo)
+		if downloads != 1 || removes != 0 || changes != 0 || len(files.Peek()) != 1 {
+			t.Errorf("Done 下载按钮应仍可用：downloads=%d removes=%d changes=%d files=%v",
+				downloads, removes, changes, files.Peek())
+		}
+
+		// Error：下载按钮消失，卡片本体仍无按钮语义。
+		files.Set([]ant.UploadFile{failed})
+		uploadActionsSettle(tt)
+		uploadIconsNoButton(t, tt, failed.Name)
+		uploadIconsNoButton(t, tt, uploadGuardRemoveLabel(failed.Name))
+		uploadIconsNoButton(t, tt, uploadGuardPreviewLabel(failed.Name))
+		uploadIconsNoButton(t, tt, uploadGuardDownloadLabel(failed.Name))
+		tt.ClickAt(baseCard.Center())
+		tt.Frame()
+		if downloads != 1 || removes != 0 || changes != 0 || len(files.Peek()) != 1 {
+			t.Errorf("Error 仅下载卡片本体点击不应有动作：downloads=%d removes=%d changes=%d files=%v",
+				downloads, removes, changes, files.Peek())
+		}
+	})
+}

@@ -280,7 +280,10 @@ func UploadShowDownloadIcon(b bool) UploadOption {
 // UploadDisabled 与 UploadShowUploadList(false) 的旧规则始终生效（禁用时不
 // 渲染操作按钮，隐藏列表时不渲染文件行/文件格）；列表行 UploadUploading 时
 // 移除图标按旧规则仍可显示（显式 false 时隐藏），图片卡片上传中旧操作行本就
-// 不显示，旧本体移除路径仅在默认 / 显式 true 时保留。
+// 不显示，旧本体移除路径仅在默认 / 显式 true 时保留。显式 false 且仅配置了
+// 预览回调时，UploadUploading 的图片卡片本体没有可用动作，按纯展示节点渲染
+// （不可聚焦 / 无按钮语义 / 点击无动作）；状态变为 UploadDone / UploadError
+// 后本体恢复为可预览按钮，再次进入上传中时又回到纯展示。
 func UploadShowRemoveIcon(b bool) UploadOption {
 	return func(c *uploadConfig) { c.showRemoveIcon = &b }
 }
@@ -419,13 +422,31 @@ func Upload(files *ui.Signal[[]UploadFile], opts ...UploadOption) ui.Element {
 						// 操作按钮若嵌在卡片 ButtonBase 内就不进入无障碍树，键盘也
 						// 无法单独聚焦；平级后每个按钮各自可读、可 Tab、可命中。
 						hasNewActions := !cfg.disabled && (cfg.previewIconShown() || cfg.downloadIconShown())
-						// 移除图标显式隐藏且卡片本体没有可做预览时，卡片本体不再
-						// 是「点击移除」按钮（也不为纯移除旧卡片新增操作行）：改为
-						// 纯展示 Box，不进入 Tab/读屏按钮，不响应点击。禁用卡片仍
-						// 保留旧 Disabled ButtonBase，有预览的卡片仍保留 ButtonBase
-						// 供预览与焦点显形；hasNewActions 始终只由 preview/download
-						// 决定，保证 Round 10 的焦点操作行旧行为不变。
-						cellInteractive := cfg.disabled || cfg.previewIconShown() || cfg.removeIconShown()
+						// 卡片本体是否可交互按当前文件状态决定：默认 / 显式 true 的
+						// 移除入口始终可点（含上传中旧路径）；隐藏移除时只有
+						// Done/Error 且配置了预览回调才把本体作为预览按钮；上传中
+						// 或没有可用动作时本体为纯展示 Box（不可聚焦/无按钮语义/
+						// 点击无动作）。Disabled 仍保留旧 Disabled ButtonBase。
+						cardBodyInteractive := func(f UploadFile) bool {
+							if cfg.disabled {
+								return true
+							}
+							if cfg.removeIconShown() {
+								return true
+							}
+							return cfg.previewIconShown() && f.Status != UploadUploading
+						}
+						// 卡片当前是否有可用动作（用于 hover 描边提示）：移除入口
+						// 显示时始终有；隐藏时 Done/Error 的预览或 Done 的下载才
+						// 算有动作（上传中不显示操作行，不再给出可交互提示）。
+						cardActionable := func(f UploadFile) bool {
+							if cfg.disabled {
+								return false
+							}
+							return cfg.removeIconShown() ||
+								(cfg.previewIconShown() && f.Status != UploadUploading) ||
+								(cfg.downloadIconShown() && f.Status == UploadDone)
+						}
 						baseAttrs := []s.Attr{
 							s.Width(t.Space(26)),
 							s.Height(t.Space(26)),
@@ -449,6 +470,8 @@ func Upload(files *ui.Signal[[]UploadFile], opts ...UploadOption) ui.Element {
 							)
 						}
 						buildCell := func() ui.Element {
+							f0 := store.Peek()
+							cellInteractive := cardBodyInteractive(f0)
 							var cell ui.Element
 							if cellInteractive {
 								cell = ui.ButtonBase().Style(cellAttrs...)
@@ -550,7 +573,7 @@ func Upload(files *ui.Signal[[]UploadFile], opts ...UploadOption) ui.Element {
 										case UploadUploading:
 											bs = s.Dashed
 										}
-										if !cfg.disabled && (hasNewActions || cfg.removeIconShown()) && f.Status != UploadError && hovered.Get() {
+										if !cfg.disabled && cardActionable(f) && f.Status != UploadError && hovered.Get() {
 											bc = s.Palette.Accent
 										}
 										return s.Of(s.BorderColor(bc), s.BorderStyle(bs))
@@ -593,7 +616,19 @@ func Upload(files *ui.Signal[[]UploadFile], opts ...UploadOption) ui.Element {
 						)
 						card.OnHover(func(in bool) { hovered.Set(in) })
 						card.Children(func() {
-							buildCell()
+							// 预览回调存在且移除被隐藏：卡片本体的可交互性随状态在
+							// 纯展示 Box（Uploading）与可预览 ButtonBase（Done /
+							// Error）之间切换，需要随存储状态重建；默认 / 显式
+							// true / 仅移除 / 仅下载等路径仍一次性构建，保持旧节点
+							// 身份与焦点（Round 10）。
+							if cfg.previewIconShown() && !cfg.removeIconShown() && !cfg.disabled {
+								ui.Dynamic(func() {
+									_ = store.Get()
+									buildCell()
+								})
+							} else {
+								buildCell()
+							}
 							ui.Dynamic(func() {
 								f := store.Get()
 								// 上传中不显示操作（antd picture-card 的 actions 在
