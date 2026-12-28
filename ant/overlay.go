@@ -93,7 +93,7 @@ func Tooltip(text string, anchor func(), opts ...TooltipOption) ui.Element {
 		// 并夹在气泡边缘内。antd 6.7.2 Tooltip 箭头是 sizePopupArrow=16 的圆角
 		// 楔形（roundedArrow.js 的 getArrowToken/genRoundedArrow）；
 		tip.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			drawPanelArrow(p, tip, anchorEl, r, bg, style.Transparent)
+			drawPanelArrow(p, tip, anchorEl, r, bg)
 		})
 		tip.Children(func() {
 			ui.Text(text).Style(style.TextColor(fg), style.FontSize(t.FontSize), style.LineHeight(1.5715))
@@ -104,9 +104,12 @@ func Tooltip(text string, anchor func(), opts ...TooltipOption) ui.Element {
 
 // drawPanelArrow 在 Tooltip/Popover/Popconfirm 的 AttachedPlacement 侧画
 // antd 圆角楔形箭头：离气泡边1px基线向内重叠，arrowOffset12夹在内容边缘内。
-// border 非透明时只描外轮廓（不含基线）：Popover/Popconfirm 的白色面板在
-// 本地无 antd dropShadowPopover 轮廓光时，用面板同色1px描边保持箭头可辨。
-func drawPanelArrow(p *ui.Painter, panel, anchor ui.Element, r ui.Rect, bg, border style.Color) {
+// antd 6.7.2 的 Tooltip 与 Popover 都给 getArrowStyle 传 arrowShadow:false
+// （tooltip/style/index.js:105-107、popover/style/index.js:84-85），roundedArrow
+// 的箭头本体只有 bg 填充 + clip-path，没有描边或自带阴影；Popover/Popconfirm
+// 的柔和轮廓来自根上的 dropShadowPopover。本地面板已有多层阴影/暗色边框补偿，
+// 箭头只填面板同色，不再另描 1px 灰线（此前用 t.Border 的近似已移除）。
+func drawPanelArrow(p *ui.Painter, panel, anchor ui.Element, r ui.Rect, bg style.Color) {
 	if r.W <= 0 || r.H <= 0 {
 		return
 	}
@@ -124,9 +127,6 @@ func drawPanelArrow(p *ui.Painter, panel, anchor ui.Element, r ui.Rect, bg, bord
 		arrowPath := tooltipRoundedArrowPath(cx, baseY)
 		p.Transform(ui.Rotation(rotation).Around(cx, baseY), func() {
 			p.FillPath(arrowPath, bg)
-			if border.A > 0 {
-				p.StrokePath(tooltipRoundedArrowOutline(cx, baseY), 1, border)
-			}
 		})
 	}
 	switch side {
@@ -335,7 +335,7 @@ func Popconfirm(message string, trigger func() ui.Element,
 	ui.PopoverBase(anchor, open, func(panel ui.Element) {
 		panel = internal.PopupPanel(t, panel)
 		panel.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			drawPanelArrow(p, panel, anchor, r, internal.BgElevated(t), t.Border)
+			drawPanelArrow(p, panel, anchor, r, internal.BgElevated(t))
 		})
 		box := ui.Column().Style(style.MinWidth(t.Space(44)), style.Padding(t.Space(3)))
 		box.Children(func() {
@@ -520,7 +520,7 @@ func Popover(anchor func(), open *ui.Signal[bool], body func(), opts ...PopoverO
 		}
 		panel = internal.PopupPanel(t, panel)
 		panel.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			drawPanelArrow(p, panel, anchorEl, r, internal.BgElevated(t), t.Border)
+			drawPanelArrow(p, panel, anchorEl, r, internal.BgElevated(t))
 		})
 		box := ui.Column().Style(style.MinWidth(t.Space(44)), style.Gap(t.Space(2)), style.Padding(t.Space(3)))
 		box.Children(func() {

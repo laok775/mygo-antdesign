@@ -234,8 +234,9 @@ func TestUIUXPanelShadowSecondarySelectLight(t *testing.T) {
 }
 
 // TestUIUXPanelShadowSecondaryPopoverLight 覆盖 PopupPanel（非 slide）路径：
-// Popover 亮色气泡去边框、白底不变，底部三层阴影延伸。箭头描边留待后续
-// overlay.go 单独处理，本断言取样避开箭头。
+// Popover 亮色气泡去边框、白底不变，底部三层阴影延伸。箭头 1px 描边已移除
+// （见 uiux_popover_panel_arrows_test.go / uiux_popover_arrow_clean_test.go）；
+// 本断言仍取样避开箭头，只验证面板与阴影。
 func TestUIUXPanelShadowSecondaryPopoverLight(t *testing.T) {
 	open := ui.NewSignal(false)
 	tt := ui.NewTester(func() {

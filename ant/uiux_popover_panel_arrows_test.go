@@ -15,20 +15,26 @@ import (
 // 两者气泡也有圆角16px楔形箭头（sizePopupArrow16、外弧4、尖弧2），并随
 // popover panel background=colorBgElevated 填色。本地 PopupPanel 此前只有
 // 白面板/t.Border，无箭头；本轮补共享 drawPanelArrow，并在本地无 antd
-// dropShadowPopover 轮廓光的情况下以面板同色1px 外轮廓（不含基线）保证白底可见。
+// dropShadowPopover 轮廓光的情况下曾以 1px t.Border 外轮廓近似可辨性。后续
+// 对齐上游：Tooltip 与 Popover 都给 getArrowStyle 传 arrowShadow:false
+// （tooltip/style/index.js:105-107、popover/style/index.js:84-85），roundedArrow
+// 的箭头本体只有 bg 填充 + clip-path，没有 1px 描边；Popover 的柔和轮廓来自
+// 根上的 dropShadowPopover，本地面板三层阴影在箭头后方提供相近阴影底。因此
+// drawPanelArrow 移除描边，箭头统一只填面板同色，亮/暗色都不再描独立灰线。
 //
-// 探针向上默认放置（气泡在锚点下）时箭头外轮廓在面板顶上的逐行暗部为：
-// top-6 .. top-3 = #### / ##..## / ##....## / ##......##，中心为白色填充。
-// R257 起面板使用三层 boxShadowSecondary，箭头外侧不再是纯白（top-6..top-3
-// 的阴影底约 246–249），故以每行行首的阴影像素为基线，明显更暗（>10）的才
-// 算箭头轮廓；top-5 中间 2px 是抗锯齿填充（246），相对阴影底仅暗 2，与描边
-// 分开。Popover 与 Popconfirm 用同一断言；旧实现四行全白必失败。
+// 探针向上默认放置（气泡在锚点下）时箭头占 panelTop-6..top-3 四行。行首
+// cx-12 在箭头之外，是三层阴影与页面底的合成色（247–249）；白色箭头填充
+// （BgElevated=255）比该阴影底更亮 ≥2 的像素构成居中的 2/4/6/8 宽亮核（顶行
+// 251、随后 254…255、254）。同时全行不得出现比行首阴影更暗 >2 的像素：旧的
+// 1px #d9d9d9 描边在阴影底上会暗约 30，且把内部亮核压成 ##..## 等轮廓行，
+// 所以旧实现必失败。Popover 与 Popconfirm 用同一断言；中心仍是 BgElevated
+// 白填充，不是整颗深色三角。
 func TestUIUXPopoverPanelArrows(t *testing.T) {
 	want := []string{
+		"...........##............",
 		"..........####...........",
-		".........##..##..........",
-		"........##....##.........",
-		".......##......##........",
+		".........######..........",
+		"........########.........",
 	}
 	checkArrow := func(t *testing.T, tt *ui.Tester, anchor ui.Rect, panelTop float32) {
 		t.Helper()
@@ -38,16 +44,24 @@ func TestUIUXPopoverPanelArrows(t *testing.T) {
 			y := int(panelTop) - 6 + i
 			shadowBg := int(img.RGBAAt(cx-12, y).R) // 行首在箭头之外，是三层阴影与页面底的合成色
 			row := make([]byte, 0, 25)
+			darker := 0
 			for x := cx - 12; x <= cx+12; x++ {
 				c := img.RGBAAt(x, y)
-				if shadowBg-int(c.R) > 10 {
+				delta := int(c.R) - shadowBg
+				if delta >= 2 {
 					row = append(row, '#')
 				} else {
 					row = append(row, '.')
 				}
+				if delta < -2 {
+					darker++
+				}
+			}
+			if darker > 0 {
+				t.Errorf("箭头行 y=%d 有 %d 个比阴影底更暗 >2 的像素（无描边箭头不应出现 1px 硬灰轮廓）", y, darker)
 			}
 			if string(row) != wantRow {
-				t.Errorf("箭头行 y=%d 轮廓=%s，want %s（Popover/Popconfirm默认应露出圆角楔形箭头）", y, row, wantRow)
+				t.Errorf("箭头行 y=%d 亮核=%s，want %s（Popover/Popconfirm默认应露出无描边的圆角楔形白箭头）", y, row, wantRow)
 			}
 		}
 		// 尖端内区是 BgElevated 白填充，不是整颗深色三角；基线在面板顶内1px不贯穿。
