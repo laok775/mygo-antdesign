@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"unicode/utf8"
@@ -24,7 +25,10 @@ import (
 // flex 且子项 flex:auto；错误文案 Danger、警告 Warning，均上边距 4px；
 // footer 内边距 20px 12px。校验状态可由应用侧驱动：静态 Invalid 或响应式
 // InvalidSignal（优先）；也可由 Rules 校验或 FormController / FormInstance
-// 控制器驱动。
+// 控制器驱动。反馈/帮助对齐上游 form-item.js：HasFeedback 不是桌面式对勾
+// 图标，只是在 description 下追加 Errors（Danger）/ Warnings（Warning）列表；
+// LabelHelp 才是 label 文本后的 QuestionCircle 帮助按钮与深色 Popover
+// （mode=dark、trigger=click），与本地既有描述区 Help 文案是不同语义。
 
 // FormItemConfig 描述一个表单项。
 type FormItemConfig struct {
@@ -80,8 +84,10 @@ type FormItemConfig struct {
 	// 的终止由应用侧负责。
 	//
 	// 字段顺序：Value / Rules 仅追加在 FormItemConfig 末尾，以保持既有字段的
-	// 相对顺序与类型不变；旧的未键名字面量只需在末尾补上这两个零值即可继续
-	// 编译（Go 要求未键名字面量列出全部字段），后续新增字段同样只能追加在末尾。
+	// 相对顺序与类型不变（Value / Rules 之后的 Errors / Warnings / HasFeedback /
+	// LabelHelp / HelpIcon 同样只在既有字段之后追加）；旧的未键名字面量需在
+	// 末尾补齐这些后加字段的零值才能继续编译（Go 要求未键名字面量列出全部
+	// 字段），后续新增字段同样只能追加在末尾。
 	Value func() string
 	// Rules 同步字符串校验规则（见 FormRule），仅在 Form 提交或
 	// FormInstance.ValidateFields / ValidateField 显式校验时按 items 顺序
@@ -90,6 +96,53 @@ type FormItemConfig struct {
 	// Rules 的项即使外部 Invalid / InvalidSignal 为真也会参与校验（外部
 	// invalid 只影响显示优先级与子控件无障碍状态，不拦截提交）。
 	Rules []FormRule
+	// Errors 反馈错误文案列表（对应 antd-mobile FormItem 的 errors 数组）。
+	// 仅 HasFeedback=true 时在 description 区追加：位于原单条描述之后、
+	// Warnings 之前，逐项 Danger 色、13px、行高 1.5、上边距 4px；空串条目
+	// 忽略；与当前单条描述完全相同的条目跳过（单条优先，同屏只显示一次）。
+	// HasFeedback=false 时完全不参与渲染与无障碍描述（即使非空）。
+	Errors []string
+	// Warnings 反馈警告文案列表（对应 antd-mobile FormItem 的 warnings 数组）。
+	// 仅 HasFeedback=true 时在 Errors 之后追加，逐项 Warning 色、13px、行高
+	// 1.5、上边距 4px；空串条目忽略；与当前单条描述完全相同的条目跳过。
+	// HasFeedback=false 时完全不参与渲染与无障碍描述（即使非空）。
+	Warnings []string
+	// HasFeedback 是否显示 Errors / Warnings 反馈列表（对应 antd-mobile
+	// FormItem 的 hasFeedback，默认 false）。注意上游 hasFeedback 不是桌面式
+	// 对勾/红叉图标，而只是开启 description 下错误/警告文本列表的开关：
+	//   - false（默认）：完全保持旧逻辑——单条描述依次取外部 Invalid（或
+	//     InvalidSignal）为真时的 InvalidText、否则规则错误、否则 Help（规则
+	//     错误仅含 Rules 的项有；外部 Invalid 为真且 InvalidText 为空时仍不
+	//     回落 Help），忽略 Errors / Warnings；布局/像素与旧版一致。
+	//   - true：原单条描述逻辑不变（优先级不变、样式不变），随后按 Errors →
+	//     Warnings 顺序逐项追加非空条目（Danger / Warning 色、13px、行高 1.5、
+	//     上边距 4px）；与当前单条描述文案相同的条目不再重复追加（单条优先，
+	//     该文案按单条样式显示）；Errors / Warnings 内部各自按传入顺序逐项
+	//     渲染、互不去重。列表会一并加入子控件的无障碍 Description（换行
+	//     分隔），读屏可读。HasFeedback=true 但两列表均为空（或仅空串）时
+	//     仍走旧单条路径，像素与旧版一致。规则错误仍只由单条描述显示（外部
+	//     Invalid 为真时按旧优先级让位隐藏），不会自动并入 Errors；列表也不
+	//     参与 Rules 校验、FormInstance 错误快照或外部 Invalid 状态。
+	HasFeedback bool
+	// LabelHelp label 侧帮助文案（对应 antd-mobile FormItem 的 help；与本地
+	// 既有 Help 不同：Help 是控件下方描述区的弱色单条帮助文案，LabelHelp 是
+	// label 文本后帮助图标的深色 Popover 内容）。非空时在 label 文本后渲染
+	// 一个可点击帮助图标按钮（默认 IconQuestionCircleOutline；HelpIcon 可
+	// 覆盖）：水平布局位于 label 文本之后、垂直布局位于标题行；按钮可 Tab
+	// 聚焦、Enter/Space 打开、再次点击关闭，点击外部/Esc 关闭并保持/归还
+	// 焦点；点击不聚焦控件、不触发行点击或表单提交，也不并入控件自身的
+	// AriaLabel/Description。按钮朗读名走 Locale 的 FormLabelHelpFormat
+	// （有 Label 时）或 FormLabelHelp（Label 为空时），空串回退 DefaultLocale。
+	// 空串时不渲染图标、不增加 Tab 停靠点，label 布局与旧版逐像素一致；此时
+	// HelpIcon 被忽略。气泡内容为纯文本，超宽按窗口宽度换行并在窗口内夹取，
+	// 不溢出；空 Label 时仍渲染图标并在水平布局作窄 prefix、垂直布局作标题行。
+	LabelHelp string
+	// HelpIcon label 侧帮助图标的自定义 SVG 源码（对应 antd-mobile FormItem
+	// 的 helpIcon；如包内图标常量）。仅 LabelHelp 非空时生效；空串或无法解析
+	// 的源码回落默认 IconQuestionCircleOutline；有效源码替换默认图形，尺寸
+	// 仍为当前 label 字号（水平 17 DIP、垂直 15 DIP）、Weak 色、左间距 4px。
+	// LabelHelp 为空时忽略本字段（不渲染图标，旧图不变）。
+	HelpIcon string
 }
 
 // FormRule 一条同步字符串校验规则。Form 提交时按表单 items 顺序、每项按
@@ -117,11 +170,13 @@ type FormItemConfig struct {
 //
 // 本阶段仅支持同步字符串规则；可编程控制器见 FormInstance（ValidateFields /
 // Submit / GetFieldError / GetFieldsError / ResetFields / ValidateField）。
-// 异步校验、字段依赖（dependencies）、初始值（initialValues）、blur/change
-// 实时校验、hasFeedback/helpIcon、normalize、非字符串类型，以及
-// setFieldValue / setFieldsValue 等应用侧值写入接口均未实现。Required 只
-// 负责校验，label 前的必填星号仍由 FormItemConfig.Required 控制，不会从
-// Rules 自动推导。
+// 反馈/帮助第一包（FormItemConfig.Errors / Warnings / HasFeedback /
+// LabelHelp / HelpIcon）只是渲染层加法，不参与校验。异步校验、字段依赖
+// （dependencies）、初始值（initialValues）、blur/change 实时校验
+// （validateTrigger）、validateFirst、normalize、非字符串类型、label 节点
+// （LabelContent）与帮助节点内容，以及 setFieldValue / setFieldsValue 等
+// 应用侧值写入接口均未实现。Required 只负责校验，label 前的必填星号仍由
+// FormItemConfig.Required 控制，不会从 Rules 自动推导。
 type FormRule struct {
 	// Required 必填：仅 value == "" 失败（不 trim，纯空格算非空）。
 	Required bool
@@ -1286,6 +1341,179 @@ func formItemLabel(text string, required bool, fontSize float32, tok *MobileToke
 	return box
 }
 
+// formItemLabelHelpName 返回 label 侧帮助按钮的朗读名：有 label 时套
+// FormLabelHelpFormat（%s = label），label 为空时用 FormLabelHelp；空字段
+// 经 locOr 回退 DefaultLocale。
+func formItemLabelHelpName(label string) string {
+	l, def := installedLocale(), DefaultLocale()
+	if label == "" {
+		return locOr(l.FormLabelHelp, def.FormLabelHelp)
+	}
+	return fmt.Sprintf(locOr(l.FormLabelHelpFormat, def.FormLabelHelpFormat), label)
+}
+
+// formItemLabelRow 渲染 label 文本与 LabelHelp 对应的帮助图标按钮（仅在
+// LabelHelp 非空时由 formItem 使用）。返回整行与作为 LabelledBy 目标的纯
+// label 元素；label 为空时不构造 label 文本盒，第二个返回值为零值 Element。
+// label 文本盒保持旧 formItemLabel 的结构（星号绝对定位仍以它为参照），帮助
+// 按钮是独立 sibling：不进入 AccessHidden 的 label 文本盒，读屏可单独到达，
+// 也不会改变控件名称/描述（LabelledBy 仍取 label 文本盒的 Label）。
+func formItemLabelRow(item *FormItemConfig, text string, fontSize float32, tok *MobileToken, c *ui.Context) (ui.Element, ui.Element) {
+	row := ui.Row().Style(s.AlignSelf(s.Start))
+	var labelEl ui.Element
+	row.Children(func() {
+		if text != "" {
+			labelEl = formItemLabel(text, item.Required, fontSize, tok)
+			// 放进 Row 后覆盖旧 AlignSelf(Start)（列布局的横向起点）：与帮助
+			// 图标垂直居中；长 label 可在剩余宽度内折行，不挤出图标。
+			labelEl.Style(
+				s.AlignSelf(s.Center),
+				s.Shrink(1),
+				s.MinWidth(0),
+			)
+		}
+		formItemHelpButton(item, fontSize, tok, c, formItemLabelHelpName(item.Label))
+	})
+	return row, labelEl
+}
+
+// formItemHelpButton 渲染 label 侧帮助图标按钮并挂接深色 Popover（对齐上游
+// form-item.js：Popover mode='dark'、trigger='click'、默认 placement='top'，
+// 图标空/无效回落 QuestionCircleOutline）。按钮是独立 RoleButton：可 Tab
+// 聚焦，MyGo 标准 OnClick 路径让 Enter/Space 切换气泡；再次点击图标、点击
+// 外部或 Esc 关闭（Esc 时焦点留在/回到按钮）。点击只切换气泡开关，不聚焦
+// 表单控件、不触发行点击或表单提交；无障碍名由 Locale 提供，不混入控件名。
+// 图标跟随 label 字号（1em）、Weak 色、左间距 4px（上游 label-help
+// margin-left:4px）。气泡文本按窗口宽度（-24px 外边距 - 24px 面板内边距）
+// 包裹换行，配合 Popover 的窗口夹取在窄宽内不溢出。
+func formItemHelpButton(item *FormItemConfig, fontSize float32, tok *MobileToken, c *ui.Context, helpName string) ui.Element {
+	open := ui.NewSignal(false)
+	btn := ui.Box().Style(
+		s.Shrink(0),
+		s.AlignSelf(s.Center),
+		s.MarginStart(dip4),
+		s.TextColor(tok.Weak),
+	).Focusable().Role(ui.RoleButton).Label(helpName).Expanded(func() bool { return open.Get() })
+	btn.Children(func() {
+		icon := item.HelpIcon
+		if _, ok := parseSVG(icon); !ok {
+			icon = IconQuestionCircleOutline
+		}
+		Icon(icon, IconSizeDIP(fontSize), IconColor(tok.Weak))
+	})
+	btn.OnClick(func() { open.Set(!open.Peek()) })
+	helpText := item.LabelHelp
+	Popover(btn, open,
+		PopoverDark(true),
+		PopoverContent(func() {
+			ui.Text(helpText).Style(
+				// 上游 .adm-popover-inner max-width: calc(100vw - 24px)，内部
+				// 内容左右内边距各 12px；本地再留出窗口夹取 4px + 12px 余量，
+				// 长文案按窗口宽度折行，不溢出。
+				s.LineHeight(1.5),
+				s.MaxWidth(func() float32 {
+					w := c.Size().Get().Width - dip24*2
+					if w < 0 {
+						return 0
+					}
+					return w
+				}),
+			)
+		}),
+	)
+	return btn
+}
+
+// formItemSingleText 计算旧版单条描述文案：规则项与外部 Invalid /
+// InvalidSignal 共存时外部优先（InvalidText），否则规则错误，否则 Help；
+// 无规则项只有外部 Invalid / InvalidSignal 与 Help。外部 invalid 为真但
+// InvalidText 为空时仍返回空串，不回落 Help（保持旧行为）。ruleErr 为 nil
+// 表示本项不含 Rules。此函数只读信号；调用方负责把它放进 Dynamic 等响应式
+// 上下文里。
+func formItemSingleText(item *FormItemConfig, ruleErr *ui.Signal[string]) string {
+	if ruleErr != nil {
+		external := item.Invalid
+		if item.InvalidSignal != nil {
+			external = item.InvalidSignal.Get()
+		}
+		if external {
+			return item.InvalidText
+		}
+		if msg := ruleErr.Get(); msg != "" {
+			return msg
+		}
+		return item.Help
+	}
+	if item.InvalidSignal != nil {
+		if item.InvalidSignal.Get() {
+			return item.InvalidText
+		}
+		return item.Help
+	}
+	if item.Invalid {
+		return item.InvalidText
+	}
+	return item.Help
+}
+
+// formItemSingleIsError 报告单条描述当前是否为错误态（Danger）；与
+// formItemSingleText 同一判定来源，保证文案为空时样式分支也不漂移。
+func formItemSingleIsError(item *FormItemConfig, ruleErr *ui.Signal[string]) bool {
+	if ruleErr != nil {
+		external := item.Invalid
+		if item.InvalidSignal != nil {
+			external = item.InvalidSignal.Get()
+		}
+		return external || ruleErr.Get() != ""
+	}
+	if item.InvalidSignal != nil {
+		return item.InvalidSignal.Get()
+	}
+	return item.Invalid
+}
+
+// formItemHasFeedbackText 报告 HasFeedback=true 时是否存在至少一条非空的
+// Errors / Warnings（空串不渲染）。false 时新字段完全不参与渲染。
+func formItemHasFeedbackText(item *FormItemConfig) bool {
+	if !item.HasFeedback {
+		return false
+	}
+	for _, text := range item.Errors {
+		if text != "" {
+			return true
+		}
+	}
+	for _, text := range item.Warnings {
+		if text != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// formItemFeedbackDescription 把 HasFeedback=true 的 Errors / Warnings 列表
+// 追加到单条描述之后（空串及与单条完全相同的条目跳过；换行分隔），供子控件
+// Description 读屏使用。单条为空时不留下空行；列表全被跳过时只返回单条。
+func formItemFeedbackDescription(single string, errors, warnings []string) string {
+	parts := make([]string, 0, 1+len(errors)+len(warnings))
+	if single != "" {
+		parts = append(parts, single)
+	}
+	for _, text := range errors {
+		if text == "" || text == single {
+			continue
+		}
+		parts = append(parts, text)
+	}
+	for _, text := range warnings {
+		if text == "" || text == single {
+			continue
+		}
+		parts = append(parts, text)
+	}
+	return strings.Join(parts, "\n")
+}
+
 // formItemExtra 渲染 FormItem 右侧 extra 槽位（ExtraContent 优先于 Extra）。
 // 与 List.Item 的 extra 槽位共用规格：不伸缩、左内边距 12px、弱色 15px、
 // 行高 1.5、最大宽度为右槽区域的 70%。字符串形态单行截断；自定义节点形态
@@ -1358,7 +1586,21 @@ func formItem(item *FormItemConfig, tok *MobileToken, vertical bool, withTopBord
 		}
 		content.Children(func() {
 			var labelEl ui.Element
-			if !vertical && item.Label != "" {
+			switch {
+			case !vertical && item.LabelHelp != "":
+				// LabelHelp 非空：label 行（文本 + 独立帮助按钮）。label 为空时
+				// 只渲染帮助图标，prefix 收窄为图标宽度 + 右内边距 12px。
+				labelCol := ui.Box().Style(
+					s.Shrink(0),
+					s.Padding(dip12, dip12, dip12, 0),
+				)
+				if item.Label != "" {
+					labelCol.Style(s.Width(font17*6.8 + dip12))
+				}
+				labelCol.Children(func() {
+					_, labelEl = formItemLabelRow(item, item.Label, font17, tok, c)
+				})
+			case !vertical && item.Label != "":
 				// 水平布局：label 作 prefix，内容宽 6.8em + 右内边距 12px。
 				labelCol := ui.Box().Style(
 					s.Width(font17*6.8+dip12),
@@ -1377,7 +1619,13 @@ func formItem(item *FormItemConfig, tok *MobileToken, vertical bool, withTopBord
 				)
 				main.Children(func() {
 					if vertical {
-						if item.Label != "" {
+						switch {
+						case item.LabelHelp != "":
+							// 垂直布局标题行：label 文本 + 帮助按钮，行下边距 4px。
+							labelRow, rowLabel := formItemLabelRow(item, item.Label, font15, tok, c)
+							labelRow.Style(s.MarginBottom(dip4))
+							labelEl = rowLabel
+						case item.Label != "":
 							label := formItemLabel(item.Label, item.Required, font15, tok)
 							label.Style(s.MarginBottom(dip4))
 							labelEl = label
@@ -1386,49 +1634,30 @@ func formItem(item *FormItemConfig, tok *MobileToken, vertical bool, withTopBord
 					if item.Child != nil {
 						// child 区 display:flex，普通位置子项 flex:auto。
 						scope := formItemScope{label: item.Label, labelElement: labelEl}
-						switch {
-						case ruleErr != nil:
-							// 规则错误与外部 Invalid / InvalidSignal 共存：外部
-							// invalid 优先显示/朗读 InvalidText；否则显示规则
-							// 错误；都没有时回落到 Help。外部状态不拦截提交，
-							// 成功提交只清规则错误，不写外部信号。
-							invalidSig := item.InvalidSignal
-							externalInvalid := func() bool {
-								if invalidSig != nil {
-									return invalidSig.Get()
+						// 规则错误与外部 Invalid / InvalidSignal 共存：外部
+						// invalid 优先显示/朗读 InvalidText；否则显示规则错误；
+						// 都没有时回落到 Help。外部状态不拦截提交，成功提交只清
+						// 规则错误，不写外部信号。HasFeedback=true 时再把
+						// Errors / Warnings 追加到 Description（读屏可读）；false
+						// 时不读取新字段，与旧版逐项一致。
+						scope.invalid = func() bool {
+							if ruleErr != nil {
+								if item.InvalidSignal != nil {
+									return item.InvalidSignal.Get() || ruleErr.Get() != ""
 								}
-								return item.Invalid
+								return item.Invalid || ruleErr.Get() != ""
 							}
-							scope.invalid = func() bool {
-								return externalInvalid() || ruleErr.Get() != ""
+							if item.InvalidSignal != nil {
+								return item.InvalidSignal.Get()
 							}
-							scope.description = func() string {
-								if externalInvalid() {
-									return item.InvalidText
-								}
-								if msg := ruleErr.Get(); msg != "" {
-									return msg
-								}
-								return item.Help
+							return item.Invalid
+						}
+						scope.description = func() string {
+							single := formItemSingleText(item, ruleErr)
+							if !item.HasFeedback {
+								return single
 							}
-						case item.InvalidSignal != nil:
-							sig := item.InvalidSignal
-							scope.invalid = func() bool { return sig.Get() }
-							scope.description = func() string {
-								if sig.Get() {
-									return item.InvalidText
-								}
-								return item.Help
-							}
-						default:
-							invalid := item.Invalid
-							scope.invalid = func() bool { return invalid }
-							scope.description = func() string {
-								if invalid {
-									return item.InvalidText
-								}
-								return item.Help
-							}
+							return formItemFeedbackDescription(single, item.Errors, item.Warnings)
 						}
 						// Themed 是一个 column；保留原 childWrap 的横向 flex 布局。
 						childWrap := formItemScopeThemed(c, scope).Style(
@@ -1440,53 +1669,79 @@ func formItem(item *FormItemConfig, tok *MobileToken, vertical bool, withTopBord
 						)
 						childWrap.Children(item.Child)
 					}
-					renderMessage := func(text string, errorText bool) {
+					renderMessage := func(text string, color s.Color) {
 						if text == "" {
 							return
 						}
-						textColor := tok.Weak
-						if errorText {
-							textColor = tok.Danger
-						}
 						ui.Text(text).Style(
-							s.TextColor(textColor),
+							s.TextColor(color),
 							s.FontSize(font13),
 							s.LineHeight(1.5),
 							s.MarginTop(dip4),
 						)
 					}
+					renderSingle := func(text string, errorText bool) {
+						textColor := tok.Weak
+						if errorText {
+							textColor = tok.Danger
+						}
+						renderMessage(text, textColor)
+					}
 					renderInvalidMessage := func(invalid bool) {
 						// 错误文案优先于帮助文案；Invalid 但 InvalidText 为空时
 						// 也不回落到 Help（保持旧行为）。
 						if invalid {
-							renderMessage(item.InvalidText, true)
+							renderSingle(item.InvalidText, true)
 							return
 						}
-						renderMessage(item.Help, false)
+						renderSingle(item.Help, false)
 					}
-					switch {
-					case ruleErr != nil:
-						invalidSig := item.InvalidSignal
+					if item.HasFeedback && formItemHasFeedbackText(item) {
+						// 反馈第一包：单条描述 + Errors（Danger）+ Warnings（Warning）
+						// 放进同一个 Dynamic——InvalidSignal 切换/规则错误变化时
+						// 一起重算，去重与顺序始终一致。HasFeedback=false 或列表
+						// 为空时走下面原旧分支，像素/行为不变。
 						ui.Dynamic(func() {
-							external := item.Invalid
-							if invalidSig != nil {
-								external = invalidSig.Get()
+							single := formItemSingleText(item, ruleErr)
+							renderSingle(single, formItemSingleIsError(item, ruleErr))
+							for _, text := range item.Errors {
+								if text == "" || text == single {
+									continue
+								}
+								renderMessage(text, tok.Danger)
 							}
-							if external {
-								renderMessage(item.InvalidText, true)
-								return
+							for _, text := range item.Warnings {
+								if text == "" || text == single {
+									continue
+								}
+								renderMessage(text, tok.Warning)
 							}
-							if msg := ruleErr.Get(); msg != "" {
-								renderMessage(msg, true)
-								return
-							}
-							renderMessage(item.Help, false)
 						})
-					case item.InvalidSignal != nil:
-						sig := item.InvalidSignal
-						ui.Dynamic(func() { renderInvalidMessage(sig.Get()) })
-					default:
-						renderInvalidMessage(item.Invalid)
+					} else {
+						switch {
+						case ruleErr != nil:
+							invalidSig := item.InvalidSignal
+							ui.Dynamic(func() {
+								external := item.Invalid
+								if invalidSig != nil {
+									external = invalidSig.Get()
+								}
+								if external {
+									renderSingle(item.InvalidText, true)
+									return
+								}
+								if msg := ruleErr.Get(); msg != "" {
+									renderSingle(msg, true)
+									return
+								}
+								renderSingle(item.Help, false)
+							})
+						case item.InvalidSignal != nil:
+							sig := item.InvalidSignal
+							ui.Dynamic(func() { renderInvalidMessage(sig.Get()) })
+						default:
+							renderInvalidMessage(item.Invalid)
+						}
 					}
 				})
 				return main

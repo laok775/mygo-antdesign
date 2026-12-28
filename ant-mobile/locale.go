@@ -126,6 +126,12 @@ type Locale struct {
 	// OnRetry 回调存在时使用，空字段经 locOr 回退默认文案。
 	ImageUploaderPreviewFormat string
 	ImageUploaderRetryFormat   string
+	// FormLabelHelpFormat / FormLabelHelp label 侧帮助按钮（FormItemConfig.
+	// LabelHelp 非空时）的朗读名：有 Label 时 FormLabelHelpFormat 以 fmt %s =
+	// label 文本生成（默认「%s 字段帮助」），Label 为空时用 FormLabelHelp
+	// （默认「字段帮助」）。空字段经 locOr 回退 DefaultLocale。
+	FormLabelHelpFormat string
+	FormLabelHelp       string
 }
 
 // DefaultLocale 返回简体中文默认文案（真源；控件代码经 installedLocale()
@@ -208,6 +214,8 @@ func DefaultLocale() *Locale {
 		WheelSecond:                "秒",
 		ImageUploaderPreviewFormat: "预览第 %d 张图片",
 		ImageUploaderRetryFormat:   "重试第 %d 张图片上传",
+		FormLabelHelpFormat:        "%s 字段帮助",
+		FormLabelHelp:              "字段帮助",
 	}
 }
 
