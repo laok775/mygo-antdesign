@@ -6740,3 +6740,88 @@
 - 逐示例基线：**64 张更新**，`samples` 全 1556 张 `TestControlScreenshots` PASS（48.298s 复跑）：nav-10×4（Steps）；其余 60 张为三层阴影/去边框/ContextMenu/FloatButton/取色面板（含 input-10、extra-14 暗色仅画布 +8px、内容像素不变）。移动端 16 张固定 golden 不变。`gallery`/`gallery-mobile` 全过（反映 gallery 基线也稳定）。
 - 本轮子智能体：`fix-steps-subtitle`（§272）、`fix-panel-shadow`（§273）、`fix-popup-mask-enter`（§274）、`fix-virtualinput-caret`（§275），全部 inactive、临时 probe 已清（`ant/uiux_steps_probe_test.go`、`ant-mobile/zz_virtualinput_probe_test.go` 等已删除）；Lead 完成 ContextMenu 动效（§276）、ContextMenu 阴影/旧测试适配、基线、文档、门禁。`.audit/r258-old/`、`.audit/r258-new/` 为临时对照图（gitignored，可删）。
 - 仍保留 backlog（整体 goal active）：Button 动态 loading 过渡（需动态信号/API）、Tree 展开高度 200ms（需 MyGo TreeBase 能力）、Tooltip 离开 100ms（上游 tipState 边界）、Popover 默认/可选 hover 生命周期（需产品/API 决策）、Notification 共享容器 600ms+200ms、ContextMenu 箭头去描边（§273 边界）、移动端 Toast 同 key 替换 ghost 重叠、ImageViewer/Swiper PageView 过冲与 Swiper 拖动暂停 autoplay、ant-mobile 未映射 API（Form rules、DatePicker min/max/precision、List.Item 富内容、Tabs 保活/富标题、Picker 回调/按钮文案、Switch 异步等）；未完成真实读屏/触屏/高对比/RTL 全量人工验收。
+
+## 278. Round 259 续 1：桌面 Button 运行时 loading 过渡（2026-12-28，goal round 3）
+
+### 278.1 对照与实现
+
+- 承接 `.audit/r257/audit-desktop-motion.md` §2（P2）：antd 6.7.2 `es/button/DefaultLoadingIcon.js` + `es/button/style/index.js` 在非 existIcon 分支以 CSSMotion 300ms 展开/收起加载图标槽（width、opacity、scale、图标间距），`Button.js` 根节点 opacity 200ms `motionEaseInOut` 到 0.65；旧本地 `Loading(bool)` 是静态构建选项，运行时只能靠 `ui.Dynamic` 整颗重建，无过渡。
+- `ant/button.go` 新增 `ButtonLoadingSignal(sig *ui.Signal[bool]) ControlOption`（`ant/control.go` 的 `controlConfig` 加 `loadingSignal`）：非 nil 时优先于静态 `Loading(bool)`（后续以信号为准），nil 等同未传并保留旧静态路径；仅 Button 读取本信号。根 `opacity` 用 `ui.NewAnimated`(200ms、`internal.EaseAntdInOut`) + `ui.LiveOpacity`；默认加载图标槽 `ui.Row` 宽 `p*(font+gap)`（icon-only 时 gap=0，根不再另加 Gap，收起不残留 8px），1em 字形经 `LiveOpacity(loadProgress)` + `LivePose(Scale/X)` 落在 `[0,p*font]` 或 end 位置 `[p*gap,p*(font+gap)]`；图标与槽均为 300ms 同曲线。`ui.Watch(sig.Get)` 写三组 Animated 目标、旋转 `ui.Animated` 的 Play/Stop（取消后重开从 0° 开始，静止不请求帧）。
+- 动态加载图标走 `ui.Show(loadingNow, LoadingOutlined, 自定义图标)`：`ButtonIcon` 存在时按 antd existIcon 保持 1em 槽宽只切换字形，不展开槽；`IconPlacementEnd` 镜像让位，标签 X 不动、槽在尾部展开。点击守卫 `guardNow()` 在点击时实时读信号（loading 期间拦截 OnClick 与 Wave，不置 Disabled，仍可聚焦）；动态路径保留 hover/pressed 样式与（非 disabled）Wave。`buttonLabel` 动态时 loading 中移除双汉字 0.34em 字距、收起恢复。ReduceMotion 下 `ui.Animated` 立即到位、不建旋转循环、无残帧；静态旧路径仍保持 1s 旋转与 RM 静态图标。
+- 示例 `samples/button/demo.go::Loading` 去掉 `ui.Dynamic` 重建，改用 `ButtonLoadingSignal(loading)`；静态首帧（三枚 Loading(true) 按钮 + 未加载态点击按钮）不变，描述同步更新。
+
+### 278.2 实测、测试与边界
+
+- Light 480（Primary 默认）实测：未加载 `{24,24,88,32}`、稳定加载 `{24,24,110,32}`（+22=1em 14 + iconGap 8）。展开 32/96/192ms：标签位移 0.39/3.38/18.05（终态 22.00）；宽 88.39/91.38/106.05→110.00；按钮底色 R 25/60/103→104（基线 22），opacity 进度 0.037/0.463/0.988，96ms 图标进度 0.153=`easeAntdInOut(0.32)`；图标墨量 0→0→882→1604（加载稳定 1602）。收起 32/96/192/368ms：标签位移 21.61/18.62/3.95→0；墨量 1545/1209/4→0；底色 R 101/66/22→22，96ms 剩余进度 0.537≈`1-easeAntdInOut(0.48)`；368ms 与基线按钮区域逐像素差 0。
+- ReduceMotion：静态 `Loading(true)` 与 `ButtonLoadingSignal` 初始 true 的按钮/标签几何一致、整图差 0、均 `FrameRequested()==false`；信号关→开立即收回/满宽、不请求帧，再次开启整图与静态一致；普通动效下旧 `Loading(true)` 仍请求旋转帧。
+- 新增 `ant/uiux_button_loading_motion_test.go` 4 个测试（展开/收起逐帧与基线复位、静态 parity+RM、点击实时拦截+焦点、已有图标与尾部图标）；既有 `TestButtonLoadingBlocksClick`/`TestButtonLoadingStaysFocusableButBlocksClick`/`TestUIUXButtonLoadingOutlinedMotion` PASS。`go test ./ant -count=1` PASS；逐示例 1556 张 golden 无变化。`tools/docsite` 的示例覆盖与统计检查 PASS。
+- 边界：共享 `ControlOption` 仅 Button 读取该信号，其余控件仍静态 `Loading(bool)`；未测圆形/自定义 shape/暗色/紧凑的逐帧动效（静态 golden 全量通过）；仅用槽宽+位移等价实现 antd 的 width/负 margin，不改变已有 `InnerLoading`/Wave 守卫语义；整体 goal active。
+
+## 279. Round 259 续 2：ant-mobile Tabs / CapsuleTabs 面板保活与构造选项（2026-12-28，goal round 3）
+
+### 279.1 对照与实现
+
+- 承接 `.audit/r257/audit-mobile-props.md` 第 5 项：旧 `TabsContent`/`CapsuleTabsContent` 用 `ui.Dynamic` 只重建选中页，切页时页内局部状态/焦点所在控件/滚动丢失。上游 antd-mobile 5.43.0 `es/components/tabs/tabs.js` + `utils/should-render.js` 的 ShouldRender 默认懒挂载（首次激活构建一次、切走后保留）、`forceRender` 预构建、`destroyOnClose` 切走销毁，且 forceRender 优先。
+- `ant-mobile/tabs.go` 新增内部 `tabsContentPanels`，为每页建一个常驻 `RoleTabPanel` 容器：`visited` 信号由 `ui.Watch(selected)` 首次访问置真（只增不减）；`ui.Show(forceRender[i] || active || (!destroyOnClose[i] && visited[i]))` 在首次访问/ForceRender 时调用一次 `content(i)`，DestroyOnClose 页切走即销毁、切回重建；`panel.Hidden(!active)` + `AccessHidden(!active)` 使非当前页不占布局、不绘制、不参与输入/焦点、移出读屏树（子节点焦点随隐藏移走）；Tabs 保留原 `cfg.contentPadding`，CapsuleTabs 仍固定 12px 内边距。选中索引/点击/左右键/禁用/墨条/滚动/OnChange 逻辑未动。
+- 新导出加法式 API（均以**逐页** `[]bool` 表达；nil/缺省全 false，长度不足的项按 false）：`TabsForceRender([]bool) TabsOption`、`TabsDestroyOnClose([]bool) TabsOption`、`CapsuleTabsForceRender([]bool) CapsuleTabsOption`、`CapsuleTabsDestroyOnClose([]bool) CapsuleTabsOption`；ForceRender 与 DestroyOnClose 同时 true 时 ForceRender 优先（上游 ShouldRender 先判 forceRender）。godoc 与 Tabs/CapsuleTabs 包级说明已更新。
+- 示例覆盖：`samples/mobile/demos_more.go::SideTabsDemo` 追加 `TabsForceRender(nil)`/`TabsDestroyOnClose(nil)`，`samples/mobile/demos_official.go::CapsuleTabsOfficial` 追加 `CapsuleTabsForceRender(nil)`/`CapsuleTabsDestroyOnClose(nil)`，用于 `TestSamplesCoverExportedAPI` 且默认行为不变。
+
+### 279.2 实测、测试与边界
+
+- Light 390×520 默认懒构建：初始 `built=[1 0 0]`，切到乙页后 `[1 1 0]`，再切回甲页仍各构建一次（`[1 1 1]`）；读屏树 `RoleTabPanel` 始终仅当前 1 个；非当前页文字 `Find` 不到、不可聚焦；页脚 Y 随当前页内容高度变化（Tabs 甲/乙/切回甲 102.32/136.63/102.32；CapsuleTabs 119.11/153.43/119.11），隐藏页不改布局；点击与右方向键切换后保活页计数状态保留。
+- ForceRender：首帧 `built=[1 1 0]`（第 2 页预构建、未访问第 3 页不建），预构建隐藏页仍不占布局/不进读屏树、与不传 ForceRender 的初始布局一致；切入不重建、切走切回计数保留；`force+destroy` 同 true 仍保留。DestroyOnClose：`destroy=[true false]` 时切走甲页节点销毁、再切回 `built` 递增并回到状态 0；乙页仍保活。Tabs/CapsuleTabs 共用同一组回归。
+- 新增 `ant-mobile/uiux_tabs_persist_test.go` 3 个测试 × 2 变体；`go test ./ant-mobile -run 'Tabs|Capsule'` PASS，完整 `go test ./ant-mobile -count=1` PASS；既有 Tabs/Capsule 交互与截图回归通过，移动端 16 张固定 golden 不变，桌面 1556 张不变。
+- 边界：JumboTabs（`misc.go`）未改，仍保持原实现；未做富标题自定义渲染；`content` 每页仅在首次显示/切回重建时调用，`ForceRender` 页首帧构建；未测真实触摸/读屏；新增 4 个 Option，API 基线见 §283。
+
+## 280. Round 259 续 3：ant-mobile Toast 同 key 原地替换（2026-12-28，goal round 3）
+
+### 280.1 对照、根因与实现
+
+- 承接 `.audit/r257/audit-mobile-motion.md` §3：旧实现同 key 再调用 `Toast` 会 `AddToast` 换新 `*toastEntry`，MyGo `For` 按指针键把旧行走 Exit ghost、新行播 Enter，造成两卡叠影与背景中转亮；上游 antd-mobile 5.43.0 `toast/methods.js:23-32` + `render-imperatively.js:28-42` 对 `currentHandler.replace` 是**原地瞬时换内容**，不重播入场/退场。
+- `ant-mobile/toast.go` 改为在 MyGo `ToastViewportBase` 上自管每窗口每 key 的 `toastHost`/`toastState`（信号驱动 title/desc/kind/pos/maskClickable）：同 key 仍存活时不再调用 `AddToast`，仅 `replace` 写信号、清旧自动关闭 timer 并按新 duration 重排、更新 `OnClose`、更新 `RoleStatus.Label` 并 `c.Announce`；行根（带 `Animate` + Enter/Exit + `maskSpring`）不重建，卡片样式/图标/位置/内容经 `ui.Dynamic` 信号更新，所以没有旧 ghost/叠影/重播入场。首次出现仍 `AddToast`（`Timeout:-1`，计时由 `st.arm` 自管，到点走 `c.CloseToast(key)`），不同 key 并存/3 条上限/退场 ghost 仍沿用 MyGo 视口；条目关闭回调 `entryClosed` 清理状态、取消计时并触发当前 OnClose；非 ant-mobile 的直接 `AddToast` 条目降级为按 msg 静态构建。
+- 兼容 Round257 的穿透/滚动语义：`maskClickable=true` 时短卡片 `IgnoreInput` 穿透、实测高度达到 70% 限高时 `overflow` 信号切为滚动容器并接管输入；`maskClickable=false` 时由行根铺满并与 `ui.Show` 的透明全屏拦截层吃指针，卡片仍保留 `RoleStatus` 与视觉尺寸。未新增公共 API（同 key 走默认 key；`ToastIcon/PositionOf/MaskClickable/Duration/OnClose` 仍原样）。
+
+### 280.2 实测、测试与边界
+
+- Light 390×300 实测：A「AAAAAA」稳定 rect `{151.34,126.75,87.33,46.5}`、采样背景 shade 228；替换为 B「BBBBBB」后 rect `{154.77,126.75,80.47,46.5}`，采样 (160,150) 的 shade 基线白 765→A 228→替换首帧 228→中帧 228→终态 228（旧实现 228→261→297→228 的叠影亮带消失），`Animating=false`，旧文案消失/新文案出现，替换不触发 OnClose。
+- loading→success：顶部位置/尺寸由 `{120,75.75,150,148.5}` 变为 `{120,81.75,150,136.5}`，shade 首帧/中帧=228；center/top/bottom 替换后 rect 分别为 `{145.5,126.75,99,46.5}`/`{138,36.75,114,46.5}`/`{100.5,216.75,189,46.5}`，shade 228；maskClickable true→false→true 几何保持 84×46.5、背后按钮点击次数按要求变化（clicks=2）；duration 替换后旧计时不提前关闭、按新 duration/常驻重排；不同 key 两张卡片并存于 Y=126.75/150.0 且互不串改。
+- 新增 `ant-mobile/uiux_toast_replace_test.go` 6 个测试（原地替换+Esc/清空退场 ghost、loading→success、位置几何、maskClickable、时长重置、多 key 并存）；`go test ./ant-mobile -run 'Toast|Round257Toast'` 与完整 `go test ./ant-mobile -count=1` PASS；移动端 16 张固定 golden 不变。
+- 边界：退场 ghost 尚未结束期间同 key 再次 Toast 仍按新条目重新入场（本轮未改退场 ghost 生命周期）；`maskClickable=false` 多 key 各自有全屏拦截层；未新增 `ToastDescription`/`ToastKey` 公共 API；未测真实读屏/多窗口人工验收；整体 goal active。
+
+## 281. Round 259 续 4：ant-mobile Swiper 拖动/按压期间暂停自动播放（2026-12-28，goal round 3）
+
+### 281.1 对照与实现
+
+- 承接 `.audit/r257/audit-mobile-motion.md` §6：上游 antd-mobile 5.43.0 `swiper.js:132-160,231-247` 在 `dragging=true` 时清 autoplay timeout，松手回 false 后从完整 `autoplayInterval` 重排；旧 `ant-mobile/swipe.go` 的 `schedule` 不读按压/拖动状态，800ms interval 下按住 900ms 仍自动 0→1。
+- `ant-mobile/swipe.go::Swiper` 的 autoplay 分支新增 `pressing`/`cleaned` 状态：root `ObserveInput`（capture、不消费输入）见 `InputPointerDown`（主键）即 `stop()` 取消待触发 timer，`InputPointerUp` 走 `endPress` 从完整 interval 重排；`schedule()` 先 `stop()` 且仅在未清理、未按压、非 ReduceMotion 时排程，保证单 timer；`ui.Watch(page.Get)` 在拖动换页时补结束按压态，`root.OnPressOutside(endPress)` 兜底控件外下一次按压；`ui.OnCleanup` 置 `cleaned` 并取消 timer；ReduceMotion 运行中切换时立即停表/非按压时恢复完整 interval；`autoplay=false`/`count<=1` 不排程，`SwiperOnChange`/循环/惯性与 PageView 拖动逻辑未改。
+- 示例修复（`.audit/r257/audit-mobile-visual.md` §4）：`samples/mobile/demos_extra.go::SwiperDemo` 将 `SwiperIndicatorWhite(false)` 改为 `true`，Gallery 首屏活跃指示点不再与主色 slide 同色而不可见；不影响静态 golden。
+
+### 281.2 实测、测试与边界
+
+- Light 390×140（3 页、900ms/800ms 场景）：按住左拖 100px 并推进 900ms，page 仍 0、OnChange 未触发（旧实现会到 1）；松手后 `NextTimer` 约 800ms，+700ms 仍 0、再 +150ms 到 1，OnChange 仅回调一次；拖动换页后同样从松手起完整等一个 interval 才下一步；按住不动 900ms 也不翻页、松手 700ms 仍 0 再 +150ms 到 1；未按压正常 820ms 自动前进；轻触也重置完整 interval（本地保守取舍）；取消（PointerCancel）同样重排；`autoplay=false`、`count=1`、ReduceMotion 初始/运行时切换均不排程，且无残留帧请求。
+- 新增 `ant-mobile/uiux_swiper_autoplay_drag_test.go` 7 个测试；`go test ./ant-mobile -run 'Swiper|Swipe|PageView'` 与完整 `go test ./ant-mobile -count=1` PASS；移动端 16 张固定 golden 不变；既有 `TestSwiperAutoplay`/`TestUIUXMobileSwiperAutoplayInterval`/`NonLoopKeepsTimer` PASS。
+- 边界：MyGo `ObserveInput` 只在控件内收事件，看不到控件外松手；`OnPressOutside` 在下一次按压（控件外）时补结束，拖出 Swiper 后未换页且不再操作时会保持暂停到下一次按压/换页（代码注释已记录）；未改 PageView 过冲/惯性；未做真实触摸屏手势；整体 goal active。
+
+## 282. Round 259 续 5：桌面 Popover 可选悬停生命周期（2026-12-28，goal round 3）
+
+### 282.1 对照与实现
+
+- 承接 `.audit/r257/audit-desktop-motion.md` §5：antd 6.7.2 `popover/index.js:46-52` 默认 `trigger='hover'`、`mouseEnterDelay=mouseLeaveDelay=0.1`，`tooltip/index.js:76-77` 以 100ms 进入/离开并支持锚点↔面板互移；本地 `Popover` 原为完全受控、无 hover 触发。为不破坏现有受控点击开合的调用，本轮采用**加法式 opt-in**：新导出 `PopoverHover() PopoverOption`（`ant/overlay.go`），不传时保持原纯受控行为。
+- `popoverConfig.hover` 开启后：anchor host 与弹出 panel 都挂 `OnHover`（`anchorHover/panelHover` 双布尔）；进入任一区域后若 `open=false` 且无 pending timer，则 `c.After(100ms)` 到点置 `open.Set(true)` 并记 `hoverOwned=true`；进入延迟中离开则取消 Enter，不出现幽灵气泡；离开后仅在仍 `hoverOwned` 时等 100ms 关闭，锚点↔面板移动互相取消关闭；`ui.Watch(open.Get)` 在外部 Set(false)/关闭时取消两枚 timer、清 `panelHover` 与 `hoverOwned`；`ui.OnCleanup` 清 timer。外部 `open.Set(true)` 的受控打开不会因指针离开被误关；hover 打开后外部 `Set(false)` 不会被重开；Esc/外部点击仍由 `PopoverBase` 立即关回 false；锚点原有 `OnClick` 不受影响（调用方可自行点开）。
+- 示例 `samples/feedback/demo.go::PopoverDemo` 增加 `ant.PopoverHover()`，描述更新为「悬停（100ms 进入/离开）或点击触发」；默认不传 Option 的示例/调用保持原样，静态 golden 无变化。
+
+### 282.2 实测、测试与边界
+
+- Light 480×300，`MoveTo` 锚点后按 16ms 帧循环观测：`PopoverHover` 首次显示在第 6 个 loop=96ms（0ms 不显示、64–160ms 窗口），离开锚点/面板后首次消失 96ms（64–176ms 窗口），信号 true/false 与显示一致；锚点进入面板后保持打开；进入延迟内离开不打开；悬停打开后 Esc 立即关闭。外部 `Set(true)` 后移出指针不自动关闭；hover 打开后外部 `Set(false)` 关闭且不被重开；不传 `PopoverHover` 悬停 400ms 也不打开，但外部 Set(true) 仍正常显示。
+- 新增 `ant/uiux_popover_hover_test.go` 2 个测试（生命周期 + 3 个受控子测试）PASS；`go test ./ant -run 'PopoverHover|Popover'`、完整 `go test ./ant -count=1` PASS；1556 张逐示例 golden 无变化；`tools/docsite` 示例覆盖检查 PASS（新增 Option 由 PopoverDemo 覆盖）。
+- 边界：默认仍为纯受控（与 antd 默认 hover 的差异在 godoc 说明，本轮选择兼容优先）；`PopoverHover` 固定 100/100ms，未提供自定义 delay Option；`Popconfirm` 未加 hover Trigger（antd Popconfirm 默认 click，现状已归档于 §270）；未测真实屏幕 DPI/触摸/嵌套滚动；整体 goal active。
+
+## 283. Round 259 最终验证、基线与后续（2026-12-28）
+
+- 全量 `go test ./... -count=1 -timeout 480s`：**全部通过**（ant 28.463s、ant-mobile 50.336s、samples 60.422s、samples/mobile 7.845s、gallery 11.689s、gallery-mobile 2.882s、habit-mobile 22.187s、docs/tutorial 76.516s、tools/docsite 32.587s、tools/pages 15.452s，其余包均 ok）。最终修复 `ant/uiux_button_loading_motion_test.go` 的 3 处未检查 `Click` 错误与 2 处 De Morgan 风格条件后复跑：`go test ./ant -run 'ButtonLoading|PopoverHover'` PASS；完整 ant/ant-mobile 包测试在全量中再次通过。
+- 静态与门禁：`gofmt -l ant ant-mobile internal samples gallery tools` 空；`go vet ./...` 无输出；`go run ./internal/check` 通过；`git diff --check` 无输出；`golangci-lint run ./...` **0 issues**；`go run ./tools/tokens -out tokens -check` 6 个文件最新；`go test ./tools/docsite -run 'TestSamplesCoverExportedAPI|TestDocsStatsUpToDate'` PASS。构造数/控件页/示例片段数不变（147 / 105 / 389）。
+- API 基线：`api/ant.txt` 新增兼容导出 `ButtonLoadingSignal`、`PopoverHover`；`api/ant-mobile.txt` 新增兼容导出 `TabsForceRender`、`TabsDestroyOnClose`、`CapsuleTabsForceRender`、`CapsuleTabsDestroyOnClose`；重新生成后不带 `-w` 的 apidiff 对两包均**无输出**（无 Incompatible）；`api/internal.txt` 未动。没有删除/改签名/破坏既有默认行为。
+- 视觉基线：逐示例 `TestControlScreenshots` 1556 张保持通过，本轮 **0 张 golden 变化**；移动端 16 张固定 golden 不变；`gallery`/`gallery-mobile` 测试通过。Gallery Swiper 指示点修复仅在运行时交互态，不改变静态截图；Button loading 示例改用运行时信号但静态首帧与基线一致；Popover 示例增加 opt-in hover 但静态/点击截图一致；Tabs 示例仅补 nil Option 覆盖，默认行为/布局不变。
+- 子智能体与 Lead 分工：`fix-button-loading-motion`（§278）、`fix-mobile-tabs-persist`（§279）、`fix-toast-replace`（§280）、`fix-swiper-drag-autoplay`（§281）在互不重叠文件实现并各自补回归；Lead 完成桌面 `PopoverHover`（§282）、示例/API 覆盖、基线重生、golden/全仓集成、门禁与文档。全部子智能体已 inactive，临时 probe 文件已清理（工作区仅保留 5 个正式新测试文件）；无未跟踪临时文件。
+- 拆分提交（每任务一提交，最终推送 `origin/main`）：Button 运行时 loading；Tabs 面板保活/构造选项；Toast 同 key 原地替换；Swiper 拖动暂停与示例指示点；Popover 可选悬停；API 基线；本台账文档。
+- 仍保留 backlog（整体 goal active）：Tree 展开/收起子树高度 200ms（需 MyGo TreeBase/List 支持）、Tooltip 离开 100ms（上游 tipState 边界）、Notification 共享容器 600ms+200ms（需重构列表容器）、ContextMenu 箭头去描边（§273 边界）、Popconfirm 可选 hover trigger、PageView/Swiper 过冲与真实触摸手势、Tabs 富标题与 JumboTabs 保活、ant-mobile 未映射 API（Form rules、DatePicker min/max/precision、List.Item 富内容、Picker 回调/按钮文案、Switch 异步等）；未完成真实读屏/触屏/高对比/RTL 全量人工验收。整体目标继续保持 active。
