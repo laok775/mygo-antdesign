@@ -518,8 +518,8 @@ func TestUIUXMobileSliderPairHardClampAndProgramSet(t *testing.T) {
 		t.Fatalf("程序 Set 越界不应改写/回调: %v/%v changes=%d after=%d", lo.Get(), hi.Get(), changes, after)
 	}
 	info := sliderPairInfo(t, tt, "范围")
-	if info[0].Now != 120 || info[1].Now != 80 {
-		t.Fatalf("读屏 Now 应读各自信号原值: %+v", info)
+	if info[0].Now != 100 || info[1].Now != 80 {
+		t.Fatalf("读屏 Now 应跟随各自夹取后的显示值: %+v", info)
 	}
 	if !nearPairX(float64(info[0].Bounds.X+16), pairPoint(root, 1.0).X) {
 		t.Fatalf("越界低柄应显示在 100%%（夹到 hi）: %+v", info[0].Bounds)

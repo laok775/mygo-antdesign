@@ -737,7 +737,10 @@ func SliderIcon(svg string) SliderOption {
 // 双柄区间滑块用 SliderPair（两个 *ui.Signal[float64]）；SliderRange 只是
 // 取值区间 Option，不是双柄入口。未传 SliderIcon（或传空/非法 SVG）且沿用
 // 旧选项时行为与整图保持旧默认；默认/无 marks 路径仍由 ui.SliderBase 承担
-// 输入，marks 路径为本地自绘交互（含键盘扩展与 PageUp/PageDown）。
+// 输入，marks 路径为本地自绘交互（含键盘扩展与 PageUp/PageDown）。RTL 下
+// marks 路径镜像物理坐标（lo 在右；填充/刻度/marks/thumb/气泡/命中一致），
+// 指针与方向键仍按镜像后的值语义，Now 仍为数值；无 marks 路径沿用
+// ui.SliderBase 的原生 RTL。
 func Slider(value *ui.Signal[float64], opts ...SliderOption) ui.Element {
 	if value == nil {
 		panic("antmobile.Slider: value signal must not be nil")
@@ -791,6 +794,14 @@ func Slider(value *ui.Signal[float64], opts ...SliderOption) ui.Element {
 			}
 		}
 	}
+	// displayValue is the value the marks thumb shows: the user signal clamped
+	// to [lo,hi]. It is shared by the thumb position, ticks/marks activation,
+	// the popover text and Range's Now, so a program Set outside the range keeps
+	// aria-valuenow inside [aria-valuemin,aria-valuemax] without rewriting the
+	// user signal. The plain (no marks) path keeps its old raw display.
+	displayValue := func(v float64) float64 {
+		return sliderClamp(v, lo, hi)
+	}
 	var el ui.Element
 	if len(marks) > 0 {
 		// 有有效 marks 时自建滑块交互：上游 getValueByPosition 以 pointList
@@ -804,7 +815,9 @@ func Slider(value *ui.Signal[float64], opts ...SliderOption) ui.Element {
 		el = ui.Box().
 			Focusable().
 			Role(ui.RoleSlider).
-			Range(lo, hi, value).
+			Range(lo, hi, func() float64 {
+				return displayValue(value.Get())
+			}).
 			DragAxis(s.Horizontal)
 		if cfg.step > 0 {
 			el = el.Step(cfg.step)
@@ -909,15 +922,37 @@ func Slider(value *ui.Signal[float64], opts ...SliderOption) ui.Element {
 		}
 		trackY := r.Y + 5 + 8
 		const trackH = float32(3)
+		shown := value.Peek()
+		if len(marks) > 0 {
+			shown = displayValue(shown)
+		}
 		f := float32(0)
 		if hi > lo {
-			f = float32(math.Max(0, math.Min(1, (value.Peek()-lo)/(hi-lo))))
+			f = float32(math.Max(0, math.Min(1, (shown-lo)/(hi-lo))))
 		}
+		// Right to left the value axis is mirrored: the minimum sits at the
+		// right. f stays the value fraction; pos is where it is painted.
+		rtl := ui.Current().Direction() == ui.RightToLeft
+		mirror := func(vpos float32) float32 {
+			if rtl {
+				return 1 - vpos
+			}
+			return vpos
+		}
+		pos := mirror(f)
 		track := ui.Rect{X: x0, Y: trackY, W: w, H: trackH}
 		p.Fill(track, tok.FillContent, 3)
-		fillW := w * f
+		from := float32(0)
+		if rtl {
+			from = 1
+		}
+		loPos, hiPos := from, pos
+		if loPos > hiPos {
+			loPos, hiPos = hiPos, loPos
+		}
+		fillW := w * (hiPos - loPos)
 		if fillW > 0 {
-			fill := ui.Rect{X: x0, Y: trackY, W: fillW, H: trackH}
+			fill := ui.Rect{X: x0 + w*loPos, Y: trackY, W: fillW, H: trackH}
 			p.Fill(fill, fillColor, 3)
 			if cfg.disabled {
 				p.Fill(fill, pureWhite.Alpha(0.6), 3)
@@ -925,10 +960,10 @@ func Slider(value *ui.Signal[float64], opts ...SliderOption) ui.Element {
 		}
 		// 刻度点：7×7 圆点中心与3px轨道中线对齐（antd-mobile ticks top:-2/margin-left:-3）。
 		for _, t := range ticks {
-			tcx := x0 + w*t.pos
+			tcx := x0 + w*mirror(t.pos)
 			tr := ui.Rect{X: tcx - 3.5, Y: trackY + trackH/2 - 3.5, W: 7, H: 7}
 			tc := tok.FillContent
-			active := t.value <= value.Peek()
+			active := t.value <= shown
 			if active {
 				tc = fillColor
 			}
@@ -948,9 +983,9 @@ func Slider(value *ui.Signal[float64], opts ...SliderOption) ui.Element {
 				if line == nil {
 					continue
 				}
-				mx := clampFinite(x0+w*m.pos-line.Width/2, x0, x0+w-line.Width)
+				mx := clampFinite(x0+w*mirror(m.pos)-line.Width/2, x0, x0+w-line.Width)
 				mc := tok.Text
-				if m.value <= value.Peek() {
+				if m.value <= shown {
 					mc = fillColor
 				}
 				if cfg.disabled {
@@ -959,7 +994,7 @@ func Slider(value *ui.Signal[float64], opts ...SliderOption) ui.Element {
 				p.Text(line, mx, markY, mc)
 			}
 		}
-		cx := x0 + w*f
+		cx := x0 + w*pos
 		cy := trackY + trackH/2
 		thumb := ui.Rect{X: cx - 14, Y: cy - 14, W: 28, H: 28}
 		shadowAlpha := float32(0.12)
@@ -990,9 +1025,9 @@ func Slider(value *ui.Signal[float64], opts ...SliderOption) ui.Element {
 		// 8px 箭头向下指向 thumb（同上游 Popover placement=top、offset 12、
 		// mode=dark、arrow-size 8）。纯绘制，不改布局/命中。
 		if cfg.popover && (cfg.residentPopover || (pressing && !cfg.disabled)) {
-			text := formatStepper(value.Peek())
+			text := formatStepper(shown)
 			if cfg.popoverFormat != nil {
-				text = cfg.popoverFormat(value.Peek())
+				text = cfg.popoverFormat(shown)
 			}
 			padX, padY := dip12, dip8
 			innerLimit := r.W - 2*padX
@@ -1015,7 +1050,7 @@ func Slider(value *ui.Signal[float64], opts ...SliderOption) ui.Element {
 				bubbleW = r.W
 			}
 			bubbleH := textH + 2*padY
-			fc := clampFinite(f, 0, 1)
+			fc := clampFinite(pos, 0, 1)
 			anchorX := x0 + w*fc
 			bubbleX := clampFinite(anchorX-bubbleW/2, r.X, r.X+r.W-bubbleW)
 			bubbleY := cy - 14 - dip12 - bubbleH
@@ -1103,8 +1138,10 @@ func Slider(value *ui.Signal[float64], opts ...SliderOption) ui.Element {
 //   - 程序 Set 不吸附、不改写/交换另一信号、不触发 OnChange/OnAfterChange：
 //     两信号原样保留（可越界或交叉）。显示时每个柄各自夹到 [lo,hi]，填充
 //     区间、ticks/marks 激活区间取两柄显示值排序后的 min..max，几何始终
-//     合法；读屏 Range(lo,hi,sig) 的 Now 读各自信号原值。非法/退化区间
-//     （hi<=lo 或非有限边界）不绘制区间填充、两柄画在左端，交互写入夹到 lo。
+//     合法；读屏 Range(lo,hi,fn) 的 Now 读该柄夹取后的显示值（与 thumb 位置
+//     和气泡一致，落在 [lo,hi]），不写用户信号、不触发回调。非法/退化区间
+//     （hi<=lo 或非有限边界）不绘制区间填充、两柄画在最小端（LTR 左端 /
+//     RTL 右端），交互写入夹到 lo。
 //   - low==high 时两柄视觉重合：高柄后绘制在上层。按下命中重合区域（两柄
 //     的 32×29 命中盒都含按下点且中心相同；命中盒宽 32、等于控件全高 29、
 //     含 28×28 可见圆）时先不写值，按首次移动方向解锁：
@@ -1133,9 +1170,10 @@ func Slider(value *ui.Signal[float64], opts ...SliderOption) ui.Element {
 // 键盘与读屏（本地扩展；上游 slider.js 没有键盘 handler）：
 //   - 根节点不带 Role/Focusable；两个 thumb 各自是独立的 RoleSlider 节点
 //     （未禁用时 Focusable；禁用时 Disabled 且不 Focusable，Tab 与 Focus()
-//     都不进入），Range(lo,hi,ownSignal)、Step（step>0 时；marks 存在时仍只
+//     都不进入），Range(lo,hi,displayNow)、Step（step>0 时；marks 存在时仍只
 //     作为读屏 Step 与 Page 大步长基准）、同一个 SliderAriaLabel（未传时不
-//     命名，同 Slider）；Tab 顺序稳定为低柄→高柄，Now 各自跟随各自信号原值。
+//     命名，同 Slider）；Tab 顺序稳定为低柄→高柄，Now 各自跟随该柄夹取后的
+//     显示值（程序 Set 越界/交叉时也随显示实时更新）。
 //   - 只有当前聚焦的柄响应键盘，作用于该柄且夹到自己的允许范围：←/↓ 减、
 //     →/↑ 加、PageDown/PageUp 减/加 SliderBase 同样的大步长（区间 1/10，step>0
 //     对齐 step，step<=0 用区间 1/10）、Home 到本柄下界（低柄 lo，高柄=低柄值）、
@@ -1155,6 +1193,11 @@ func Slider(value *ui.Signal[float64], opts ...SliderOption) ui.Element {
 //     两个 thumb 各画 28×28 白圆、阴影与图标（默认三竖条或 SliderIcon 自定义
 //     SVG 16×16 居中），禁用时填充/激活刻度叠白 0.6、图标 0.4、阴影 0.06；
 //     拖动时只重绘不改布局（子命中节点为绝对定位，不影响高度/宽度）。
+//     RTL 下物理轴镜像（lo 在右）：填充起止、ticks/marks 的 x、thumb 圆、
+//     气泡锚点、thumb 元素 Left（AccessInfo.Bounds）与 hitThumb 共用同一
+//     镜像物理比例；指针/键盘输入仍按值语义镜像（物理右→减），Now/Min/Max
+//     数值、Step、Role 与 Tab 顺序（低→高）不变，重合柄拖动方向亦按 RTL
+//     镜像（物理右→低柄）。
 //   - 气泡逐柄：非 resident 时只给当前按下/拖动柄画气泡，文本取该柄显示值
 //     （钳制后）并经 PopoverFormat；位置随该柄中心并夹在控件内、画在其上方
 //     12px+箭头。resident 时两柄都常驻画各自气泡（上游每个 Thumb 都渲染
@@ -1230,20 +1273,38 @@ func SliderPair(low, high *ui.Signal[float64], opts ...SliderOption) ui.Element 
 
 	sigs := [2]*ui.Signal[float64]{low, high}
 	var root, lowEl, highEl ui.Element
-	// dv is a thumb's displayed value: its own signal clamped to [lo,hi], with
-	// no snapping and no rewriting of either signal. df is its fraction.
-	dv := func(k int) float64 {
+	// display is a thumb's displayed value: its own signal clamped to [lo,hi],
+	// with no snapping and no rewriting of either signal. It is shared by the
+	// thumb position, the popover and the accessible Range Now, so ARIA always
+	// reads what that thumb actually shows (program Set may leave the raw signal
+	// out of range or crossed). dv is the drawing name; df is its fraction.
+	display := func(k int) float64 {
 		if !validRange {
 			return lo
 		}
 		return sliderClamp(sigs[k].Peek(), lo, hi)
 	}
+	dv := display
 	df := func(k int) float32 {
 		if !validRange {
 			return 0
 		}
-		return sliderFrac(sigs[k].Peek(), lo, hi)
+		return sliderFrac(display(k), lo, hi)
 	}
+	// rtl reports the live layout direction (read on each use so a window
+	// direction change repaints and re-runs the thumb style binding).
+	rtl := func() bool { return ui.Current().Direction() == ui.RightToLeft }
+	// mirror maps a value fraction (0=lo, 1=hi) to a physical fraction from the
+	// left; RTL mirrors it so the minimum sits at the right.
+	mirror := func(f float32) float32 {
+		if rtl() {
+			return 1 - f
+		}
+		return f
+	}
+	// pos is thumb k's physical fraction from the left: shared by the thumb
+	// style (Left / AccessInfo.Bounds), hitThumb, drawing and the bubble anchor.
+	pos := func(k int) float32 { return mirror(df(k)) }
 	// boundsFor gives the allowed range of thumb k for user interaction: the
 	// full range with the other thumb's displayed value as the hard stop.
 	boundsFor := func(k int) (float64, float64) {
@@ -1313,7 +1374,7 @@ func SliderPair(low, high *ui.Signal[float64], opts ...SliderOption) ui.Element 
 			w = 0
 		}
 		cy := dip29 / 2
-		cx0, cx1 := dip14+w*df(0), dip14+w*df(1)
+		cx0, cx1 := dip14+w*pos(0), dip14+w*pos(1)
 		h0 := math.Abs(float64(lx-cx0)) <= float64(dip16) && math.Abs(float64(ly-cy)) <= float64(cy)
 		h1 := math.Abs(float64(lx-cx1)) <= float64(dip16) && math.Abs(float64(ly-cy)) <= float64(cy)
 		switch {
@@ -1389,7 +1450,13 @@ func SliderPair(low, high *ui.Signal[float64], opts ...SliderOption) ui.Element 
 				if lx == pressX {
 					return
 				}
-				if lx > pressX {
+				moveRight := lx > pressX
+				if ui.Current().Direction() == ui.RightToLeft {
+					// RTL: physical right decreases the value, so it drags the
+					// low thumb (the reverse of LTR's physical right -> high).
+					moveRight = !moveRight
+				}
+				if moveRight {
 					dragging = 1
 				} else {
 					dragging = 0
@@ -1515,17 +1582,25 @@ func SliderPair(low, high *ui.Signal[float64], opts ...SliderOption) ui.Element 
 					s.Dynamic(func() s.Attr {
 						// Read both through Get so the style follows either
 						// signal moving (the other thumb's value changes the
-						// display only when crossed/clamped, but it is cheap).
-						lv, hv := low.Get(), high.Get()
-						_, _ = lv, hv
-						own := low.Peek()
-						if kk == 1 {
-							own = high.Peek()
-						}
-						return s.Left(s.Percent(sliderFrac(sliderClamp(own, lo, hi), lo, hi) * 100))
+						// display only when crossed/clamped, but it is cheap),
+						// and pos reads the live direction so RTL mirrors the
+						// thumb (and its accessible bounds) to the right-hand
+						// minimum. It is the same physical fraction as drawing.
+						low.Get()
+						high.Get()
+						return s.Left(s.Percent(pos(kk) * 100))
 					}),
 				)
-				thumb.Role(ui.RoleSlider).Range(lo, hi, sigs[kk])
+				// Now follows the displayed clamp, not the raw user signal:
+				// MyGo's Range accepts a derived func() float64; reading both
+				// signals through Get subscribes it to either signal, and its
+				// binding only updates access props (no signal write, no
+				// OnChange/OnAfterChange, no layout or repaint change).
+				thumb.Role(ui.RoleSlider).Range(lo, hi, func() float64 {
+					low.Get()
+					high.Get()
+					return display(kk)
+				})
 				// A disabled thumb must not advertise itself as focusable:
 				// MyGo computes the accessible Focusable state from the node's
 				// own flag, while Disabled alone only inherits the disabled
@@ -1564,7 +1639,7 @@ func SliderPair(low, high *ui.Signal[float64], opts ...SliderOption) ui.Element 
 		trackY := r.Y + 5 + 8
 		const trackH = float32(3)
 		d0, d1 := dv(0), dv(1)
-		f0, f1 := df(0), df(1)
+		f0, f1 := pos(0), pos(1)
 		fl, fh := f0, f1
 		if fl > fh {
 			fl, fh = fh, fl
@@ -1584,7 +1659,7 @@ func SliderPair(low, high *ui.Signal[float64], opts ...SliderOption) ui.Element 
 			}
 		}
 		for _, t := range ticks {
-			tcx := x0 + w*t.pos
+			tcx := x0 + w*mirror(t.pos)
 			tr := ui.Rect{X: tcx - 3.5, Y: trackY + trackH/2 - 3.5, W: 7, H: 7}
 			tc := tok.FillContent
 			active := validRange && t.value >= activeLo && t.value <= activeHi
@@ -1604,7 +1679,7 @@ func SliderPair(low, high *ui.Signal[float64], opts ...SliderOption) ui.Element 
 				if line == nil {
 					continue
 				}
-				mx := clampFinite(x0+w*m.pos-line.Width/2, x0, x0+w-line.Width)
+				mx := clampFinite(x0+w*mirror(m.pos)-line.Width/2, x0, x0+w-line.Width)
 				mc := tok.Text
 				if validRange && m.value >= activeLo && m.value <= activeHi {
 					mc = fillColor
