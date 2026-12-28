@@ -438,7 +438,7 @@ func SelectDemo() {
 		// OnChange 里读取信号即是新值：这里用轻提示给出反馈。
 		ant.Select(city, []string{"北京", "上海", "广州", "深圳"}, ant.OnChange(func() {
 			ant.Message("已选择 " + city.Get())
-		}))
+		}), ant.SelectDisabledOptions(nil))
 		ant.Combobox(cmd, []string{"重启服务", "重启网关", "重启集群"},
 			ant.Placeholder("输入或选择命令"), ant.OnChange(func() {
 				ant.Message("命令：" + cmd.Get())
@@ -958,7 +958,7 @@ func SelectOfDemo() {
 	sel := ui.NewSignal(test)
 	col.Children(func() {
 		ant.SelectOf(sel, []ant.SelectItem[env]{
-			{Label: "开发", Value: dev},
+			{Label: "开发", Value: dev, Disabled: false},
 			{Label: "测试", Value: test},
 			{Label: "生产", Value: prod},
 		}, ant.OnChange(func() { ant.Message("切换到" + names[sel.Get()] + "环境") }))

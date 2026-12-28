@@ -441,7 +441,7 @@ func SidebarDemo() {
 					ant.SidebarItem("sent", "已发送")
 					ant.SidebarItem("draft", "草稿箱")
 				})
-			})
+			}, ant.SidebarInlineCollapsed(nil), ant.SidebarCollapsedWidth(20))
 		})
 	})
 	ui.Dynamic(func() {

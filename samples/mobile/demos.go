@@ -312,9 +312,9 @@ func DatePickerDemo() {
 			antmobile.DatePicker(day, antmobile.DatePickerTitle("选择日期"),
 				antmobile.DatePickerConfirmText("确定"), antmobile.DatePickerCancelText("取消"),
 				antmobile.DatePickerOnConfirm(nil), antmobile.DatePickerOnCancel(nil), antmobile.DatePickerOnChange(nil),
-				antmobile.DatePickerRenderLabel(nil),
+				antmobile.DatePickerRenderLabel(nil), antmobile.DatePickerFilter(nil),
 				antmobile.DatePickerOnClose(func() { open.Set(false) }))
-		}, antmobile.PopupPositionOf(antmobile.PopupBottom))
+		}, antmobile.PopupPositionOf(antmobile.PopupBottom), antmobile.PopupDestroyOnClose(true))
 		ui.Text("加载状态：DatePickerLoading(true)").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 		antmobile.DatePicker(day, antmobile.DatePickerTitle("加载中的日期"), antmobile.DatePickerLoading(true))
 	})

@@ -393,7 +393,9 @@ func UploadStatusDemo() {
 		{Name: "已完成.pdf", Path: "/tmp/done.pdf"},
 	}, slices.Equal)
 	col.Children(func() {
-		ant.Upload(files)
+		ant.Upload(files,
+			ant.UploadOnPreview(nil), ant.UploadOnDownload(nil),
+			ant.UploadShowPreviewIcon(false), ant.UploadShowDownloadIcon(false))
 	})
 }
 

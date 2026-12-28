@@ -574,6 +574,7 @@ func TabsDemo() {
 		antmobile.Tabs(cur, []string{"全部", "待付款", "已完成", "已取消"},
 			antmobile.TabsDisabled([]bool{false, false, true, false}),
 			antmobile.TabsStretch(true),
+			antmobile.TabsDirection(antmobile.TabsDirectionLTR),
 			antmobile.TabsAutoScroll(true),
 			antmobile.TabsOnChange(func(index int) {}),
 			antmobile.TabsTitleContent(nil),
