@@ -1,6 +1,7 @@
 package ant
 
 import (
+	"math"
 	"sync"
 
 	s "github.com/egoist/mygo/style"
@@ -13,12 +14,71 @@ import (
 type SidebarOption func(*sidebarConfig)
 
 type sidebarConfig struct {
-	width float32 // 主题单位数
+	width          float32 // 主题单位数
+	collapsed      *ui.Signal[bool]
+	collapsedWidth float32 // 主题单位数
 }
 
 // SidebarWidth 侧栏宽度（主题单位数，默认 48；随密度缩放）。
 func SidebarWidth(units float32) SidebarOption {
 	return func(c *sidebarConfig) { c.width = units }
+}
+
+const (
+	sidebarDefaultWidth          float32 = 48
+	sidebarDefaultCollapsedWidth float32 = 20
+)
+
+// SidebarCollapsedWidth 折叠态（inlineCollapsed）宽度，主题单位数：默认 20
+// （标准密度 80px、紧凑密度 60px），随密度缩放；展开态仍由 SidebarWidth
+// 控制（默认 48，即标准密度 192px）。<= 0、NaN 或 Inf 回退默认值 20。
+// 折叠宽度应至少容下居中图标（标准密度建议 >= 8 units，约 32px）；过窄时
+// 根容器裁切，图标无法完整显示。折叠宽度大于展开宽度时仍按设置值动画。
+func SidebarCollapsedWidth(units float32) SidebarOption {
+	return func(c *sidebarConfig) { c.collapsedWidth = units }
+}
+
+// SidebarInlineCollapsed 以受控信号切换侧栏的 inlineCollapsed 图标栏形态
+// （对应 antd Menu inlineCollapsed / Sider collapsed）：false 为展开的完整
+// 侧栏，true 为只显示图标（无图标条目显示标签首字）的窄栏。nil 等价展开。
+// 信号可在运行时 false ↔ true 切换，宽度、条目内边距、图标尺寸与标签显隐
+// 随之平滑过渡；ReduceMotion（Preferences.ReduceMotion）时立即到位。
+//
+// 这是受控状态：Sidebar 不内建切换按钮，由应用自己的按钮写信号。折叠态
+// 保留条目的 RoleMenuItem、Label / AccessNamed、选中、键盘、焦点与点击选中
+// 语义；完整文字标签不作为可见文本绘制、不占宽（仅保留条目无障碍名称）。
+// 折叠态悬停 /
+// 键盘聚焦图标会显示右侧标签 Tooltip（展开态不显示）。可折叠 SidebarSection
+// 的标题在折叠态隐藏，其子项展开为无缩进的居中图标项（不受分区开合状态
+// 影响，避免子项不可达）；分区自身展开信号与内部状态保留，回到展开态后
+// 仍按原状态显示。建议折叠模式为 SidebarItem 配 SidebarIcon / SidebarSVGIcon。
+//
+//	navCollapsed := ui.NewSignal(false)
+//	ant.Sidebar(selected, func() {
+//	    ant.SidebarItem("inbox", "收件箱", ant.SidebarIcon(ant.Mail))
+//	}, ant.SidebarInlineCollapsed(navCollapsed))
+func SidebarInlineCollapsed(collapsed *ui.Signal[bool]) SidebarOption {
+	return func(c *sidebarConfig) { c.collapsed = collapsed }
+}
+
+// sidebarCollapsedWidthOrDefault 让 SidebarCollapsedWidth 的无效输入回到默认值。
+func sidebarCollapsedWidthOrDefault(units float32) float32 {
+	if units <= 0 || math.IsNaN(float64(units)) || math.IsInf(float64(units), 0) {
+		return sidebarDefaultCollapsedWidth
+	}
+	return units
+}
+
+// sidebarMix 在展开与折叠的两个度量之间按折叠进度 p（0..1）取值；两端直接
+// 返回目标值，保证停稳后的几何与旧默认展开/目标折叠宽度逐像素一致。
+func sidebarMix(expanded, collapsed, p float32) float32 {
+	switch {
+	case p <= 0:
+		return expanded
+	case p >= 1:
+		return collapsed
+	}
+	return expanded + (collapsed-expanded)*p
 }
 
 // sidebarSel 栈：Sidebar 构建期间记录当前 selected 信号，SidebarItem 据此
@@ -60,21 +120,54 @@ func sidebarSelPop() {
 // 局部主题时请用 ant.Sub。
 func Sidebar(selected *ui.Signal[string], fn func(), opts ...SidebarOption) ui.Element {
 	c := ui.Current()
-	cfg := &sidebarConfig{width: 48}
+	cfg := &sidebarConfig{width: sidebarDefaultWidth, collapsedWidth: sidebarDefaultCollapsedWidth}
 	for _, o := range opts {
 		if o != nil {
 			o(cfg)
 		}
 	}
+	collapsedWidth := sidebarCollapsedWidthOrDefault(cfg.collapsedWidth)
+	collapsed := cfg.collapsed
 	t := ui.Untrack(c.Theme)
+	// 折叠进度：0 展开、1 折叠。antd Menu inlineCollapsed 的 padding 是
+	// 300ms+0.1s easeInOut、标签 opacity 300ms、图标 font-size 200ms
+	// easeOut，Sider 宽度 200ms；本组件把它们统一成一条 300ms motionEaseInOut
+	// 的 ui.Animated，同步驱动根宽、条目内边距 / 间距 / 图标字号，避免不同
+	// 属性错拍时文字溢出。ReduceMotion 时 Animated 自动直达目标；未配置
+	// 信号时不建 Animated，旧默认路径保持原样。
+	var collapse *ui.Animated
+	if collapsed != nil {
+		start := float32(0)
+		if collapsed.Peek() {
+			start = 1
+		}
+		collapse = ui.NewAnimated(start, internal.MotionSlow())
+		last := collapsed.Peek()
+		ui.Watch(collapsed.Get, func(on, _ bool) {
+			if on == last {
+				return
+			}
+			last = on
+			if on {
+				collapse.Set(1)
+			} else {
+				collapse.Set(0)
+			}
+		})
+	}
 	sidebarSelPush(selected)
 	defer sidebarSelPop()
-	sidebarDepthPushState(sidebarIndent{})
+	sidebarDepthPushState(sidebarBuildState{
+		collapsed: collapsed, collapsedWidth: collapsedWidth, collapse: collapse,
+	})
 	defer sidebarDepthPop()
 	// 侧栏选中信号与嵌套深度随局部主题作用域传下去：ui.Show / ui.Dynamic
 	// 延迟构建的 SidebarItem / SidebarSection 仍能找回所在侧栏。
 	scope := childScopeTheme(t, func(sc *buildScope) {
-		sc.side = &sidebarScope{selected: selected}
+		sc.side = &sidebarScope{
+			selected: selected, collapsed: collapsed,
+			collapsedWidth: collapsedWidth, collapse: collapse,
+		}
 	})
 	col := scopeThemed(scope).Style(
 		s.Height(s.Fill),
@@ -85,6 +178,18 @@ func Sidebar(selected *ui.Signal[string], fn func(), opts ...SidebarOption) ui.E
 		s.BorderColor(internal.SplitColor(t)),
 		s.Background(s.Transparent),
 	).Role(ui.RoleMenu).FocusGroup(ui.Vertical)
+	if collapsed != nil {
+		col.Style(
+			// 根宽随折叠进度在既有展开宽度与折叠宽度之间过渡。
+			s.Width(func() float32 {
+				return sidebarMix(t.Space(cfg.width), t.Space(collapsedWidth), collapse.Get())
+			}),
+			// 折叠或过渡期间裁切条目，避免文字在窄栏外溢出；停稳后的展开
+			// 态恢复默认 Overflow，旧默认像素不变。
+			s.When(func() bool { return collapsed.Get() || !collapse.Settled() },
+				s.Of(s.Overflow(s.Clip))),
+		)
+	}
 	col.Children(fn)
 	return col
 }
@@ -100,18 +205,29 @@ type sidebarIndent struct {
 // sidebarScope 是通过局部主题作用域继承的侧栏上下文：当前侧栏的选中信号与
 // 条目所在的分区缩进状态。
 type sidebarScope struct {
-	selected *ui.Signal[string]
-	indent   sidebarIndent
+	selected       *ui.Signal[string]
+	indent         sidebarIndent
+	collapsed      *ui.Signal[bool]
+	collapsedWidth float32
+	collapse       *ui.Animated
+}
+
+// sidebarBuildState 是构建期栈（同步子树）记录的侧栏上下文：缩进 + 折叠状态。
+type sidebarBuildState struct {
+	indent         sidebarIndent
+	collapsed      *ui.Signal[bool]
+	collapsedWidth float32
+	collapse       *ui.Animated
 }
 
 // sidebarDepth 栈：SidebarSection 构建期间记录缩进状态，条目据此缩进。它是同步构建期间的
 // 后备路径；ui.Show / ui.Dynamic 延迟重建走 buildScope 的 side。
 var sidebarDepth struct {
 	mu     sync.Mutex
-	levels []sidebarIndent
+	levels []sidebarBuildState
 }
 
-func sidebarDepthPushState(st sidebarIndent) {
+func sidebarDepthPushState(st sidebarBuildState) {
 	sidebarDepth.mu.Lock()
 	sidebarDepth.levels = append(sidebarDepth.levels, st)
 	sidebarDepth.mu.Unlock()
@@ -123,18 +239,18 @@ func sidebarDepthPop() {
 	sidebarDepth.mu.Unlock()
 }
 
-func sidebarDepthCurrentState() sidebarIndent {
+func sidebarDepthCurrentState() sidebarBuildState {
 	sidebarDepth.mu.Lock()
 	defer sidebarDepth.mu.Unlock()
 	if n := len(sidebarDepth.levels); n > 0 {
 		return sidebarDepth.levels[n-1]
 	}
-	return sidebarIndent{}
+	return sidebarBuildState{}
 }
 
 // sidebarDepthCurrent 保留原有 int 形态（nest 层数），供既有测试与调用方使用。
 func sidebarDepthCurrent() int {
-	return sidebarDepthCurrentState().nest
+	return sidebarDepthCurrentState().indent.nest
 }
 
 // SidebarItemOption 定制 SidebarItem。
@@ -184,11 +300,13 @@ func sidebarItem(id, label string, svg *ui.SVG) ui.Element {
 	c := ui.Current()
 	t := ui.Untrack(c.Theme)
 	sel := sidebarSelPtr()
-	indent := sidebarDepthCurrentState()
+	st := sidebarDepthCurrentState()
+	indent := st.indent
 	if sc := buildScopeOf(t); sc != nil && sc.side != nil {
 		// 优先读随主题继承的侧栏上下文（延迟重建的条目也成立）。
 		sel = sc.side.selected
 		indent = sc.side.indent
+		st.collapsed, st.collapsedWidth, st.collapse = sc.side.collapsed, sc.side.collapsedWidth, sc.side.collapse
 	}
 	padStart, padEnd := t.Space(4), t.Space(4)
 	switch {
@@ -200,18 +318,18 @@ func sidebarItem(id, label string, svg *ui.SVG) ui.Element {
 		// antd inline SubMenu：顶层 16px + 每层 inlineIndent 24px。
 		padStart = t.Space(4 + float32(indent.nest)*6)
 	}
+	gap := internal.Rem(t, 0.71)
+	iconSize := t.FontSize
 	chosen := func() bool {
 		return sel != nil && sel.Get() == id
 	}
 	// 不用 FillWidth：它按父容器全宽解析、Margin 约束不住，选中 / 悬停底色会
 	// 越过右缘 4px 盖住分割线；Sidebar 的条目都在 Column 里，交叉轴默认拉伸，
 	// 宽度自然是「列宽 − 左右外边距」（antd 条目 width: calc(100% - 8px)）。
-	el := ui.ButtonBase().Style(
+	base := []s.Attr{
 		s.Height(internal.ControlHeight(t, Large)),
 		s.Margin(0, t.Space(1)),
-		s.Padding(0, padEnd, 0, padStart),
 		s.Radius(internal.ControlRadius(t, Large)),
-		s.Gap(internal.Rem(t, 0.71)),
 		s.Justify(s.Start),
 		s.Align(s.Center),
 		s.TextColor(s.Palette.Text),
@@ -225,19 +343,112 @@ func sidebarItem(id, label string, svg *ui.SVG) ui.Element {
 			s.TextColor(s.Palette.Accent),
 			s.Hover(s.Background(SelectionBg(t)), s.TextColor(s.Palette.Accent)),
 		)),
-	).Label(label).Role(ui.RoleMenuItem).AccessSelected(chosen)
+	}
+	hasCollapse := st.collapsed != nil && st.collapse != nil
+	// 折叠目标：图标在栏内居中。antd `.ant-menu-inline-collapsed` 条目
+	// paddingInline = calc(50% - collapsedIconSize/2 - itemMarginInline)，
+	// 即图标中心对齐根容器中心；条目左右仍各留 4 主题单位外边距。
+	iconCollapsed := internal.ControlFont(t, Large)
+	padCollapsed := t.Space(st.collapsedWidth)/2 - iconCollapsed/2 - t.Space(1)
+	if padCollapsed < 0 {
+		padCollapsed = 0
+	}
+	if hasCollapse {
+		progress := st.collapse
+		base = append(base,
+			s.Padding(func() s.Edges {
+				p := progress.Get()
+				return s.Pad(0,
+					sidebarMix(padEnd, padCollapsed, p),
+					0,
+					sidebarMix(padStart, padCollapsed, p))
+			}),
+			// antd 折叠态图标与文字间距为 0；展开态仍为 Rem(0.71)≈10px。
+			s.Gap(func() float32 { return sidebarMix(gap, 0, progress.Get()) }),
+		)
+	} else {
+		base = append(base, s.Padding(0, padEnd, 0, padStart), s.Gap(gap))
+	}
+	el := ui.ButtonBase().Style(base...).Label(label).Role(ui.RoleMenuItem).AccessSelected(chosen)
 	el.Children(func() {
 		if svg != nil {
-			ui.Icon(svg).Style(s.Width(t.FontSize), s.Height(t.FontSize))
+			icon := ui.Icon(svg)
+			if hasCollapse {
+				// antd 折叠图标为 collapsedIconSize = fontSizeLG（16px@标准）。
+				progress := st.collapse
+				icon.Style(
+					s.Width(func() float32 { return sidebarMix(iconSize, iconCollapsed, progress.Get()) }),
+					s.Height(func() float32 { return sidebarMix(iconSize, iconCollapsed, progress.Get()) }),
+				)
+			} else {
+				icon.Style(s.Width(t.FontSize), s.Height(t.FontSize))
+			}
+		} else if hasCollapse {
+			// antd Menu 折叠态无图标条目用首字占位（inline-collapsed-noicon，
+			// fontSizeLG 居中）；这里同样显示标签首字，标签完整文字不再绘制。
+			ui.Text(sidebarFirstRune(label)).Style(
+				s.FontSize(iconCollapsed),
+				s.Width(s.Fill),
+				s.TextAlign(s.Center),
+			).Hidden(func() bool { return !st.collapsed.Get() })
 		}
-		ui.Text(label).Style(s.FontSize(t.FontSize), s.SingleLine(true))
+		text := ui.Text(label).Style(s.FontSize(t.FontSize), s.SingleLine(true))
+		if hasCollapse {
+			// 标签视觉隐藏且不占宽；无障碍名称仍由 el.Label + RoleMenuItem 提供。
+			// 展开时恢复显示（标签节点始终挂载，不重建子树）。
+			text.Hidden(func() bool { return st.collapsed.Get() })
+		}
 	})
+	if hasCollapse {
+		sidebarCollapsedTooltip(el, t, label, func() bool { return st.collapsed.Get() })
+	}
 	el.OnClick(func() {
 		if sel != nil && sel.Peek() != id {
 			sel.Set(id)
 		}
 	})
 	return el
+}
+
+// sidebarFirstRune 返回标签的首个 Unicode 字符（antd inline-collapsed-noicon
+// 取 title.charAt(0)；按 rune 取避免把多字节字符截成乱码）。
+func sidebarFirstRune(label string) string {
+	for _, r := range label {
+		return string(r)
+	}
+	return ""
+}
+
+// sidebarCollapsedTooltip 给折叠态条目挂上 antd Menu 一样的右侧标签提示
+// （展开态 TooltipBase 文本为空，不显示、不占层）。复用 MyGo TooltipBase：
+// 悬停 100ms（主题 TooltipDelay）或键盘聚焦显示，Esc/离开自动隐藏；气泡
+// 外观与 ant.Tooltip 一致（反色底 + 反色字 + 圆角楔形箭头），方向 right。
+// 仅在配置 SidebarInlineCollapsed 时调用，未配置的旧默认路径不建提示。
+func sidebarCollapsedTooltip(anchor ui.Element, t *ui.Theme, label string, collapsed func() bool) {
+	anchor = anchor.TooltipPlacement(ui.Placement{Side: ui.SideRight, Align: s.Center, Offset: 6})
+	ui.TooltipBase(anchor, func() string {
+		if collapsed() {
+			return label
+		}
+		return ""
+	}, func(tip ui.Element) {
+		bg := internal.InverseFill(t)
+		fg := internal.InverseText(t)
+		tip.Style(
+			s.Padding(t.Space(1.5), t.Space(2)),
+			s.Radius(t.Radius),
+			s.Background(bg),
+			s.MinWidth(t.Space(7)),
+			s.MinHeight(t.Space(8)),
+			ui.Animate(&ui.Transition{Animation: internal.MotionZoomFastIn(), ExitEase: internal.EaseInOutCirc, Pose: true, Opacity: true}),
+			s.Enter(s.Opacity(0), s.Pose(s.Transform{Scale: 0.8})),
+			s.Exit(s.Opacity(0), s.Pose(s.Transform{Scale: 0.8})),
+		)
+		tip.DrawOver(func(p *ui.Painter, r ui.Rect) { drawPanelArrow(p, tip, anchor, r, bg) })
+		tip.Children(func() {
+			ui.Text(label).Style(s.TextColor(fg), s.FontSize(t.FontSize), s.LineHeight(1.5715))
+		})
+	})
 }
 
 // sidebarSelPtr 返回当前构建中侧栏的 selected 信号。
@@ -283,6 +494,12 @@ func SidebarSectionCollapsible() SidebarSectionOption {
 //	})
 //	ant.SidebarSection("导航", func() { ... }, ant.SidebarSectionCollapsible())
 //	ant.SidebarSection("导航", func() { ... }, ant.SidebarSectionOpen(navOpen))
+//
+// 在 SidebarInlineCollapsed 的折叠态下，分区标题（含可折叠分区的箭头）整体
+// 隐藏、不占位也不读屏；子项取消分区缩进，一律作为栏内居中的图标项显示。
+// 可折叠分区在折叠态强制显示其子项（不受当前开合信号影响，避免图标栏里的
+// 条目不可达），但不会改写 open 信号或非受控展开状态；回到展开态后仍按原
+// 开合状态显示 / 动画。折叠态不提供子菜单 hover 弹出。
 func SidebarSection(title string, fn func(), opts ...SidebarSectionOption) ui.Element {
 	c := ui.Current()
 	cfg := &sidebarSectionConfig{}
@@ -292,7 +509,9 @@ func SidebarSection(title string, fn func(), opts ...SidebarSectionOption) ui.El
 		}
 	}
 	t := ui.Untrack(c.Theme)
-	baseIndent, baseSel := sidebarDepthCurrentState(), sidebarSelPtr()
+	st := sidebarDepthCurrentState()
+	baseIndent, baseSel := st.indent, sidebarSelPtr()
+	baseCollapsed, baseUnits, baseProgress := st.collapsed, st.collapsedWidth, st.collapse
 	// 可折叠分区是 antd SubMenu：子项每层 +24px（40/64/…）；不可折叠分区是
 	// antd ItemGroup：子项固定 28px 起、右 16。两者不能共用同一 depth。
 	childIndent := sidebarIndent{group: true}
@@ -302,12 +521,21 @@ func SidebarSection(title string, fn func(), opts ...SidebarSectionOption) ui.El
 	scope := childScopeTheme(t, func(sc *buildScope) {
 		if sc.side != nil {
 			baseIndent, baseSel = sc.side.indent, sc.side.selected
+			baseCollapsed, baseUnits, baseProgress = sc.side.collapsed, sc.side.collapsedWidth, sc.side.collapse
 			if cfg.open != nil || cfg.collapsible {
 				childIndent = sidebarIndent{nest: baseIndent.nest + 1}
 			}
 		}
-		sc.side = &sidebarScope{selected: baseSel, indent: childIndent}
+		sc.side = &sidebarScope{
+			selected: baseSel, indent: childIndent,
+			collapsed: baseCollapsed, collapsedWidth: baseUnits, collapse: baseProgress,
+		}
 	})
+	collapsed := baseCollapsed
+	childState := sidebarBuildState{
+		indent: childIndent, collapsed: baseCollapsed,
+		collapsedWidth: baseUnits, collapse: baseProgress,
+	}
 	col := scopeThemed(scope).Style(s.Width(s.Fill), s.Background(s.Transparent)).Role(ui.RoleGroup)
 	col.Children(func() {
 		open := cfg.open
@@ -317,10 +545,14 @@ func SidebarSection(title string, fn func(), opts ...SidebarSectionOption) ui.El
 		}
 		if open == nil {
 			head := ui.Row().Style(s.Width(s.Fill), s.Padding(t.Space(2), t.Space(4)), s.Align(s.Center))
+			if collapsed != nil {
+				// 折叠态隐藏分区标题文字（不占位、不读屏重复），只保留居中条目。
+				head = head.Hidden(func() bool { return collapsed.Get() })
+			}
 			head.Children(func() {
 				ui.Text(title).Style(s.TextColor(internal.TextTertiary(t)), s.FontSize(t.FontSize), s.LineHeight(bodyLineHeight), s.SingleLine(true))
 			})
-			sidebarDepthPushState(childIndent)
+			sidebarDepthPushState(childState)
 			defer sidebarDepthPop()
 			fn()
 			return
@@ -351,6 +583,9 @@ func SidebarSection(title string, fn func(), opts ...SidebarSectionOption) ui.El
 			ui.Animate(&ui.Transition{Animation: menuColorMotion, Colors: true}),
 			s.Hover(s.Background(internal.FillSecondary(t))),
 		).Label(title).Role(ui.RoleMenuItem).Expanded(isOpen)
+		if collapsed != nil {
+			head = head.Hidden(func() bool { return collapsed.Get() })
+		}
 		head.Children(func() {
 			// 可折叠分区标题（antd SubMenu 标题）取 colorText；仅不可折叠分组才是灰色。
 			ui.Text(title).Style(s.TextColor(s.Palette.Text), s.FontSize(t.FontSize), s.SingleLine(true))
@@ -376,7 +611,7 @@ func SidebarSection(title string, fn func(), opts ...SidebarSectionOption) ui.El
 		// 不受外层裁切影响的内层自然高度。收起过渡结束或 ReduceMotion 时再
 		// 把外层 Hidden，使其退出文本/无障碍树且不接收输入。
 		// 延迟重建的子树另由本 Section 派生的局部主题作用域携带深度。
-		sidebarDepthPushState(childIndent)
+		sidebarDepthPushState(childState)
 		defer sidebarDepthPop()
 		bodyShown := ui.NewSignal(open.Peek())
 		// ready 之前的首帧让内容按 Auto 自然排版：受控初始展开的分区应与
@@ -384,7 +619,15 @@ func SidebarSection(title string, fn func(), opts ...SidebarSectionOption) ui.El
 		// 测得的值直接 Jump（不播过渡），后续用户开合才由 Set 动画。
 		ready := ui.NewSignal(false)
 		motion := internal.MotionMid()
+		collapsedNow := func() bool { return collapsed != nil && collapsed.Get() }
 		var hideTimer func()
+		var inner ui.Element
+		height := ui.NewAnimated(0, motion)
+		body := ui.Column()
+		body.Children(func() {
+			inner = ui.Column().Style(s.Width(s.Fill))
+			inner.Children(fn)
+		})
 		ui.Watch(open.Get, func(on, _ bool) {
 			if on {
 				if hideTimer != nil {
@@ -392,6 +635,16 @@ func SidebarSection(title string, fn func(), opts ...SidebarSectionOption) ui.El
 					hideTimer = nil
 				}
 				bodyShown.Set(true)
+				return
+			}
+			if collapsedNow() {
+				// 折叠态子项始终显示；记录 open 状态但立即落盘 bodyShown，
+				// 这样回到展开态且 open=false 时立刻按旧行为隐藏，不残留子项。
+				if hideTimer != nil {
+					hideTimer()
+					hideTimer = nil
+				}
+				bodyShown.Set(false)
 				return
 			}
 			if !bodyShown.Peek() {
@@ -407,23 +660,43 @@ func SidebarSection(title string, fn func(), opts ...SidebarSectionOption) ui.El
 			}
 			hideTimer = c.After(delay, func() {
 				hideTimer = nil
-				if !open.Peek() {
+				if !open.Peek() && !collapsedNow() {
 					bodyShown.Set(false)
 				}
 			})
 		})
+		if collapsed != nil {
+			ui.Watch(collapsed.Get, func(on, _ bool) {
+				if hideTimer != nil {
+					hideTimer()
+					hideTimer = nil
+				}
+				if on {
+					// 折叠态强制展示分区内容（含原本收起的分区），但不改写 open。
+					if open.Get() {
+						bodyShown.Set(true)
+					} else {
+						bodyShown.Set(false)
+					}
+					return
+				}
+				if open.Get() {
+					bodyShown.Set(true)
+					if !height.Settled() {
+						// 折叠期间程序化改过 open：回到展开态时直接落到完整高度，
+						// 避免以旧动画中途高度开场。
+						height.Jump(inner.Size().Get().Height)
+					}
+				} else {
+					bodyShown.Set(false)
+				}
+			})
+		}
 		ui.OnCleanup(func() {
 			if hideTimer != nil {
 				hideTimer()
 				hideTimer = nil
 			}
-		})
-		var inner ui.Element
-		height := ui.NewAnimated(0, motion)
-		body := ui.Column()
-		body.Children(func() {
-			inner = ui.Column().Style(s.Width(s.Fill))
-			inner.Children(fn)
 		})
 		primed := false
 		wasOpen := open.Peek()
@@ -456,19 +729,19 @@ func SidebarSection(title string, fn func(), opts ...SidebarSectionOption) ui.El
 			s.Overflow(s.Clip),
 			ui.Animate(&ui.Transition{Animation: motion, Opacity: true}),
 			s.Height(func() s.Length {
-				if !ready.Get() {
+				if collapsedNow() || !ready.Get() {
 					return s.Auto
 				}
 				return s.Px(height.Get())
 			}),
 			s.Opacity(func() float32 {
-				if open.Get() {
+				if open.Get() || collapsedNow() {
 					return 1
 				}
 				return 0
 			}),
 		)
-		body.Hidden(func() bool { return !bodyShown.Get() })
+		body.Hidden(func() bool { return !bodyShown.Get() && !collapsedNow() })
 		c.Post(func() {
 			if !open.Peek() {
 				// 初始收起：把0当作已经量好的起点，否则首次展开会被当成
