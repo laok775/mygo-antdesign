@@ -146,11 +146,22 @@ type controlConfig struct {
 	// 的 12 小时制只跟随窗口 Region，不能按控件覆盖）。tm 始终保存 24 小时值。
 	timeUse12Hours bool
 
-	// —— TreeSelect 专属（仅 TreeSelectChecked 读取，其它控件忽略）——
+	// —— TreeSelect 专属（其它控件忽略）——
 	// treeCheckStrictly 父子勾选完全解耦（TreeSelectCheckStrictly，默认 false）：
-	// true 时无半选，checked Set 成员即实际勾选，触发器按树前序显示 Set 全部
-	// 节点；false 时走 Tree 的三态传导，摘要默认 SHOW_CHILD（只显示全选叶子）。
+	// true 时无半选，checked Set 成员即实际勾选，触发器按 TreeSelectShowCheckedStrategy
+	// 过滤 Set 的树内成员后显示；false 时走 Tree 的三态传导，两者摘要默认均为
+	// SHOW_CHILD（只显示全选叶子/被父代表后的结果）。
 	treeCheckStrictly bool
+	// treeSelectStrategy 触发器摘要的勾选策略（TreeSelectShowCheckedStrategy，
+	// 默认/零值/非法值回落 TreeSelectShowChild）。仅 TreeSelectChecked 读取；
+	// 只影响摘要/占位/读屏名/Clear 显隐，不改写 Set 与 OnChange 全集语义。
+	treeSelectStrategy TreeSelectStrategyKind
+	// 以下四项是 TreeSelect 内部 Tree 的外观透传（旧单值 TreeSelect 与
+	// TreeSelectChecked 都读取；默认全关，不传时像素/行为不变）：
+	treeSelectShowLine         bool                           // TreeSelectTreeLine
+	treeSelectBlockNode        bool                           // TreeSelectTreeBlockNode
+	treeSelectDefaultExpandAll bool                           // TreeSelectTreeDefaultExpandAll
+	treeSelectSwitcherIcon     func(expanded bool) ui.Element // TreeSelectTreeSwitcherIcon
 }
 
 // NumberRange 数值类控件的取值区间（antd InputNumber / Slider 的 min / max）。

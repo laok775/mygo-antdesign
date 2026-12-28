@@ -81,6 +81,13 @@ func tscClickClear(t *testing.T, tt *ui.Tester) bool {
 	return true
 }
 
+// tscDoubleClick 用真实 Clicks=2 的按下/释放序列双击点 p（R13-05 补测）。
+func tscDoubleClick(tt *ui.Tester, p ui.Point) {
+	tt.PressButton(p, 0, 2)
+	tt.ReleaseButton(p, 0)
+	tcbReplay(tt)
+}
+
 // tscHasRow 判断浮层里当前是否有该节点的 RoleTreeItem（避免用 HasText，
 // 因为触发器摘要也会显示未展开子节点的 Label）。
 func tscHasRow(tt *ui.Tester, name string) bool {
@@ -219,11 +226,12 @@ func TestUIUXTreeSelectCheckedShowChildPreorder(t *testing.T) {
 	check([]string{"pm", "rd", "op1"}, "前端组, 后端组, 运营一组, 产品部")
 }
 
-// ---- 3. 严格模式摘要：Set 全成员按树前序 --------------------------------
+// ---- 3. 严格模式摘要（默认 SHOW_CHILD；三策略见 strategy_test） ------------
 
 // TestUIUXTreeSelectCheckedStrictSummary 验证 TreeSelectCheckStrictly(true)：
-// 父子不折叠，父 Key 只显示父本身；Set 插入顺序不影响摘要（树前序）；
-// 未知 Key 忽略、空 Label 回退 Key。
+// 默认 SHOW_CHILD 下父未与子同选时父自身保留；Set 插入顺序不影响摘要（树前序）；
+// 未知 Key 忽略、空 Label 回退 Key。父子同选时的 SHOW_CHILD/PARENT/ALL 过滤见
+// uiux_treeselect_strategy_test.go。
 func TestUIUXTreeSelectCheckedStrictSummary(t *testing.T) {
 	set := ui.NewSet("pm", "rd")
 	tt := tscTester(t, set, tcbNodes(), ant.TreeSelectCheckStrictly(true))
@@ -374,6 +382,99 @@ func TestUIUXTreeSelectCheckedRowTitleClickToggles(t *testing.T) {
 	if !tscPopupOpen(tt) {
 		t.Error("Space 切换当前行后浮层不应收起")
 	}
+}
+
+// ---- 5b. 真实双击行（R13-05 补测）：切勾选恰一次、不展开、不关闭、不重复 ---
+
+// TestUIUXTreeSelectCheckedDoubleClickRow 用 Tester.PressButton(..., clicks=2)
+// + ReleaseButton 真正双击行，锁定 §355.2 所称“双击”行为：
+//   - 双击叶子行切勾选恰好一次（不重复 toggle），气泡保持打开；
+//   - 再双击一次取消也恰一次；双击折叠分支只切整支勾选、不误展开、不关闭；
+//   - 双击禁用节点 no-op、无回调、不关气泡。
+func TestUIUXTreeSelectCheckedDoubleClickRow(t *testing.T) {
+	t.Run("leaf-once-and-stays-open", func(t *testing.T) {
+		set := ui.NewSet[string]()
+		fired := 0
+		tt := tscTester(t, set, tcbNodes(), ant.OnChange(func() { fired++ }))
+		defer tt.Close()
+		tscOpen(t, tt)
+
+		tscDoubleClick(tt, tcbRow(t, tt, "产品部").Center())
+		tcbSetEqual(t, set, "pm")
+		if fired != 1 {
+			t.Fatalf("双击叶子后 OnChange=%d，want 1（不能重复 toggle）", fired)
+		}
+		if !tscPopupOpen(tt) {
+			t.Error("双击叶子后浮层不应关闭")
+		}
+		tscAssertSummary(t, tt, "产品部")
+
+		// 第二次真实双击：取消一次，仍未关闭。
+		tscDoubleClick(tt, tcbRow(t, tt, "产品部").Center())
+		tcbSetEqual(t, set)
+		if fired != 2 {
+			t.Errorf("第二次双击叶子后 OnChange=%d，want 2", fired)
+		}
+		if !tscPopupOpen(tt) {
+			t.Error("第二次双击叶子后浮层不应关闭")
+		}
+		tscAssertSummary(t, tt, "选择部门")
+	})
+
+	t.Run("branch-toggles-hidden-descendants-without-expand", func(t *testing.T) {
+		set := ui.NewSet[string]()
+		fired := 0
+		tt := tscTester(t, set, tcbNodes(), ant.OnChange(func() { fired++ }))
+		defer tt.Close()
+		tscOpen(t, tt)
+
+		tscDoubleClick(tt, tcbRow(t, tt, "研发中心").Center())
+		tcbSetEqual(t, set, "rd", "fe", "be")
+		if fired != 1 {
+			t.Errorf("双击折叠分支后 OnChange=%d，want 1", fired)
+		}
+		if !tscPopupOpen(tt) {
+			t.Error("双击折叠分支后浮层不应关闭")
+		}
+		if tscHasRow(tt, "前端组") || tscHasRow(tt, "后端组") {
+			t.Error("双击分支不应展开分支（展开由 switcher/→ 负责）")
+		}
+		tscAssertSummary(t, tt, "前端组, 后端组")
+
+		// 再双击同一分支：取消整支一次，仍不展开、不关闭。
+		tscDoubleClick(tt, tcbRow(t, tt, "研发中心").Center())
+		tcbSetEqual(t, set)
+		if fired != 2 {
+			t.Errorf("第二次双击分支后 OnChange=%d，want 2", fired)
+		}
+		if !tscPopupOpen(tt) {
+			t.Error("第二次双击分支后浮层不应关闭")
+		}
+		if tscHasRow(tt, "前端组") || tscHasRow(tt, "后端组") {
+			t.Error("第二次双击分支后不应展开分支")
+		}
+	})
+
+	t.Run("disabled-node-noop", func(t *testing.T) {
+		set := ui.NewSet[string]()
+		fired := 0
+		tt := tscTester(t, set, tcbDisabledNodes(), ant.OnChange(func() { fired++ }))
+		defer tt.Close()
+		tscOpen(t, tt)
+		rd := tcbRow(t, tt, "研发中心")
+		tcbClickAt(tt, ui.Point{X: rd.X + 12, Y: rd.Y + rd.H/2})
+		uiuxSelSettle(tt)
+		if !tscHasRow(tt, "禁用叶") {
+			t.Fatal("展开 rd 后未显示禁用叶")
+		}
+		tscDoubleClick(tt, tcbRow(t, tt, "禁用叶").Center())
+		if set.PeekLen() != 0 || fired != 0 {
+			t.Errorf("双击禁用节点改了 Set/回调：Set=%v fired=%d", set.PeekKeys(), fired)
+		}
+		if !tscPopupOpen(tt) {
+			t.Error("双击禁用节点不应关闭浮层")
+		}
+	})
 }
 
 // ---- 6. 复选框只切勾选：不改当前行高亮、不展开、不收起 ----------------------

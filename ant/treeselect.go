@@ -22,7 +22,10 @@ import (
 //
 // 状态绑定为 *ui.Signal[string]（节点 Key）。共享选项 Size / Disabled / OnChange /
 // Placeholder / AllowClear / AriaLabel / Invalid（含 Warning）可用；Loading /
-// OnClick 不生效。
+// OnClick 不生效。TreeSelectTreeLine / TreeSelectTreeBlockNode /
+// TreeSelectTreeDefaultExpandAll / TreeSelectTreeSwitcherIcon 透传给浮层内的 Tree
+// （默认关，不传时外观/行为不变）；TreeSelectShowCheckedStrategy 与
+// TreeSelectCheckStrictly 只用于可勾选入口 TreeSelectChecked，旧单值入口忽略。
 //
 // 与 antd TreeSelect 一致：点击分支/叶子的标题行即选中并收起浮层（父分支也可
 // 选）；点击节点前的展开箭头（switcher）只展开 / 折叠、不选中、不收起。键盘：
@@ -39,8 +42,9 @@ func TreeSelect(selected *ui.Signal[string], nodes []TreeNode, opts ...ControlOp
 	// treeSel 是浮层里的高亮 / 键盘当前行；只有点击行或 Enter/双击才提交到
 	// selected。方向键只移动高亮（Maintain treeSel），Esc/收起时还原。
 	treeSel := ui.NewSignal(selected.Peek())
-	// 逐节点展开集合（控件自管，跨浮层开关保留展开进度）。
-	expanded := ui.NewSet[string]()
+	// 逐节点展开集合（控件自管，跨浮层开关保留展开进度）。TreeDefaultExpandAll
+	// 只在此初始化全部有子节点的 key；之后的用户折叠/开关都保持该集合内容。
+	expanded := treeSelectExpandedSet(cfg, nodes)
 	suppress := ""
 	// keyNav 标记“接下来 40ms 内的 treeSel 变化来自树上的按键（↑↓/Home/End 或
 	// typeahead）”：键盘只移动高亮，等 Enter（treeOnActivate）或鼠标点击才提交。
@@ -174,13 +178,15 @@ func TreeSelect(selected *ui.Signal[string], nodes []TreeNode, opts ...ControlOp
 				s.MaxHeight(t.Space(38)),
 				s.Overflow(s.Scroll),
 			).Children(func() {
-				tree := Tree(nodes,
+				treeOpts := []TreeOption{
 					TreeSelected(treeSel),
 					TreeExpanded(expanded),
 					treeSize(cfg.controlSize()),
 					// Enter / 双击（ui.TreeBase 的 OnActivate）提交当前高亮行并收起。
 					treeOnActivate(commit),
-				)
+				}
+				treeOpts = append(treeOpts, treeSelectTreeAppearance(cfg)...)
+				tree := Tree(nodes, treeOpts...)
 				// 树上任何按键先打上 keyNav 标记（先于 TreeBase List 自己的按键处理），
 				// 这样 ↑↓/Home/End/typeahead 改 treeSel 时不会被误当成鼠标点击提交。
 				tree.OnKey(func(k ui.KeyEvent) bool {
@@ -238,12 +244,138 @@ func findTreeNode(nodes []TreeNode, key string) (TreeNode, bool) {
 	return TreeNode{}, false
 }
 
+// TreeSelectStrategyKind 是 TreeSelectChecked 触发器摘要的勾选回显策略
+// （antd TreeSelect 的 showCheckedStrategy）。零值、空串与非法值一律回落
+// TreeSelectShowChild（默认）。
+type TreeSelectStrategyKind string
+
+const (
+	// TreeSelectShowChild 默认策略（SHOW_CHILD）：摘要只保留“全选叶子”的代表。
+	// 一个已选父节点若有子节点被选中、且所有未禁用子节点都已全选（或子节点本身
+	// 被禁用），则摘要隐藏该父节点、只显示其全选后代；普通父全选时显示全部叶子，
+	// 半选父不显示。显式已选、被禁用且没有任何已选子项的分支保留自身 Label。
+	TreeSelectShowChild TreeSelectStrategyKind = "SHOW_CHILD"
+	// TreeSelectShowParent 只保留被选中父分支代表的节点（SHOW_PARENT）：子节点
+	// 的父 Key 也在过滤视图中、并且父与子都未被 Disabled 时隐藏该子；禁用父或
+	// 禁用子保留自身。半选父本身不在过滤视图中，因此只显示被选中的叶子。
+	TreeSelectShowParent TreeSelectStrategyKind = "SHOW_PARENT"
+	// TreeSelectShowAll 原样显示过滤视图中的全部已选节点（SHOW_ALL）：非严格模式
+	// 为全选叶子 + 完全选中的父分支；严格模式为 Set 的全部树内成员。
+	TreeSelectShowAll TreeSelectStrategyKind = "SHOW_ALL"
+)
+
+// TreeSelectShowCheckedStrategy 设置 TreeSelectChecked 的勾选回显策略
+// （antd TreeSelect 的 showCheckedStrategy）；默认 TreeSelectShowChild，传零值、
+// 空串或未知策略同样回落 TreeSelectShowChild。
+//
+// 策略只影响触发器摘要，以及由摘要派生的显示状态：Placeholder（过滤后没有可显示
+// 项时）、读屏名/AriaLabel、AllowClear 清除按钮显隐（有可显示摘要才显示清除）。
+// 它不改写 checked Set，不改变 OnChange 的“无参数、调用方读 Set 全集”契约，
+// 也不改变 Tree 内的勾选/半选/传导和展开状态。过滤后若摘要为空即使 Set 非空，
+// 触发器显示 Placeholder、不提供清除入口；只要显示清除，点击仍清空整个 Set 并
+// 恰调用一次 OnChange。
+//
+// 严格（TreeSelectCheckStrictly(true)）与非严格模式都套用同一策略：
+//   - TreeSelectShowChild：按上游 SHOW_CHILD 规则隐藏被全选父代表的父节点
+//     （至少一个子被选中，且全部子节点都已选中或被禁用，即未禁用子全选）；
+//     父下有未选子时保留父。
+//   - TreeSelectShowParent：父在过滤视图中且父子都未被 TreeNode.Disabled 时隐藏
+//     子；禁用父/禁用子保留自身。严格模式下父子同时被 Set 选中即可被父代表。
+//   - TreeSelectShowAll：不过滤，显示过滤视图中的全部已选节点。
+//
+// 非严格模式先按 Tree 的三态规范化（全选叶子 + 完全选中父；半选父不入选），
+// 严格模式过滤视图就是 Set 的树内成员。TreeNode.Disabled 规则如各策略所述。
+// 未知 Key 先按 TreeChecked 既有规则忽略（不参与任何策略）；空 Label 回退 Key，
+// Key/Label 都空则跳过；输出固定树前序、以 ", " 连接。
+//
+// 仅 TreeSelectChecked 读取；旧单值 TreeSelect 与其它控件忽略本选项。与上游
+// 差异：上游 SHOW_CHILD/SHOW_PARENT 对无实体的 Key 保留原样，本地统一忽略未知
+// Key；本地 Set 是 Tree 规范全集，上游回调/显示可能给过滤后 keys。
+func TreeSelectShowCheckedStrategy(k TreeSelectStrategyKind) ControlOption {
+	k = treeSelectStrategyOf(k)
+	return func(c *controlConfig) { c.treeSelectStrategy = k }
+}
+
+// TreeSelectTreeLine 在 TreeSelect / TreeSelectChecked 浮层内开启 TreeShowLine
+// （antd TreeSelect 的 treeLine，默认关）：按当前可见行绘制缩进竖线、叶子短线
+// 与分支 ± 方框；不增加无障碍节点，RTL 镜像。仅浮层树受影响，触发器外观不变；
+// 不传时旧像素/行为不变。旧单值 TreeSelect 与 TreeSelectChecked 都支持。
+func TreeSelectTreeLine() ControlOption {
+	return func(c *controlConfig) { c.treeSelectShowLine = true }
+}
+
+// TreeSelectTreeBlockNode 在 TreeSelect / TreeSelectChecked 浮层内开启
+// TreeBlockNode（antd Tree 的 blockNode，默认关）：标题胶囊/悬停/选中/焦点底
+// 填满标题起点到行尾（RTL 镜像），文本不足时单行省略；switcher、复选框和行点击
+// 语义不变。不传时旧像素/行为不变。旧单值 TreeSelect 与 TreeSelectChecked 都支持。
+func TreeSelectTreeBlockNode() ControlOption {
+	return func(c *controlConfig) { c.treeSelectBlockNode = true }
+}
+
+// TreeSelectTreeDefaultExpandAll 让 TreeSelect / TreeSelectChecked 的内部树在
+// 控件构建时默认展开全部有子节点的分支（对应 TreeDefaultExpandAll，默认关）。
+// 只把控件内部展开集合初始化为全部分支 Key；之后用户手动折叠/展开的结果保持，
+// 浮层关闭再打开、程序写 Set 都不会重置它。重建整个控件会重新按本选项初始化；
+// 本地 TreeSelect 不暴露逐节点 Expanded 选项。旧单值 TreeSelect 与
+// TreeSelectChecked 都支持；不传时初始仍全部折叠（旧行为）。
+func TreeSelectTreeDefaultExpandAll() ControlOption {
+	return func(c *controlConfig) { c.treeSelectDefaultExpandAll = true }
+}
+
+// TreeSelectTreeSwitcherIcon 为 TreeSelect / TreeSelectChecked 浮层内的分支节点
+// 替换默认展开/折叠图标视觉（对应 TreeSwitcherIcon，默认 nil）。fn 收到分支当前
+// 是否展开，展开状态变化时重新调用；叶子不调用并保留原占位。fn 为 nil 或返回
+// 零值 ui.Element 时回落当前默认视觉（箭头或 TreeSelectTreeLine 的 ± 方框）。
+// 自定义视觉不自动旋转、不强制尺寸，请传纯视觉节点；含自身命中块的节点会先截获
+// 指针、可能挡住 switcher 的展开切换。switcher 命中区、只展开不勾选、展开集合、
+// 键盘与无障碍语义不变。旧单值 TreeSelect 与 TreeSelectChecked 都支持。
+func TreeSelectTreeSwitcherIcon(fn func(expanded bool) ui.Element) ControlOption {
+	return func(c *controlConfig) { c.treeSelectSwitcherIcon = fn }
+}
+
+// treeSelectStrategyOf 归一化策略：零值、空串与未知值回落 TreeSelectShowChild。
+func treeSelectStrategyOf(k TreeSelectStrategyKind) TreeSelectStrategyKind {
+	switch k {
+	case TreeSelectShowParent, TreeSelectShowAll:
+		return k
+	default:
+		return TreeSelectShowChild
+	}
+}
+
+// treeSelectExpandedSet 返回控件自持的初始展开集合：TreeSelectTreeDefaultExpandAll
+// 开启时包含全部有子节点的节点 Key，否则为空。之后用户操作直接改该集合。
+func treeSelectExpandedSet(cfg *controlConfig, nodes []TreeNode) *ui.Set[string] {
+	if cfg.treeSelectDefaultExpandAll {
+		return ui.NewSet(treeBranchKeys(nodes, treeSelectNodeKey)...)
+	}
+	return ui.NewSet[string]()
+}
+
+// treeSelectTreeAppearance 把 TreeSelect 外观透传选项映射为内部 TreeOption。
+// 默认全关时返回 nil，Tree 的调用参数与旧版逐项一致。
+func treeSelectTreeAppearance(cfg *controlConfig) []TreeOption {
+	var opts []TreeOption
+	if cfg.treeSelectShowLine {
+		opts = append(opts, TreeShowLine())
+	}
+	if cfg.treeSelectBlockNode {
+		opts = append(opts, TreeBlockNode())
+	}
+	if cfg.treeSelectSwitcherIcon != nil {
+		opts = append(opts, TreeSwitcherIcon(cfg.treeSelectSwitcherIcon))
+	}
+	return opts
+}
+
 // TreeSelectCheckStrictly 设置 TreeSelectChecked 的父子勾选是否完全解耦
 // （antd TreeSelect 的 treeCheckStrictly，默认 false）。
 //
 // true 时父子勾选互不传导、不产生半选：checked 集合的成员即实际勾选，勾选/取消
-// 只改当前节点，触发器按树前序显示 Set 中所有存在的已选节点（含父分支）。
-// false 时沿用 Tree 的三态传导（父子全选/半选联动），触发器只显示全选叶子。
+// 只改当前节点；触发器按 TreeSelectShowCheckedStrategy 过滤 Set 的树内成员后
+// 显示（默认 SHOW_CHILD：父子同选时隐藏被全选子项代表的父；SHOW_PARENT 可由父
+// 代表隐藏子；SHOW_ALL 显示全部）。false 时沿用 Tree 的三态传导（父子全选/半选
+// 联动），触发器套用同一策略，默认 SHOW_CHILD 只显示全选叶子。
 // 本选项仅 TreeSelectChecked 读取；旧单值 TreeSelect 与其它控件忽略它。
 func TreeSelectCheckStrictly(b bool) ControlOption {
 	return func(c *controlConfig) { c.treeCheckStrictly = b }
@@ -261,19 +393,27 @@ func TreeSelectCheckStrictly(b bool) ControlOption {
 // （无参数，读取 checked.Peek()/PeekKeys()）；程序写 checked 只刷新界面/摘要，
 // 不触发 OnChange。Set 中不存在于树的未知 Key 被忽略（下次用户写回时剔除）。
 //
-// 触发器摘要对齐上游默认 SHOW_CHILD（非严格模式）：只显示全选叶子的 Label
-// （含完全选中父分支下的叶子），按树前序以 ", " 连接，不显示仅半选或已被叶子
-// 代表的父节点；严格模式显示 Set 中所有已选节点的 Label（树前序，含父分支）。
-// 摘要取节点 Label，Label 为空时回退节点 Key（空 Key 回退 Label），两者都空则
-// 跳过该节点；全部已选节点都没有可显示文字时按无选中显示 Placeholder。未知
-// Key 不显示为原文（与 TreeChecked 忽略未知 Key 一致）。无选中显示 Placeholder。
+// 触发器摘要由 TreeSelectShowCheckedStrategy 决定（默认 TreeSelectShowChild，
+// 零值/未知策略同样回落 SHOW_CHILD）：非严格默认只显示全选叶子的 Label（含完全
+// 选中父分支下的叶子），按树前序以 ", " 连接，不显示仅半选或已被叶子代表的父
+// 节点；SHOW_PARENT 只显示被选中父分支代表的节点；SHOW_ALL 显示规范视图中的
+// 全部已选节点。严格模式 Set 即过滤视图，同一策略照样应用（默认 SHOW_CHILD 会
+// 隐藏被全选子项代表的父；SHOW_ALL 显示全部）；禁用父/禁用子与半选规则见
+// TreeSelectShowCheckedStrategy 的 godoc。摘要取节点 Label，Label 为空回退 Key
+// （空 Key 回退 Label），两者都空跳过；全部节点被过滤或没有可显示文字时按无选中
+// 显示 Placeholder。未知 Key 始终忽略、不参与任何策略（与 TreeChecked 一致）。
 // 文字单行省略、不引入 tag/换行，不增高触发器；旧单值触发器不变。
 //
 // 共享选项 Size / Disabled / OnChange / Placeholder / AllowClear / AriaLabel /
-// Invalid / Warning 生效（Loading / OnClick 不生效，与旧 TreeSelect 一致）；
-// TreeSelectCheckStrictly 仅本入口读取。无选中时 AllowClear 按钮隐藏；有可显示
-// 选中项时显示清除按钮，点击清空 checked 并恰调用一次 OnChange（Set 本来为空
-// 时不清空、不回调）。Disabled(true) 只禁止打开/触发与清除，不清空已有 Set。
+// Invalid / Warning 生效（Loading / OnClick 不生效，与旧 TreeSelect 一致）。
+// TreeSelectCheckStrictly 与 TreeSelectShowCheckedStrategy 仅本入口读取；
+// TreeSelectTreeLine / TreeSelectTreeBlockNode / TreeSelectTreeDefaultExpandAll /
+// TreeSelectTreeSwitcherIcon 透传给内部 Tree（默认全关，不传时像素/行为不变）。
+// 无选中（或策略/空 Label 导致摘要为空）时 AllowClear 按钮隐藏；有可显示选中项
+// 时显示清除按钮，点击清空整个 checked 并恰调用一次 OnChange（Set 本来为空时
+// 不清空、不回调）。策略只影响摘要及其派生的 Placeholder / 读屏名 / Clear 显隐，
+// 不改写 Set、不改 Tree 勾选/半选/传导，也不改变 OnChange 读全集的契约。
+// Disabled(true) 只禁止打开/触发与清除，不清空已有 Set。
 //
 // 浮层复用 Tree 的三态复选框（TreeCheckable / TreeChecked / TreeCheckStrictly /
 // TreeExpanded / TreeSelected / TreeOnCheck），并做 TreeSelect 专属交互：
@@ -290,8 +430,9 @@ func TreeSelectCheckStrictly(b bool) ControlOption {
 //     本库 Space 同样切勾选）。带修饰键的 Space/Enter 不处理。方向键移动当前
 //     行不触发 OnChange；禁用当前行上 Space/Enter 无操作（吞掉）。
 //   - Esc、点击外部、再次点击触发器都会收起浮层，不改 checked、不回调；展开
-//     集合由控件内部持有，跨开关保留（程序 Set 刷新也不重置）；重建整个控件时
-//     内部展开与当前行重新开始（不暴露 Expanded 选项）。
+//     集合由控件内部持有，跨开关保留（程序 Set 刷新也不重置）；
+//     TreeSelectTreeDefaultExpandAll 在构建时把集合初始化为全部分支（用户折叠后
+//     保持）；重建整个控件时内部展开与当前行重新开始（不暴露 Expanded 选项）。
 //
 // 无障碍：触发器是 RolePopUpButton，读屏名为 AriaLabel（显式给出时）否则为
 // 当前摘要 / 占位文字；浮层是 RoleTree + RoleTreeItem，Tab 仍只停在触发器和树
@@ -301,13 +442,13 @@ func TreeSelectCheckStrictly(b bool) ControlOption {
 // Expanded / 焦点；不宣称完整读屏复选语义。
 //
 // 与上游差异：Set 是 Tree 的规范全集（非严格含被叶子代表的父分支），而上游
-// SHOW_CHILD 对外回传/显示过滤后的 keys；本地 OnChange 无参数，调用方读 Set
-// 全集。非严格摘要按上游 SHOW_CHILD 的过滤规则取“全选叶子”；被禁用而无法
-// 带选后代的显式已选分支（没有任何已选子项）保留自身 Label，避免选中后摘要
-// 为空。不提供 search / labelInValue / tags / maxCount / showCheckedStrategy
-// 选项（固定为默认 SHOW_CHILD / 严格全量）、无复选框的 multiple、draggable、
-// loadData、treeTitleRender 等；旧 TreeSelect 的 OnActivate 单值提交语义不用于
-// 本入口。勾选并由 Tree 既有实现承担三态/Disabled/单 mark 绘制与读屏边界。
+// SHOW_CHILD/SHOW_PARENT 对外回传/显示过滤后 keys；本地 OnChange 无参数，调用方
+// 读 Set 全集。策略过滤只作用于摘要，不改写 Set。未知 Key 在所有策略中忽略
+// （上游对无实体 Key 保留原文）；非严格 SHOW_CHILD 对被禁用且无已选子项的显式
+// 已选分支保留自身 Label。不提供 search / labelInValue / tags / maxCount /
+// 无复选框的 multiple、draggable、loadData、treeTitleRender 等；旧 TreeSelect 的
+// OnActivate 单值提交语义不用于本入口。勾选并由 Tree 既有实现承担三态/Disabled/
+// 单 mark 绘制与读屏边界。
 func TreeSelectChecked(checked *ui.Set[string], nodes []TreeNode, opts ...ControlOption) ui.Element {
 	if checked == nil {
 		panic("ant.TreeSelectChecked: checked is nil")
@@ -326,10 +467,11 @@ func TreeSelectChecked(checked *ui.Set[string], nodes []TreeNode, opts ...Contro
 	// 不是对外状态；本入口没有单值 selected 信号。由 Tree 的 listSel 同步写入。
 	treeSel := ui.NewSignal("")
 	// 控件自持展开集，跨浮层开关与程序 Set 刷新保留；不暴露。
-	expanded := ui.NewSet[string]()
+	// TreeSelectTreeDefaultExpandAll 只在构建时初始化全部分支 Key。
+	expanded := treeSelectExpandedSet(cfg, nodes)
 
 	summary := func() string {
-		return treeSelectCheckedSummary(checkInfo, labels, checked, strict)
+		return treeSelectCheckedSummary(checkInfo, labels, checked, strict, cfg.treeSelectStrategy)
 	}
 	// TreeOnCheck 只在用户经复选框、整行点击、Space/Enter（或双击激活）改选后
 	// 调用一次，此时 Tree 已把新集合写回 checked 并必然改变了集合；程序写 Set
@@ -405,7 +547,7 @@ func TreeSelectChecked(checked *ui.Set[string], nodes []TreeNode, opts ...Contro
 				s.MaxHeight(t.Space(38)),
 				s.Overflow(s.Scroll),
 			).Children(func() {
-				Tree(nodes,
+				treeOpts := []TreeOption{
 					TreeCheckable(),
 					TreeChecked(checked),
 					TreeCheckStrictly(strict),
@@ -416,7 +558,9 @@ func TreeSelectChecked(checked *ui.Set[string], nodes []TreeNode, opts ...Contro
 					// 私有：整行/标题点击与 Enter 切勾选且不关闭、不展开、不提交
 					// 单值；复选框与 switcher 的独立命中区保持原语义。
 					treeCheckRowClick(),
-				)
+				}
+				treeOpts = append(treeOpts, treeSelectTreeAppearance(cfg)...)
+				Tree(nodes, treeOpts...)
 			})
 		})
 	})
@@ -452,19 +596,77 @@ func treeSelectNodeLabels(nodes []TreeNode) map[string]string {
 	return labels
 }
 
+// treeSelectStrategyKeys 把过滤视图（非严格：Tree 三态规范视图的全选节点；
+// 严格：Set 的树内成员）按 TreeSelectShowCheckedStrategy 过滤成摘要 Key 列表。
+// keys 已按树前序排列，返回保持该顺序。规则对齐上游 strategyUtil：
+//   - SHOW_ALL：原样（视图中的全部已选节点）；
+//   - SHOW_PARENT：父在视图集合中、且父与当前节点都未 Disabled 时隐藏当前子；
+//     禁用父/禁用子保留自身；
+//   - SHOW_CHILD：节点有子节点、至少一个子在视图集合中，且全部子节点都已选中
+//     或 Disabled 时隐藏该父；被禁用且无已选子项的显式已选分支保留自身。
+//
+// 未知 Key 不在 keys 中（由 TreeChecked 既有规则排除，不参与任何策略）。
+func treeSelectStrategyKeys(info *treeCheckInfo, keys []string, strategy TreeSelectStrategyKind) []string {
+	strategy = treeSelectStrategyOf(strategy)
+	if strategy == TreeSelectShowAll || len(keys) == 0 {
+		return keys
+	}
+	selected := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		selected[k] = true
+	}
+	out := make([]string, 0, len(keys))
+	switch strategy {
+	case TreeSelectShowParent:
+		for _, k := range keys {
+			ent := info.nodes[k]
+			if ent != nil && ent.parent != "" {
+				if pe := info.nodes[ent.parent]; pe != nil && !pe.disabled && !ent.disabled && selected[ent.parent] {
+					continue
+				}
+			}
+			out = append(out, k)
+		}
+	default: // TreeSelectShowChild
+		for _, k := range keys {
+			ent := info.nodes[k]
+			if ent != nil && len(ent.children) > 0 {
+				some, every := false, true
+				for _, ck := range ent.children {
+					ce := info.nodes[ck]
+					disabled := ce != nil && ce.disabled
+					if selected[ck] {
+						some = true
+					}
+					if !disabled && !selected[ck] {
+						every = false
+					}
+				}
+				// 上游 SHOW_CHILD：子项里已有被选中的，且每个子项都已全选或
+				// 禁用（被父分支的选中代表），则摘要省去父分支。
+				if some && every {
+					continue
+				}
+			}
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
 // treeSelectCheckedSummary 生成 TreeSelectChecked 的触发器摘要：
-//   - 非严格（strict=false）：按 Tree 的三态规范化视图，取全选节点中相当于
-//     上游 SHOW_CHILD 过滤后保留的那些——普通情况下即全选叶子（完全选中父分支
-//     下的叶子在视图里也已全选）；父分支的子节点既有全选项且全部（未禁用）子
-//     节点都全选时省去父分支本身。被禁用、没有已选子项的显式已选父分支保留
-//     自身 Label；半选父分支不显示；
-//   - 严格（strict=true）：显示 Set 存在成员的全部节点 Label（树前序），不折叠
-//     父子、不做 SHOW_CHILD 过滤。
+//   - 先按 strict 得到过滤视图的已选 Key：非严格（strict=false）用 Tree 的三态
+//     规范化视图（全选叶子 + 完全选中父；半选父不入选），严格（strict=true）用
+//     Set 的树内成员；
+//   - 再按 TreeSelectShowCheckedStrategy（默认/非法值回落 SHOW_CHILD）过滤：
+//     SHOW_ALL 全部视图成员；SHOW_PARENT 父代表隐藏未禁用子；SHOW_CHILD 全选
+//     父由全选叶子代表，被禁用且无已选子项的显式已选分支保留自身。
 //
 // 顺序固定为树前序；Label 空回退 Key，两者都空跳过。未知 Key 不显示。开头用
 // checked.Len() 订阅整个 Set，使程序写 Set / 用户勾选都即时刷新文字；PeekHas
-// 只读不额外订阅。无任何可显示项时返回 ""（触发器按 Placeholder 渲染）。
-func treeSelectCheckedSummary(info *treeCheckInfo, labels map[string]string, checked *ui.Set[string], strict bool) string {
+// 只读不额外订阅。无任何可显示项时返回 ""（触发器按 Placeholder 渲染，Clear
+// 隐藏）；策略只读 Set，绝不改写它。
+func treeSelectCheckedSummary(info *treeCheckInfo, labels map[string]string, checked *ui.Set[string], strict bool, strategy TreeSelectStrategyKind) string {
 	if checked.Len() == 0 {
 		return ""
 	}
@@ -480,8 +682,9 @@ func treeSelectCheckedSummary(info *treeCheckInfo, labels map[string]string, che
 	} else {
 		view = treeCheckFill(info, raw)
 	}
-	var parts []string
-	add := func(k string) {
+	keys := treeSelectStrategyKeys(info, view.checkedKeys, strategy)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
 		label := labels[k]
 		if label == "" {
 			label = k
@@ -489,37 +692,6 @@ func treeSelectCheckedSummary(info *treeCheckInfo, labels map[string]string, che
 		if label != "" {
 			parts = append(parts, label)
 		}
-	}
-	if strict {
-		for _, k := range view.checkedKeys {
-			add(k)
-		}
-		return strings.Join(parts, ", ")
-	}
-	for _, k := range info.keys {
-		if !view.checked[k] {
-			continue
-		}
-		ent := info.nodes[k]
-		if ent != nil && len(ent.children) > 0 {
-			some, every := false, true
-			for _, ck := range ent.children {
-				ce := info.nodes[ck]
-				disabled := ce != nil && ce.disabled
-				if view.checked[ck] {
-					some = true
-				}
-				if !disabled && !view.checked[ck] {
-					every = false
-				}
-			}
-			// 上游 SHOW_CHILD：子项里已有被选中的，且每个子项都已全选或禁用
-			// （被父分支的选中代表），则摘要省去父分支，只留其全选叶子/后代。
-			if some && every {
-				continue
-			}
-		}
-		add(k)
 	}
 	return strings.Join(parts, ", ")
 }
