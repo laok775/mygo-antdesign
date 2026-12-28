@@ -424,7 +424,7 @@ func TabBarDemo() {
 func SegmentedDemo() {
 	cur := ui.NewSignal(0)
 	ui.Column().Style(s.Gap(12), s.AlignSelf(s.Stretch)).Children(func() {
-		antmobile.Segmented(cur, []string{"日", "周", "月"}, antmobile.SegmentedBlock(true))
+		antmobile.Segmented(cur, []string{"日", "周", "月"}, antmobile.SegmentedBlock(true), antmobile.SegmentedDisabledItems(nil))
 		antmobile.Segmented(ui.NewSignal(1), []string{"禁用甲", "禁用乙"}, antmobile.SegmentedDisabled(true))
 	})
 }

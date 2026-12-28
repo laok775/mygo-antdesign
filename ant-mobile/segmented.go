@@ -22,14 +22,24 @@ import (
 type SegmentedOption func(*segmentedConfig)
 
 type segmentedConfig struct {
-	disabled bool
-	onChange func(index int)
-	block    bool
-	label    string
+	disabled      bool
+	disabledItems []bool
+	onChange      func(index int)
+	block         bool
+	label         string
 }
 
 // SegmentedDisabled 整组禁用。
 func SegmentedDisabled(b bool) SegmentedOption { return func(c *segmentedConfig) { c.disabled = b } }
+
+// SegmentedDisabledItems 逐项禁用（对应 antd-mobile Segmented options[].disabled；
+// 长度不足按 false，超出部分忽略）。与 SegmentedDisabled(true) 取 OR：禁用项
+// 文字用 Weak、ButtonBase 置 Disabled/不淡化、不挂点击与键盘 handler，点击
+// 不改变 selected/不触发 OnChange；既有 ←/→ 循环、Home/End 键盘导航跳过禁用
+// 项，只选择和聚焦可用项。默认 nil 保持旧行为；不改块宽/动画/无障碍 Selected。
+func SegmentedDisabledItems(disabled []bool) SegmentedOption {
+	return func(c *segmentedConfig) { c.disabledItems = disabled }
+}
 
 // SegmentedOnChange 选中变化回调（参数为索引）。
 func SegmentedOnChange(fn func(index int)) SegmentedOption {
@@ -85,6 +95,24 @@ func Segmented(selected *ui.Signal[int], items []string, opts ...SegmentedOption
 	)
 	if cfg.block {
 		root.Style(s.AlignSelf(s.Stretch))
+	}
+	disabledAt := func(i int) bool {
+		if cfg.disabled {
+			return true
+		}
+		return i >= 0 && i < len(cfg.disabledItems) && cfg.disabledItems[i]
+	}
+	// nextEnabled 从 from 沿 dir 循环找下一个可用项；全禁用/含当前
+	// 可用项时最迟回到 from（Home/End 用 -1/n 作起点找首/末可用项）。
+	nextEnabled := func(from, dir int) int {
+		n := len(items)
+		for k := 1; k <= n; k++ {
+			i := ((from+dir*k)%n + n) % n
+			if !disabledAt(i) {
+				return i
+			}
+		}
+		return from
 	}
 	root.Children(func() {
 		group := ui.Row().Style(
@@ -142,7 +170,7 @@ func Segmented(selected *ui.Signal[int], items []string, opts ...SegmentedOption
 						ui.Animate(&ui.Transition{Animation: anim, Colors: true}),
 						s.Dynamic(func() s.Attr {
 							switch {
-							case cfg.disabled:
+							case disabledAt(item):
 								return s.TextColor(tok.Weak)
 							case selected.Get() == item:
 								return s.TextColor(tok.Text)
@@ -152,7 +180,7 @@ func Segmented(selected *ui.Signal[int], items []string, opts ...SegmentedOption
 						}),
 					)
 				})
-				if cfg.disabled {
+				if disabledAt(item) {
 					btn.Disabled(true).DimDisabled(false)
 				} else {
 					btn.OnClick(func() {
@@ -177,13 +205,13 @@ func Segmented(selected *ui.Signal[int], items []string, opts ...SegmentedOption
 						var next int
 						switch k.Key {
 						case ui.KeyLeft:
-							next = (cur - 1 + n) % n
+							next = nextEnabled(cur, -1)
 						case ui.KeyRight:
-							next = (cur + 1) % n
+							next = nextEnabled(cur, 1)
 						case ui.KeyHome:
-							next = 0
+							next = nextEnabled(-1, 1)
 						case ui.KeyEnd:
-							next = n - 1
+							next = nextEnabled(n, -1)
 						default:
 							return false
 						}

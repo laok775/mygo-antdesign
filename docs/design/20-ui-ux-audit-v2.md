@@ -6299,3 +6299,31 @@
 ### 256.4 边界
 
 - 只新增 `TextAreaOnEnterPress(func())` 一个 Option；无 KeyboardEvent/按键码/修饰键参数、无 preventDefault/stopPropagation，回调不能取消默认换行或触发/阻止其它提交；只适用 TextArea（不改 Input/InputOnSubmit/SearchBar）；不暴露 onKeyDown/onKeyUp 通用键盘事件、onCompositionStart/End、TextAreaRef/clear/focus/blur 等。本地用既有 Element.OnKey 观察（挂在 field 上），不改变 MD 组件默认编辑行为；回调在默认编辑前运行，若回调自身改信号/使禁用等与后续默认编辑的交互未测。未覆盖按键 repeat/长按、IME 组合态下 Enter、Shift/Ctrl/Alt/Super 全部组合（仅测无修饰、Shift、Ctrl）、自动换行/普通换行提交区别（MyGo 没有独立提交，Ctrl+Enter 后实际值未作断言）、onEnter 与 OnChange/OnSubmit 同设、Disabled/ReadOnly 组合（只读字段能否聚焦按 Enter 未测）、AutoFocus+Enter、Form/Dialog/Overlay/窗口级键盘、读屏播报/焦点环/动画、动态 Option/重建。未测 Dark/Compact/HighContrast/自定义主题/RTL/RM/DPR、真实窗口/触摸/键盘、窄宽/多行滚动/ShowCount/MaxLength 组合。测试仅 Light300×180、初始空值、输 ab→Enter→c→Shift+Enter→Ctrl+Enter→外部点失焦→再 Enter、nil 整图与换行。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、Dialog actions、其它未移植API等）保留，整体 goal active。
+
+## 257. Round 249：ant-mobile Segmented 补齐逐项禁用（新 Option SegmentedDisabledItems([]bool)；与全局 SegmentedDisabled 取 OR；短列表 false/超长忽略；禁用项 Weak 色/Disabled(true)/DimDisabled(false)/无点击与键盘 handler；←/→ 循环、Home/End 跳过）（2026-12-28，goal round 249）
+
+### 257.1 对照、真实发现
+
+- antd-mobile 5.43.0 `segmented/segmented.d.ts:1,5-15` 复用 rc-segmented 的 `SegmentedLabeledOption`/`SegmentedProps`，`options: (SegmentedRawOption | SegmentedLabeledOption)[]`；`segmented.js` 对带 icon 的 option 保留 `restOption`（去掉 icon/label）并最终交 `RcSegmented` 的 `options: extendedOptions`；package.json 固定 `rc-segmented ~2.4.1`，labeled option 的 `disabled` 由此进入（本审计仅核对 antd-mobile 声明/转发，未拉 rc-segmented 源码或实跑浏览器）。本地 `segmented.go:10-16` 的既有视觉规格注释已声明「禁用项 Weak 色、不响应点击」，但 Round249 前 `segmentedConfig` 只有全局 `disabled bool` 与 `SegmentedDisabled(bool)`，无法指定 items[].disabled；点击/键盘只判整体，`[]string` items 也没有携带逐项 disabled 的入口。相邻 Tabs/CapsuleTabs 已有 `Disabled([]bool)` 与 nextEnabled 跳过禁用项先例。旧审计未检索到 Segmented 逐项禁用边界指针，无需更新旧条目。
+
+### 257.2 实现
+
+- `ant-mobile/segmented.go:24-30` `segmentedConfig` 增 `disabledItems []bool`（:26），保留原全局 `disabled bool`；`:35-42` 新增 `SegmentedDisabledItems(disabled []bool) SegmentedOption`：对应 antd-mobile Segmented options[].disabled，保存传入切片引用（不复制），默认 nil 保持旧行为。`:32-33` 原 `SegmentedDisabled` 不变。
+- `:99-104` `disabledAt(i)` 先判 cfg.disabled，再判 `0 <= i < len(cfg.disabledItems) && cfg.disabledItems[i]`（逻辑 OR）：长度不足按 false，超出项忽略，nil 数组无禁用项。`:107-116` `nextEnabled(from,dir)` 取 `n=len(items)`，沿 dir 从 from 以 `((from+dir*k)%n+n)%n` 循环 k=1..n 找首个 !disabledAt 项，全禁用/找不到时回 from；`from=-1`/`n` 用于找首/末可用项。
+- `:162-164` 各项犹保留 RoleTab/Label/AccessSelected（按 selected 值）；`:171-180` 动态文字色先判 `disabledAt(item)` → `tok.Weak`，其次选中 `tok.Text`、否则 `tok.TextSecondary`，沿用原 300ms 颜色过渡。`:183-184` 禁用项 `btn.Disabled(true).DimDisabled(false)`（不淡化），不挂 OnClick/OnKey；`:186-194` 可用项保留原点击选择/OnChange，`:199-228` 可用项保留原无修饰键键盘 OnKey。`:206-217` ←/→ 调 nextEnabled(cur,±1)，Home 调 nextEnabled(-1,1)，End 调 nextEnabled(n,-1)，循环跳过禁用项；`:218-226` 选中/OnChange 只在选中值变化时触发，并把焦点移到目标项（next != cur）。未改角色/ARIA Selected、thumb 测量/300ms 滑动、block 布局、焦点环或主题/颜色结构。
+- 示例 `samples/mobile/demos_more.go:427` 原 Segmented 调用行尾追加 `SegmentedDisabledItems(nil)`（无新增行/画面变化，覆盖导出）。
+
+### 257.3 实测与验证
+
+- 新正式测试 `ant-mobile/uiux_segmented_disabled_items_test.go:11 TestUIUXMobileSegmentedDisabledItems`。helper `mk`：Light390×140、`SegmentedAriaLabel("周期")`、OnChange 追加索引，Frame×2。
+- 主 Tester：selected=0，items `日/周/月/年`，`SegmentedDisabledItems([]bool{false,true})`（短列表）。`AccessByRole(RoleTab,"日")` 可用且 Selected；`"周"` Disabled；`"月"/"年"`（未给出）可用。Click("周") → selected/OnChange 均不变；Click("月") → 选中2、changes=[2]；Click("日") → 选中0、changes=[2,0]。Focus("日")：Right→跳过周选月2（changes追加2）；Left→回日0；End→年3；年在末尾 Right→循环回日0；完整 changes=[2,0,2,0,3,0]。
+- 边界 Tester：selected=1，items 甲乙丙丁，disabled `{true,false,false,true}`。Focus("乙")；End→跳过末项丁到丙2、changes=[2]；Home→跳过首项甲到乙1、changes=[2,1]；乙 Left 循环跳过禁用甲/丁到丙2、changes=[2,1,2]；丙 Right 跳过丁/甲回乙1、changes=[2,1,2,1]（首次测试误写乙 Left 留在乙，已改为既有循环语义断言）。
+- 整图对比：`SegmentedDisabledItems(nil)` 与未传 bytes.Equal；`SegmentedDisabledItems([]bool{true,true,true,true})` 与 `SegmentedDisabled(true)` bytes.Equal。
+- 新测单独 PASS `0.11s`（包 `12.502s`）；Segmented|Tabs 组合回归中新测 `0.01s`、包 `0.864s` 全过；samples/mobile `2.334s`、完整 ant-mobile `85.606s` 全过；gofmt、`git diff --check`、vet、internal check、golangci-lint 0 issues；apidiff 完整日志 124 行仅 Compatible changes（本轮新增 `SegmentedDisabledItems: added`，另含前轮未入基线项）、无 Incompatible；docsite `23.839s` PASS；golden 桌面1556/移动16 不变、无 r249 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant24.679s、ant-mobile46.034s、samples69.823s、samples/mobile4.928s、docs/tutorial91.278s、habit-mobile16.971s、gallery9.726s、gallery-mobile11.418s、tools/docsite22.598s，其它包均ok）；第二次最终全仓全绿（ant38.716s、ant-mobile57.304s、samples65.220s、samples/mobile11.413s、docs/tutorial91.341s、habit-mobile34.583s、gallery14.495s、gallery-mobile7.265s、tools/docsite49.725s，其它包均ok）。
+
+### 257.4 边界
+
+- 只新增一个逐项数组 Option `SegmentedDisabledItems([]bool)`，仍用 `Segmented(selected *ui.Signal[int], items []string, opts ...SegmentedOption)`；未新增 options 对象的 disabled 函数/原因字符串、label/icon/SegmentedLabeledOption 类型或字符串/对象混合 items；未新增名称相同重载（Go 不能以 params 区分，沿用本库 DisabledItems 命名）。与全局 `SegmentedDisabled(true)` 逻辑 OR，但只测了全局全体禁用与逐项全禁用的整图等价，未单独测全局 true + 混合数组、后传 Option 覆盖次序、显式传空切片等组合；切片不复制，调用方后续原地改数组/重建行为未测。
+- 禁用项实现为 Weak 文字、ButtonBase Disabled(true)/DimDisabled(false)、无点击与键盘 handler，不增加禁用原因提示、tooltip、aria-describedby 或自定义禁用样式；未测 Weak 色对比度、hover/pressed/focus 中间态、动画中间帧、方向键按住 repeat/长按/其他键、空 items、单个可用项、全禁用时 Access/键盘/动画（全禁用只比对整图）。
+- selected 受控信号未被校验或迁移：若 selected 指向禁用项、或运行中把已选项改为禁用，其 thumb/文字/ARIA Selected/Disabled 组合未测，也未实现强制改选。只测从可用项起始的点击和键盘；未测仅键盘能否聚焦禁用项、Tab 顺序、读屏播报、disabled 项能否被 programmatic Focus。
+- 动态修改 disabledItems/selected（未重建）/Option 复用/多实例、深窄宽度与溢出、block 模式、未选中的按压/拖动/滑动、触摸/鼠标真实窗口、键盘全局快捷键/Overlay/Form、RTL/ReduceMotion/DPR、Dark/Compact/HighContrast/自定义主题 token 均未测；未改 Segmented 的其它上游 props（icon、block 之外的自定义样式、禁用的上游 DOM/类名、rc-segmented 行为细节）。测试仅 Light390×140 两个 Tester、Light 全图两两对比，无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、Dialog actions、其它未移植API等）保留，整体 goal active。
