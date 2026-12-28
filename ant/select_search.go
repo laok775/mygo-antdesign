@@ -20,6 +20,10 @@ import (
 //
 // 状态绑定为 *ui.Signal[string]（选中值）；输入框的过滤关键字是控件内部信号
 // （用 ui.NewSignal 自管），通过 ui.Watch 跟随 selected 的程序化改写。
+// 逐项禁用用 SelectDisabledOptions（按 Label 整串精确匹配；nil / 空无变化）：
+// 禁用候选仍保留在过滤结果与原位，用禁用色显示，但不参与高亮、方向键与 Enter /
+// 点击选择，不触发 OnChange；若当前选中值对应禁用项，输入框仍显示该文案，
+// AllowClear 仍可清除。
 // OnChange 只在用户选中不同候选（或清除）时触发。
 func SelectSearch(selected *ui.Signal[string], options []string, opts ...ControlOption) ui.Element {
 	c := ui.Current()
@@ -173,12 +177,27 @@ func SelectSearch(selected *ui.Signal[string], options []string, opts ...Control
 			return out
 		}, func(opt string) string { return opt }, func(opt string) {
 			o := opt
-			item := cb.Item(o).Label(o).Style(
+			disabled := selectLabelDisabled(cfg, o, nil)
+			item := cb.Item(o).Label(o)
+			if disabled {
+				// MyGo ComboboxBase 自动把 Disabled 项排除在 options() 高亮 /
+				// 方向键 / Enter 选择之外，点击也被引擎拦下；这里只补禁用视觉。
+				item.Disabled(true).DimDisabled(false)
+			}
+			item.Style(
 				s.Height(internal.ControlHeight(t, size)),
 				s.Padding(0, t.Space(2)),
 				s.Radius(t.Radius*0.67),
 				s.Align(s.Center),
 				s.Dynamic(func() s.Attr {
+					if disabled {
+						if selected.Get() == o {
+							// antd &-disabled.option-selected：禁用容器底。
+							return s.Background(internal.FillDisabled(t))
+						}
+						// 禁用项不参与 Checked 高亮与 selected 浅底。
+						return s.Attr{}
+					}
 					if selected.Get() == o {
 						// 已选且高亮（ComboboxBase 的 Checked = active，指针悬停 /
 						// 方向键）用 controlItemBgActiveHover。
@@ -192,11 +211,19 @@ func SelectSearch(selected *ui.Signal[string], options []string, opts ...Control
 				}),
 				ui.Animate(&ui.Transition{Animation: selectOptionColorMotion, Colors: true}),
 			)
-			item.Children(func() {
-				ui.Text(o).Style(
-					s.TextColor(s.Palette.Text), s.FontSize(internal.ControlFont(t, size)), s.SingleLine(true),
-				)
-			})
+			if disabled {
+				item.Children(func() {
+					ui.Text(o).Style(
+						s.TextColor(internal.TextDisabled(t)), s.FontSize(internal.ControlFont(t, size)), s.SingleLine(true),
+					)
+				})
+			} else {
+				item.Children(func() {
+					ui.Text(o).Style(
+						s.TextColor(s.Palette.Text), s.FontSize(internal.ControlFont(t, size)), s.SingleLine(true),
+					)
+				})
+			}
 			item.OnClick(func() {
 				if selected.Peek() == o {
 					return

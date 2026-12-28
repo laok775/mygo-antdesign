@@ -49,6 +49,9 @@ type controlConfig struct {
 	// —— 选择类专用 ——
 	invalid  bool
 	maxCount int
+	// disabledOptions 逐项禁用的选项 Label（SelectDisabledOptions）。仅 Select /
+	// SelectGrouped / SelectOf / SelectMulti / SelectSearch 读取；其它控件忽略。
+	disabledOptions []string
 	// marks 滑块的刻度标注（antd Slider marks），键为取值、值为文案。
 	marks map[float64]string
 	// markActive 刻度是否已激活（Slider / RangeSlider 渲染刻度文字前注入；

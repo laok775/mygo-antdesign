@@ -1,6 +1,7 @@
 package ant
 
 import (
+	"slices"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -57,10 +58,57 @@ func selectOptionBackground(t *ui.Theme, selected, active bool, activeBg s.Color
 	return s.Attr{}
 }
 
-// SelectGroup 下拉分组（antd OptGroup）：组标题 + 一组选项。
+// SelectGroup 下拉分组（antd OptGroup）：组标题 + 一组选项 + 可选的本组禁用
+// 标签（antd options[].disabled）。Disabled 按 Label 整串精确匹配（区分大小写），
+// 只作用于本组 Options；同一列表内重复等价一次，未出现在本组 Options 的标签忽略。
+// nil / 空切片不改变画面与行为。全组共用的禁用标签见 SelectDisabledOptions。
 type SelectGroup struct {
-	Label   string
-	Options []string
+	Label    string
+	Options  []string
+	Disabled []string
+}
+
+// SelectDisabledOptions 按 Label 逐项禁用下拉选项（antd options[].disabled）。
+// 作用于 Select / SelectGrouped / SelectOf / SelectMulti / SelectSearch；其它
+// 接收 ControlOption 的控件忽略（与 SelectMultiMaxCount 相同，仅 Select 系列读取）。
+//
+// Label 按整串精确匹配、区分大小写；同一列表里的重复标签等价一次，列表中不存在
+// 的标签被忽略；nil / 空切片无变化。重复传本 Option 以最后一次非空列表为准。
+// SelectGrouped 中它对所有分组生效，SelectGroup.Disabled 只禁用该组内的同名项；
+// SelectOf 另可用 SelectItem.Disabled 按值禁用，两处任一命中即禁用。
+//
+// 禁用项保留在下拉原位与原有尺寸，文字用主题的禁用文字色（选中且禁用时底色
+// 用主题的禁用容器色，对齐 antd option-disabled / option-selected 规则），无
+// hover / active / selected 高亮、无选中字重与主色勾选。点击、Enter / 空格、
+// 方向键、Home / End、type-ahead 均不会选中它，鼠标移入也不会成为 active；
+// 信号不变、不触发 OnChange。整控件 Disabled(true) 优先于逐项禁用；程序写
+// selected 到禁用项仍显示其 Label / 文案，AllowClear 仍可清除。
+func SelectDisabledOptions(labels []string) ControlOption {
+	return func(c *controlConfig) {
+		if len(labels) == 0 {
+			return
+		}
+		// 复制调用方切片，避免其后续改写影响已应用的配置。
+		c.disabledOptions = append([]string(nil), labels...)
+	}
+}
+
+// selectLabelDisabled 报告 Label 是否被 SelectDisabledOptions 或所在分组的
+// Disabled 列表命中；group 为 nil 表示控件没有分组（SelectMulti / SelectSearch）。
+func selectLabelDisabled(cfg *controlConfig, label string, group []string) bool {
+	return slices.Contains(cfg.disabledOptions, label) || slices.Contains(group, label)
+}
+
+// selectAddDisabledLabels 由 SelectOf 追加 SelectItem.Disabled 对应的 Label：
+// 不覆盖调用方经 SelectDisabledOptions 给出的列表，也不改写其切片。
+func selectAddDisabledLabels(labels []string) ControlOption {
+	return func(c *controlConfig) {
+		for _, l := range labels {
+			if !slices.Contains(c.disabledOptions, l) {
+				c.disabledOptions = append(c.disabledOptions, l)
+			}
+		}
+	}
 }
 
 // Select 下拉选择（antd Select）。selected 与 options 由调用方持有；自绘
@@ -74,13 +122,17 @@ type SelectGroup struct {
 // Size / Disabled / OnChange / Placeholder / AllowClear / AriaLabel /
 // Invalid（含 Warning）可用；Loading / OnClick 不生效。多选上限
 // SelectMultiMaxCount 只对 SelectMulti 生效，传给本控件会被忽略。
+// 逐项禁用用 SelectDisabledOptions（nil / 空无变化）；禁用项仍在列表原位、
+// 可被读屏浏览，但不可选，见 SelectDisabledOptions 的完整语义。
 // OnChange 只在用户选择不同值（或清除）时触发；程序写信号用 ui.Watch 跟随。
 func Select(selected *ui.Signal[string], options []string, opts ...ControlOption) ui.Element {
 	return selectCore(selected, []SelectGroup{{Options: options}}, opts...)
 }
 
 // SelectGrouped 带分组标题的下拉（antd 分组选择）。共享选项的生效范围同
-// Select（Loading / OnClick 不生效）。状态绑定为 *ui.Signal[string]。
+// Select（Loading / OnClick 不生效）。逐项禁用可用 SelectDisabledOptions
+// （作用于全部分组）或 SelectGroup.Disabled（只作用于该组）。状态绑定为
+// *ui.Signal[string]。
 func SelectGrouped(selected *ui.Signal[string], groups []SelectGroup, opts ...ControlOption) ui.Element {
 	return selectCore(selected, groups, opts...)
 }
@@ -249,10 +301,43 @@ func selectCore(selected *ui.Signal[string], groups []SelectGroup, opts ...Contr
 				})
 			}
 			for _, opt := range grp.Options {
+				disabled := selectLabelDisabled(cfg, opt, grp.Disabled)
+				item := sel.Item(opt).Label(opt)
+				if disabled {
+					// MyGo SelectBase 自动跳过 Disabled 项的点击、聚焦、方向键 /
+					// Home / End、type-ahead 与悬停高亮；这里只补 antd 的禁用
+					// 视觉：colorTextDisabled 文字、选中且禁用时用
+					// colorBgContainerDisabled 底色（dropdown.js &-disabled），
+					// 不加粗、不出现 selected/active 主色高亮。
+					// KeepFocus：点击禁用项不清掉当前 active / 焦点（MyGo 按下 disabled
+					// 子树的默认行为会把焦点清到 0），之后方向键仍从原 active 继续；
+					// antd 的 rc-select 也保持输入焦点。点击本身仍被 Disabled 拦下。
+					item.Disabled(true).DimDisabled(false).KeepFocus()
+					item.Style(
+						s.Height(internal.ControlHeight(t, size)),
+						s.Padding(0, t.Space(3)),
+						s.Radius(internal.ControlRadius(t, Small)),
+						s.Align(s.Center),
+						s.Dynamic(func() s.Attr {
+							if selected.Get() == opt {
+								return s.Background(internal.FillDisabled(t))
+							}
+							return s.Attr{}
+						}),
+						ui.Animate(&ui.Transition{Animation: selectOptionColorMotion, Colors: true}),
+					)
+					item.Children(func() {
+						ui.Text(opt).Style(
+							s.TextColor(internal.TextDisabled(t)),
+							s.FontSize(internal.ControlFont(t, size)),
+							s.SingleLine(true),
+						)
+					})
+					continue
+				}
 				// 选项高亮 = 焦点（键盘 / 指针悬停），选中 = Checked；
 				// 选中且 active 用 controlItemBgActiveHover（antd dropdown.js
 				// option-selected + option-active），由下面按运行时状态求底色。
-				item := sel.Item(opt).Label(opt)
 				item.Style(
 					s.Height(internal.ControlHeight(t, size)),
 					s.Padding(0, t.Space(3)),
@@ -282,12 +367,18 @@ func selectCore(selected *ui.Signal[string], groups []SelectGroup, opts ...Contr
 	return trigger
 }
 
-// SelectItem 泛型下拉的一个选项（antd options 的 label / value）。
+// SelectItem 泛型下拉的一个选项（antd options 的 label / value / disabled）。
 type SelectItem[T any] struct {
 	// Label 显示文案（选中后触发器上也显示它）。
 	Label string
 	// Value 选中后写回的值。
 	Value T
+	// Disabled 禁用本项（antd option.disabled，尾部新增字段，默认 false 保持
+	// 旧行为）：仍显示 Label 并留在列表原位，但点击 / Enter / 空格 / 方向键 /
+	// Home / End / type-ahead 都不会选中它，鼠标移入也不会成为 active；信号
+	// 不变、不触发 OnChange。若当前值对应此项，触发器仍显示它的 Label，下拉
+	// 项用禁用色且不显示 selected 高亮。程序写 selected 到该值仍可显示 Label。
+	Disabled bool
 }
 
 // SelectOf 泛型下拉选择（antd Select 的 labelInValue / {label, value}）：
@@ -302,14 +393,23 @@ type SelectItem[T any] struct {
 //
 // 状态绑定为 *ui.Signal[T]；选项按 Label 显示、按 Value 回写。同一 Label 不得
 // 出现两次（选中态按 Label 回查）；程序写 selected 时触发器文案随之同步。
+// 逐项禁用用 SelectItem.Disabled（尾部字段，默认 false 保持旧行为）或
+// SelectDisabledOptions（按 Label，两者任一命中即禁用）；禁用项仍保留在 Label /
+// Value 映射里，所以程序写 selected 到禁用项仍会显示其 Label，清除仍把泛型值
+// 归零（AllowClear / 清空逻辑不变）；用户无法选中禁用项，syncFn 不会由用户操作
+// 写回禁用值。
 func SelectOf[T comparable](selected *ui.Signal[T], items []SelectItem[T], opts ...ControlOption) ui.Element {
 	labels := make([]string, 0, len(items))
+	disabledLabels := make([]string, 0, len(items))
 	byLabel := make(map[string]T, len(items))
 	labelOf := make(map[T]string, len(items))
 	for _, it := range items {
 		labels = append(labels, it.Label)
 		byLabel[it.Label] = it.Value
 		labelOf[it.Value] = it.Label
+		if it.Disabled {
+			disabledLabels = append(disabledLabels, it.Label)
+		}
 	}
 	cur := labelOf[selected.Peek()]
 	curSig := ui.NewSignal(cur)
@@ -335,5 +435,10 @@ func SelectOf[T comparable](selected *ui.Signal[T], items []SelectItem[T], opts 
 			}
 		}
 	})
+	if len(disabledLabels) > 0 {
+		// SelectItem.Disabled 的标签追加到 SelectDisabledOptions 列表；在
+		// selectCore 里与调用方给出的禁用标签同样按 Label 渲染 / 交互。
+		opts = append(opts, selectAddDisabledLabels(disabledLabels))
+	}
 	return Select(curSig, labels, opts...)
 }

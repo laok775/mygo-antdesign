@@ -19,7 +19,13 @@ import (
 // 配 slices.Equal 创建）。共享选项 Size / Disabled / OnChange / Placeholder /
 // AllowClear / AriaLabel / Invalid（含 Warning）可用；Loading / OnClick 不生效。
 // 专属选项 SelectMultiMaxCount 限定最多可选几项：达到上限后未选中的选项被禁用，
-// 已选中的仍可取消。OnChange 只在用户增删选项或清除时触发。
+// 已选中的仍可取消。逐项禁用用 SelectDisabledOptions（按 Label 整串精确匹配；
+// nil / 空无变化）。显式禁用始终优先于多选上限：被 SelectDisabledOptions 命中
+// 的项无论是否已选、是否达到上限都不可切换，已选项的标签不显示移除按钮；
+// SelectMultiMaxCount 只禁用达到上限后尚未选中的项（显式禁用项同样不可选），
+// 不豁免显式禁用项，已选中的非显式禁用项仍可点选取消或用标签 × 移除，
+// AllowClear 仍清空全部已选。OnChange 只在用户增删选项或清除（值真的改变）时
+// 触发。
 func SelectMulti(selected *ui.Signal[[]string], options []string, opts ...ControlOption) ui.Element {
 	c := ui.Current()
 	cfg := &controlConfig{}
@@ -147,24 +153,29 @@ func SelectMulti(selected *ui.Signal[[]string], options []string, opts ...Contro
 							}), s.FontSize(tagFont),
 							s.PaddingStart(t.Space(1)), s.SingleLine(true),
 						)
-						x := ui.ButtonBase().Style(
-							s.Width(t.Space(3.5)), s.Height(t.Space(3.5)), s.Radius(t.Space(1.75)),
-							s.Align(s.Center), s.Justify(s.Center),
-							s.TextColor(internal.TextTertiary(t)),
-							s.Hover(s.TextColor(s.Palette.Text)),
-						).Label(sprintf(loc().RemoveTagFormat, tag))
-						x.Children(func() {
-							Icon(Close, IconSizeDIP(t.Space(2)))
-						})
-						x.OnClick(func() {
-							if cfg.disabled {
-								return
-							}
-							selected.Update(func(xs []string) []string {
-								return slices.DeleteFunc(xs, func(s string) bool { return s == tag })
+						if cfg.disabled || !selectLabelDisabled(cfg, tag, nil) {
+							// antd 多个选择器：closable = !disabled && !itemDisabled。
+							// 显式禁用项的标签不显示移除按钮（整控件 Disabled 的旧
+							// 观感保持原样，优先于逐项禁用）；AllowClear 仍可清空全部。
+							x := ui.ButtonBase().Style(
+								s.Width(t.Space(3.5)), s.Height(t.Space(3.5)), s.Radius(t.Space(1.75)),
+								s.Align(s.Center), s.Justify(s.Center),
+								s.TextColor(internal.TextTertiary(t)),
+								s.Hover(s.TextColor(s.Palette.Text)),
+							).Label(sprintf(loc().RemoveTagFormat, tag))
+							x.Children(func() {
+								Icon(Close, IconSizeDIP(t.Space(2)))
 							})
-							trigger.SetChanged()
-						})
+							x.OnClick(func() {
+								if cfg.disabled {
+									return
+								}
+								selected.Update(func(xs []string) []string {
+									return slices.DeleteFunc(xs, func(s string) bool { return s == tag })
+								})
+								trigger.SetChanged()
+							})
+						}
 					})
 				}
 			})
@@ -217,6 +228,7 @@ func SelectMulti(selected *ui.Signal[[]string], options []string, opts ...Contro
 		box.Children(func() {
 			for _, opt := range options {
 				o := opt
+				explicitDisabled := selectLabelDisabled(cfg, o, nil)
 				// disabledFor 上限后未选中的项（已选中的仍可取消）；antd disabled option 的
 				// 文字用 colorTextDisabled（dropdown.js &-option-disabled），从「看起来
 				// 仍可选」改为灰显。原先 .DimDisabled(false) 且没改文字色 → 视觉不可辨。
@@ -236,25 +248,38 @@ func SelectMulti(selected *ui.Signal[[]string], options []string, opts ...Contro
 					// 悬停）；选中且 active（Focused）用 controlItemBgActiveHover
 					// #bae0ff。字重 600 与右侧 CheckOutlined 由下面的 children 给出。
 					s.Dynamic(func() s.Attr {
+						if explicitDisabled {
+							if slices.Contains(selected.Get(), o) {
+								// antd &-disabled.option-selected：禁用容器底
+								// colorBgContainerDisabled，不用 selected 蓝底。
+								return s.Background(internal.FillDisabled(t))
+							}
+							return s.Attr{}
+						}
 						return selectOptionBackground(t, slices.Contains(selected.Get(), o), item.Focused(), t.SurfaceHover)
 					}),
 					ui.Animate(&ui.Transition{Animation: selectOptionColorMotion, Colors: true}),
 				)
-				if cfg.maxCount > 0 {
+				switch {
+				case explicitDisabled:
+					// 显式禁用无论是否已选、是否达到上限都不可切换；关闭自动淡化。
+					// KeepFocus 同单选：点击禁用项不丢掉当前 active / 焦点。
+					item.Disabled(true).DimDisabled(false).KeepFocus()
+				case cfg.maxCount > 0:
 					// 达到上限后禁用未选项（已选项仍可取消）；关闭自动淡化以保持与 v1 相同观感。
 					item.Disabled(disabledFor).DimDisabled(false)
 				}
 				item.Children(func() {
 					ui.Text(o).Style(
 						s.TextColor(func() s.Color {
-							if disabledFor() {
+							if explicitDisabled || disabledFor() {
 								return internal.TextDisabled(t)
 							}
 							return s.Palette.Text
 						}),
 						s.FontSize(internal.ControlFont(t, size)), s.SingleLine(true), s.Grow(1),
 						s.Dynamic(func() s.Attr {
-							if slices.Contains(selected.Get(), o) {
+							if slices.Contains(selected.Get(), o) && !explicitDisabled {
 								return s.FontWeight(s.Semibold) // antd optionSelectedFontWeight 600
 							}
 							return s.Attr{}
@@ -263,9 +288,16 @@ func SelectMulti(selected *ui.Signal[[]string], options []string, opts ...Contro
 					// antd 6.7.2 multiple：选中项右侧显示 CheckOutlined（默认
 					// menuItemSelectedIcon），颜色 colorPrimary；未选项没有复选框。
 					ui.Dynamic(func() {
-						if slices.Contains(selected.Get(), o) {
-							Icon(Check, IconSizeDIP(t.Space(3)), IconColor(s.Palette.Accent))
+						if !slices.Contains(selected.Get(), o) {
+							return
 						}
+						if explicitDisabled {
+							// rc-select 对禁用且选中的项照样渲染勾选图标，但 antd
+							// 样式仅给 selected:not(disabled) 主色；此处用禁用文字色。
+							Icon(Check, IconSizeDIP(t.Space(3)), IconColor(internal.TextDisabled(t)))
+							return
+						}
+						Icon(Check, IconSizeDIP(t.Space(3)), IconColor(s.Palette.Accent))
 					})
 				})
 			}
