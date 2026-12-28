@@ -378,7 +378,7 @@ func ImageViewerOfficial() {
 		}, antmobile.ImageViewerOnClose(func() {
 			open.Set(false)
 			closed.Set(closed.Peek() + 1)
-		}))
+		}), antmobile.ImageViewerOnIndexChange(nil))
 	})
 }
 

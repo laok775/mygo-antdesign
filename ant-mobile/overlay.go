@@ -123,11 +123,21 @@ func WaterMark(content func(), text string, opts ...WaterMarkOption) ui.Element 
 type ImageViewerOption func(*viewerConfig)
 
 type viewerConfig struct {
-	onClose func()
+	onClose       func()
+	onIndexChange func(index int)
 }
 
 // ImageViewerOnClose 关闭回调。
 func ImageViewerOnClose(fn func()) ImageViewerOption { return func(c *viewerConfig) { c.onClose = fn } }
+
+// ImageViewerOnIndexChange 当前有效页索引变化回调（对应 antd-mobile
+// MultiImageViewer onIndexChange；无 info/事件对象、无 Promise/异步等待）。
+// 观察受控 page 信号并钳制到 0..count-1：仅有效索引变化时调用一次并传新索引；
+// 初次构建、同值 Set、钳制后与原值相同都不调用。用户横向翻页与外部 page.Set
+// 均可触发；count<=0 或 nil 不挂观察。不改翻页/关闭/OnClose/PageView 或页码。
+func ImageViewerOnIndexChange(fn func(index int)) ImageViewerOption {
+	return func(c *viewerConfig) { c.onIndexChange = fn }
+}
 
 // ImageViewer 受控图片查看层（open 由 bool 信号绑定、当前页由 int 信号绑定；
 // 图片区经 mobile.PageView 横滑翻页，每页包 mobile.Zoomable（捏合/双击缩放）；
@@ -268,6 +278,26 @@ func ImageViewer(open *ui.Signal[bool], page *ui.Signal[int], count int, build f
 			})
 		})
 	})
+	if cfg.onIndexChange != nil && count > 0 {
+		clamp := func(i int) int {
+			if i < 0 {
+				return 0
+			}
+			if i >= count {
+				return count - 1
+			}
+			return i
+		}
+		last := clamp(page.Peek())
+		ui.Effect(func() {
+			idx := clamp(page.Get())
+			if idx == last {
+				return
+			}
+			last = idx
+			cfg.onIndexChange(idx)
+		})
+	}
 	return root
 }
 

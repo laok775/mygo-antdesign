@@ -6409,3 +6409,31 @@
 - `DialogActions` 在构造 Option 时对每行做浅拷贝并忽略空行/无行；动作 OnClick 函数/结构内的后续外部可变状态未测；重复调用后传覆盖/显式清空后回退旧 footer/再设回 actions、多个 Dialog、共享 actions 切片、运行中改结构未测。Key 不要求唯一、不校验空 Key、不用于渲染/读屏；空 Text 仍渲染空按钮未测可访问性。
 - 测试只证明 Light390×500 下五个 actions 的语义、回调次数/顺序、行内 index、disabled Access 和 simple bounds 布局；未做 danger/bold/disabled opacity/边框 border-right/按压的背景像素断言、未对比 antd-mobile 截图像素、未测超长文本折行/截断（SingleLine）、一行过多/超宽溢出、极小/极宽窗口、无 title/content 或仅 actions、header/image/body 组合后的高度/滚动/视觉、空片段、自动高度与间距、多行内容、RTL/DPR/ReduceMotion、Dark/Compact/HighContrast/自定义主题、真实窗口鼠标触摸键盘。
 - 未测键盘 Enter/Space、Tab 顺序/初始焦点/焦点环、读屏名称自定义（仅 AccessByRole 用 text）、disabled 点击返回错误行为（测试忽略 Click error 只断言无回调/不关闭）、点击 disabled 之外未点击回调顺序之外的事件（hover/press/animation中间帧）、多次快速点击、点击中 open 外部变更/重入、回调内改 open/重入/panic、OnAction nil 时 CloseOnAction=true 是否仍关闭、OnClick nil + CloseOnAction true（仅测 OnClick 非 nil + global + close）、旧 OnCancel/OnConfirm 在 actions 下的跳过验证（本测试确认计数0）、afterClose 的具体顺序（仅 DialogOnClose trace）。未改 DialogHeader/Image/Content/Title/RoleDialog/Description/焦点/Esc/遮罩/旧 footer 布局与样式。无新截图/golden；旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留（Dialog actions 已在本轮补齐），整体 goal active。
+
+## 261. Round 253：ant-mobile ImageViewer 补齐 onIndexChange（新 Option ImageViewerOnIndexChange(func(index int))；对应上游 MultiImageViewer onIndexChange；观察受控 page 信号并按 0..count-1 钳制，仅有效索引变化时回调一次；初始/同值/钳制同值不调；用户触摸翻页与外部 page.Set 均触发；无事件/Promise；count<=0 或 nil 不挂 Effect；不改翻页/关闭/页码）（2026-12-28，goal round 253）
+
+### 261.1 对照、真实发现
+
+- antd-mobile 5.43.0 `image-viewer/image-viewer.d.ts:30` 的 `MultiImageViewerProps` 有 `onIndexChange?: (index: number) => void`（`ImageViewer` 单图 props 无该字段）；`image-viewer/image-viewer.js:43-60` MultiImageViewer 内部维护 index，`onSlideChange(newIndex)` 在 `newIndex === index` 时 return，否则 setIndex 并调用 `props.onIndexChange(newIndex)`；`:71-75` 把该回调交给 Slides。`image-viewer/slides.js:20-27` 的 `swipeTo(index, immediate)` 先 bound(index,0,count-1)，再调用 `props.onIndexChange(i)`，`api.start` 翻页；`:33-40` useDrag 松手 swipeTo，同时 ref 的 `swipeTo`（image-viewer.js:48-53）也经它，因此手势与命令式切页都会走 onIndexChange，初始 mount 与同索引不会。本地 ImageViewer 为受控多图查看层（open/page 信号 + mobile.PageView + count/build），此前 viewerConfig 只有 onClose，没有索引变化回调；旧审计未单独登记 onIndexChange 边界（泛 ImageViewer/PageView backlog 仍有缩放/动画等其它未做项，保留）。
+- 本地 `mobile.PageView`（MyGo pager.go）手指拖放松手时 `page.Set(max(0,min(p,count-1)))`，外部也可直接 Set 同一 page 信号；所以本地把 MultiImageViewer 的“手势 or ref.swipeTo 改页 → onIndexChange”映射为“观察 page 信号的有效索引变化 → 调 Option”，包括受控外部 Set；初始与相同有效索引不调。
+
+### 261.2 实现
+
+- `ant-mobile/overlay.go:125-128` viewerConfig 增 `onIndexChange func(index int)`（:127），保留 onClose；`:133-140` 新 `ImageViewerOnIndexChange(fn func(index int)) ImageViewerOption`：对应 MultiImageViewer onIndexChange，本地无 info/事件、无 Promise/异步等待；nil 不挂任何观察。`:138-140` 把 fn 存入 cfg.onIndexChange。
+- `:281-300` 仅 `cfg.onIndexChange != nil && count > 0` 时注册：`clamp(i)` 把负值钳到 0、>=count 钳到 count-1；`last := clamp(page.Peek())` 记录构建时有效索引；`ui.Effect` 内 `idx := clamp(page.Get())`，若 idx==last 则 return，否则先 last=idx 再 `cfg.onIndexChange(idx)`。Effect 只读 page.Get，因此在有效索引变化时调用一次；初始 Effect 首跑、同值 Set、越界值钳制后等于当前有效索引均不调用。未改 page 信号值/翻页动作/PageView/关闭逻辑/onClose/Open 状态/页码文本/缩放；nil 或 count<=0 不消费额外观察，nil 时默认翻页完全不变。
+- 示例 `samples/mobile/demos_official.go:381` 原 `ImageViewerOnClose(func(){...})` 之后的调用行尾追加 `ImageViewerOnIndexChange(nil)`（同一调用，无新增行/画面变化，覆盖导出）。
+
+### 261.3 实测与验证
+
+- 新正式测试 `ant-mobile/uiux_imageviewer_index_change_test.go:11 TestUIUXMobileImageViewerOnIndexChange`：Light390×400、open=true、page0、count3、build 文本「图片 N」、OnClose closed++、OnIndexChange append index 到 seen；另 nil Tester 为 count2。
+- 初始 Frame×2：seen 空、closed=0、HasText("1/3")、open=true。page.Set(0)+Frame×2 → seen 仍空（同值不调）。page.Set(1)+Frame×2 → seen=[1]、HasText("2/3")；再次 page.Set(1)+Frame → seen 仍 [1]（不重复）。page.Set(5)+Frame×2 → seen=[1,2]（按有效页钳成2）；page.Set(2)+Frame → seen 仍 [1,2]（钳后同有效页不调）；page.Set(-3)+Frame×2 → seen=[1,2,0]（钳成0）。
+- Advance(400ms)+Frame 后触摸横滑：`FingerDown(330,200)→FingerMove(60,200)→FingerUp(60,200)` → page.Get()=1、seen=[1,2,0,1]、HasText("2/3")；再 Advance(400ms)，`FingerDown(60,200)→FingerMove(330,200)→FingerUp(330,200)` → page=0、seen=[1,2,0,1,0]、HasText("1/3")。全程 closed=0、open=true（翻页不关闭）。
+- nil Tester：初始 HasText("1/2")；nilPage.Set(1)+Frame×2 → HasText("2/2")、open 仍 true（ImageViewerOnIndexChange(nil) 不阻断默认受控翻页、无 panic；未做 nil 与未传整图的像素相等断言）。
+- 新测单独 PASS `0.02s`（包 `1.611s`）；ImageViewer/Image 回归中新测 `0.01s`、包 `0.529s` 全过；samples/mobile `4.923s`、完整 ant-mobile `42.555s` 全过；gofmt、`git diff --check`、vet、internal check、golangci-lint 0 issues；apidiff 完整日志 131 行仅 Compatible changes（本轮新增 `ImageViewerOnIndexChange: added`，另含前轮未入基线项）、无 Incompatible；docsite `11.403s` PASS；golden 桌面1556/移动16 不变、无 r253 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant26.908s、ant-mobile43.271s、samples60.175s、samples/mobile7.717s、docs/tutorial65.944s、habit-mobile17.699s、gallery14.980s、gallery-mobile8.859s、tools/docsite29.210s，其它包均ok）；第二次最终全仓全绿（ant30.170s、ant-mobile49.777s、samples53.606s、samples/mobile3.732s、docs/tutorial76.597s、habit-mobile20.867s、gallery8.064s、gallery-mobile3.678s、tools/docsite30.286s，其它包均ok）。
+
+### 261.4 边界
+
+- 只新增 `ImageViewerOnIndexChange(func(int))` 一个 Option；无上游单独的 MultiImageViewer 类型/导出、无 ref/swipeTo/show 命令式 API、无 info/事件对象、无 Promise/异步等待/取消。不新增 `maxZoom`、`renderFooter`、`imageRender`、`mask.onClick`、afterClose、classNames 等 ImageViewer props。本地将此 Option 加在受控 ImageViewer 上，映射 MultiImageViewer 的 callback；单图语义/自动多图单图差异未做拆解。
+- 只观察有效索引（clamp 后）变化：初始构建不调；同值 Set 不调；越界 Set 按 0/count-1 调；原始 page 信号仍保持越界值，本地既有 pageText（overlay.go:180-182）仍用 page.Get()+1 未钳制，因此越界时回调的索引与显示页码可能不一致（本轮未修页码越界，也未测越界期间的其他交互）；count<=0 或 nil 不挂 Effect；count=1、负 count 未测。
+- 实现不依赖 open：查看层关闭时外部 page.Set 仍会触发观察（Effect 常驻，未专测关闭态 Set）；page.Set 后同步回调在下一帧 Effect 评估，快速连续多次 Set 是否合并/漏中间索引未测；回调内再次改 page（重入/链式）、抛错、回调中改 open 未测。多个 ImageViewerOnIndexChange 后传覆盖、清空/恢复、动态 Option/重建/共享 page 多 viewer 未测。
+- 手势只测 Light390×400、初始 page0、从330滑到60与反向的两次触摸翻页（PageView 半宽规则），未测慢拖/高速抛掷/取消/边界回弹/loop、多指、缩放后翻页、双击缩放与索引组合、真实鼠标/触屏；未测 RTL（方向翻转）与 ReduceMotion/DPR、Dark/Compact/HighContrast/自定义主题、真实窗口/读屏/键盘 Esc/焦点、动画中间帧、视觉/像素差异（Option 不改样式；nil 仅功能验证，未整图对照）。原有 closed 回调、打开/关闭手势、缩放与页码已有测试/全仓回归覆盖，但本轮未逐个重测全部手势。无新截图/golden；旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView其它项、其它未移植API等）保留，整体 goal active。
