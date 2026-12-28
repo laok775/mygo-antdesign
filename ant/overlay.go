@@ -210,6 +210,11 @@ type popconfirmConfig struct {
 	title          string
 	okText         string
 	cancelText     string
+	showCancel     bool
+	showIcon       bool
+	icon           string
+	disabled       bool
+	okType         ButtonVariantKind
 }
 
 // PopconfirmOnConfirm 确认回调（antd onConfirm）。
@@ -281,6 +286,72 @@ func PopconfirmCancelText(s string) PopconfirmOption {
 	return func(c *popconfirmConfig) { c.cancelText = s }
 }
 
+// PopconfirmShowCancel 是否显示取消按钮（antd showCancel，默认 true）。
+// 传入 false 时面板只渲染确认按钮，按钮行仍靠右对齐、确认按钮的右缘与尺寸
+// 不变；确认按钮仍可指针点击与键盘 Enter/Space 激活，顺序保持
+// PopconfirmOnConfirm → 关闭 → PopconfirmOnOpenChange(false)，而取消按钮不存在，
+// PopconfirmOnCancel 不会触发。只对 Popconfirm 生效；nil 选项由 Popconfirm 跳过。
+func PopconfirmShowCancel(b bool) PopconfirmOption {
+	return func(c *popconfirmConfig) { c.showCancel = b }
+}
+
+// PopconfirmShowIcon 是否显示消息行左侧的 14px 警告图标（antd icon 为 null
+// 的隐藏语义，默认 true）。传入 false 时整个图标槽不占位：标题/正文左移到面板
+// 内容内边距，按钮行位置不因隐藏图标改变；PopconfirmIcon 随之忽略。只对
+// Popconfirm 生效。
+func PopconfirmShowIcon(b bool) PopconfirmOption {
+	return func(c *popconfirmConfig) { c.showIcon = b }
+}
+
+// PopconfirmIcon 自定义消息行左侧的图标（antd icon 可换 ReactNode），参数为
+// SVG 源码（同 Icon / ButtonIcon 接收的包内图标常量，如 ant.QuestionCircle
+// 或任意可解析的 SVG 字符串）。图标仍放在原来的 14px 槽内、按 14px 绘制，
+// 颜色取主题的警告语义色（currentColor 跟随，显式多色 SVG 保留自身颜色）；
+// 标题/正文位置与默认图标时一致。空串或无法解析的 SVG 回落默认的实心感叹号
+// 图标（不会出现 Icon 的「?」占位）；与 PopconfirmShowIcon(false) 同用时图标
+// 隐藏且不占位。默认不传 / 传空串都不改变原有画面。选项顺序无关。
+func PopconfirmIcon(svg string) PopconfirmOption {
+	return func(c *popconfirmConfig) { c.icon = svg }
+}
+
+// PopconfirmOkType 选择确认按钮样式（antd okType），复用按钮的
+// ButtonVariantKind 枚举；映射对齐 antd LegacyButtonType：
+//   - VariantSolid（及零值、未知值、VariantFilled）→ primary（主色实底，默认）；
+//   - VariantOutlined → default（默认描边按钮）；
+//   - VariantDashed → dashed；
+//   - VariantText → text；
+//   - VariantLink → link。
+//
+// 与 PopconfirmDanger 组合时：未显式指定 okType 或值为 primary 仍保持既有的
+// 「主色实底 + 危险红」；显式指定其它类型时该类型以危险色绘制（如 default 红
+// 描边、text 红字、link 红链接），对齐上游 okType + okButtonProps.danger 的语义。
+// 默认不传时确认按钮仍是原来的 Primary 小按钮（与显式 VariantSolid 逐像素一致）；
+// 选项顺序无关，nil 跳过。
+func PopconfirmOkType(v ButtonVariantKind) PopconfirmOption {
+	return func(c *popconfirmConfig) { c.okType = v }
+}
+
+// PopconfirmDisabled 禁用触发器（antd Popconfirm disabled，默认 false）。
+// 传入 true 后，指针按下/释放、点击、Enter/Space、PopconfirmOnTriggerClick
+// 与 PopconfirmHover 的悬停进入均不会打开气泡，也不会触发
+// PopconfirmOnOpenChange(true)、PopconfirmOnConfirm、PopconfirmOnCancel 或
+// PopconfirmOnTriggerClick 的回调；关闭态下的 Esc / 外部点击等路径不 panic。
+//
+// 上游 antd 6.7.2 的 Popconfirm 把 disabled 从 props 解构出来，只用自己的
+// onInternalOpenChange 拦截 Popover 的开合，并从透传给 Popover 的 restProps
+// 中移除：它不会给触发器加 disabled、不会置灰/移出焦点，触发器自带 onClick
+// 仍会执行，也不拦受控 open 的展示。本地没有受控 open 入口（open 始终是组件
+// 内部信号），按「禁用可见、可读、不可触」做更严格的本地对齐：锚点包装 Row 调用
+// ui.Disabled(true)，触发器随 MyGo 禁用语义置灰（主题禁用透明度）、不可聚焦、
+// 不接收指针/键盘、读屏读到 Disabled；同时所有内部打开路径都在处理器/悬停
+// 生命周期之前被拦截，触发器自带 OnClick 与 PopconfirmOnTriggerClick 回调在禁用
+// 时也不执行。由于本选项是构建期静态值，禁用时内部 open 从 false 开始且没有
+// 打开路径，不存在「已打开后禁用」的强制关闭分支，也不提供受控 open 强制展示。
+// 只对 Popconfirm 生效；nil 跳过。
+func PopconfirmDisabled(b bool) PopconfirmOption {
+	return func(c *popconfirmConfig) { c.disabled = b }
+}
+
 // PopconfirmHover 为 Popconfirm 开启 antd trigger="hover" 的 100ms 悬停生命
 // 周期（opt-in；不传时保持默认的 antd click 行为，悬停不打开也不关闭）：指针
 // 进入锚点并停留 100ms（antd mouseEnterDelay 默认 0.1s）后打开面板；离开锚点
@@ -324,6 +395,12 @@ func PopconfirmHover() PopconfirmOption {
 // 气泡的开关由内部 *ui.Signal[bool] 持有：点击触发器开合，点击外部或按 Esc
 // 由 MyGo 1.0 的 PopoverBase 关闭。
 //
+// 可选外观/行为：PopconfirmShowCancel(false) 隐藏取消按钮，PopconfirmShowIcon(false)
+// / PopconfirmIcon(svg) 隐藏或替换消息图标，PopconfirmOkType(kind) 切换确认按钮
+// 类型（默认仍为 primary；PopconfirmDanger 仍是既有的红色确认主按钮），
+// PopconfirmDisabled(true) 禁用触发器。它们都是加法式选项：不传时默认画面、
+// 几何与回调完全不变，nil 跳过，选项顺序无关。
+//
 // 可选回调：取消按钮先关闭并触发 PopconfirmOnOpenChange(false)，随后调用
 // PopconfirmOnCancel（对齐上游 settingOpen(false) → onCancelProp）；确认按钮则先调用
 // PopconfirmOnConfirm，随后关闭并触发 OnOpenChange(false)；PopconfirmOnOpenChange 在
@@ -342,7 +419,10 @@ func PopconfirmHover() PopconfirmOption {
 func Popconfirm(message string, trigger func() ui.Element,
 	opts ...PopconfirmOption) ui.Element {
 	c := ui.Current()
-	cfg := &popconfirmConfig{message: message, okText: loc().Ok, cancelText: loc().Cancel}
+	cfg := &popconfirmConfig{
+		message: message, okText: loc().Ok, cancelText: loc().Cancel,
+		showCancel: true, showIcon: true,
+	}
 	for _, o := range opts {
 		if o != nil {
 			o(cfg)
@@ -357,8 +437,20 @@ func Popconfirm(message string, trigger func() ui.Element,
 		anchor = ui.Row()
 		anchor.Children(func() { trig = trigger() })
 	})
+	if cfg.disabled {
+		// 本地把 PopconfirmDisabled 定义为整个锚点包装的 MyGo 禁用：触发器随
+		// 主题禁用透明度置灰、不可聚焦、不接指针/键盘，读屏读到 Disabled。
+		// 上游只拦 onOpenChange（见 PopconfirmDisabled godoc 的差异说明）。
+		anchor.Disabled(true)
+	}
+	toggleOpen := func() {
+		if cfg.disabled {
+			return
+		}
+		open.Set(!open.Peek())
+	}
 	var hover *hoverLifecycle
-	if cfg.hover {
+	if cfg.hover && !cfg.disabled {
 		// cancelOnOpen：hover 进入延迟内被点击/键盘/外部打开时立即撤销 pending
 		// enter；关闭时也清掉 close 定时器，避免与点击路径叠 timer。
 		hover = newHoverLifecycle(c, open, true)
@@ -368,7 +460,10 @@ func Popconfirm(message string, trigger func() ui.Element,
 		// 显式 opt-in：MyGo 的 OnClick 单槽同时承担鼠标、键盘与 AccessPress。
 		// 这会取代 trigger 内已有的点击处理，调用方改用 onTrigger 提供附带逻辑。
 		trig.OnClick(func() {
-			open.Set(!open.Peek())
+			if cfg.disabled {
+				return
+			}
+			toggleOpen()
 			if cfg.onTrigger != nil {
 				cfg.onTrigger()
 			}
@@ -376,6 +471,9 @@ func Popconfirm(message string, trigger func() ui.Element,
 		// OnClick 路径本身没有旧 OnKey 路径的 repeat 过滤；按住 Enter 会反复
 		// 激活并来回开合气泡。重复键在到达默认激活前消费掉，首次按键不受影响。
 		trig.OnKey(func(k ui.KeyEvent) bool {
+			if cfg.disabled {
+				return false
+			}
 			return k.Repeat && k.Mods == 0 && (k.Key == ui.KeyEnter || k.Key == ui.KeySpace)
 		})
 	} else {
@@ -383,7 +481,8 @@ func Popconfirm(message string, trigger func() ui.Element,
 		// Button 等控件自己的点击行为。
 		pressed := false
 		trig.OnPointer(func(ev ui.PointerEvent) {
-			if ev.Button != 0 {
+			if ev.Button != 0 || cfg.disabled {
+				pressed = false
 				return
 			}
 			switch ev.Kind {
@@ -393,7 +492,7 @@ func Popconfirm(message string, trigger func() ui.Element,
 				if pressed {
 					pressed = false
 					if trig.Bounds().Contains(ev.Window) {
-						open.Set(!open.Peek())
+						toggleOpen()
 					}
 				}
 			case ui.PointerCancel:
@@ -401,15 +500,18 @@ func Popconfirm(message string, trigger func() ui.Element,
 			}
 		})
 		trig.OnKey(func(k ui.KeyEvent) bool {
+			if cfg.disabled {
+				return false
+			}
 			if k.Mods == 0 && !k.Repeat && (k.Key == ui.KeyEnter || k.Key == ui.KeySpace) {
-				open.Set(!open.Peek())
+				toggleOpen()
 			}
 			return false
 		})
 	}
 
 	ui.PopoverBase(anchor, open, func(panel ui.Element) {
-		if cfg.hover {
+		if hover != nil {
 			panel.OnHover(hover.panel)
 		}
 		panel = internal.PopupPanel(t, panel)
@@ -423,10 +525,23 @@ func Popconfirm(message string, trigger func() ui.Element,
 			// description 与 title 间距 marginXXS 4px；message 行下留 marginXS 8px 再放按钮。
 			msgRow := ui.Row().Style(style.Width(style.Fill), style.Gap(t.Space(2)), style.Align(style.Start), style.MarginBottom(t.Space(2)))
 			msgRow.Children(func() {
-				iconBox := ui.Box().Style(style.Width(t.Space(3.5)), style.Height(t.Space(3.5)), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center))
-				iconBox.Children(func() {
-					alertGlyph(StatusWarning, alertColor(t, StatusWarning), t.Space(3.5))
-				})
+				if cfg.showIcon {
+					// antd 6.7.2 Popconfirm：message 行 = 图标槽（14px）+ 文字列；
+					// showIcon=false 时整个图标槽不渲染、不占位。
+					iconBox := ui.Box().Style(style.Width(t.Space(3.5)), style.Height(t.Space(3.5)), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center))
+					iconBox.Children(func() {
+						if cfg.icon != "" {
+							if _, ok := parseSVG(cfg.icon); ok {
+								// 自定义 SVG 仍用 14px 图标槽，颜色取警告语义色，
+								// 与默认实心感叹号的尺寸/风格对齐。
+								Icon(cfg.icon, IconSizeDIP(t.Space(3.5)), IconColor(alertColor(t, StatusWarning)))
+								return
+							}
+						}
+						// 默认图标沿用既有绘制；空串/无效 SVG 也走这里。
+						alertGlyph(StatusWarning, alertColor(t, StatusWarning), t.Space(3.5))
+					})
+				}
 				textCol := ui.Column().Style(style.Grow(1), style.Gap(t.Space(1)))
 				textCol.Children(func() {
 					if cfg.title != "" {
@@ -442,16 +557,18 @@ func Popconfirm(message string, trigger func() ui.Element,
 			})
 			row := ui.Row().Style(style.Gap(t.Space(2)), style.Justify(style.End))
 			row.Children(func() {
-				Button(cfg.cancelText, Size(Small), OnClick(func() {
-					open.Set(false)
-					if cfg.onCancel != nil {
-						// 上游 popconfirm/index.js:60-68 先 settingOpen(false)（同步
-						// onOpenChange(false)）再 onCancelProp；事件处理器会批处理写入，
-						// 用 Flush 先让关闭 watch 运行，保证可观察的回调顺序一致。
-						ui.Flush()
-						cfg.onCancel()
-					}
-				}))
+				if cfg.showCancel {
+					Button(cfg.cancelText, Size(Small), OnClick(func() {
+						open.Set(false)
+						if cfg.onCancel != nil {
+							// 上游 popconfirm/index.js:60-68 先 settingOpen(false)（同步
+							// onOpenChange(false)）再 onCancelProp；事件处理器会批处理写入，
+							// 用 Flush 先让关闭 watch 运行，保证可观察的回调顺序一致。
+							ui.Flush()
+							cfg.onCancel()
+						}
+					}))
+				}
 				// antd okType 默认 primary；danger 由 PopconfirmDanger 显式开启。
 				okClick := func() {
 					if cfg.onConfirm != nil {
@@ -459,11 +576,9 @@ func Popconfirm(message string, trigger func() ui.Element,
 					}
 					open.Set(false)
 				}
-				if cfg.danger {
-					Button(cfg.okText, Primary(), Danger(), Size(Small), OnClick(okClick))
-				} else {
-					Button(cfg.okText, Primary(), Size(Small), OnClick(okClick))
-				}
+				okOpts := popconfirmOkOptions(cfg.okType, cfg.danger)
+				okOpts = append(okOpts, Size(Small), OnClick(okClick))
+				Button(cfg.okText, okOpts...)
 			})
 		})
 	})
@@ -478,6 +593,30 @@ func Popconfirm(message string, trigger func() ui.Element,
 		})
 	}
 	return host
+}
+
+// popconfirmOkOptions 把 PopconfirmOkType 的按钮变体映射到 Button 选项，
+// 并把 PopconfirmDanger 合并为危险色。未显式设置（零值）/VariantSolid/
+// VariantFilled/未知值回落 antd okType 默认的 primary（Primary 选项）；其余
+// 变体分别对应 default（不追加类型选项，即描边）/dashed/text/link。danger 在
+// 类型选项之后追加，保持既有「Primary + Danger」的选项顺序与红色主按钮外观。
+func popconfirmOkOptions(kind ButtonVariantKind, danger bool) []ControlOption {
+	opts := make([]ControlOption, 0, 2)
+	switch kind {
+	case VariantOutlined: // antd default
+	case VariantDashed:
+		opts = append(opts, Dashed())
+	case VariantText:
+		opts = append(opts, ButtonText())
+	case VariantLink:
+		opts = append(opts, ButtonLink())
+	default: // "", VariantSolid, VariantFilled, unknown → antd primary
+		opts = append(opts, Primary())
+	}
+	if danger {
+		opts = append(opts, Danger())
+	}
+	return opts
 }
 
 // PopoverOption 定制 Popover。
