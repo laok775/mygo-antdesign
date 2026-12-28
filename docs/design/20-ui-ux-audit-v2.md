@@ -6498,3 +6498,34 @@
 - 观察 open：初始值不调、同值不调、所有布尔跃迁含锚点打开/外部 Set/遮罩/选中关闭都调；Effect 非同步，外部 Set 后需 Frame；一帧内多次 Set 可能只见最终值/漏中间跃迁（未专测）；回调内再次 Set 重入/链式/抛错、多个 Option 后传覆盖/nil 后恢复、动态 Option/重建/多 Dropdown 共享 open 未测。打开状态下按标签点击锚点/外部区域会被遮罩覆盖而 Tester 不可达（已改用外部 Set 与 ClickAt 遮罩测试）；实际点击锚点 toggle 关闭（被遮罩挡住）未作为独立路径测；遮罩关闭走坐标外区，不测其它坐标/边缘/遮罩外组件命中。
 - 未单独测 Dropdown 打开/关闭滑入滑出动画中间帧、关闭动画完成后的回调时机（本地回调早于 after 动画）、Esc/键盘关闭/焦点/Tab/读屏、点击菜单项 disabled/标签重复/空 options/单 options/长列表滚动/多列/子菜单、锚点本身 disabled/加载、点击菜单内空白不关闭、快速连点和取消。
 - 未测 Dark/Compact/HighContrast/自定义主题、RTL/RM/DPR、真实窗口/触摸/键盘、不同窗口/窄宽/超高/多 Dropdown 重叠、Form/Dialog/Overlay/滚动容器。测试仅 Light390×300、初始 false（普通）+ 初始 true（选中关闭）、Options 全部/进行中、锚点筛选/遮罩坐标(360,280)、nil 初始整图对照；无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView其它项、其它未移植API等）保留，整体 goal active。
+
+## 264. Round 256：ant-mobile Cascader 补齐 onTabsChange（新 Option CascadeOnTabsChange(func(index int))；对应上游 Cascader/CascaderView onTabsChange；本地只收零起索引、无事件对象；观察 Cascader/CascaderViewWith 的 activeTab，初始/同值不调；点击页签、选中/取消后自动跳至最深可见层、首层外部变化引发索引变化时触发；OnChange 同步先于下帧 tabsChange；滚轮形态 CascadePicker/CascadePickerViewWith 无页签不触发；nil 不挂 Effect）（2026-12-28，goal round 256）
+
+### 264.1 对照、真实发现
+
+- antd-mobile 5.43.0 `cascader/cascader.d.ts:27` 与 `cascader-view/cascader-view.d.ts:27` 都有 `onTabsChange?: (index: number) => void`（零起页签 index）；`cascader-view/cascader-view.js:34` 以 `useState(0)` 建 tabActiveIndex，`:59-62` 用 `useUpdateEffect(...,[tabActiveIndex])` 调 `props.onTabsChange(tabActiveIndex)`（跳过初次 mount），`:63-65` 在 value/levels 变化后 `setTabActiveIndex(levels.length - 1)` 自动跳到最深可见层，`:66-71` 在 index 超出 levels 最大时钳回最大，`:83-88` Tabs onChange `setTabActiveIndex(parseInt(key))`（用户点页签也变 index 并触发回调）；`:72-78` 选项选择截断/改写 value 后由上述 effect 自动跳转。因此上游 onTabsChange 在有效 tabActiveIndex 变化后调用，初始不调、同值不调，用户点 Tab 与选择/清空导致自动跳层都覆盖，动画/渲染后触发。
+- 本地 Cascader/CascaderViewWith 列表视图有内部 activeTab 信号（`cascade.go:448` 初始 `lenOfLevels(st)-1`；`:472` 顶层改变重置更深层后设最深；`:545` 点击页签设 depth；`:633` 选中/取消后设最深；`:635` 同步 onChange），此前没有 onTabsChange；旧审计未单独登记该边界。滚轮形态 CascadePicker/CascadePickerViewWith 没有 Tabs，不走该 activeTab。
+
+### 264.2 实现
+
+- `ant-mobile/cascade.go:33-43` cascadeConfig 增 `onTabsChange func(index int)`（:36），保留 onSelect/onChange 等。`:56-65` 新 `CascadeOnTabsChange(fn func(index int)) CascadeOption`：对应 Cascader/CascaderView onTabsChange，本地只收零起 int、无事件对象；nil 不挂观察；不改选择/Tab/回调或其它 Option。
+- `:448-459` 在创建 activeTab 后，仅 `cfg != nil && cfg.onTabsChange != nil` 时：`last := activeTab.Peek()` 记初始有效索引；`ui.Effect` 读取 `idx := activeTab.Get()`，若 idx==last return，否则先 last=idx 再 `cfg.onTabsChange(idx)`。Effect 首跑初始索引不调、同值 Set 不调、true 索引变化每次只调一次；点击页签（:545）同步改 activeTab；选项选中/取消（selectAt）后 :633 改 activeTab 由下帧 Effect 回调；首层 Watch（:461 起）重设更深层并 activeTab.Set（:472）也可触发。未改 activeTab 信号写入/渲染/Tab/列表/选择/CascadeOnChange/CascadeOnSelect/滚轮形态。
+- 选项点击路径先 selectAt → activeTab.Set(len-1) (:633) → 同步 cfg.onChange(st.path()) (:635)；Effect 后续布局帧评估，因此实际顺序为同步 OnChange → 下帧 tabsChange（本测试事件序列验证）。点页签只改 activeTab、不调用 OnChange。滚轮形态的 View/Picker 不经过列表视图 activeTab 的 Effect，故传本 Option 也不触发（测试验证 CascadePickerViewWith 顶层 Set 无回调）。
+- 示例 `samples/mobile/demos_extra.go:760` 原 Cascader 的 CascadeOnSelect 闭包结束行尾追加 `CascadeOnTabsChange(nil)`（同一调用，无默认行为/视觉变化，覆盖导出）。
+
+### 264.3 实测与验证
+
+- 新正式测试 `ant-mobile/uiux_cascade_tabs_change_test.go:12 TestUIUXMobileCascadeOnTabsChange`：Light390×300、三列地区数据（浙江→杭州→西湖/滨江、宁波→海曙；江苏→南京→玄武/鼓楼、苏州→姑苏）、top 初始0、CascadeAriaLabels 省份/城市/区县、CascadeOnChange record events `change:path`、CascadeOnTabsChange record seen index及events `tabs:N`；另 nil Tester与滚轮 CascadePickerViewWith Tester。
+- 初始 Framex2：seen/events 空，RoleTab「城市 请选择」Selected（初始最深可见层 index1）。Click「杭州」（active1 选项）→下一帧 seen=[2]、events=[change:浙江/杭州,tabs:2]（OnChange 先、自动跳到区县页签），RoleTab「区县 请选择」Selected。
+- Click「城市 杭州」页签→seen=[2,1]、events 追加 tabs:1（无 change）；RoleTab「城市 杭州」Selected。Click「宁波」→seen=[2,1,2]、events=[change:浙江/杭州,tabs:2,tabs:1,change:浙江/宁波,tabs:2]（OnChange 先、自动跳区县）。Click「省份 浙江」页签→seen=[2,1,2,0]；Click「江苏」→seen=[2,1,2,0,1]、events 末尾 change:江苏,tabs:1（自动跳回城市）。
+- 再 Click「省份 江苏」→调用一次（seen 加0）；再次 Click 已激活同值「省份 江苏」→seen 不增（同值不重复）。
+- nil Tester：Click「杭州」后默认自动跳到「区县 请选择」Selected（nil 不阻断默认页签自动切换、无 panic）。滚轮 Tester：初始与 wheelTop.Set(1)+Frame×2 后 wheelCalls 仍0（CascadePickerViewWith 无页签不触发）。
+- 新测单独 PASS `0.02s`（包 `0.957s`）；Cascade 回归中新测 `0.01s`、包 `0.576s` 全过；samples/mobile `1.895s`、完整 ant-mobile `23.690s` 全过；gofmt、`git diff --check`、vet、internal check、golangci-lint 0 issues；apidiff 完整日志 134 行仅 Compatible changes（本轮新增 `CascadeOnTabsChange: added`，另含前轮未入基线项）、无 Incompatible；docsite `10.496s` PASS；golden 桌面1556/移动16 不变、无 r256 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant23.541s、ant-mobile46.602s、samples56.478s、samples/mobile5.121s、docs/tutorial68.583s、habit-mobile13.774s、gallery7.811s、gallery-mobile2.727s、tools/docsite20.814s，其它包均ok）；第二次最终全仓全绿（ant26.924s、ant-mobile46.635s、samples50.622s、samples/mobile9.600s、docs/tutorial57.188s、habit-mobile14.912s、gallery9.412s、gallery-mobile2.594s、tools/docsite18.967s，其它包均ok）。
+
+### 264.4 边界
+
+- 只新增 `CascadeOnTabsChange(func(index int))` 一个 Option：无事件对象/info/触发源/动画回调，无 activeKey/defaultActiveKey 外部受控 Tabs/独立 Tab 配置或其它上游 Cascader props；本地只映射内部 activeTab 零起数字索引。没有新增 tab 可点击性/键盘/读屏或布局样式；不改变已存在的 Tab 选择/自动跳转行为。
+- 仅观察 activeTab 信号有效索引变化，初始与同值不调；选项选择/取消后自动跳转只有在最深可见层索引真的变化时才回调（若 activeTab 仍是同一数值，即使 OnChange 已触发也不调用；本测试中选中已处于最深层的状态未单独测）；清空/取消选择后的自动跳层未单独测试；首层外部 signal.Set 由既有 Watch 重置 deeper/activeTab (:461-472) 后也应观察，但本轮未专测；CascadeOnChange/CascadeOnSelect 的其余路径与顺序仅测试 OnChange 先于 tabsChange（一次/自动跳），OnSelect 与 tabsChange 的同帧/all 顺序未测。
+- Effect 在后续布局帧评估，非同步；连续多次 activeTab 改动在一帧内是否合并/漏中间索引未测；回调内再改信号/重入/链式/抛错、多个 Option 后传覆盖/清空恢复、动态 Option/重建/多 view 共享 activeTab 未测。nil 仅验证默认自动跳转不受阻，未做整图像素对照。
+- 仅测 `CascaderViewWith`（非弹层 `Cascader`，虽然公用列表 view）；滚轮 `CascadePickerViewWith` 测顶层 Set 不触发，未单独测 `CascadePicker` 弹层/`CascadePickerView`/loading 等形态传 Option 的行为（预期无页签不触发，仅代码推断/部分测试）；未测 CascadeLoading(true) 时 Tabs 点击、加载骨架与回调组合，及 disabled option 路径。
+- 测试仅 Light390×300、三列地区树 data、top初始0、AriaLabels 省份/城市/区县、点击页签/选项、top Set(1) 滚轮；未测 Dark/Compact/HighContrast/自定义主题、RTL/ReduceMotion/DPR、真实窗口/触摸/键盘 Tab 键/焦点/读屏、窄宽/溢出、long labels/空 children/动态数据、不同 top初始值、CascadeOnSelect 存在时顺序。无新截图/golden；旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView其它项、其它未移植API等）保留，整体 goal active。

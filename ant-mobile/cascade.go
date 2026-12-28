@@ -33,6 +33,7 @@ type CascadeOption func(*cascadeConfig)
 type cascadeConfig struct {
 	onSelect       func(path []string)
 	onChange       func(path []string)
+	onTabsChange   func(index int)
 	onCancel       func()
 	onClose        func()
 	title          string
@@ -50,6 +51,17 @@ func CascadeOnSelect(fn func(path []string)) CascadeOption {
 // 变化后的路径已归一化：合法后代索引沿用，越界索引钳到新列末项。
 func CascadeOnChange(fn func(path []string)) CascadeOption {
 	return func(c *cascadeConfig) { c.onChange = fn }
+}
+
+// CascadeOnTabsChange 级联列表页签激活索引变化回调（对应 antd-mobile
+// Cascader/CascaderView onTabsChange；本地只收零起索引，无事件对象）。观察
+// Cascader/CascaderViewWith 的 activeTab：点击页签、选中/取消选项后自动跳
+// 至最深可见层、首层外部变化后自动跳转时，有效索引变化后调用一次；初始
+// 构建与同值不重复。Effect 在后续布局帧评估，选择触发的 OnChange 同步先于
+// 本回调。滚轮形态 CascadePicker/CascadePickerViewWith 无页签、不触发。
+// nil 不挂观察；不改选择/Tab/回调或其它 Option。
+func CascadeOnTabsChange(fn func(index int)) CascadeOption {
+	return func(c *cascadeConfig) { c.onTabsChange = fn }
 }
 
 // CascadeOnCancel 取消回调（取消按钮 / 点击遮罩）。
@@ -434,6 +446,17 @@ func cascaderViewWith(st *cascadeState, cfg *cascadeConfig, height float32) ui.E
 		placeholder = DefaultLocale().CascaderPlaceholder
 	}
 	activeTab := ui.NewSignal(lenOfLevels(st) - 1)
+	if cfg != nil && cfg.onTabsChange != nil {
+		last := activeTab.Peek()
+		ui.Effect(func() {
+			idx := activeTab.Get()
+			if idx == last {
+				return
+			}
+			last = idx
+			cfg.onTabsChange(idx)
+		})
+	}
 	firstTopChange := true
 	ui.Watch(st.sigs[0].Get, func(v, _ int) {
 		if firstTopChange {

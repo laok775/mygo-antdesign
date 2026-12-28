@@ -757,7 +757,7 @@ func CascaderDemo() {
 				return
 			}
 			picked.Set(strings.Join(path, " / "))
-		}))
+		}), antmobile.CascadeOnTabsChange(nil))
 	})
 }
 
