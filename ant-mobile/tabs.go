@@ -31,6 +31,15 @@ const (
 	TabsActiveLineFixed TabsActiveLineModeKind = "fixed"
 )
 
+// TabsDirectionKind 是 Tabs 页签行的阅读方向（antd-mobile TabsProps.direction:
+// 'ltr' | 'rtl'）。零值与未知值按 LTR 处理。
+type TabsDirectionKind string
+
+const (
+	TabsDirectionLTR TabsDirectionKind = "ltr"
+	TabsDirectionRTL TabsDirectionKind = "rtl"
+)
+
 // TabsOption 定制页签。
 type TabsOption func(*tabsConfig)
 
@@ -43,6 +52,7 @@ type tabsConfig struct {
 	activeLineMode TabsActiveLineModeKind
 	stretch        bool
 	autoScroll     bool
+	direction      TabsDirectionKind
 	forceRender    []bool
 	destroyOnClose []bool
 }
@@ -129,6 +139,41 @@ func TabsAutoScroll(b bool) TabsOption {
 	return func(c *tabsConfig) { c.autoScroll = b }
 }
 
+// TabsDirection 设置页签行方向（antd-mobile TabsProps.direction，静态选项）：
+// TabsDirectionLTR（"ltr"）为默认；TabsDirectionRTL（"rtl"）镜像横向页签行。
+// 未传、零值与未知值都按 LTR 处理（不会读取窗口方向，和上游默认 direction:
+// 'ltr' 一样显式固定根节点方向；LTR 路径与原实现一致）。仅 Tabs 支持本选项，
+// CapsuleTabs 上游没有 direction，不受影响。
+//
+// RTL 下与上游 tabs.js 的 isRTL 分支对齐：
+//   - 页签头部从右到左排列（items[0] 在最右），滚动起点在最右，滚动坐标由
+//     ui.ScrollState 按 MyGo 原生 RTL 语义从右计数；页签点击/选中索引/内容
+//     面板/OnChange/禁用/保活与 items 顺序都不变。
+//   - 墨条仍居中贴住选中页签：auto/full/fixed（含 stretch、内容不足/超出、
+//     初始选中/切换/富标题动态测量/resize）；物理位置按 RTL 坐标从右计算。
+//   - 两侧滚动遮罩条件交换：视觉左侧在还有隐藏内容（X < MaxX）时显示，视觉
+//     右侧在已离开起点（X > 0）时显示；遮罩的位置与渐变方向保持物理左右。
+//   - autoScroll=true 时初始/切换/测量变化把选中页签滚到视口中心（同一边界
+//     钳制）；autoScroll=false 仍保留既有规则：手动滚轮/拖动保持，仅初始、
+//     选中或视口变化才重新定位，header 变化只更新墨条与遮罩。
+//   - 滚轮/ScrollTo 遵循 MyGo 原生 RTL 滚动：向左滚（dx<0）使 X 增大、露出
+//     更靠左（索引更大）的页签；ScrollTo 目标仍是距右起点的距离。
+//   - 键盘：RTL 下 ArrowLeft 到下一项（索引 +1）、ArrowRight 到上一项（-1），
+//     与上游 isNext/isPrev 反转一致；从当前焦点页签出发、跳过禁用项与边界
+//     循环规则与 LTR 相同。Home/End 仍和既有 LTR 一样未实现。
+//   - 可访问性：仅布局方向镜像，不重排子节点；Tab 键遍历仍按 items/树顺序
+//     （与上游 DOM 顺序一致），RoleTabList/RoleTab/RoleTabPanel 的 role、
+//     Label、Selected 与读写屏顺序语义不变；内容面板继承根方向（同上游根
+//     节点 style.direction=rtl）。勿与 CapsuleTabs 混用：后者无本选项。
+//
+// 方向在构建期固定（v2 视图只运行一次，没有运行时切换方向的入口）。既有
+// LTR 的 Tab 停靠模型（每个页签都是 Tab 停靠点）与焦点/读屏树顺序保持
+// items；RTL 下真实触摸手势、读屏人工验收、弹层/自定义标题节点自身方向
+// 未另行改变（后续由使用方按需处理）。
+func TabsDirection(direction TabsDirectionKind) TabsOption {
+	return func(c *tabsConfig) { c.direction = direction }
+}
+
 // tabsContentPanels 在页签行下方按 count 个页构建常驻面板，语义对齐 antd-mobile
 // tabs.js + utils/should-render.js：每页首次激活时构建一次；ForceRender 的页
 // 首帧即构建；非当前页用 Hidden + AccessHidden 隐藏（不占布局/不绘制/不拦截
@@ -193,6 +238,7 @@ func Tabs(selected *ui.Signal[int], items []string, opts ...TabsOption) ui.Eleme
 			o(&cfg)
 		}
 	}
+	rtl := cfg.direction == TabsDirectionRTL
 	c := ui.Current()
 	win := c.Size()
 	tok := tokenOf(c)
@@ -232,6 +278,13 @@ func Tabs(selected *ui.Signal[int], items []string, opts ...TabsOption) ui.Eleme
 	}
 
 	root := ui.Column().Style(s.AlignSelf(s.Stretch))
+	// 显式固定根方向（同上游根节点 style.direction，默认 'ltr'）：不继承窗口
+	// 方向；页签行、墨条、遮罩、滚动与内容面板都在该方向下布局。
+	if rtl {
+		root.Direction(ui.RightToLeft)
+	} else {
+		root.Direction(ui.LeftToRight)
+	}
 	root.Children(func() {
 		header := ui.Column().Style(
 			s.AlignSelf(s.Stretch),
@@ -339,6 +392,11 @@ func Tabs(selected *ui.Signal[int], items []string, opts ...TabsOption) ui.Eleme
 							default:
 								return false
 							}
+							if rtl {
+								// 上游 tabs.js 的 isNext/isPrev：RTL 下 ArrowLeft 是下一项
+								// （索引 +1，视觉向左），ArrowRight 是上一项（-1）。
+								dir = -dir
+							}
 							cur := idx
 							nxt := nextEnabled(cur, dir)
 							if nxt != cur {
@@ -359,12 +417,27 @@ func Tabs(selected *ui.Signal[int], items []string, opts ...TabsOption) ui.Eleme
 				}
 			})
 
-			// 两侧滚动渐变遮罩（30px，透明度随滚动弹簧淡入淡出）。
+			// 两侧滚动渐变遮罩（30px，透明度随滚动弹簧淡入淡出）。LTR 下左侧
+			// 遮罩在离开起点后显示、右侧遮罩在仍有隐藏内容时显示；RTL 的滚动
+			// 起点在右侧，按上游 isRTL 分支交换显隐判断（位置与渐变方向仍为
+			// 物理左右）。
+			leftMaskVisible := func() bool {
+				if rtl {
+					return scrollState.X() < scrollState.MaxX()-0.5
+				}
+				return scrollState.X() > 0.5
+			}
+			rightMaskVisible := func() bool {
+				if rtl {
+					return scrollState.X() > 0.5
+				}
+				return scrollState.X() < scrollState.MaxX()-0.5
+			}
 			leftMask := ui.Box().Style(
 				s.Position(s.Absolute), s.Left(0), s.Top(0), s.Bottom(0),
 				s.Width(dip30),
 				ui.LiveOpacity(ui.AnimateTo(func() float32 {
-					if scrollState.X() > 0.5 {
+					if leftMaskVisible() {
 						return 1
 					}
 					return 0
@@ -379,7 +452,7 @@ func Tabs(selected *ui.Signal[int], items []string, opts ...TabsOption) ui.Eleme
 				s.Position(s.Absolute), s.Right(0), s.Top(0), s.Bottom(0),
 				s.Width(dip30),
 				ui.LiveOpacity(ui.AnimateTo(func() float32 {
-					if scrollState.X() < scrollState.MaxX()-0.5 {
+					if rightMaskVisible() {
 						return 1
 					}
 					return 0
@@ -399,8 +472,15 @@ func Tabs(selected *ui.Signal[int], items []string, opts ...TabsOption) ui.Eleme
 				if len(items) == 0 {
 					return
 				}
-				x := r.X + lineX.Peek() - scrollState.X()
 				w := lineW.Peek()
+				var x float32
+				if rtl {
+					// lineX 从右起点计；ScrollState.X() 为距右起点的滚动距离，
+					// 内容随其右移，换算为墨条的物理左缘。
+					x = r.X + r.W - lineX.Peek() - w + scrollState.X()
+				} else {
+					x = r.X + lineX.Peek() - scrollState.X()
+				}
 				if w <= 0 || x+w < r.X || x > r.X+r.W {
 					return
 				}
