@@ -412,8 +412,10 @@ func TestFormDependenciesDuplicateLabelFirstMatch(t *testing.T) {
 }
 
 // TestFormDependenciesSelfReference：Dependencies 含自身 Label 不递归校验，
-// 只读值；规则通过时自身 Value 被读两次（本项一次 + 依赖扫描一次），deps[自身]
-// 与 value 当前值一致；Rules 失败时 DependValidate 不调用且依赖不读。
+// 只读值；唯一 Label 的自身依赖规则通过时自身 Value 被读两次（本项一次 +
+// 依赖扫描一次），deps[自身] 与 value 一致。重复 Label 时所有依赖（含自身
+// 同名依赖）统一取 items 首个匹配项：第二项依赖自身 Label 时 value=第二项、
+// deps[Label]=首项值，不重读第二项；Rules 失败时 DependValidate 不调用且依赖不读。
 func TestFormDependenciesSelfReference(t *testing.T) {
 	t.Run("pass-reads-own-value-twice", func(t *testing.T) {
 		sig := ui.NewSignal("self")
@@ -496,6 +498,76 @@ func TestFormDependenciesSelfReference(t *testing.T) {
 			t.Fatalf("Rules 通过后自身读两次: valueCalls=%d depCalls=%d, want 3/1", valueCalls, depCalls)
 		}
 		formRulesCheckField(t, tt, "自身", false, "自身帮助")
+	})
+
+	t.Run("DuplicateLabelSelfDependency", func(t *testing.T) {
+		var firstCalls, secondCalls, firstDepCalls, depCalls int
+		var seenValue, seenDep string
+		var seenKey bool
+		inst := NewFormInstance()
+		tt := newFormRulesTester(t, 260, func() {
+			Form([]FormItemConfig{
+				{
+					Label: "A", Help: "A 帮助",
+					Value: func() string { firstCalls++; return "first" },
+					DependValidate: func(value string, deps map[string]string) string {
+						firstDepCalls++
+						return ""
+					},
+					Child: func() { Input(ui.NewSignal(""), InputPlaceholder("A 输入一")) },
+				},
+				{
+					Label: "A", Help: "A 帮助",
+					Value:        func() string { secondCalls++; return "second" },
+					Dependencies: []string{"A"},
+					DependValidate: func(value string, deps map[string]string) string {
+						depCalls++
+						seenValue = value
+						seenDep, seenKey = deps["A"]
+						if value != "second" || seenValue != "second" || seenDep != "first" || !seenKey {
+							return "重复 Label 自身依赖应取首项"
+						}
+						return ""
+					},
+					Child: func() { Input(ui.NewSignal(""), InputPlaceholder("A 输入二")) },
+				},
+			}, FormController(inst))
+		})
+
+		// 只校验第二项：自身 value 为 second，依赖扫描统一取首个 Label 匹配项
+		// A（first）；不调用首项 DependValidate、不重读第二项（不递归）。
+		if got := inst.ValidateField(1); got != "" {
+			t.Fatalf("ValidateField(1)=%q, want 空（value=%q deps[A]=%q）", got, seenValue, seenDep)
+		}
+		if seenValue != "second" || seenDep != "first" || !seenKey {
+			t.Fatalf("重复 Label 第二项自身依赖应取首项: value=%q deps[A]=%q keyOK=%v", seenValue, seenDep, seenKey)
+		}
+		if firstCalls != 1 || secondCalls != 1 || firstDepCalls != 0 || depCalls != 1 {
+			t.Fatalf("ValidateField(1) 读取次数异常: first=%d second=%d firstDep=%d dep=%d, want 1/1/0/1",
+				firstCalls, secondCalls, firstDepCalls, depCalls)
+		}
+		if errs := inst.GetFieldsError(); !slices.Equal(errs, []string{"", ""}) {
+			t.Fatalf("ValidateField(1) 后快照=%v, want 全空", errs)
+		}
+
+		// 全表单校验：首项与第二项各自评估一次；第二项的依赖扫描仍只读首项
+		// Value()，不递归调用首项 DependValidate；首项 DependValidate 只由首项
+		// 自己的评估调用一次。
+		if got := inst.ValidateFields(); got != nil {
+			t.Fatalf("ValidateFields()=%v, want nil（value=%q deps[A]=%q）", got, seenValue, seenDep)
+		}
+		if seenValue != "second" || seenDep != "first" || !seenKey {
+			t.Fatalf("全表单校验后自身依赖仍应取首项: value=%q deps[A]=%q keyOK=%v", seenValue, seenDep, seenKey)
+		}
+		if firstCalls != 3 || secondCalls != 2 || firstDepCalls != 1 || depCalls != 2 {
+			t.Fatalf("ValidateFields 读取次数异常: first=%d second=%d firstDep=%d dep=%d, want 3/2/1/2",
+				firstCalls, secondCalls, firstDepCalls, depCalls)
+		}
+		if errs := inst.GetFieldsError(); !slices.Equal(errs, []string{"", ""}) {
+			t.Fatalf("ValidateFields 后快照=%v, want 全空", errs)
+		}
+		tt.Frame()
+		formRulesCheckField(t, tt, "A", false, "A 帮助")
 	})
 }
 

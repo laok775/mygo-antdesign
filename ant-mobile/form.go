@@ -201,10 +201,14 @@ type FormItemConfig struct {
 	// 有失败时立即返回该文案，不读取依赖值、不调用 DependValidate；Rules 通过
 	// 后才按 items 顺序读取每个尚未收集的依赖 key 对应首项的当前 Value() 一次
 	// （依赖项自身有无 Rules/DependValidate 不影响读取，也不递归校验它）。
-	// 因此无 Dependencies 的旧字段 Value 调用次数不变；有 Dependencies 且
-	// DependValidate 非 nil 的项会在 Rules 通过后额外读取依赖项的 Value()；
-	// 自身依赖会再读一次本项 Value()（本项自身一次 + 依赖扫描一次）。若某次
-	// Value 回调在校验中使绑定失效/Form 卸载，评估立即中止，不写失效绑定。
+	// 所有依赖（包括与本项同名的自身依赖）统一遵循这个「首个匹配项」规则：
+	// 当本项是自己 Label 的首个匹配项时，依赖扫描会再读一次本项 Value()（本项
+	// 自身一次 + 依赖扫描一次）；当本项是同一 Label 的后续重复项时，
+	// deps[本项.Label] 取首项的值，可能不等于本项传给 DependValidate 的
+	// value，且依赖扫描不会重读本项（自身依赖不递归校验）。因此无 Dependencies
+	// 的旧字段 Value 调用次数不变；有 Dependencies 且 DependValidate 非 nil 的
+	// 项会在 Rules 通过后额外读取依赖项（首项）的 Value()。若某次 Value 回调在
+	// 校验中使绑定失效/Form 卸载，评估立即中止，不写失效绑定。
 	Dependencies []string
 	// DependValidate 跨字段同步校验（对应 antd-mobile / rc-field-form 的
 	// dependencies 校验函数在本地同步字符串模型的投影）。非 nil 即视为
@@ -219,10 +223,12 @@ type FormItemConfig struct {
 	// 当前值（Value nil 时为 ""，与 Rules 使用同一个值，不重新读取）；deps 按
 	// Dependencies 规则收集（每项 key 都存在，缺失/Value nil 为 ""；是本次调用
 	// 的独立 map，可自由修改，不影响其它项或后续评估；Dependencies 为空时也
-	// 传入非 nil 空 map）。返回非空字符串即失败，原样作为本项唯一错误文案
-	// （不再套 Locale/Message）；返回 "" 通过。Rules 失败时不会调用
-	// DependValidate；DependValidate 失败也不会继续合并 Rules 的错误。评估
-	// 所有项时不因前面的失败短路其余项。
+	// 传入非 nil 空 map）。value 始终是本项自身值；当本项是重复 Label 的后续项
+	// 且依赖了自身 Label 时，deps[本项.Label] 取 items 首项的值，可能不等于
+	// value。返回非空字符串即失败，原样作为本项唯一错误文案（不再套
+	// Locale/Message）；返回 "" 通过。Rules 失败时不会调用 DependValidate；
+	// DependValidate 失败也不会继续合并 Rules 的错误。评估所有项时不因前面的
+	// 失败短路其余项。
 	//
 	// 触发时机与边界：仅在提交（FormFooter / Submit）或显式校验（ValidateFields /
 	// ValidateField）时同步执行；不做 onChange/onBlur/validateTrigger 实时校验，
@@ -664,9 +670,12 @@ func (b *formInstanceBinding) commitOne(owner *FormInstance, seq uint64, index i
 // DependValidate 为 nil 则通过，否则按 items 顺序收集 Dependencies 中尚未
 // 收集的 key 对应首个匹配项的当前 Value()（缺失 Label / Value nil → ""），
 // 再以独立 deps map 调用 DependValidate(value, deps)。value 与本项 Rules 使用
-// 同一次读取结果。still 非 nil 时在每次用户回调（Value、Validator、
-// DependValidate）前后检查绑定是否仍有效；失效返回 ok=false，不再调用剩余
-// 回调。自身依赖不会递归，只按依赖扫描再读一次本项 Value。
+// 同一次读取结果。所有依赖（含与本项同名的自身依赖）都统一按 items 顺序取
+// 首个匹配项：本项若是该 Label 的首项，依赖扫描会再读一次本项 Value()；本项
+// 若是同一 Label 的后续重复项，deps[Label] 取首项值而非本项 value，且不重读
+// 本项。依赖扫描只读首项 Value()，不会递归校验首项或本项的 DependValidate。
+// still 非 nil 时在每次用户回调（Value、Validator、DependValidate）前后检查
+// 绑定是否仍有效；失效返回 ok=false，不再调用剩余回调。
 func formItemValidationErrorStop(item *FormItemConfig, items []FormItemConfig, still func() bool) (string, bool) {
 	if still != nil && !still() {
 		return "", false
@@ -695,8 +704,9 @@ func formItemValidationErrorStop(item *FormItemConfig, items []FormItemConfig, s
 			deps[key] = ""
 			wanted[key] = struct{}{}
 		}
-		// 按 items 顺序扫描：每个依赖 key 只收集首个 Label 匹配项；找不到的
-		// key 保持 ""。
+		// 按 items 顺序扫描：每个依赖 key 只收集首个 Label 匹配项（含与本项
+		// 同名的自身依赖；本项若是后续重复项也取首项，不特殊优先本项）；
+		// 找不到的 key 保持 ""。
 		for j := range items {
 			key := items[j].Label
 			if _, ok := wanted[key]; !ok {
