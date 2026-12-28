@@ -5311,7 +5311,7 @@
 
 ### 217.4 边界
 
-- 只新增 `SliderTicks(bool)`；不新增 marks/文字标签、popover/residentPopover、icon、fill-color、onAfterChange，也不提供双柄 range 选择（本地 Slider 为单值信号）。ticks 只视觉显示，不改变本地既有 Step 吸附；step≤0、非有限/无效区间或超过1000段时静默不显示刻度。未对极密点数绘制性能、动态 Option 变化等做额外优化或测试。（注：Round210 §218 已新增 `SliderFillColor(s.Color)`，激活刻度改用 fill 色；此处 fill-color/icon 边界仅指 Round209 当轮。）
+- 只新增 `SliderTicks(bool)`；不新增 marks/文字标签、popover/residentPopover、icon、fill-color、onAfterChange，也不提供双柄 range 选择（本地 Slider 为单值信号）。ticks 只视觉显示，不改变本地既有 Step 吸附；step≤0、非有限/无效区间或超过1000段时静默不显示刻度。未对极密点数绘制性能、动态 Option 变化等做额外优化或测试。（注：Round210 §218 已新增 `SliderFillColor(s.Color)`，激活刻度改用 fill 色；Round251 §259 已新增 `SliderOnAfterChange(func())` 主按钮按压→释放回调。此处 fill-color/icon 边界仅指 Round209 当轮；onAfterChange 边界仅指该轮。）
 - 未测 Dark/Compact/HighContrast/自定义主题 token 变化、RTL/RM/DPR、其它区间/步长/小数步长/非有限或越界信号值、>1000段或不显示守卫分支、禁用后的点击键盘、连续拖动/键盘更多键、众多刻度重叠 thumb 的所有位置、其它宽度/字号/背景。测试仅 Light 300×60、Range(0,20)、Step5、值0/10/20 与一次禁用、一次点击及 Home/Right；无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
 
 ## 218. Round 210：ant-mobile Slider 补齐 fill-color（新 Option SliderFillColor(s.Color)；默认 Primary；同步填充/激活刻度/thumb 图标；零色回落；禁用叠层/几何/交互不变）（2026-12-27，goal round 210）
@@ -5338,7 +5338,7 @@
 
 ### 218.4 边界
 
-- 只新增 `SliderFillColor(s.Color)`，只替换本地固有的 `tok.Primary`：填充、激活刻度、thumb 图标。不新增 `icon` 自定义 thumb 图形、popover/residentPopover、marks/文字、onAfterChange、双柄 range，也不改轨道/未激活刻度/禁用叠层。零值回落 Primary、后传生效；不收 CSS 字符串/渐变、不单独校验颜色 alpha（带 alpha 的 color 与禁用 Alpha(.4)/白叠层叠加效果未测）。
+- 只新增 `SliderFillColor(s.Color)`，只替换本地固有的 `tok.Primary`：填充、激活刻度、thumb 图标。不新增 `icon` 自定义 thumb 图形、popover/residentPopover、marks/文字、onAfterChange、双柄 range，也不改轨道/未激活刻度/禁用叠层。零值回落 Primary、后传生效；不收 CSS 字符串/渐变、不单独校验颜色 alpha（带 alpha 的 color 与禁用 Alpha(.4)/白叠层叠加效果未测）。（注：Round251 §259 已新增 `SliderOnAfterChange(func())` 主按钮按压→释放回调；此处 onAfterChange 边界仅指该轮。）
 - 未测 Dark/Compact/HighContrast/自定义主题 token/Palette 未解析色、RTL/RM/DPR、其他颜色/带 alpha 色、其它宽度/区间/步长/值、无 ticks 的点击键盘、禁用后的输入、连续拖动/更多键盘、动态主题切换。测试仅 Light 300×60、Range(0,20)、Step5、值10、红/蓝/主题 Primary/零色、一次禁用红、一次点击。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
 
 ## 219. Round 211：ant-mobile SearchBar 补齐自定义搜索图标（新 Option SearchBarSearchIcon(svg string)；空串/解析失败回落 IconSearchOutline；仍 Light 色/FontSize(8) 尺寸与左侧位置；清除/取消/输入不变）（2026-12-27，goal round 211）
@@ -6352,3 +6352,30 @@
 - 只新增 `InputOnEnterPress(func())` 一个 Option；无 KeyboardEvent/按键码/修饰键参数、无 `preventDefault`/`stopPropagation`，回调不能取消默认提交或其它行为，不能阻止既有 InputOnSubmit；只适用单行 Input，不改 TextArea/SearchBar 或其它组件，不暴露通用 onKeyDown/onKeyUp、onCompositionStart/End、InputRef focus/blur 等。`InputOnSubmit` 继续映射 MyGo TextInput OnSubmit，与本 Option 同槽独立可并存；只测纯 Enter 同时有 OnEnterPress 与 OnSubmit 时两者均触发，未测 OnSubmit 内改信号/禁用/重入与后续默认编辑的交互。
 - 未覆盖按键 repeat/长按、IME 组合态 Enter、Alt/Super 等其余修饰、修饰键 Enter 的 submit 计数断言、Disabled/ReadOnly 组合（只读字段是否可聚焦并按 Enter 未测）、AutoFocus+Enter、Clear/OnlyShowClearWhenFocus/密码/最大长度组合、Form/Dialog/Overlay/窗口级键盘、回调内改信号/重入/抛错、回调先后覆盖多个 OnKey、读屏播报/焦点环/动画中间帧。
 - 未测动态 Option/重建、一次传多个 OnEnterPress（后传覆盖）/nil 清空后再设、Dark/Compact/HighContrast/自定义主题、RTL/ReduceMotion/DPR、真实窗口触摸/鼠标/键盘、窄宽溢出/边框/布局/可清除图标视觉、其它上游 Input props 与 DOM 细节。测试仅 Light300×180、初始空值、输 ab→Enter→c→Shift+Enter→Ctrl+Enter→外部点失焦→再 Enter、nil 整图与默认提交。无新截图/golden；旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、Dialog actions、其它未移植API等）保留，整体 goal active。
+
+## 259. Round 251：ant-mobile Slider 补齐 onAfterChange（新 Option SliderOnAfterChange(func())；无参数/事件对象；主按钮按下后的 PointerRelease 回调一次，覆盖轨道点击与拖动松手（含触摸），值未变也回调；PointerCancel 不回调；键盘/程序 Set/辅助技术不触发；不改拖动/值/OnChange）（2026-12-28，goal round 251）
+
+### 259.1 对照、真实发现
+
+- antd-mobile 5.43.0 `slider/slider.d.ts:18-19` 有 `onChange?: (value: SliderValue) => void` 与 `onAfterChange?: (value: SliderValue) => void`；`slider/slider.js:53-56` onAfterChange 包装调用 `props.onAfterChange(reverseValue(value))`，`:104-127` 轨道点击计算 nextSliderValue 后 setSliderValue 再 onAfterChange(nextSliderValue)（disabled/dragLock 时提前 return），`:140-156` Thumb 的 onDrag 收到 first/last，last 时调用 onAfterChange(next) 并 100ms 后减 dragLock；`slider/thumb.js:28-39` useDrag 调 onDrag(prevValue.current+diff, state.first, state.last)。slider.js 无键盘 handler，键盘/程序值变更不走 afterChange。本地 Slider 此前只有 SliderOnChange，没有 afterChange；旧审计 §214（SliderTicks）与 §218（SliderFillColor）两处边界都写明未新增 onAfterChange。
+
+### 259.2 实现
+
+- `ant-mobile/numeric.go:332-343` sliderConfig 增 `onAfter func()`（:339），保留 onChange 等字段；`:359-366` 新增 `SliderOnAfterChange(fn func()) SliderOption`（对应 antd-mobile Slider onAfterChange；本地无参数/事件对象，值读信号；nil 不挂 OnPointer）。`:364-366` 将 fn 存入 cfg.onAfter。
+- `:493-514` 保留既有 `el.OnChange(cfg.onChange)`；仅 cfg.onAfter 非 nil 时挂 `el.OnPointer(func(ev ui.PointerEvent){...})`。`active` 初始 false；`ui.PointerPress` 时 `active = ev.Button == 0`（只记主键）；`ui.PointerRelease` 时若 active 则先清 false 再调用 cfg.onAfter() 一次；`ui.PointerCancel` 清 false 不回调；其它事件不改状态；cfg.disabled 为 true 时 handler 提前 return。handler 不消费事件，MyGo SliderBase 默认拖动/值设置/OnChange 继续工作；回调在 release 时可读到该次 press/move 已设置的信号值，即使拖动前后值相同或轨道点击命中当前值仍回调；程序 Set、键盘步进、辅助技术步进不会触发。未新增值参数重载（Go 不能重载，沿用本地 SliderOnChange 无参风格）。
+- 示例 `samples/mobile/demos_official.go:512` 原 `SliderTicks(false)` 后同调用行追加 `SliderOnAfterChange(nil)`，默认无回调、无新增行/画面变化，覆盖导出。
+
+### 259.3 实测与验证
+
+- 新正式测试 `ant-mobile/uiux_slider_afterchange_test.go:10 TestUIUXMobileSliderOnAfterChange`：Light390×140、单 Slider（值信号50、Range 0–100、Step 5、AriaLabel「滑块」、OnChange计数、OnAfterChange 记录 after++ 与回调时 sig 到 during）。`tt.Find("滑块")` 取控件矩形，坐标 `x=r.X+14+(r.W-28)*f, y=r.Y+r.H/2`。
+- 初始 after=0/changes=0/sig=50。`Click("滑块")`（中心，值仍50）→ after=1、during=[50]、sig=50（值未变仍回调）。`Drag(at(.2), at(.8))` → sig=80、after=2、during[1]=80、changes>0（原有 OnChange 不被替代/破坏）。
+- `Focus("滑块")` 后 `Key(0, Right)` → sig=85、after 仍为2；`sig.Set(35)` + Frame → sig=35、after 仍为2（键盘/程序 Set 不触发 afterChange）。
+- 触摸：`FingerDown(at(.3))` 后 after 仍为2；`FingerMove(at(.7))` + Frame、`FingerUp(at(.7))` → sig=70、after=3、during[2]=70（触摸拖拽松手回调一次）。再 `FingerDown(at(.4))`、`FingerMove(at(.6))` + Frame、`FingerCancel()` → after 仍为3（取消不回调）。
+- 禁用：独立 Tester 信号50 + SliderDisabled(true) + after计数，`Drag(.2→.8)` → after=0、sig=50。nil：独立 plain 与 `SliderOnAfterChange(nil)` 整图 bytes.Equal；nil Tester 拖 .2→.4 → sig=40（不破坏默认拖动、无 panic）。
+- 新测单独 PASS `0.01s`（包 `1.088s`）；Slider 回归中新测 `0.00s`、包 `0.373s` 全过；samples/mobile `1.804s`、完整 ant-mobile `24.678s` 全过；gofmt、`git diff --check`、vet、internal check、golangci-lint 0 issues；apidiff 完整日志 126 行仅 Compatible changes（本轮新增 `SliderOnAfterChange: added`，另含前轮未入基线项）、无 Incompatible；docsite `5.930s` PASS；golden 桌面1556/移动16 不变、无 r251 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant24.680s、ant-mobile37.933s、samples39.136s、samples/mobile4.044s、docs/tutorial55.835s、habit-mobile12.560s、gallery8.637s、gallery-mobile3.251s、tools/docsite15.333s，其它包均ok）；第二次最终全仓全绿（ant23.998s、ant-mobile38.096s、samples43.162s、samples/mobile4.620s、docs/tutorial54.456s、habit-mobile17.718s、gallery7.574s、gallery-mobile1.931s、tools/docsite22.606s，其它包均ok）。
+
+### 259.4 边界
+
+- 只新增 `SliderOnAfterChange(func())` 一个 Option；无 value/事件对象/坐标/指针类型/手势参数，值从信号读；无独立 afterChange 事件或 Promise。用本地布尔 active 状态机只覆盖主键按下→同一手势 PointerRelease；不区分轨道点击（本地 SliderBase 在 PointerPress 立即赋值，没有单独 onClick）与拖拽松手，两者都在 release 时回调；按在非滑块外/未按下直接 release 无回调。PointerCancel 明确不调用并清除 active；未测试连续多 pointer、第二按键/中键单击或按住另一键、指针离开元素后 release、双击等边界。
+- 未复刻上游 `dragLockRef` 的 100ms 抑制窗口/对轨道 click 的专门处理：本地无独立轨道 click；松手后立刻再次 press/release 仍会回调。上游传入经过 reverseValue/align 的 value；本地不从回调传值。未测回调中修改信号/重入/抛错、多个 `SliderOnAfterChange` 后传覆盖、再传 nil 清空、Option 动态变更/组件重建/共享信号多 Slider。未测步进为0/非5步长/小数/负范围/非法范围、ticks 组合、fillColor 组合、disabled 同时 OnChange 计数、Aria 读屏/程序化 step/Access 触发是否不回调（代码未挂 Access handler，未实测）。
+- 未测键盘任何键/辅助技术增长的 after 计数、滑块聚焦后的 Space/Home/End/PageUp；本地键盘确实改信号并触发 OnChange，但按上游源码没有给键盘加 afterChange。未测 RTL/ReduceMotion/DPR、Dark/Compact/HighContrast/自定义主题、真实窗口鼠标/触摸/键盘、窄宽/超高/垂直方向、Overlay/Form/滚动容器、动画中间帧/读屏焦点环、拖动中禁用/快速连拖/触摸取消后的下一次手势等；测试仅 Light390×140 单个水平 Slider 0–100 step5（另禁用与 nil Tester），用 Tester Click/Drag/Finger 定点，无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、Dialog actions、其它未移植API等）保留，整体 goal active。

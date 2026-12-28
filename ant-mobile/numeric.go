@@ -336,6 +336,7 @@ type sliderConfig struct {
 	step      float64
 	disabled  bool
 	onChange  func()
+	onAfter   func()
 	label     string
 	ticks     bool
 	fillColor s.Color
@@ -354,6 +355,15 @@ func SliderDisabled(b bool) SliderOption { return func(c *sliderConfig) { c.disa
 
 // SliderOnChange 值变化回调。
 func SliderOnChange(fn func()) SliderOption { return func(c *sliderConfig) { c.onChange = fn } }
+
+// SliderOnAfterChange 滑块一次指针交互结束后的回调（对应 antd-mobile Slider
+// onAfterChange；本地无参数，从信号读取值）。主按钮在滑块上按下后，同一次
+// 指针手势释放时调用一次，覆盖轨道点击/拖动松手（即使值未变化也调用）；
+// PointerCancel 清除手势、不调用。不消费事件、不改拖动/值/OnChange/键盘；
+// 程序 Set、键盘和辅助技术步进不触发。nil 不挂 OnPointer。
+func SliderOnAfterChange(fn func()) SliderOption {
+	return func(c *sliderConfig) { c.onAfter = fn }
+}
 
 // SliderAriaLabel 无障碍朗读名。
 func SliderAriaLabel(label string) SliderOption { return func(c *sliderConfig) { c.label = label } }
@@ -482,6 +492,25 @@ func Slider(value *ui.Signal[float64], opts ...SliderOption) ui.Element {
 	}
 	if cfg.onChange != nil {
 		el.OnChange(cfg.onChange)
+	}
+	if cfg.onAfter != nil {
+		active := false
+		el.OnPointer(func(ev ui.PointerEvent) {
+			if cfg.disabled {
+				return
+			}
+			switch ev.Kind {
+			case ui.PointerPress:
+				active = ev.Button == 0
+			case ui.PointerRelease:
+				if active {
+					active = false
+					cfg.onAfter()
+				}
+			case ui.PointerCancel:
+				active = false
+			}
+		})
 	}
 	return el
 }
