@@ -34,6 +34,9 @@ type Locale struct {
 	PasswordShow, PasswordHide string
 	// SelectPlaceholder 选择类控件默认占位（antd selectPlaceholder）。
 	SelectPlaceholder string
+	// TimeNow TimeInput 时间面板页脚「此刻」按钮文案（antd TimePicker
+	// locale.now）。留空时控件回退到 DefaultLocale().TimeNow（「此刻」）。
+	TimeNow string
 	// Search 搜索按钮与搜索框占位（antd Search / Transfer 搜索）。
 	Search string
 	// FindPrevious / FindNext 查找栏（FindBar）上一个 / 下一个匹配的按钮
@@ -136,6 +139,7 @@ func DefaultLocale() Locale {
 		PasswordShow:                "显示密码",
 		PasswordHide:                "隐藏密码",
 		SelectPlaceholder:           "请选择",
+		TimeNow:                     "此刻",
 		Search:                      "搜索",
 		FindPrevious:                "上一个",
 		FindNext:                    "下一个",

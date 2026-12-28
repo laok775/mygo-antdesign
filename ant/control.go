@@ -109,6 +109,18 @@ type controlConfig struct {
 	// —— 穿梭框（Transfer）专属 ——
 	transferTitles     [2]string // 左右两列标题；空串用 Locale 默认
 	transferSearchable bool      // 两列显示搜索框（antd showSearch）
+
+	// —— TimeInput 专属（仅 TimeInput 读取，其它控件忽略）——
+	// timeShowSecond 开启 HH/MM/SS 秒列（TimeInputShowSecond，默认关）。
+	// timeShowNow 显示「此刻」页脚按钮（TimeInputShowNow，默认关）。
+	// timeHourStep / timeMinuteStep / timeSecondStep 由 TimeInputSteps 写入；
+	// 零值即未设置，TimeInput 按 1 处理，<=0 或超过列上限（23 / 59）也回落 1。
+	// timeSecondStep 仅在 timeShowSecond 开启时参与秒列。
+	timeShowSecond bool
+	timeShowNow    bool
+	timeHourStep   int
+	timeMinuteStep int
+	timeSecondStep int
 }
 
 // NumberRange 数值类控件的取值区间（antd InputNumber / Slider 的 min / max）。
