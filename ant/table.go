@@ -56,6 +56,10 @@ type tableExpandLines struct {
 // 但跟随颜色变化而非布局（本库 Table 内嵌 pager 此前完全无过渡）。
 var tablePagerColorMotion = ui.Animation{Duration: 200 * time.Millisecond, Ease: internal.EaseCSS}
 
+// tableFixedZIndex 是固定列（Sticky）相对普通滚动内容 / 表头分隔线的层级：
+// 固定格（及其自绘阴影若挂在其上）盖过滚动中的普通格，同时低于浮层。
+const tableFixedZIndex = 2
+
 // TableFilterItem 是表头筛选面板中的一个复选项（antd ColumnFilterItem 的
 // 字符串轻量版）。选中态以 Value 为键。
 type TableFilterItem struct {
@@ -65,6 +69,19 @@ type TableFilterItem struct {
 	// 选中值之间为 OR；不同列之间为 AND。
 	Value string
 }
+
+// TableFixedKind 表格列的固定方向（antd column.fixed）。
+type TableFixedKind string
+
+const (
+	// TableFixedNone 不固定（零值，等价于未传 Fixed）。
+	TableFixedNone TableFixedKind = ""
+	// TableFixedLeft 固定在横向滚动视口的左侧（需要固定列/TableScrollXDIP
+	// 建立内容宽模型时生效；见 Table 的固定列说明）。
+	TableFixedLeft TableFixedKind = "left"
+	// TableFixedRight 固定在横向滚动视口的右侧。
+	TableFixedRight TableFixedKind = "right"
+)
 
 // TableColumn 表格列定义（antd Table 的 columns）。
 type TableColumn struct {
@@ -115,6 +132,16 @@ type TableColumn struct {
 	// 始终保留标题与排序 / 筛选图标；使用 TableRender 的单元格不自动裁剪，
 	// 由自定义内容自行处理溢出。未开启时单元格仍按原样换行。
 	Ellipsis bool
+	// Fixed 固定列方向（antd column.fixed）：TableFixedLeft 固定在横向滚动
+	// 视口左侧，TableFixedRight 固定在右侧，TableFixedNone（零值）不固定，
+	// 其余非法字符串按不固定处理。仅非虚拟的普通表格生效：与
+	// TableVirtualHeightDIP（>0）或 TableExpandable 同用时忽略固定与
+	// TableScrollXDIP，回退旧路径（不启用固定/横向滚动、不 panic）；
+	// 构建时为 RightToLeft 方向同样回退旧路径（RTL 固定列留阶段 B，本轮
+	// 不承诺；运行时切换方向不会重建内容宽模型）。
+	// 有任一左固定列时行多选/选择列随左固定；只有右固定列时不改选择列。
+	// 固定单元格使用不透明底色与按滚动位置显隐的自绘边缘阴影。
+	Fixed TableFixedKind
 }
 
 // TableOption 定制 Table。
@@ -140,10 +167,15 @@ type tableConfig struct {
 	summary      func()
 	expand       func(row int) []int
 	expandSet    *ui.Set[int]
+	// scrollX 是 TableScrollXDIP 传入的合法内容区目标宽度（>0；<=0/NaN
+	// 已在 Option 中丢弃，视为未传）。
+	scrollX float32
 }
 
 // TableSummary 汇总行（antd Table.Summary）：在数据行之后渲染一条容器底色、
-// 底边的行，内容由回调自绘，常用于合计/平均值。
+// 底边的行，内容由回调自绘，常用于合计/平均值。与固定列/TableScrollXDIP
+// 同用时汇总行随横向内容一起滚动，不固定在视口（不 sticky）；列宽模型中
+// 汇总行占满内容区宽。
 func TableSummary(fn func()) TableOption {
 	return func(c *tableConfig) { c.summary = fn }
 }
@@ -219,9 +251,48 @@ func TableOnPageChange(fn func(page int)) TableOption {
 // TableVirtualHeightDIP 虚拟滚动（行数多时只构建可见行）：dip 为表格主体
 // 最大高度（裸 DIP，常用 `c.Theme().Space(n)` 换算），超出后滚动。启用行多选
 // 时自动退回全量渲染（多选需要全部行的命中区）。虚拟模式用 MyGo 1.0 的
-// 原生 ui.List 实现。
+// 原生 ui.List 实现。虚拟滚动（dip > 0）与 TableColumn.Fixed /
+// TableScrollXDIP 同用时忽略固定与横向内容宽模型，回退旧路径（不启用固定
+// 列、不建横向滚动容器、不 panic），见 Table 的固定列说明。
 func TableVirtualHeightDIP(dip float32) TableOption {
 	return func(c *tableConfig) { c.virtualH = dip }
+}
+
+// TableScrollXDIP 横向滚动的内容区目标宽度（裸 DIP，主题 DIP 数值；<=0 或
+// NaN 视为未传，回到旧布局）。只作用于非虚拟普通表格：与
+// TableVirtualHeightDIP（>0）或 TableExpandable 同用、或构建时为
+// RightToLeft 方向时忽略本选项（走旧路径，不建横向滚动）。
+//
+// 单独传 TableScrollXDIP（不配 Fixed）也会建立横向内容宽模型：表格内容
+// 至少为 dip 宽，超出视口时横向可滚（容器边缘按滚动位置显示轻阴影），
+// 空态仍按视口居中；不是仅搭建而无行为的空底座。
+//
+// 传了任一合法 Fixed 或合法 TableScrollXDIP 时（fixedMode），列宽模型变为：
+// 显式 Width > 0 的列保持该宽；Width <= 0 的列不再 Grow 填视口，而是获得
+// 确定的内容宽。默认单列最小宽为 t.Space(30)（标准密度约 120 DIP，随主题
+// 密度缩放）。列区内容宽 contentW := max(dip, sumExplicit + zeroCount*默认最小宽)；
+// 当 dip > 0 且有 0 宽列时，0 宽列平分 max(dip, sumExplicit+zeroCount*默认最小宽) - sumExplicit
+// 的剩余宽（不低于默认最小宽，必要时 contentW 提升为 sumExplicit +
+// zeroCount*默认最小宽）；没有 0 宽列时 contentW = max(dip, sumExplicit)
+// （可保留右侧空白底）。表头与正文每格使用同一确定宽度（不再 Grow）；
+// 未传 Fixed/TableScrollXDIP 的旧表保持原 Grow 算法与旧像素。启用行多选时
+// 选择列（宽 t.Space(8)）计入可滚动内容总宽，dip 仍只约束列区域。
+//
+// 左右固定列的总宽由各自列宽累加：左固定（含随左固定的选择列）贴视口左，
+// 右固定贴视口右，中间列滚动。若左右固定总宽接近或超过视口宽，固定格仍按
+// 各自偏移贴边显示、不会 panic，但可能相互覆盖或压住中间列，此挤压情形
+// 不承诺与 antd 完全一致（应避免把超过视口的列全部设为固定）。固定格不
+// 新增 Tab 停靠或读屏节点；Tab 到视口外普通列沿用 MyGo 的 ScrollIntoView
+// 自动横滚；筛选浮层走 overlay 不被横向 scroller 裁切。Empty（含筛选后空
+// 态）渲染在横向 scroller 之外，始终按视口宽居中。
+func TableScrollXDIP(dip float32) TableOption {
+	return func(c *tableConfig) {
+		if dip > 0 {
+			c.scrollX = dip
+		} else {
+			c.scrollX = 0
+		}
+	}
 }
 
 // TableSelection 启用行多选（antd rowSelection），选中集为调用方持有的
@@ -272,7 +343,9 @@ func TableOnSortClear(fn func(col string)) TableOption {
 // 展开时把父行下标预置进 expanded，或先展开再观察。与排序同用时对齐 antd
 // getSortData：每层兄弟独立按当前排序键稳定排列并递归 children，按父→子
 // 深度优先前序显示；父与子不互相比较，父始终在自己的后代之前，子树整块
-// 随根分页（排序不会重置当前页或把后代拆到下一页）。
+// 随根分页（排序不会重置当前页或把后代拆到下一页）。与 TableColumn.Fixed /
+// TableScrollXDIP 同用时忽略固定与横向滚动，走旧树形路径（不启用固定列/
+// 内容宽模型）。
 func TableExpandable(children func(row int) []int, expanded *ui.Set[int]) TableOption {
 	return func(c *tableConfig) { c.expand = children; c.expandSet = expanded }
 }
@@ -281,8 +354,8 @@ func TableExpandable(children func(row int) []int, expanded *ui.Set[int]) TableO
 // 与原生 ui.Table 的差异：原生是 List 虚拟化 + cell 回调构建（ui.Table(items,
 // key, columns, cell)），ant.Table 直接接收字符串二维切片并自绘 antd 样式；
 // 列定义 TableColumn 比 ui.TableColumn 多 Comparator（排序），暂无 MinWidth /
-// MaxWidth / Fixed；需要数十万行虚拟化时用 TableVirtualHeightDIP（内部走原生
-// ui.List）或原生 ui.Table。
+// MaxWidth；Fixed 固定列自 v2 阶段 A 起支持（见下）；需要数十万行虚拟化时用
+// TableVirtualHeightDIP（内部走原生 ui.List）或原生 ui.Table。
 // 列筛选：Filters 非空的列在表头显示漏斗按钮。筛选在行序派生阶段先于排序与
 // 分页执行（列内选中值 OR、列间 AND），分页总数 / 空态随之更新。面板草稿只有
 // 「确定」才应用并调用 OnFilterChange，且把当前页归 1；「重置」只清空草稿；
@@ -304,6 +377,34 @@ func TableExpandable(children func(row int) []int, expanded *ui.Set[int]) TableO
 // TableExpandable 下每层兄弟递归排序并按前序输出，见 TableExpandable。
 // 重排发生在排序态变化时：rows 是普通切片，调用方需重新构建 Table 才能更新
 // 数据内容。树形数据用 TableExpandable。
+//
+// 固定列（Round 12 阶段 A，仅非虚拟普通表）：传 TableColumn.Fixed
+// （TableFixedLeft / TableFixedRight）或 TableScrollXDIP 时启用横向内容宽
+// 模型与单个横向滚动容器，表头、正文与 TableSummary 共用同一横向偏移；左
+// 固定列贴视口左侧、右固定列贴视口右侧、中间列横向滚动。固定列只听合法
+// left/right（其余字符串按不固定）；仅有右固定列时不改选择列，出现任一
+// 左固定列时选择列（表头全选 + 行复选框，宽 t.Space(8)）随左固定并位于
+// 偏移 0。固定行头/正文格使用不透明主题底色（表头 internal.FillAlter(t)，
+// 正文 Palette.Surface，叠行 hover/选中/已排序列的既有优先级与过渡动画），
+// 边缘阴影由控件自绘、按横向滚动位置仅在可滚方向显示（端点隐藏），不新增
+// Tab 停靠或读屏节点。排序、筛选（浮层不被裁切、确认/清除/回焦）、行多选
+// （全选/半选、点击、Shift/Cmd）、Ellipsis、分页行为保持；TableSummary
+// 随内容滚动不 sticky；Empty（含筛选动态空态）在横向滚动容器之外按视口宽
+// 居中；Tab 到视口外普通列由 MyGo 的 ScrollIntoView 自动横滚进入。显式
+// Width 不变，Width <= 0 的列获得确定内容宽（默认最小 t.Space(30)）而不
+// Grow，表头/正文每格同宽；TableScrollXDIP 可单独使用（内容宽 + 横向滚动，
+// 不依赖 Fixed）。内容宽不超过视口时不出现横向滚动、不显示阴影，表头/行底
+// 仍铺满视口，固定列就位、视觉等同普通列。未传 Fixed 且未传 TableScrollXDIP
+// 时旧布局/像素完全不变。
+//
+// 边界：TableVirtualHeightDIP > 0 或 TableExpandable != nil 与 Fixed /
+// TableScrollXDIP 同用时回退旧路径（不启用固定/横向滚动、不 panic）；
+// 构建时为 RightToLeft 方向同样回退旧路径（RTL 镜像留阶段 B，本轮不承诺；
+// 运行时切换方向不会重建固定布局）。左右
+// 固定列总宽接近或超过视口时固定格仍按各自偏移贴边、不 panic，但可能相互
+// 覆盖或压住中间列，不承诺与 antd 的挤压表现一致。固定列阴影与粘性依赖
+// MyGo 的 Sticky + Overflow(ScrollX)，不支持嵌套纵向滚动（虚拟路径）中的
+// 固定列；TableSummary 固定层、树形展开列固定、虚拟行固定均留阶段 B。
 //
 // 样式对齐 antd 6.7.2 的默认表格：8px 圆角外框、#fafafa 表头（深色
 // 主题自动派生）、16px 单元格内边距、1px 行分隔线；启用 TableSelection 时
@@ -366,6 +467,101 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 	frame := style.Palette.Border
 	if cfg.bordered {
 		frame = internal.BorderSecondary(t)
+	}
+	// 固定列阶段 A（见 Table godoc）：仅非虚拟 plain 表；TableScrollXDIP 或
+	// 任一合法 Fixed 触发内容宽模型。virtual / tree-expand / RTL 回退旧路径。
+	hasFixed, hasLeftFixed := false, false
+	for i := range columns {
+		switch columns[i].Fixed {
+		case TableFixedLeft:
+			hasFixed, hasLeftFixed = true, true
+		case TableFixedRight:
+			hasFixed = true
+		}
+	}
+	fixedMode := (hasFixed || cfg.scrollX > 0) && cfg.virtualH <= 0 && cfg.expand == nil
+	if fixedMode && c.Direction() == ui.RightToLeft {
+		fixedMode = false
+	}
+	selW := float32(0)
+	if multi {
+		selW = t.Space(8)
+	}
+	var (
+		fixedColW       []float32 // fixedMode 下每列确定宽度
+		fixedLeftOff    []float32 // fixedMode 下左固定列的 Sticky Left；-1 未固定
+		fixedRightOff   []float32 // 同上，Sticky Right
+		fixedLeftTotal  float32   // 左固定区总宽（含随左固定的选择列）
+		fixedRightTotal float32   // 右固定区总宽
+		fixedContentW   float32   // 列区内容宽（不含选择列）
+		fixedFlowW      float32   // 内容容器 / 行宽（列区 + 选择列）
+		selFixed        bool      // 选择列随左固定
+		fixedScroll     *ui.ScrollState
+		shadowLeftOn    bool // 左侧边缘阴影（有可向右滚的内容 / 已离开起点）
+		shadowRightOn   bool // 右侧边缘阴影（有可向左滚的内容 / 未到终点）
+	)
+	if fixedMode {
+		fixedScroll = ui.NewScrollState()
+		fixedColW = make([]float32, len(columns))
+		fixedLeftOff = make([]float32, len(columns))
+		fixedRightOff = make([]float32, len(columns))
+		for i := range columns {
+			fixedLeftOff[i] = -1
+			fixedRightOff[i] = -1
+		}
+		// 默认单列最小宽（主题单位；标准密度约 120 DIP，随密度缩放）。
+		defaultMin := t.Space(30)
+		var sumExplicit float32
+		zeroCount := 0
+		for i := range columns {
+			if columns[i].Width > 0 {
+				sumExplicit += columns[i].Width
+			} else {
+				zeroCount++
+			}
+		}
+		fixedContentW = max(cfg.scrollX, sumExplicit+float32(zeroCount)*defaultMin)
+		if zeroCount > 0 {
+			share := (fixedContentW - sumExplicit) / float32(zeroCount)
+			if share < defaultMin {
+				share = defaultMin
+				fixedContentW = sumExplicit + float32(zeroCount)*defaultMin
+			}
+			for i := range columns {
+				if columns[i].Width > 0 {
+					fixedColW[i] = columns[i].Width
+				} else {
+					fixedColW[i] = share
+				}
+			}
+		} else {
+			for i := range columns {
+				fixedColW[i] = columns[i].Width
+			}
+		}
+		// 左固定：有任一左固定列时选择列（若启用）占偏移 0，其后按列序累加。
+		cur := float32(0)
+		if multi && hasLeftFixed {
+			selFixed = true
+			cur = selW
+		}
+		for i := range columns {
+			if columns[i].Fixed == TableFixedLeft {
+				fixedLeftOff[i] = cur
+				cur += fixedColW[i]
+			}
+		}
+		fixedLeftTotal = cur
+		// 右固定：从最后一列向前累加，Sticky Right 偏移从 0 起。
+		cur = 0
+		for i := len(columns) - 1; i >= 0; i-- {
+			if columns[i].Fixed == TableFixedRight {
+				fixedRightOff[i] = cur
+				cur += fixedColW[i]
+			}
+		}
+		fixedRightTotal = cur
+		fixedFlowW = fixedContentW + selW
 	}
 
 	// 控件自管状态（构造时创建一次）：排序态、派生排序下标、页码。
@@ -783,10 +979,27 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 				}
 			}
 			for col := range columns {
+				sticky := fixedMode && (fixedLeftOff[col] >= 0 || fixedRightOff[col] >= 0)
 				cellStyle := []style.Attr{
 					style.Padding(padV, padH),
 					style.Align(style.Center),
 					cellJustify(columns[col].Align),
+				}
+				if sticky {
+					// 固定格必须自带不透明底：正文底取容器色（tableBg），行 hover /
+					// 选中 / 已排序列的优先级在下面按旧行级规则叠加。AlignSelf
+					// Stretch 让固定格与整行等高，避免行高由别的列撑高时露出下方
+					// 滚动内容。
+					cellStyle = append(cellStyle,
+						style.Background(style.Palette.Surface),
+						style.AlignSelf(style.Stretch),
+						style.ZIndex(tableFixedZIndex),
+					)
+					if fixedLeftOff[col] >= 0 {
+						cellStyle = append(cellStyle, style.Position(style.Sticky), style.Left(fixedLeftOff[col]))
+					} else {
+						cellStyle = append(cellStyle, style.Position(style.Sticky), style.Right(fixedRightOff[col]))
+					}
 				}
 				if col == sortedCol {
 					// 已排序列数据格：bodySortBg。选中行由行级 SelectionBg /
@@ -803,7 +1016,10 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 				if cfg.bordered && col > 0 {
 					cellStyle = append(cellStyle, style.BorderWidth(0, 0, 0, 1), style.BorderColor(frame))
 				}
-				if columns[col].Width > 0 {
+				if fixedMode {
+					// fixedMode 下表头/正文每格同一确定宽度；不再 Grow 分摊。
+					cellStyle = append(cellStyle, style.Width(fixedColW[col]), style.NoShrink(true))
+				} else if columns[col].Width > 0 {
 					cellStyle = append(cellStyle, style.Width(columns[col].Width))
 				} else {
 					cellStyle = append(cellStyle, style.Grow(1))
@@ -813,6 +1029,22 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 					// 内边距，配合 SingleLine 文本让列宽不被长文撑破。TableRender
 					// 的自绘内容不自动裁剪。
 					cellStyle = append(cellStyle, style.Overflow(style.Clip), style.MinWidth(0))
+				}
+				if sticky {
+					// 行级 Hover 的底色不会透过固定格自有背景，需在固定格自身挂
+					// 同样的 hover。固定格无法只靠自身 Hover 跟随整行（指针常
+					// 落在其它列），因此行在 fixedMode 下作为 hover Group，这
+					// 里用 GroupHover；多选时再按旧行级顺序叠 SelectionBg /
+					// BgHoverColor（已排序列的多选未选中底已在上面铺好）。
+					cellStyle = append(cellStyle, style.GroupHover(style.Background(internal.FillAlter(t))))
+					if multi {
+						cellStyle = append(cellStyle,
+							style.When(func() bool { return selHas(idx) },
+								style.Background(SelectionBg(t)),
+								style.GroupHover(style.Background(BgHoverColor(t, t.Accent))),
+							))
+					}
+					cellStyle = append(cellStyle, ui.Animate(&ui.Transition{Animation: tableColorMotion, Colors: true}))
 				}
 				cell := ui.Row().Style(cellStyle...)
 				// 树形缩进：首列内容前按深度加空白（每级 6 个主题单位 = 24px）。
@@ -868,427 +1100,579 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 		table.Children(func() {
 			// 表头：浅灰底 + 底部分隔线 + 600 字重；静态构建，排序箭头与全选框
 			// 各自用响应式绑定跟随信号。
-			headerStyle := []style.Attr{
-				style.Width(style.Fill),
-				style.Background(internal.FillAlter(t)),
-				style.BorderWidth(0, 0, 1, 0),
-				// antd 6.7.2 tableBorderColor = colorBorderSecondary（表头
-				// 底线与数据行线同色）；外框的 colorBorder 见 table 样式。
-				style.BorderColor(internal.BorderSecondary(t)),
-			}
-			if cfg.bordered {
-				headerStyle = append(headerStyle, style.Radius(t.Radius, t.Radius, 0, 0), style.BorderWidth(1, 1, 1, 1))
-			}
-			header := ui.Row().Style(headerStyle...)
-			header.Children(func() {
-				if multi {
-					// 选择列（antd rowSelection 表头全选框）：全选 / 半选 / 未选。
-					hc := ui.ButtonBase().Style(
-						style.Width(t.Space(8)),
-						// 可见按钮 32×16 与 antd 全选框一致；HitSlop 上下各扩 8px，
-						// 物理点击区达到 32×32（与行内选择格同大）而不撑高表头。
-						style.HitSlop(t.Space(2)),
-						style.Align(style.Center),
-						style.Justify(style.Center),
-					).Group().Label(loc().SelectAll)
-					// 读屏语义：checkbox 角色 + 全选 / 半选状态（ButtonBase 默认是
-					// 普通按钮，Checked/AccessMixed 未绑定时读屏读不到选中态）。
-					hc.Role(ui.RoleCheckBox).
-						Checked(allSelected).
-						AccessMixed(mixedSelected)
-					hc.Children(func() {
-						tableCheckboxFace(t, allSelected, mixedSelected)
-					})
-					hc.OnClick(func() {
-						selSetAll(!allSelected())
-					})
+			buildHeader := func() {
+				headerStyle := []style.Attr{
+					style.Width(style.Fill),
+					style.Background(internal.FillAlter(t)),
+					style.BorderWidth(0, 0, 1, 0),
+					// antd 6.7.2 tableBorderColor = colorBorderSecondary（表头
+					// 底线与数据行线同色）；外框的 colorBorder 见 table 样式。
+					style.BorderColor(internal.BorderSecondary(t)),
 				}
-				if cfg.expand != nil {
-					// 树形数据的展开列头：空白格，与行首展开列等宽。
-					ui.Row().Style(
-						style.Width(t.Space(8)),
-						style.Height(internal.ControlHeight(t, cfg.size)),
-						style.NoShrink(true),
-					).Children(func() {})
+				if cfg.bordered {
+					if fixedMode {
+						// fixedMode 的表头在横向 scroller 内：四边外框由 table 承担，
+						// 表头若再自画 1px 全边，自身内容会内缩 1px，而 Sticky 偏移
+						// 按滚动容器起点计，会让表头固定格相对正文错位 1px（滚动前
+						// 与滚动后不一致）。这里只保留顶部圆角与已有的底边线。
+						headerStyle = append(headerStyle, style.Radius(t.Radius, t.Radius, 0, 0))
+					} else {
+						headerStyle = append(headerStyle, style.Radius(t.Radius, t.Radius, 0, 0), style.BorderWidth(1, 1, 1, 1))
+					}
 				}
-				for ci, col := range columns {
-					id := tableColumnID(col)
-					cellStyle := []style.Attr{
-						style.Padding(padV, padH),
-						style.Align(style.Center),
-						style.Gap(t.Space(1)),
-						style.NoShrink(true),
-						cellJustify(col.Align),
-					}
-					if col.Sortable {
-						// antd 排序表头状态：已排序列 headerSortBg =
-						// colorFillSecondarySolid；悬停 headerSortHoverBg =
-						// colorFillContentSolid（sorter.js）。
-						cellStyle = append(cellStyle,
-							style.When(func() bool { return sortOrder.Get().Column == id },
-								style.Background(internal.FillSecondary(t))),
-							style.Hover(style.Background(internal.FillContent(t))),
-							// sorter.js:16 的 transition: all 300ms 覆盖通用 thead
-							// 的 200ms：悬停/排序背景都走同一 300ms CSS ease。
-							ui.Animate(&ui.Transition{Animation: tableSorterColorMotion, Colors: true}),
-						)
-					}
-					if cfg.bordered && ci > 0 {
-						// 表头单元格间的竖线与表体一致（antd bordered 表头格有
-						// border-inline-end；首列的左侧竖线由 header 外框提供）。
-						cellStyle = append(cellStyle, style.BorderWidth(0, 0, 0, 1), style.BorderColor(frame))
-					}
-					if col.Width > 0 {
-						cellStyle = append(cellStyle, style.Width(col.Width))
-					} else {
-						cellStyle = append(cellStyle, style.Grow(1))
-					}
-					var cell ui.Element
-					var sortHover *ui.Signal[bool]
-					if col.Sortable {
-						// 仅可排序列用按钮底座：让列头可通过键盘聚焦/激活；
-						// 不可排序列用普通行，避免每个表头都进入 Tab 顺序并被
-						// 读屏误报为按钮。可排序列同时是列头（aria-sort 的载体）。
-						// Group 让排序指示随整格（标题 + 箭头）悬停着色。
-						sortHover = ui.NewSignal(false)
-						cell = ui.ButtonBase().Style(cellStyle...).Role(ui.RoleColumnHeader).Label(col.Title).Group()
-						cell.OnHover(func(in bool) { sortHover.Set(in) })
-					} else {
-						cell = ui.Row().Style(cellStyle...)
-					}
-					if !cfg.bordered && ci < len(columns)-1 {
-						// antd 表头单元格分隔线（th::before）：1px × 1.6em 的短竖线、
-						// 垂直居中、colorBorderSecondary；末列不画。sorter.js:17-21
-						// 覆盖可排序表头 hover：::before 变 transparent（通用
-						// thead::before 的 background-color 200ms，缺省 CSS ease）。
-						// sorter.js:34-39 的 column-sort 还要求“已排序”表头即使
-						// 不 hover 也保持 transparent。
-						sepColor := func() style.Color { return internal.BorderSecondary(t) }
-						if sortHover != nil {
-							sepAnim := ui.AnimateColorTo(func() style.Color {
-								if sortHover.Get() || sortOrder.Get().Column == id {
-									return style.Transparent
-								}
-								return internal.BorderSecondary(t)
-							}, ui.Animation{Duration: 200 * time.Millisecond, Ease: internal.EaseCSS})
-							sepColor = func() style.Color { return sepAnim.Peek() }
+				header := ui.Row().Style(headerStyle...)
+				header.Children(func() {
+					if multi {
+						buildSelectAll := func() {
+							// 选择列（antd rowSelection 表头全选框）：全选 / 半选 / 未选。
+							hc := ui.ButtonBase().Style(
+								style.Width(t.Space(8)),
+								// 可见按钮 32×16 与 antd 全选框一致；HitSlop 上下各扩 8px，
+								// 物理点击区达到 32×32（与行内选择格同大）而不撑高表头。
+								style.HitSlop(t.Space(2)),
+								style.Align(style.Center),
+								style.Justify(style.Center),
+							).Group().Label(loc().SelectAll)
+							// 读屏语义：checkbox 角色 + 全选 / 半选状态（ButtonBase 默认是
+							// 普通按钮，Checked/AccessMixed 未绑定时读屏读不到选中态）。
+							hc.Role(ui.RoleCheckBox).
+								Checked(allSelected).
+								AccessMixed(mixedSelected)
+							hc.Children(func() {
+								tableCheckboxFace(t, allSelected, mixedSelected)
+							})
+							hc.OnClick(func() {
+								selSetAll(!allSelected())
+							})
 						}
-						cell.DrawOver(func(p *ui.Painter, r ui.Rect) {
-							h := internal.Rem(t, 1.6)
-							p.Fill(ui.Rect{X: r.X + r.W - 1, Y: r.Y + (r.H-h)/2, W: 1, H: h}, sepColor(), 0)
-						})
+						if selFixed {
+							// 选择列随左固定：整格 Sticky 在偏移 0，不透明表头底
+							// 铺满整行高；按钮本身（标签 / 读屏 / 命中）仍是原来的
+							// 全选框，不额外新增节点或 Tab 停靠。
+							selCell := ui.Row().Style(
+								style.Width(selW),
+								style.NoShrink(true),
+								style.AlignSelf(style.Stretch),
+								style.Align(style.Center),
+								style.Justify(style.Center),
+								style.Position(style.Sticky),
+								style.Left(0),
+								style.ZIndex(tableFixedZIndex),
+								style.Background(internal.FillAlter(t)),
+							)
+							selCell.Children(buildSelectAll)
+						} else {
+							buildSelectAll()
+						}
 					}
-					cell.Children(func() {
-						titleStyle := func(text string) ui.Element {
-							if col.Sortable {
-								// antd table/style/sorter.js:23-25：
-								// `th.column-has-sorters:focus-visible { color: colorPrimary }`，
-								// 且该 th 的 transition: all 300ms 也补间这项颜色变化。
-								// 标题文字当前显式 Text，需跟随可排序头的键盘焦点。
-								return ui.Text(text).Style(
-									style.TextColor(func() style.Color {
-										if cell.FocusVisible() {
-											return style.Palette.Accent
-										}
-										return style.Palette.Text
-									}),
-									style.FontWeight(600),
-									style.FontSize(t.FontSize),
-									ui.Animate(&ui.Transition{Animation: tableSorterColorMotion, Colors: true}),
-								)
+					if cfg.expand != nil {
+						// 树形数据的展开列头：空白格，与行首展开列等宽。
+						ui.Row().Style(
+							style.Width(t.Space(8)),
+							style.Height(internal.ControlHeight(t, cfg.size)),
+							style.NoShrink(true),
+						).Children(func() {})
+					}
+					for ci, col := range columns {
+						id := tableColumnID(col)
+						cellStyle := []style.Attr{
+							style.Padding(padV, padH),
+							style.Align(style.Center),
+							style.Gap(t.Space(1)),
+							style.NoShrink(true),
+							cellJustify(col.Align),
+						}
+						sticky := fixedMode && (fixedLeftOff[ci] >= 0 || fixedRightOff[ci] >= 0)
+						if sticky {
+							// 固定表头格 opaque 底：FillAlter 为底，可排序的已排序 /
+							// hover 底色（FillSecondary / FillContent）仍按原规则
+							// 叠在上面并保持 300ms 过渡；整格 Sticky、与行等高。
+							cellStyle = append(cellStyle,
+								style.Background(internal.FillAlter(t)),
+								style.AlignSelf(style.Stretch),
+								style.ZIndex(tableFixedZIndex),
+							)
+							if fixedLeftOff[ci] >= 0 {
+								cellStyle = append(cellStyle, style.Position(style.Sticky), style.Left(fixedLeftOff[ci]))
+							} else {
+								cellStyle = append(cellStyle, style.Position(style.Sticky), style.Right(fixedRightOff[ci]))
 							}
-							return ui.Text(text).Style(style.TextColor(style.Palette.Text), style.FontWeight(600), style.FontSize(t.FontSize))
 						}
-						filterable := len(col.Filters) > 0
 						if col.Sortable {
-							// 名称已由可排序列头自身（Label）朗读；隐藏可见标题文本
-							// 的读屏节点，避免读两遍（同 MyGo 原生 Table 的做法）。
-							// antd .column-title { flex:1; min-width:0 }：可排序
-							// 标题占满剩余宽度，把 sorter 推到列右缘；标题文字
-							// 仍在自己的弹性区内按 column.align 对齐，对应 th 的
-							// text-align 继承（居中/右对齐的列表头样式不丢失）。
-							// 有筛选时标题区再拆出标题弹性区 + 漏斗按钮（antd
-							// filter-column：标题占剩余宽、trigger 贴右缘），
-							// 排序箭头仍留在 titleBox 之后、整格右缘。
-							if filterable {
+							// antd 排序表头状态：已排序列 headerSortBg =
+							// colorFillSecondarySolid；悬停 headerSortHoverBg =
+							// colorFillContentSolid（sorter.js）。
+							cellStyle = append(cellStyle,
+								style.When(func() bool { return sortOrder.Get().Column == id },
+									style.Background(internal.FillSecondary(t))),
+								style.Hover(style.Background(internal.FillContent(t))),
+								// sorter.js:16 的 transition: all 300ms 覆盖通用 thead
+								// 的 200ms：悬停/排序背景都走同一 300ms CSS ease。
+								ui.Animate(&ui.Transition{Animation: tableSorterColorMotion, Colors: true}),
+							)
+						}
+						if cfg.bordered && ci > 0 {
+							// 表头单元格间的竖线与表体一致（antd bordered 表头格有
+							// border-inline-end；首列的左侧竖线由 header 外框提供）。
+							cellStyle = append(cellStyle, style.BorderWidth(0, 0, 0, 1), style.BorderColor(frame))
+						}
+						if fixedMode {
+							// fixedMode 下表头每格同一确定宽度（不再 Grow 分摊）。
+							cellStyle = append(cellStyle, style.Width(fixedColW[ci]))
+						} else if col.Width > 0 {
+							cellStyle = append(cellStyle, style.Width(col.Width))
+						} else {
+							cellStyle = append(cellStyle, style.Grow(1))
+						}
+						var cell ui.Element
+						var sortHover *ui.Signal[bool]
+						if col.Sortable {
+							// 仅可排序列用按钮底座：让列头可通过键盘聚焦/激活；
+							// 不可排序列用普通行，避免每个表头都进入 Tab 顺序并被
+							// 读屏误报为按钮。可排序列同时是列头（aria-sort 的载体）。
+							// Group 让排序指示随整格（标题 + 箭头）悬停着色。
+							sortHover = ui.NewSignal(false)
+							cell = ui.ButtonBase().Style(cellStyle...).Role(ui.RoleColumnHeader).Label(col.Title).Group()
+							cell.OnHover(func(in bool) { sortHover.Set(in) })
+						} else {
+							cell = ui.Row().Style(cellStyle...)
+						}
+						if !cfg.bordered && ci < len(columns)-1 {
+							// antd 表头单元格分隔线（th::before）：1px × 1.6em 的短竖线、
+							// 垂直居中、colorBorderSecondary；末列不画。sorter.js:17-21
+							// 覆盖可排序表头 hover：::before 变 transparent（通用
+							// thead::before 的 background-color 200ms，缺省 CSS ease）。
+							// sorter.js:34-39 的 column-sort 还要求“已排序”表头即使
+							// 不 hover 也保持 transparent。
+							sepColor := func() style.Color { return internal.BorderSecondary(t) }
+							if sortHover != nil {
+								sepAnim := ui.AnimateColorTo(func() style.Color {
+									if sortHover.Get() || sortOrder.Get().Column == id {
+										return style.Transparent
+									}
+									return internal.BorderSecondary(t)
+								}, ui.Animation{Duration: 200 * time.Millisecond, Ease: internal.EaseCSS})
+								sepColor = func() style.Color { return sepAnim.Peek() }
+							}
+							cell.DrawOver(func(p *ui.Painter, r ui.Rect) {
+								h := internal.Rem(t, 1.6)
+								p.Fill(ui.Rect{X: r.X + r.W - 1, Y: r.Y + (r.H-h)/2, W: 1, H: h}, sepColor(), 0)
+							})
+						}
+						cell.Children(func() {
+							titleStyle := func(text string) ui.Element {
+								if col.Sortable {
+									// antd table/style/sorter.js:23-25：
+									// `th.column-has-sorters:focus-visible { color: colorPrimary }`，
+									// 且该 th 的 transition: all 300ms 也补间这项颜色变化。
+									// 标题文字当前显式 Text，需跟随可排序头的键盘焦点。
+									return ui.Text(text).Style(
+										style.TextColor(func() style.Color {
+											if cell.FocusVisible() {
+												return style.Palette.Accent
+											}
+											return style.Palette.Text
+										}),
+										style.FontWeight(600),
+										style.FontSize(t.FontSize),
+										ui.Animate(&ui.Transition{Animation: tableSorterColorMotion, Colors: true}),
+									)
+								}
+								return ui.Text(text).Style(style.TextColor(style.Palette.Text), style.FontWeight(600), style.FontSize(t.FontSize))
+							}
+							filterable := len(col.Filters) > 0
+							if col.Sortable {
+								// 名称已由可排序列头自身（Label）朗读；隐藏可见标题文本
+								// 的读屏节点，避免读两遍（同 MyGo 原生 Table 的做法）。
+								// antd .column-title { flex:1; min-width:0 }：可排序
+								// 标题占满剩余宽度，把 sorter 推到列右缘；标题文字
+								// 仍在自己的弹性区内按 column.align 对齐，对应 th 的
+								// text-align 继承（居中/右对齐的列表头样式不丢失）。
+								// 有筛选时标题区再拆出标题弹性区 + 漏斗按钮（antd
+								// filter-column：标题占剩余宽、trigger 贴右缘），
+								// 排序箭头仍留在 titleBox 之后、整格右缘。
+								if filterable {
+									titleBox := ui.Row().Style(style.Grow(1), style.Gap(t.Space(1)))
+									titleBox.Children(func() {
+										titleArea := ui.Row().Style(style.Grow(1), cellJustify(col.Align))
+										titleArea.Children(func() { titleStyle(col.Title).AccessHidden(true) })
+										tableFilterTrigger(t, col, ci, filterOpen[ci],
+											func() []string { return appliedFilter(ci) }, commitFilter)
+									})
+								} else {
+									titleBox := ui.Row().Style(style.Grow(1), cellJustify(col.Align))
+									titleBox.Children(func() { titleStyle(col.Title).AccessHidden(true) })
+								}
+								// antd 6.7.2 useSorter 用实心 CaretUp/CaretDown：大小
+								// fontSizeIcon=fontSizeSM(12px)，叠放时 down 上移
+								// -0.3em；默认 headerIconColor=colorIcon×.65，
+								// 表头悬停变 headerIconHoverColor=colorText×.65，
+								// 激活方向 colorPrimary 且不被悬停覆盖；sorter color
+								// 过渡 motionDurationSlow=300ms。
+								ui.Dynamic(func() {
+									so := sortOrder.Get()
+									idle := internal.TextTertiary(t).Alpha(0.65)
+									idleHover := style.Palette.Text.Alpha(0.65)
+									up, down := idle, idle
+									upHover, downHover := idleHover, idleHover
+									if so.Column == id {
+										if so.Descending {
+											down = style.Palette.Accent
+											downHover = style.Palette.Accent
+										} else {
+											up = style.Palette.Accent
+											upHover = style.Palette.Accent
+										}
+									}
+									col2 := ui.Column().Style(style.Align(style.Center), style.NoShrink(true))
+									col2.Children(func() {
+										size := internal.Rem(t, 0.86)
+										Icon(CaretUp, IconSizeDIP(size)).Style(
+											style.TextColor(up),
+											style.GroupHover(style.TextColor(upHover)),
+											ui.Animate(&ui.Transition{Animation: tableSorterColorMotion, Colors: true}))
+										Icon(CaretDown, IconSizeDIP(size)).Style(
+											style.TextColor(down),
+											style.GroupHover(style.TextColor(downHover)),
+											style.MarginTop(-size*0.3),
+											ui.Animate(&ui.Transition{Animation: tableSorterColorMotion, Colors: true}))
+									})
+								})
+							} else if filterable {
 								titleBox := ui.Row().Style(style.Grow(1), style.Gap(t.Space(1)))
 								titleBox.Children(func() {
 									titleArea := ui.Row().Style(style.Grow(1), cellJustify(col.Align))
-									titleArea.Children(func() { titleStyle(col.Title).AccessHidden(true) })
+									titleArea.Children(func() { titleStyle(col.Title) })
 									tableFilterTrigger(t, col, ci, filterOpen[ci],
 										func() []string { return appliedFilter(ci) }, commitFilter)
 								})
 							} else {
-								titleBox := ui.Row().Style(style.Grow(1), cellJustify(col.Align))
-								titleBox.Children(func() { titleStyle(col.Title).AccessHidden(true) })
+								titleStyle(col.Title)
 							}
-							// antd 6.7.2 useSorter 用实心 CaretUp/CaretDown：大小
-							// fontSizeIcon=fontSizeSM(12px)，叠放时 down 上移
-							// -0.3em；默认 headerIconColor=colorIcon×.65，
-							// 表头悬停变 headerIconHoverColor=colorText×.65，
-							// 激活方向 colorPrimary 且不被悬停覆盖；sorter color
-							// 过渡 motionDurationSlow=300ms。
-							ui.Dynamic(func() {
+						})
+						if col.Sortable {
+							cell.OnClick(func() {
+								prev := sortOrder.Peek()
+								// antd useSorter.nextSortDirection：空 → 升序 → 降序 → 取消
+								// （第三次点击同一列表头恢复原始行序，sortOrder 置空）。
+								var next ui.SortOrder
+								switch {
+								case prev.Column != id:
+									next = ui.SortOrder{Column: id}
+								case !prev.Descending:
+									next = ui.SortOrder{Column: id, Descending: true}
+								default:
+									next = ui.SortOrder{}
+								}
+								sortOrder.Set(next)
+								if next.Column == "" {
+									// 取消排序：不向 TableOnSort 误报为一次升序；
+									// 需要感知取消的调用方用 TableOnSortClear。
+									if cfg.onSortClear != nil {
+										cfg.onSortClear(id)
+									}
+								} else if cfg.onSort != nil {
+									cfg.onSort(id, next.Descending)
+								}
+							})
+							// antd 用 th 的 aria-sort 报告当前排序（useSorter 的
+							// onHeaderCell）。MyGo 的 Element.Sort 提供同一语义，
+							// 用 Effect 随排序信号更新，不重建表头（保留焦点）。
+							ui.Effect(func() {
 								so := sortOrder.Get()
-								idle := internal.TextTertiary(t).Alpha(0.65)
-								idleHover := style.Palette.Text.Alpha(0.65)
-								up, down := idle, idle
-								upHover, downHover := idleHover, idleHover
+								dir := ui.SortNone
 								if so.Column == id {
 									if so.Descending {
-										down = style.Palette.Accent
-										downHover = style.Palette.Accent
+										dir = ui.SortDescending
 									} else {
-										up = style.Palette.Accent
-										upHover = style.Palette.Accent
+										dir = ui.SortAscending
 									}
 								}
-								col2 := ui.Column().Style(style.Align(style.Center), style.NoShrink(true))
-								col2.Children(func() {
-									size := internal.Rem(t, 0.86)
-									Icon(CaretUp, IconSizeDIP(size)).Style(
-										style.TextColor(up),
-										style.GroupHover(style.TextColor(upHover)),
-										ui.Animate(&ui.Transition{Animation: tableSorterColorMotion, Colors: true}))
-									Icon(CaretDown, IconSizeDIP(size)).Style(
-										style.TextColor(down),
-										style.GroupHover(style.TextColor(downHover)),
-										style.MarginTop(-size*0.3),
-										ui.Animate(&ui.Transition{Animation: tableSorterColorMotion, Colors: true}))
-								})
+								cell.Sort(dir)
 							})
-						} else if filterable {
-							titleBox := ui.Row().Style(style.Grow(1), style.Gap(t.Space(1)))
-							titleBox.Children(func() {
-								titleArea := ui.Row().Style(style.Grow(1), cellJustify(col.Align))
-								titleArea.Children(func() { titleStyle(col.Title) })
-								tableFilterTrigger(t, col, ci, filterOpen[ci],
-									func() []string { return appliedFilter(ci) }, commitFilter)
-							})
-						} else {
-							titleStyle(col.Title)
 						}
-					})
-					if col.Sortable {
-						cell.OnClick(func() {
-							prev := sortOrder.Peek()
-							// antd useSorter.nextSortDirection：空 → 升序 → 降序 → 取消
-							// （第三次点击同一列表头恢复原始行序，sortOrder 置空）。
-							var next ui.SortOrder
-							switch {
-							case prev.Column != id:
-								next = ui.SortOrder{Column: id}
-							case !prev.Descending:
-								next = ui.SortOrder{Column: id, Descending: true}
-							default:
-								next = ui.SortOrder{}
-							}
-							sortOrder.Set(next)
-							if next.Column == "" {
-								// 取消排序：不向 TableOnSort 误报为一次升序；
-								// 需要感知取消的调用方用 TableOnSortClear。
-								if cfg.onSortClear != nil {
-									cfg.onSortClear(id)
-								}
-							} else if cfg.onSort != nil {
-								cfg.onSort(id, next.Descending)
-							}
-						})
-						// antd 用 th 的 aria-sort 报告当前排序（useSorter 的
-						// onHeaderCell）。MyGo 的 Element.Sort 提供同一语义，
-						// 用 Effect 随排序信号更新，不重建表头（保留焦点）。
-						ui.Effect(func() {
-							so := sortOrder.Get()
-							dir := ui.SortNone
-							if so.Column == id {
-								if so.Descending {
-									dir = ui.SortDescending
-								} else {
-									dir = ui.SortAscending
-								}
-							}
-							cell.Sort(dir)
-						})
 					}
-				}
-			})
+				})
+			}
 
 			// 表格主体：跟随排序（order memo）与当前页（page 信号）重建；行选择
 			// 底色用响应式样式，点击行只更新选择集、不重建行（保留焦点）。
-			ui.Dynamic(func() {
-				ord := order.Get()
-				sortedCol := -1
-				if so := sortOrder.Get(); so.Column != "" {
-					for i, col := range columns {
-						if tableColumnID(col) == so.Column {
-							sortedCol = i
-							break
+			buildBody := func() {
+				ui.Dynamic(func() {
+					ord := order.Get()
+					sortedCol := -1
+					if so := sortOrder.Get(); so.Column != "" {
+						for i, col := range columns {
+							if tableColumnID(col) == so.Column {
+								sortedCol = i
+								break
+							}
 						}
 					}
-				}
-				curPage := effPage()
-				// 可见行：排序后的原始行下标。普通表格按行切片；树形表格对齐
-				// antd pageData 语义：先按顶层行切片，再取其全部可见后代
-				//（被收起的父级子孙仍隐藏），避免后代跨页或按扁平行数
-				// 误算总页数。
-				view := make([]int, 0, len(rows))
-				var selectedRoot []bool
-				if cfg.expand != nil && cfg.pageSize > 0 {
-					roots := make([]int, 0, rootCount)
-					seenRoot := make([]bool, len(rows))
-					for _, idx := range ord {
-						if expandParent[idx] < 0 && !seenRoot[idx] {
-							seenRoot[idx] = true
-							roots = append(roots, idx)
+					curPage := effPage()
+					// 可见行：排序后的原始行下标。普通表格按行切片；树形表格对齐
+					// antd pageData 语义：先按顶层行切片，再取其全部可见后代
+					//（被收起的父级子孙仍隐藏），避免后代跨页或按扁平行数
+					// 误算总页数。
+					view := make([]int, 0, len(rows))
+					var selectedRoot []bool
+					if cfg.expand != nil && cfg.pageSize > 0 {
+						roots := make([]int, 0, rootCount)
+						seenRoot := make([]bool, len(rows))
+						for _, idx := range ord {
+							if expandParent[idx] < 0 && !seenRoot[idx] {
+								seenRoot[idx] = true
+								roots = append(roots, idx)
+							}
+						}
+						start := (curPage - 1) * cfg.pageSize
+						end := start + cfg.pageSize
+						if start > len(roots) {
+							start = len(roots)
+						}
+						if end > len(roots) {
+							end = len(roots)
+						}
+						selectedRoot = make([]bool, len(rows))
+						for _, root := range roots[start:end] {
+							selectedRoot[root] = true
 						}
 					}
-					start := (curPage - 1) * cfg.pageSize
-					end := start + cfg.pageSize
-					if start > len(roots) {
-						start = len(roots)
-					}
-					if end > len(roots) {
-						end = len(roots)
-					}
-					selectedRoot = make([]bool, len(rows))
-					for _, root := range roots[start:end] {
-						selectedRoot[root] = true
-					}
-				}
-				if filterConfigured {
-					// 过滤后的 ord 只含命中行（以及祖先全部命中的树形行）；
-					// 仍需按展开态 / 顶层分页取可见子集。
-					for _, idx := range ord {
-						if !rowVisible(idx) || (selectedRoot != nil && !selectedRoot[expandRoot[idx]]) {
-							continue
+					if filterConfigured {
+						// 过滤后的 ord 只含命中行（以及祖先全部命中的树形行）；
+						// 仍需按展开态 / 顶层分页取可见子集。
+						for _, idx := range ord {
+							if !rowVisible(idx) || (selectedRoot != nil && !selectedRoot[expandRoot[idx]]) {
+								continue
+							}
+							view = append(view, idx)
 						}
-						view = append(view, idx)
-					}
-				} else {
-					for r := range rows {
-						idx := r
-						if r < len(ord) {
-							idx = ord[r]
+					} else {
+						for r := range rows {
+							idx := r
+							if r < len(ord) {
+								idx = ord[r]
+							}
+							// 树形数据：被收起父行的后代不进入可见行（rowVisible 里的
+							// expandSet.Has 是响应式的，点箭头会重跑本 Dynamic）。
+							if !rowVisible(idx) || (selectedRoot != nil && !selectedRoot[expandRoot[idx]]) {
+								continue
+							}
+							view = append(view, idx)
 						}
-						// 树形数据：被收起父行的后代不进入可见行（rowVisible 里的
-						// expandSet.Has 是响应式的，点箭头会重跑本 Dynamic）。
-						if !rowVisible(idx) || (selectedRoot != nil && !selectedRoot[expandRoot[idx]]) {
-							continue
+					}
+					if cfg.pageSize > 0 && cfg.expand == nil {
+						start := (curPage - 1) * cfg.pageSize
+						end := start + cfg.pageSize
+						if start > len(view) {
+							start = len(view)
 						}
-						view = append(view, idx)
+						if end > len(view) {
+							end = len(view)
+						}
+						view = view[start:end]
 					}
-				}
-				if cfg.pageSize > 0 && cfg.expand == nil {
-					start := (curPage - 1) * cfg.pageSize
-					end := start + cfg.pageSize
-					if start > len(view) {
-						start = len(view)
-					}
-					if end > len(view) {
-						end = len(view)
-					}
-					view = view[start:end]
-				}
 
-				if cfg.virtualH > 0 && !multi {
-					// 限高滚动：用 MyGo 1.0 原生 ui.List 虚拟化（只有可见行被构建）。
-					ui.List(view, func(idx int) int { return idx }, func(idx int, r ui.ListRow) {
-						rowEl := ui.Row().Style(
-							style.Width(style.Fill),
-							style.BorderWidth(0, 0, 1, 0),
-							style.BorderColor(internal.SplitColor(t)),
-							ui.Animate(&ui.Transition{Animation: tableColorMotion, Colors: true}),
-							// antd rowHoverBg = colorFillAlterSolid（= colorFillAlter
-							// 叠容器，亮 #fafafa / 暗色同表头底），不是 0.06 的
-							// colorBgTextHover。
-							style.Hover(style.Background(internal.FillAlter(t))),
-							// 最后一行不画分隔线。
-							style.When(func() bool { return r.Index() == len(view)-1 }, style.BorderWidth(0)),
-						)
-						buildCells(idx, rowEl, sortedCol)
-					}).Style(style.Height(cfg.virtualH), style.Width(style.Fill))
-				} else {
-					// 数据行：1px 底部分隔线（最后一行不画），选中 / 悬停底色。
-					for r, idx := range view {
-						last := r == len(view)-1
-						var rowEl ui.Element
-						rowStyle := []style.Attr{style.Width(style.Fill)}
-						if multi {
-							// 多选行本身用 Row（不带 button 语义）：button 会把内部行首
-							// 复选框的读屏节点吞并进按钮名称，读屏只看到一个按钮而读不到
-							// checkbox 的选中状态。Row 的 OnClick 仍会生成默认的 RoleGroup
-							// 节点（无名、可按），显式 RoleNone 把它从读屏树里去掉，子节点
-							// （checkbox / 单元格文字）保留。鼠标点击整行仍可选；键盘走
-							// 行首复选框。
-							rowEl = ui.Row().Role(ui.RoleNone)
-							rowStyle = append(rowStyle, style.Justify(style.Start))
-						} else {
-							rowEl = ui.Row()
-						}
-						if !last {
-							rowStyle = append(rowStyle, style.BorderWidth(0, 0, 1, 0), style.BorderColor(internal.SplitColor(t)))
-						}
-						rowStyle = append(rowStyle, style.Hover(style.Background(internal.FillAlter(t))))
-						if multi {
-							// 选中行：浅主色底；悬停取 antd rowSelectedHoverBg
-							// （= controlItemBgActiveHover / colorPrimaryBgHover）。
-							rowStyle = append(rowStyle, style.When(
-								func() bool { return selHas(idx) },
-								style.Background(SelectionBg(t)),
-								style.Hover(style.Background(BgHoverColor(t, t.Accent))),
-							))
-						}
-						rowEl.Style(rowStyle...)
-						rowEl.Style(ui.Animate(&ui.Transition{Animation: tableColorMotion, Colors: true}))
-						if multi {
-							idx := idx
-							rowEl.Children(func() {
-								// 行首复选框（antd rowSelection 列）：点击只切换本行，
-								// 不触发行点击（MyGo 只把点击派发给最内层可点元素）。
-								cb := ui.ButtonBase().Style(
-									style.Width(t.Space(8)),
-									style.Height(internal.ControlHeight(t, cfg.size)),
-									style.Align(style.Center),
-									style.Justify(style.Center),
-								).Group().Label(sprintf(loc().SelectRowFormat, idx+1))
-								// 行复选框同样是 checkbox 角色并绑定本行选中态；朗读名带
-								// 行号，不能再与表头的「全选」同名。
-								cb.Role(ui.RoleCheckBox).
-									Checked(func() bool { return selHas(idx) })
-								cb.Children(func() {
-									tableCheckboxFace(t, func() bool { return selHas(idx) }, func() bool { return false })
-								})
-								cb.OnClick(func() { selToggle(idx) })
-							})
-							// antd rowSelection：普通单击替换选择；Cmd/Shift 单击切换
-							// 该行（web 网格习惯用 Shift，macOS 用 Cmd）。
-							rowEl.OnClick(func() {
-								mods := ui.Current().Modifiers()
-								if mods&(ui.Cmd|ui.Shift) != 0 {
-									selToggle(idx)
-								} else {
-									selReplace(idx)
+					if cfg.virtualH > 0 && !multi {
+						// 限高滚动：用 MyGo 1.0 原生 ui.List 虚拟化（只有可见行被构建）。
+						ui.List(view, func(idx int) int { return idx }, func(idx int, r ui.ListRow) {
+							rowEl := ui.Row().Style(
+								style.Width(style.Fill),
+								style.BorderWidth(0, 0, 1, 0),
+								style.BorderColor(internal.SplitColor(t)),
+								ui.Animate(&ui.Transition{Animation: tableColorMotion, Colors: true}),
+								// antd rowHoverBg = colorFillAlterSolid（= colorFillAlter
+								// 叠容器，亮 #fafafa / 暗色同表头底），不是 0.06 的
+								// colorBgTextHover。
+								style.Hover(style.Background(internal.FillAlter(t))),
+								// 最后一行不画分隔线。
+								style.When(func() bool { return r.Index() == len(view)-1 }, style.BorderWidth(0)),
+							)
+							buildCells(idx, rowEl, sortedCol)
+						}).Style(style.Height(cfg.virtualH), style.Width(style.Fill))
+					} else {
+						// 数据行：1px 底部分隔线（最后一行不画），选中 / 悬停底色。
+						for r, idx := range view {
+							last := r == len(view)-1
+							var rowEl ui.Element
+							rowStyle := []style.Attr{style.Width(style.Fill)}
+							if multi {
+								// 多选行本身用 Row（不带 button 语义）：button 会把内部行首
+								// 复选框的读屏节点吞并进按钮名称，读屏只看到一个按钮而读不到
+								// checkbox 的选中状态。Row 的 OnClick 仍会生成默认的 RoleGroup
+								// 节点（无名、可按），显式 RoleNone 把它从读屏树里去掉，子节点
+								// （checkbox / 单元格文字）保留。鼠标点击整行仍可选；键盘走
+								// 行首复选框。
+								rowEl = ui.Row().Role(ui.RoleNone)
+								rowStyle = append(rowStyle, style.Justify(style.Start))
+							} else {
+								rowEl = ui.Row()
+							}
+							if !last {
+								rowStyle = append(rowStyle, style.BorderWidth(0, 0, 1, 0), style.BorderColor(internal.SplitColor(t)))
+							}
+							rowStyle = append(rowStyle, style.Hover(style.Background(internal.FillAlter(t))))
+							if multi {
+								// 选中行：浅主色底；悬停取 antd rowSelectedHoverBg
+								// （= controlItemBgActiveHover / colorPrimaryBgHover）。
+								rowStyle = append(rowStyle, style.When(
+									func() bool { return selHas(idx) },
+									style.Background(SelectionBg(t)),
+									style.Hover(style.Background(BgHoverColor(t, t.Accent))),
+								))
+							}
+							rowEl.Style(rowStyle...)
+							rowEl.Style(ui.Animate(&ui.Transition{Animation: tableColorMotion, Colors: true}))
+							if fixedMode {
+								// row 作为 hover Group：固定格自身有 opaque 底，需用
+								// GroupHover 跟随整行 hover（指针落在任意列都生效）。
+								rowEl.Group()
+							}
+							if multi {
+								buildRowCheckbox := func() {
+									// 行首复选框（antd rowSelection 列）：点击只切换本行，
+									// 不触发行点击（MyGo 只把点击派发给最内层可点元素）。
+									cb := ui.ButtonBase().Style(
+										style.Width(t.Space(8)),
+										style.Height(internal.ControlHeight(t, cfg.size)),
+										style.Align(style.Center),
+										style.Justify(style.Center),
+									).Group().Label(sprintf(loc().SelectRowFormat, idx+1))
+									// 行复选框同样是 checkbox 角色并绑定本行选中态；朗读名带
+									// 行号，不能再与表头的「全选」同名。
+									cb.Role(ui.RoleCheckBox).
+										Checked(func() bool { return selHas(idx) })
+									cb.Children(func() {
+										tableCheckboxFace(t, func() bool { return selHas(idx) }, func() bool { return false })
+									})
+									cb.OnClick(func() { selToggle(idx) })
 								}
-							})
+								if selFixed {
+									// 选择列随左固定：整格 Sticky 偏移 0，不透明底 +
+									// 行 hover / 选中底（优先级与旧行级规则一致）。
+									// 内部仍是原来的行复选框（读屏名带行号、只切本行）。
+									rowEl.Children(func() {
+										selCell := ui.Row().Style(
+											style.Width(selW),
+											style.NoShrink(true),
+											style.AlignSelf(style.Stretch),
+											style.Align(style.Center),
+											style.Justify(style.Center),
+											style.Position(style.Sticky),
+											style.Left(0),
+											style.ZIndex(tableFixedZIndex),
+											style.Background(style.Palette.Surface),
+											style.GroupHover(style.Background(internal.FillAlter(t))),
+											style.When(func() bool { return selHas(idx) },
+												style.Background(SelectionBg(t)),
+												style.GroupHover(style.Background(BgHoverColor(t, t.Accent)))),
+											ui.Animate(&ui.Transition{Animation: tableColorMotion, Colors: true}),
+										)
+										selCell.Children(buildRowCheckbox)
+									})
+								} else {
+									rowEl.Children(buildRowCheckbox)
+								}
+								// antd rowSelection：普通单击替换选择；Cmd/Shift 单击切换
+								// 该行（web 网格习惯用 Shift，macOS 用 Cmd）。
+								rowEl.OnClick(func() {
+									mods := ui.Current().Modifiers()
+									if mods&(ui.Cmd|ui.Shift) != 0 {
+										selToggle(idx)
+									} else {
+										selReplace(idx)
+									}
+								})
+							}
+							buildCells(idx, rowEl, sortedCol)
 						}
-						buildCells(idx, rowEl, sortedCol)
 					}
-				}
 
-				if cfg.summary != nil {
-					row := ui.Row().Style(
-						style.Width(style.Fill),
-						style.Padding(padV, padH),
-						style.Align(style.Center),
-						// antd Summary：容器底色（tableBg）+ 单元格底边
-						// （tableBorderColor = colorBorderSecondary）。
-						style.BorderWidth(0, 0, 1, 0),
-						style.BorderColor(internal.BorderSecondary(t)),
-						style.Background(style.Palette.Surface),
+					if cfg.summary != nil {
+						row := ui.Row().Style(
+							style.Width(style.Fill),
+							style.Padding(padV, padH),
+							style.Align(style.Center),
+							// antd Summary：容器底色（tableBg）+ 单元格底边
+							// （tableBorderColor = colorBorderSecondary）。
+							style.BorderWidth(0, 0, 1, 0),
+							style.BorderColor(internal.BorderSecondary(t)),
+							style.Background(style.Palette.Surface),
+						)
+						row.Children(cfg.summary)
+					}
+				})
+			}
+
+			if fixedMode {
+				// 单个横向滚动容器包住表头、正文与汇总行：三者共享同一横向
+				// 偏移；固定列在其内 Sticky。外框 table 仍负责圆角/边框，空态
+				// 在 scroller 之外按视口居中。仅 fixedMode 才建立该结构，未传
+				// Fixed / TableScrollXDIP 的旧路径保持逐字节不变。
+				// 用横向 Row 作为滚动容器：内容列 Grow(1) 在内容不足视口时
+				// 撑满视口，MinWidth(fixedFlowW) 在内容超出时把列抬到内容总宽
+				// 以产生横向滚动（Column 子项在 Overflow(ScrollX) 里不会自动
+				// 铺满视口，会留下半截表头底）。
+				sc := ui.Row().Style(
+					style.Width(style.Fill),
+					style.Overflow(style.ScrollX),
+				).TrackScroll(fixedScroll)
+				// 边缘阴影自绘：按 TrackScroll 的 X 仅在可滚方向显示，端点
+				// 隐藏；固定侧从固定区最外沿铺向滚动内容（左固定区之后 / 右
+				// 固定区之前），未固定侧落在视口边沿。颜色取主题 colorSplit
+				// 派生（不写裸色），宽 t.Space(7)（标准约 28 DIP，6–30 范围）。
+				sc.DrawOver(func(p *ui.Painter, r ui.Rect) {
+					shadowW := t.Space(7)
+					if shadowLeftOn {
+						edge := r.X + fixedLeftTotal
+						p.FillGradient(ui.Rect{X: edge, Y: r.Y, W: shadowW, H: r.H}, ui.LinearGradient{
+							From:  internal.SplitColor(t),
+							To:    style.Transparent,
+							Angle: 90,
+						}, 0)
+					}
+					if shadowRightOn {
+						edge := r.X + r.W - fixedRightTotal
+						p.FillGradient(ui.Rect{X: edge - shadowW, Y: r.Y, W: shadowW, H: r.H}, ui.LinearGradient{
+							From:  style.Transparent,
+							To:    internal.SplitColor(t),
+							Angle: 90,
+						}, 0)
+					}
+				})
+				sc.Children(func() {
+					// 内容列宽 = max(视口宽, fixedFlowW)：滚动容器里 flex 主轴无界
+					// （Overflow(ScrollX) 会把主轴内容宽当 inf），Grow/Fill 不会
+					// 自动铺满视口，所以用 MyGo 的 Element.Size() 响应式读 scroller
+					// 视口宽（随窗口尺寸更新）取最大值。内容不足视口时表头/汇总/
+					// 行底铺满视口（固定列未溢出时视觉等同普通列）；内容超出时列宽
+					// 为 fixedFlowW 以产生横向滚动。
+					content := ui.Column().Style(
+						style.Width(func() float32 {
+							if w := sc.Size().Get().Width; w > fixedFlowW {
+								return w
+							}
+							return fixedFlowW
+						}),
+						style.NoShrink(true),
 					)
-					row.Children(cfg.summary)
-				}
-			})
+					content.Children(func() {
+						buildHeader()
+						buildBody()
+					})
+				})
+				ui.Effect(func() {
+					left := fixedScroll.X() > 0.5
+					right := fixedScroll.MaxX()-fixedScroll.X() > 0.5
+					if left != shadowLeftOn || right != shadowRightOn {
+						shadowLeftOn, shadowRightOn = left, right
+						sc.Repaint()
+					}
+				})
+			} else {
+				buildHeader()
+				buildBody()
+			}
 
 			empty := cfg.emptyText
 			if empty == "" {
