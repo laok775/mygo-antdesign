@@ -173,9 +173,12 @@ func PasscodeInput(code *ui.Signal[string], opts ...PasscodeOption) ui.Element {
 type JumboTabsOption func(*jumboConfig)
 
 type jumboConfig struct {
-	onChange func(index int)
-	disabled []bool
-	content  func(index int)
+	onChange       func(index int)
+	disabled       []bool
+	content        func(index int)
+	titleContent   func(index int) ui.Element
+	forceRender    []bool
+	destroyOnClose []bool
 }
 
 // JumboTabsOnChange 选中变化回调。
@@ -189,13 +192,47 @@ func JumboTabsDisabled(disabled []bool) JumboTabsOption {
 	return func(c *jumboConfig) { c.disabled = disabled }
 }
 
-// JumboTabsContent 当前大号页签的内容面板构建函数；提供后在页签行下方用
-// Dynamic 切换对应面板（12px 内边距，RoleTabPanel 语义）。
+// JumboTabsContent 大号页签内容面板的构建函数（索引即 selected 的当前值）。
+// 提供后在大号页签行下方为各页建一个 12px 内边距的 RoleTabPanel；与上游
+// antd-mobile JumboTabs 的 ShouldRender 相同，首次访问时构建一次、默认切走
+// 后保活隐藏（不占布局/不绘制/不可聚焦/不进入读屏树），可用
+// JumboTabsForceRender / JumboTabsDestroyOnClose 按页调整。
 func JumboTabsContent(fn func(index int)) JumboTabsOption {
 	return func(c *jumboConfig) { c.content = fn }
 }
 
-// JumboTab 一个大号页签（标题 + 描述）。
+// JumboTabsForceRender 逐项预先构建大号页签内容面板（对齐 antd-mobile
+// JumboTabProps.forceRender，默认全部 false；长度不足的项按 false）。
+// 指定页首帧即调用 JumboTabsContent 构建并保活，但非当前页仍隐藏：不占
+// 布局、不可聚焦、不进入读屏树。与 JumboTabsDestroyOnClose 同为 true 时
+// 以 ForceRender 为准。
+func JumboTabsForceRender(forceRender []bool) JumboTabsOption {
+	return func(c *jumboConfig) { c.forceRender = forceRender }
+}
+
+// JumboTabsDestroyOnClose 逐项设置大号页签「切走后销毁内容面板」（对齐
+// antd-mobile JumboTabProps.destroyOnClose，默认全部 false；长度不足的项按
+// false）。为 true 的页离开时销毁面板，再访问时重新调用 JumboTabsContent
+// 构建（局部状态重置）；为 false 的页默认保活。
+func JumboTabsDestroyOnClose(destroyOnClose []bool) JumboTabsOption {
+	return func(c *jumboConfig) { c.destroyOnClose = destroyOnClose }
+}
+
+// JumboTabsTitleContent 自定义每个大号页签的标题节点（对应 antd-mobile
+// JumboTabProps.title 的 ReactNode），替换原 Title 文本槽；Description 仍
+// 保留在标题下方。回调收到页签索引，返回一个 ui.Element，可放图标、文字、
+// Badge 等（多节点请自行用 Row 组合）。JumboTab.Title 仍是 RoleTab 的
+// Label，也是未传本选项、传入 nil 或回调返回零值 Element 时的回退文本。
+//
+// 标题槽保留 17px 字号、24px 行高与左右 4px 内边距，并继承选中主色 /
+// 非选中正文色，节点自身的显式样式优先；禁用仍由页签整体 0.5 透明、
+// Disabled 语义与方向键跳过处理，自动横向滚动按自定义标题的实际宽度测量。
+func JumboTabsTitleContent(fn func(index int) ui.Element) JumboTabsOption {
+	return func(c *jumboConfig) { c.titleContent = fn }
+}
+
+// JumboTab 一个大号页签（标题 + 描述）。Title 是可见标题的回退文本与
+// RoleTab 的可访问名；JumboTabsTitleContent 可替换可见标题节点。
 type JumboTab struct {
 	Title       string
 	Description string
@@ -276,18 +313,40 @@ func JumboTabs(selected *ui.Signal[int], items []JumboTab, opts ...JumboTabsOpti
 							s.Shrink(0),
 						)
 						btn.Children(func() {
-							ui.Text(item.Title).Style(
-								s.FontSize(tok.FontSize9),
-								s.LineHeight(24.0/17.0),
-								s.Padding(0, dip4),
-								s.SingleLine(true),
-								s.Dynamic(func() s.Attr {
-									if selected.Get() == idx {
-										return s.TextColor(tok.Primary)
+							if cfg.titleContent != nil {
+								// 标题槽：字号/行高/内边距与旧 Title 文本一致，自定义
+								// 节点继承选中/非选中文字色；节点自己的显式样式优先。
+								slot := ui.Box().Style(
+									s.Padding(0, dip4),
+									s.FontSize(tok.FontSize9),
+									s.LineHeight(24.0/17.0),
+									s.Dynamic(func() s.Attr {
+										if selected.Get() == idx {
+											return s.TextColor(tok.Primary)
+										}
+										return s.TextColor(tok.Text)
+									}),
+								)
+								slot.Children(func() {
+									if built := cfg.titleContent(idx); built.ID() != 0 {
+										return
 									}
-									return s.TextColor(tok.Text)
-								}),
-							)
+									ui.Text(item.Title).Style(s.SingleLine(true))
+								})
+							} else {
+								ui.Text(item.Title).Style(
+									s.FontSize(tok.FontSize9),
+									s.LineHeight(24.0/17.0),
+									s.Padding(0, dip4),
+									s.SingleLine(true),
+									s.Dynamic(func() s.Attr {
+										if selected.Get() == idx {
+											return s.TextColor(tok.Primary)
+										}
+										return s.TextColor(tok.Text)
+									}),
+								)
+							}
 							if item.Description != "" {
 								descBox := ui.Box().Style(
 									s.Padding(0, dip8),
@@ -427,15 +486,7 @@ func JumboTabs(selected *ui.Signal[int], items []JumboTab, opts ...JumboTabsOpti
 			})
 		})
 		if cfg.content != nil && len(items) > 0 {
-			panel := ui.Box().Style(
-				s.Width(s.Fill), s.AlignSelf(s.Stretch), s.Padding(dip12),
-			).Role(ui.RoleTabPanel)
-			panel.Children(func() {
-				ui.Dynamic(func() {
-					idx := clampInt(selected.Get(), 0, len(items)-1)
-					cfg.content(idx)
-				})
-			})
+			tabsContentPanels(len(items), selected, cfg.content, cfg.forceRender, cfg.destroyOnClose, true)
 		}
 	})
 	return root

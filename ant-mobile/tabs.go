@@ -18,6 +18,8 @@ import (
 // 默认保留（页内局部状态/滚动/焦点所在控件不重建），非当前页不占布局、
 // 不绘制、不可聚焦也不进入读屏树；TabsForceRender 可预先构建指定页，
 // TabsDestroyOnClose 可让指定页切走后销毁、再访问时重建。
+// TabsTitleContent 可为每个页签提供任意标题节点（图标 + 文字 + Badge 等），
+// items 中的字符串仍作为 RoleTab 的可访问名、排序与 nil/空返回时的回退文本。
 
 // TabsActiveLineModeKind 是 Tabs 底部墨条的宽度与对齐模式（antd-mobile
 // activeLineMode: auto / full / fixed）。零值即 Auto。
@@ -37,6 +39,7 @@ type tabsConfig struct {
 	onChange       func(index int)
 	contentPadding bool
 	content        func(index int)
+	titleContent   func(index int) ui.Element
 	activeLineMode TabsActiveLineModeKind
 	stretch        bool
 	forceRender    []bool
@@ -61,6 +64,20 @@ func TabsContentPadding(b bool) TabsOption { return func(c *tabsConfig) { c.cont
 // 内容由应用自配）。
 func TabsContent(fn func(index int)) TabsOption {
 	return func(c *tabsConfig) { c.content = fn }
+}
+
+// TabsTitleContent 自定义每个页签的可见标题节点（对应 antd-mobile
+// TabProps.title 的 ReactNode）：回调收到页签索引，返回一个 ui.Element，
+// 可放图标、文字、Badge 等任意节点（多节点请自行用 Row 组合）。items 中的
+// 字符串仍是 RoleTab 的 Label（读屏名 / 测试按名查找），也是未传本选项、
+// 传入 nil 或回调返回零值 Element 时的回退文本。
+//
+// 标题节点包在标题槽中：未显式设置颜色/字号时继承当前页签的选中色/文字色
+// 与字号、行高（Tabs 17px / 行高 25px），因此选中态与旧文本一致；禁用仍由
+// 页签整体 0.5 透明、Disabled 语义与方向键跳过处理，stretch 等分与墨条
+// 仍按自定义标题的实际测量尺寸计算。节点自身的显式样式优先。
+func TabsTitleContent(fn func(index int) ui.Element) TabsOption {
+	return func(c *tabsConfig) { c.titleContent = fn }
 }
 
 // TabsForceRender 逐项预先构建内容面板（对齐 antd-mobile TabProps.forceRender，
@@ -94,14 +111,15 @@ func TabsActiveLineMode(mode TabsActiveLineModeKind) TabsOption {
 	return func(c *tabsConfig) { c.activeLineMode = mode }
 }
 
-// tabsContentPanels 在页签行下方按页构建常驻面板，语义对齐 antd-mobile
+// tabsContentPanels 在页签行下方按 count 个页构建常驻面板，语义对齐 antd-mobile
 // tabs.js + utils/should-render.js：每页首次激活时构建一次；ForceRender 的页
 // 首帧即构建；非当前页用 Hidden + AccessHidden 隐藏（不占布局/不绘制/不拦截
 // 输入与焦点/不进入读屏树）；默认切走后保活，DestroyOnClose 的页离开时由
-// ui.Show 销毁、再访问时重建。须在构建 Tabs 的视图体内调用。
-func tabsContentPanels(items []string, selected *ui.Signal[int], content func(int),
+// ui.Show 销毁、再访问时重建。padding 为 true 时内容区带 12px 内边距。
+// Tabs / CapsuleTabs / JumboTabs 共用；须在构建页签的视图体内调用。
+func tabsContentPanels(count int, selected *ui.Signal[int], content func(int),
 	forceRender, destroyOnClose []bool, padding bool) {
-	n := len(items)
+	n := count
 	if content == nil || n == 0 {
 		return
 	}
@@ -237,6 +255,28 @@ func Tabs(selected *ui.Signal[int], items []string, opts ...TabsOption) ui.Eleme
 						}))
 					}
 					tab.Children(func() {
+						if cfg.titleContent != nil {
+							// 自定义标题的包裹槽只施加可继承的文字样式；节点自己的
+							// 显式颜色/字号仍优先，未显式设置时跟随选中/禁用态。
+							slot := ui.Box().Style(
+								s.Dynamic(func() s.Attr {
+									if selected.Get() == idx {
+										return s.TextColor(tok.Primary)
+									}
+									return s.TextColor(tok.Text)
+								}),
+								s.FontSize(font17),
+								s.LineHeight(25.0/17.0),
+							)
+							slot.Children(func() {
+								if built := cfg.titleContent(idx); built.ID() != 0 {
+									return
+								}
+								ui.Text(label).Style(s.SingleLine(true))
+							})
+							labels[idx] = slot
+							return
+						}
 						labels[idx] = ui.Text(label).Style(
 							s.Dynamic(func() s.Attr {
 								if selected.Get() == idx {
@@ -454,7 +494,7 @@ func Tabs(selected *ui.Signal[int], items []string, opts ...TabsOption) ui.Eleme
 			})
 		})
 		if cfg.content != nil && len(items) > 0 {
-			tabsContentPanels(items, selected, cfg.content, cfg.forceRender, cfg.destroyOnClose, cfg.contentPadding)
+			tabsContentPanels(len(items), selected, cfg.content, cfg.forceRender, cfg.destroyOnClose, cfg.contentPadding)
 		} else if cfg.contentPadding {
 			ui.Box().Style(s.Height(sp * 3))
 		}
@@ -469,6 +509,7 @@ type capsuleConfig struct {
 	onChange       func(index int)
 	disabled       []bool
 	content        func(index int)
+	titleContent   func(index int) ui.Element
 	forceRender    []bool
 	destroyOnClose []bool
 }
@@ -490,6 +531,19 @@ func CapsuleTabsDisabled(disabled []bool) CapsuleTabsOption {
 // 可用 CapsuleTabsForceRender/CapsuleTabsDestroyOnClose 按页调整。
 func CapsuleTabsContent(fn func(index int)) CapsuleTabsOption {
 	return func(c *capsuleConfig) { c.content = fn }
+}
+
+// CapsuleTabsTitleContent 自定义每个胶囊页签的可见标题节点（对应
+// antd-mobile CapsuleTabProps.title 的 ReactNode）：回调收到页签索引，返回
+// 一个 ui.Element，可放图标、文字、Badge 等（多节点请自行用 Row 组合）。
+// items 中的字符串仍是 RoleTab 的 Label，也是未传本选项、传入 nil 或回调
+// 返回零值 Element 时的回退文本。
+//
+// 标题槽继承选中态白字 / 非选中态正文色与 tok.FontSize7 字号，节点自身的
+// 显式样式优先；禁用仍为整体 0.5 透明 + Disabled 语义，点击、方向键与横向
+// 自动滚动按自定义标题的实际宽度测量。
+func CapsuleTabsTitleContent(fn func(index int) ui.Element) CapsuleTabsOption {
+	return func(c *capsuleConfig) { c.titleContent = fn }
 }
 
 // CapsuleTabsForceRender 逐项预先构建胶囊页签内容面板（对齐 antd-mobile
@@ -584,6 +638,24 @@ func CapsuleTabs(selected *ui.Signal[int], items []string, opts ...CapsuleTabsOp
 							}),
 						)
 						btn.Children(func() {
+							if cfg.titleContent != nil {
+								slot := ui.Box().Style(
+									s.FontSize(tok.FontSize7),
+									s.Dynamic(func() s.Attr {
+										if selected.Get() == idx {
+											return s.TextColor(tok.TextLightSolid)
+										}
+										return s.TextColor(tok.Text)
+									}),
+								)
+								slot.Children(func() {
+									if built := cfg.titleContent(idx); built.ID() != 0 {
+										return
+									}
+									ui.Text(label).Style(s.SingleLine(true))
+								})
+								return
+							}
 							ui.Text(label).Style(
 								s.FontSize(tok.FontSize7),
 								s.SingleLine(true),
@@ -710,7 +782,7 @@ func CapsuleTabs(selected *ui.Signal[int], items []string, opts ...CapsuleTabsOp
 			})
 		})
 		if cfg.content != nil && len(items) > 0 {
-			tabsContentPanels(items, selected, cfg.content, cfg.forceRender, cfg.destroyOnClose, true)
+			tabsContentPanels(len(items), selected, cfg.content, cfg.forceRender, cfg.destroyOnClose, true)
 		}
 	})
 	return root
