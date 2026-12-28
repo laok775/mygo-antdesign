@@ -20,6 +20,7 @@ import (
 type DialogOption func(*dialogConfig)
 
 type dialogConfig struct {
+	header      string
 	content     string
 	okText      string
 	cancel      string
@@ -31,6 +32,12 @@ type dialogConfig struct {
 	onClose     func()                // 用户关闭（确认 / 取消 / Esc / 遮罩）
 	afterClose  func()                // 窗口级宿主的内部回收钩子，不对外
 }
+
+// DialogHeader 头部文案（对应 antd-mobile Dialog header；本地只收 string，
+// 不带 ReactNode）。非空时在标题上方显示居中头部文本（主题 Text 色、默认
+// FontSize6=14px、左右 12px 内边距、下 8px 外边距，对齐 dialog.css header）；
+// 空串不渲染节点，不改 title/content/按钮/无障碍名/回调或其它 Dialog 形态。
+func DialogHeader(text string) DialogOption { return func(c *dialogConfig) { c.header = text } }
 
 // DialogContent 正文文案。
 func DialogContent(text string) DialogOption { return func(c *dialogConfig) { c.content = text } }
@@ -132,6 +139,16 @@ func Dialog(open *ui.Signal[bool], title string, opts ...DialogOption) ui.Elemen
 			dismiss(true, nil)
 		})
 		body.Children(func() {
+			if cfg.header != "" {
+				ui.Text(cfg.header).Style(
+					s.TextColor(tok.Text),
+					s.FontSize(tok.FontSize(6)),
+					s.Padding(0, dip12),
+					s.MarginBottom(dip8),
+					s.AlignSelf(s.Stretch),
+					s.TextAlign(s.Center),
+				)
+			}
 			if title != "" {
 				ui.Text(title).Style(
 					s.TextColor(tok.Text),

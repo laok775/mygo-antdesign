@@ -241,7 +241,7 @@ func DialogDemo() {
 			open.Set(true)
 		}))
 		antmobile.Dialog(open, "提示",
-			antmobile.DialogContent("确认提交当前内容吗？"),
+			antmobile.DialogContent("确认提交当前内容吗？"), antmobile.DialogHeader(""),
 			antmobile.DialogOnConfirm(func() { result.Set("已确认") }),
 			antmobile.DialogOnCancel(func() { result.Set("已取消") }))
 		ui.Text(func() string { return "结果：" + result.Get() }).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))

@@ -6226,3 +6226,27 @@
 
 - 只新增 FooterContent/FooterChip/FooterChips/FooterOnChipClick，不改 FooterLabel（仍是本地无障碍名、不渲染上游 Divider）、FooterLinks（仍 []string、无 href/rel/LinkItem 结构）、FooterOnLink（仍只 index）等旧 API；content/chip 文本只收 string 不带 ReactNode/自定义节点，Chip 用 Link bool 表达 plain|link，不支持其它 type 或逐项样式/回调/disabled。onChipClick 仅传索引，不传 item/事件对象；仅 Link 项挂点击并按索引调用，普通项无 handler（Tester.Click 仍可对文字派发但无回调）；内容/胶囊不做右键/键盘自定义 handler，Link 用 ButtonBase 提供可见语义但本轮只指针 Click 验证，未测键盘 Enter/Space/焦点环。
 - 样式用主题 token tok.Light/FillContent/Weak/Wathet/Primary 与 FontSize(4)=12，沿用本地链接行的 FontSizeMain(13) 作为 content 字号（未独立对照真实浏览器继承行高）；未支持 --background-color 等 CSS 变量覆盖/自定义主题。未测空/纯空白 content（仅空串与正常文本）、长文本换行/窄屏溢出、chips 不换行超宽/重复文案/空 Text、Link 但回调 nil、OnChipClick 与 OnLink 同时触发的其它顺序、动态 Option/重建、多个 Footer、Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、真实窗口/读屏/触摸/键盘、动画中间帧。测试仅 Light390×180、FooterLinks{"官网"}、content 两文本、chips 普通/链接两枚、固定像素采样/顺序/回调隔离。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 254. Round 246：ant-mobile Dialog 补齐 header（新 Option DialogHeader(string)；非空时在标题上方渲染居中浅色-主题文本头部，14px/左右12/下8，空串不渲染；不改 title/content/按钮/无障碍名/回调，image 仍未支持）（2026-12-28，goal round 246）
+
+### 254.1 对照、真实发现
+
+- antd-mobile 5.43.0 `dialog/dialog.d.ts:6-9` 的 DialogProps 有 `image?: string`、`header?: ReactNode`、`title/content?: ReactNode`（以及 actions/onAction/closeOnAction 等本地未覆盖项）。`dialog/dialog.js:23-25` 在 `!!props.header` 时于 title 前渲染 `.adm-dialog-header` 包裹 AutoCenter(props.header)；`dialog.css:8-15` body 基础 `font-size: var(--adm-font-size-6)`（默认主题 14px），`:22-23` 非 image 形态 padding-top:20px，`:29-32` `.adm-dialog-header { margin-bottom:8px; padding:0 12px }`。本地 Dialog 此前只有 title（位置参数）、content/body、固定确认/取消 footer，配置无 header；旧审计未见 Dialog header 边界登记。
+
+### 254.2 实现
+
+- `ant-mobile/dialog.go:20-34` dialogConfig 增 `header string`（:23）；`:36-40` 新 `DialogHeader(text string) DialogOption`：对应上游 Dialog header，本地只收字符串/不带 ReactNode，空串默认无节点；不改其它配置或回调。
+- `:141-151` `body.Children` 开头、既有多行 title 之前：`if cfg.header != ""` 渲染 `ui.Text(cfg.header)`，样式主题 Text 色、`tok.FontSize(6)`（默认14px，对应上游 body font-size-6 继承）、左右 `dip12` 内边距、`MarginBottom(dip8)`、`AlignSelf(Stretch)`、`TextAlign(Center)`（对应 dialog.css header 的 margin-bottom8/padding 0 12 与 AutoCenter 居中）。未改现有 body PaddingTop20（本轮不支持 image 的 with-image 去 padding 形态）、title/content/DialogBody/footer/焦点/Esc/回调/无障碍名（title 仍是 RoleDialog label）。
+- 示例 `samples/mobile/demos.go:244` 在 DialogDemo 的 DialogContent 原行尾追加 `DialogHeader("")`（空默认、无新增行/画面变化，覆盖导出）。
+
+### 254.3 实测与验证
+
+- 新正式测试 `ant-mobile/uiux_dialog_header_test.go:10 TestUIUXMobileDialogHeader`：Apply(Light()) 390×500、open=true、Dialog(open,"弹窗标题",DialogContent("正文说明"),DialogOkText("继续"),DialogCancelText("返回"),OnConfirm/OnCancel 计数)，header 通过 helper 可选 `*string`（nil 完全不传 Option，避免空串=默认的循环）。
+- 默认（不传 DialogHeader）与显式 `DialogHeader("")` 整图像素逐字节相等。`DialogHeader("头部提示")`：头部文案与「正文说明」均可 Find，`header.Y < content.Y`（在正文/标题上方），整图与默认不同；`AccessByRole(RoleDialog,"弹窗标题")` 仍可找到，`RoleDialog` 名不是「头部提示」（无障碍名未被 header 替换）。
+- 加 header 后 Click("继续") → open=false、confirmed=1/canceled=0；另一 Tester `DialogHeader("另一头部")` Click("返回") → open=false、confirmed=0/canceled=1（确认/取消/关闭回调保持）。
+- 新测单独 PASS `0.04s`（包 `1.162s`）；Dialog/Modal 组合回归中 `0.02s`、包 `0.472s`；samples/mobile `1.843s`、完整 ant-mobile `31.850s` 全过；gofmt、`git diff --check`、vet、internal check、golangci-lint 0 issues；apidiff 完整日志 121 行仅 Compatible changes（本轮新增 `DialogHeader: added`，另含前轮未入基线项）、无 Incompatible；docsite `8.877s` PASS；golden1556/16不变、无 r246 探针。
+- 第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant28.802s、ant-mobile58.152s、samples62.263s、samples/mobile7.005s、docs/tutorial72.405s、habit-mobile43.285s、gallery14.150s、gallery-mobile7.338s、tools/docsite46.716s，其它包均ok）；第二次最终全仓全绿（ant24.664s、ant-mobile52.333s、samples61.348s、samples/mobile14.654s、docs/tutorial84.101s、habit-mobile29.132s、gallery9.417s、gallery-mobile3.901s、tools/docsite38.097s，其它包均ok）。
+
+### 254.4 边界
+
+- 只新增 `DialogHeader(text string)` 一个 Option，无 `DialogImage`/image/header ReactNode/Rich text；上游 `image` 仍未支持（本轮不改变 body 始终 PaddingTop20）；未新增 actions/onAction/closeOnAction/header Style/ClassName/自定义 ARIA 等其它 Dialog props。header 只作文本显示，不参与 RoleDialog 无障碍名（仍 title）、不改变 Description/正文/Locale/按钮/焦点/关闭路径。空串忽略（仅测空串）；未测纯空白/多行/超长头部换行、空 title+header、无 content/无 title/仅 header、DialogAlert/DialogConfirm 带 header、DialogBody+header、header 含特殊 Unicode/emoji、动态 Option/重建实例、多个 Dialog/嵌套层、Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、真实窗口/读屏/触摸/键盘、动画中间帧。测试仅 Light390×500、title「弹窗标题」、content「正文说明」、header「头部提示」/「另一头部」、OkText继续/CancelText返回、一次确认与一次取消。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、Dialog image/actions、其它未移植API等）保留，整体 goal active。
