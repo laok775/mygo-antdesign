@@ -990,8 +990,10 @@ Dialog 标题 25/正文 20/按钮 45、Modal 主按钮 49、NoticeBar 40 等）�
     `PasscodeError(true)` 红色描边 + 光晕 + 3×100ms 左右抖动（新增选项）。
   - `VirtualInput`：可聚焦（`RoleTextField`、无焦点环）、聚焦后显示 2px 光标 1s
     闪烁、清除按钮仅聚焦且非空显示、清除不触发整框 onClick。
-  - `ImageViewer`：轻点图片触发 `onClose`；75% 遮罩从 0 淡入（Mask spring
-    precision .01 / tension 250）；捏合 / 双击缩放 / 横滑翻页经 `Zoomable` + `PageView`。
+  - `ImageViewer`：轻点图片触发 `onClose`；75% 遮罩与图片/页码/关闭按钮作为
+    整层从 0 淡入、关闭时整层淡出（Mask spring precision .01 / tension 250，
+    Round257 补两拍生命周期使 Enter/Exit 真正生效）；捏合 / 双击缩放 / 横滑翻页经
+    `Zoomable` + `PageView`。
   - `InfiniteScroll`：触底提前量由 60 改为 antd-mobile 默认 `threshold: 250`；
     失败 / 重试 / 无更多三态与文案保持。
   - `Toast`：`ToastDuration(0)` 改为常驻到 `ToastClear`（antd-mobile `duration:0`），

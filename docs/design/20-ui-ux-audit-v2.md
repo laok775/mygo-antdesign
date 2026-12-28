@@ -6529,3 +6529,133 @@
 - Effect 在后续布局帧评估，非同步；连续多次 activeTab 改动在一帧内是否合并/漏中间索引未测；回调内再改信号/重入/链式/抛错、多个 Option 后传覆盖/清空恢复、动态 Option/重建/多 view 共享 activeTab 未测。nil 仅验证默认自动跳转不受阻，未做整图像素对照。
 - 仅测 `CascaderViewWith`（非弹层 `Cascader`，虽然公用列表 view）；滚轮 `CascadePickerViewWith` 测顶层 Set 不触发，未单独测 `CascadePicker` 弹层/`CascadePickerView`/loading 等形态传 Option 的行为（预期无页签不触发，仅代码推断/部分测试）；未测 CascadeLoading(true) 时 Tabs 点击、加载骨架与回调组合，及 disabled option 路径。
 - 测试仅 Light390×300、三列地区树 data、top初始0、AriaLabels 省份/城市/区县、点击页签/选项、top Set(1) 滚轮；未测 Dark/Compact/HighContrast/自定义主题、RTL/ReduceMotion/DPR、真实窗口/触摸/键盘 Tab 键/焦点/读屏、窄宽/溢出、long labels/空 children/动态数据、不同 top初始值、CascadeOnSelect 存在时顺序。无新截图/golden；旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView其它项、其它未移植API等）保留，整体 goal active。
+
+## 265. Round 257：ant-mobile TextArea 行数真正生效、AutoSize 与 ReadOnly（2026-12-28，goal round 257）
+
+### 265.1 触发、对照与真实发现
+
+- 本轮并行只读审查 `audit-mobile-props`（报告 `.audit/r257/audit-mobile-props.md`）逐项对照 antd-mobile 5.43.0 d.ts/JS 时发现：现有 `TextAreaRows` **实际没有生效**。上游 `es/components/text-area/text-area.js:10-15` 的 defaultProps 为 `rows: 2, autoSize: false, showCount: false`；`:54-74` 的 autoSize 将隐藏 textarea 的 scrollHeight 写回高度并按 `minRows/maxRows` 夹取；`:114-117` 把 `rows` 传给原生 textarea；`text-area.css:20-37` 为 `line-height:1.5; min-height:1.5em; padding:0`（字号 `--adm-font-size-9`=17px，故一行 25.5px）。
+- 本地 `ant-mobile/input.go:319-320,376-378` 原来把 `TextAreaRows(n)` 存为“最小行数”，再调用 `field.Lines(cfg.rows, 0)`。MyGo beta.14 `ui/textarea.go:72-89` 明确：**max<=0 会把 min/max 一并清成 0**；`ui/textedit.go:610-638` 在 `ed.lines[1] <= 0` 时按“至少三个段落”的高返回 `lh * max(段落数, 3)`。因此默认、`TextAreaRows(2/3/4)` 实测全为 76.5px（3 行）；空值、预填 5 行或键入后都是 76.5px，`rows` 选项没有可观察效果。同时 `textAreaConfig` 没有 autoSize 与 readOnly 入口；空值占位/计数器布局虽正常，默认高度却比上游 51px 多 25.5px，长备注固定 2 行/上限 4 行都做不到。
+- 修正口径：`TextAreaRows(n)` 与上游 `rows` 对齐为**固定行数**（默认 2，超出内容在输入区内部滚动）；新增 `TextAreaAutoSize(minRows, maxRows)` 对应上游 `autoSize` 的 `{minRows,maxRows}`/布尔形态（`minRows<=0` 回落 `TextAreaRows`，`maxRows<=0` 不设行高上限，`maxRows<minRows` 按 minRows）；新增 `TextAreaReadOnly(b)` 映射 MyGo 已有的 `TextAreaElement.ReadOnly`，只读仍可聚焦/选择/复制/滚动、不淡化不换色。
+
+### 265.2 实现
+
+- `ant-mobile/input.go:270-282` 的 `textAreaConfig` 增 `autoSize/minRows/maxRows/readOnly`；`:373-375` 在任何 option 之后把 `rows<=0` 归一为 2（默认构造已为 2）。
+- `:405-427`：AutoSize 计算 `lo/hi`（`lo`: minRows→rows→2；`hi`: maxRows→`textAreaAutoMaxRows=10000` 安全上界，MyGo 的 `Lines(max<=0)` 是关闭自动增高、不是不限高度，故不能直接传 0 表示上游的无上限；`hi<lo` 取 lo），调用 `field.Lines(lo, hi)`；普通路径改为 `field.Lines(cfg.rows, cfg.rows)`，把固定行数同时给上下界，避免再次落入“至少 3 段”的无界分支。达到 hi 后 MyGo 在输入区内部滚动。
+- `:428-430`：仅 `readOnly=true` 时 `field.ReadOnly(true)`；disabled 仍沿用原分支（`Disabled(true).DimDisabled(false)` + `text Weak`），ReadOnly+Disabled 可共存；不改 maxLen/showCount/placeholder/OnChange/OnFocus/OnBlur/OnEnter/Form 作用域/样式。
+- 示例 `samples/mobile/demos_official.go::TextAreaOfficial` 在同一调用追加 `TextAreaAutoSize(4, 4)` 与 `TextAreaReadOnly(false)` 以覆盖导出 API 且不增加示例数；原 `TextAreaRows(4)` 现真实渲染为 4 行（旧实现误渲染 3 行）。该页不在移动端 16 张固定 golden 中；桌面 1556 张不受影响。
+- 新增导出（兼容新增，`api/ant-mobile.txt` 已用固定 apidiff 重生）：`TextAreaAutoSize(minRows, maxRows int) TextAreaOption`、`TextAreaReadOnly(b bool) TextAreaOption`；`TextAreaRows` godoc 改为固定行数并说明与 AutoSize 的优先级。
+
+### 265.3 测试与验证
+
+- 新增 `ant-mobile/uiux_textarea_rows_autosize_test.go`：
+  - `TestUIUXMobileTextAreaRowsFixed`：Light300×240，`AccessByRole(ui.RoleTextField,"描述")` 量输入区本体；默认/显式 rows2=51、rows3=76.5、rows4=102、rows0 回落=51；预填 5 行+rows2 仍 51；rows4 聚焦后键入“附加”仍 102。
+  - `TestUIUXMobileTextAreaAutoSize`：`AutoSize(2,4)` 初值1行=51 → 信号 Set 3行=76.5 → 5行=102（上限）→ 回1行=51；`AutoSize(2,0)` 5行=127.5；`Rows(3)+AutoSize(0,4)`=76.5；`AutoSize(3,2)`=76.5；未启 AutoSize 的固定 rows2 遇5行仍51。
+  - `TestUIUXMobileTextAreaReadOnly`：`ReadOnly(false)` 与未传整图逐字节一致；`ReadOnly(true)` 与普通静态整图逐字节一致（不淡化/不换色）；Access 为 ReadOnly/Focusable/非Disabled/Value=abc；Focus→Type("x") 后信号仍 abc、OnChange=0、焦点保持；外部 Set("reset") 后 Value 跟随；ReadOnly+Disabled 为 Disabled/ReadOnly/不可聚焦。
+- 定向 `go test ./ant-mobile -run 'TestUIUXMobileTextArea|TestTextArea' -count=1` PASS；`go test ./ant-mobile ./samples/mobile -count=1 -timeout 180s` PASS（ant-mobile 48.869s、samples/mobile 7.307s）；`go test ./tools/docsite -run 'TestDocsStatsUpToDate|TestSamplesCoverExportedAPI'` PASS（14.990s）；重新生成 `api/ant-mobile.txt` 后不带 `-w` 的 apidiff 无输出（无 Incompatible，仅两条兼容新增）。静态门禁见本轮收尾提交记录。
+
+### 265.4 边界
+
+- 只新增 `TextAreaAutoSize` 与 `TextAreaReadOnly` 两个 Option；未新增自定义 `showCount` 渲染函数、`rows`/`autoSize` 的 DOM 属性、原生 `autoComplete/enterKeyHint/inputMode/autoCapitalize/autoCorrect/onPaste`、`onCompositionStart/End` 或 TextAreaRef；未移植 antd-mobile 的 `autoSize` 中“隐藏 textarea 测量”实现，改用 MyGo `Lines(min,max)` 的布局高度，首个布局帧即按信号当前内容量高，测试只验证稳定帧后的高度。
+- 固定行数现在是“内容超出内部滚动”，不再像旧实现误渲染 3 行不滚动；`AutoSize` 上限为 10000 行的内部安全上界（MyGo `Lines` 以 max<=0 表示关闭自动增高）；ReadOnly 仅控件语义/外观，不声称验证真实剪贴板复制/选择高亮，也未测 IME/窄宽/长值横向滚动、Dark/HighContrast/自定义主题、RTL/ReduceMotion/DPR、真实窗口/触摸/读屏；测试均 Light 标准档、300 宽，未做新截图/golden。旧 backlog（Notification 共享容器 600ms+200ms、Menu inlineCollapsed、ghost 退场内容子树、ReduceMotion 其它属性、ImageViewer/PageView 翻页、其它 ant-mobile 未移植 API 等）保留，整体 goal 保持 active。
+
+## 266. Round 257 续 1：桌面 Dropdown 悬停进入/离开延迟对齐（2026-12-28，goal round 257）
+
+### 266.1 对照与真实发现
+
+- 桌面动效只读审查 `.audit/r257/audit-desktop-motion.md` §1（antd 6.7.2 `es/dropdown/dropdown.js:40-41` 默认 `mouseEnterDelay=0.15`、`mouseLeaveDelay=0.1`；`@rc-component/trigger@3.10.1 es/index.js:388-423` 的 `hoverToShow/hoverToHide` 分别用进入/离开延迟；进入弹层 `onPopupMouseEnter` 取消待关闭）。
+- 本地 `ant/nav.go` 旧实现只有 `leaveDelay=150ms`、没有 enter delay：`onHoverChange` 在 `anchorHover || panelHover` 时直接 `open.Set(true)`，两处都离开后 `c.After(150ms)` 才关。实测（`TestUIUXDropdownHoverDelays` 旧行为探针）：`MoveTo` 后首帧即 `HasText("编辑")==true`（0ms 立即开），离开后约 144ms 才消失；两个默认值都与 antd 相反，且 `DropdownDelay` godoc 把默认写成了 150ms。
+
+### 266.2 实现
+
+- `ant/nav.go:228-235` `dropdownConfig` 分开保存 `enterDelay`/`leaveDelay`，构造默认 `150ms`/`100ms`；`DropdownDelay` 仍只改离开延迟，godoc 改为默认 100ms 并说明进入固定 150ms（未新增 Option/API）。
+- `:290-340` 状态机：
+  - 进入锚点且菜单未开：`c.After(150ms)` 到点仍 hover 才 `open.Set(true)`；已开或已排程时只取消待关闭/不重复排程；
+  - 进入延迟期间离开：`cancelEnter()` 撤销待开，之后不会闪出“幽灵菜单”；
+  - 两处都离开且 menu open：保持到 `c.After(100ms)` 后关闭；
+  - 进入 panel / 重新进入锚点：取消待关闭；`ui.Watch(open.Get)` 关闭时清 enter/close 两枚定时器与 `panelHover`；`ui.OnCleanup` 清理两枚定时器；
+  - 不动 `TriggerClick`（点击立即开合，无 150ms 延迟）、禁用路径、`PopupPanelSlide`、菜单项 hover/颜色 200ms 与键盘/ARIA。
+- 示例/API 无改动；静态终态不变，仅截图中 hover 打开类示例因延迟时序同步更新。
+
+### 266.3 测试与基线
+
+- 新增 `ant/uiux_dropdown_hover_delay_test.go`：`TestUIUXDropdownHoverDelays`（Light 440×360，MoveTo 后首次从 0→144ms 才出现，离开后 96ms 才消失）、`TestUIUXDropdownHoverNoGhostOpen`、`TestUIUXDropdownHoverPanelBridge`（100ms 窗口内移入 panel 取消关闭，离开 panel 后 100ms 关闭）、`TestUIUXDropdownHoverCustomDelay`（300ms 保留、0ms 很快关闭、点击触发无进入延迟）全部 PASS。
+- `go test ./ant -run 'TestDropdown|TestNav|...Dropdown...'` PASS；`go test ./ant -count=1` PASS（40.222s）。
+- 逐示例基线：`samples/testdata/golden/controls/nav-14-*` 4 张（下拉菜单示例；hover 打开截图在新延迟下重拍）按预期更新；其余 1552 张不变。`go test ./samples -run '^TestControlScreenshots$' -count=1` PASS（62.793s）。
+- 边界：本轮只对齐默认悬停进入/离开时序与 `DropdownDelay` 默认值；未新增可配置进入延迟的 Option，未实现 `mouseLeaveDelay` 对 popup 关闭后指针悬停空隙的更多边界；测试为 Light standard、虚拟时钟帧量化（16ms），未逐帧验证 Dark/Compact/高对比/真实指针抖动/慢速跨缝；`DropdownDelay` 显式 `0` 走 `c.After(0)` 而非同步关闭，64ms 断言内通过。整体 goal 保持 active。
+
+## 267. Round 257 续 2：Tooltip 深色反色与 34px 气泡几何对齐（2026-12-28，goal round 257）
+
+### 267.1 对照与真实发现
+
+- 桌面视觉只读审查 `.audit/r257/audit-desktop-visual.md` §1/§4。antd 6.7.2：Light `colorBgSpotlight = colorTextBase(黑) 85%`（白底合成 #262626=38），Dark `colorBgSpotlight = 黑色提亮 26% = #424242(66)`（暗色仍是暗底，不是亮底）；`colorTextLightSolid` 恒白（`theme/util/alias.js:58`、`tooltip/style/index.js:153-159`）。旧 golden `feedback-15-dark-standard` 实测气泡底 `(220,220,220)`、深字；根因是 `ant/bridge.go` 只写 `TextInverse`→`InverseText`，从未写 `Theme.Inverse`，`internal/popup.go:101-114` 回退到 `t.Text`（暗色 85% 白）与 `t.Background`；同 helper 的 Slider/RangeSlider 值气泡也受影响。
+- antd `tooltip/style/index.js:32-43`：`minWidth = radius*2+arrow(16) = 28`、`minHeight = controlHeight = 32`、padding 6px 8px、行高 1.5715（14→22）；旧实现未设 min 且文本行高走 MyGo 默认约 18，单行气泡约 30px 高、短文案不足 28px 宽。
+
+### 267.2 实现
+
+- `ant/preset.go` 增内部 `antdDarkSpotlight=s.Hex("#424242")` 与 `spotlightBg(t)`（Light 返回 `black.Alpha(0.85)`，Dark 返回 `#424242`；颜色真源仍集中 preset/palette，不新增公开 AntToken 字段/API）。
+- `ant/bridge.go:31-40`：`th.Inverse = spotlightBg(t)`、`th.InverseText = white`（恒白，`WithTextInverse` 仍可覆盖）；修正注释。
+- `ant/overlay.go` Tooltip 气泡 attrs 增 `MinWidth(t.Space(7))`、`MinHeight(t.Space(8))`；文本增 `LineHeight(1.5715)`。未动箭头、maxWidth、zoom-big-fast、反色自定义 `TooltipColor` 亮/暗亮度回退。
+- `ant/token.go` TextInverse godoc 更正为 colorTextLightSolid/spotlight 语义；`ant/theme_test.go::TestTextInverseBridge` 更新为验证 Light `Inverse=black.Alpha(0.85)`/Dark `#424242`、零值 InverseText 白、自定义覆盖仍生效。
+
+### 267.3 测试与基线
+
+- 新增 `ant/uiux_tooltip_dark_inverse_test.go`：
+  - `TestUIUXTooltipSpotlightInverseColors`（Light/Dark 480×220）：扫描 Tooltip 底色像素数 ≥800（实测 Light 38/Dark 66，旧 31/220 必失败）、气泡内纯白文字 ≥15 px、旧底色像素 ≤20；当前 Light bg 1787、Dark bg 1802，Dark 白字 44 像素。
+  - `TestUIUXSliderValueBubbleSpotlightDark`：Dark 悬停前无 #424242，悬停后 ≥150、气泡内白字 ≥5；证实 Slider/RangeSlider 共用 helper 已修复。
+  - `TestUIUXTooltipMinSizeAndLineHeight`：极短文案“i”气泡本体（排除窄箭头行）实测宽 28、高 33（34±1，抗锯齿圆角行量化；旧 30 必失败；日志 `bodyRows=33 bodyCols=28`）。
+- 静态基线：`feedback-15-*`、`feedback-23-*`、`feedback-27-*`、`theme-06-*` 共 16 张 ×4 主题组合按预期重拍（反色/行高/气泡几何变化）；`TestControlScreenshots` 全 1556 张 PASS（62.793s）。`go test ./ant -count=1` PASS（40.222s）。
+- 边界：本轮未对齐 antd `mouseLeaveDelay=100ms`（MyGo `tipState` 离开即 hide，属上游边界，见 §157/§269）；未移植 tooltip 的 dropShadow filter/DOM 传感器自适应边距；`MinHeight/MinWidth` 用 `t.Space` 随紧凑密度缩放（标准 32/28，紧凑 24/21），而行高 1.5715 随字体缩放，故紧凑档非 antd 固定 34；实测为 Light/Dark 标准档、16ms 帧量化，未覆盖 HighContrast/自定义 TooltipColor/多行换行高度逐像素；`TooltipColor` 自定义浅底仍按亮度切深字，不进本轮 scope。整体 goal 保持 active（Slider/RangeSlider 值气泡 Dark 由新测覆盖；未测 HighContrast 等）。
+
+## 268. Round 257 续 3：ant-mobile ImageViewer 入退场整层淡入淡出（2026-12-28，goal round 257）
+
+### 268.1 对照、根因与实现
+
+- 移动端动效只读审查 `.audit/r257/audit-mobile-motion.md` §1 发现并实测：旧 `ui.Show(open, func(){ ui.Overlay(...) })` 同帧建层/内容，MyGo `enters()` 要求父节点上一帧已 laid，Enter 被跳过；退场 `leaveLayer` 只对 layer 根的直接子节点调 Exit，无 Exit 的 Column 被整棵 remove，遮罩 Box 的 Exit 是死代码。旧实测打开首帧 shade=192/终态、`Animating=false`；关闭首帧 shade=765。
+- 上游 antd-mobile 5.43.0：`image-viewer/image-viewer.js:18-32,61-68` 整块内容在 `<Mask visible opacity="thick">` 内；`mask/mask.js:46-70` opacity `{precision:.01,mass:1,tension:250,friction:30,clamp:true}`，onRest 后按 destroyOnClose 卸载。
+- `ant-mobile/overlay.go` ImageViewer（实现子智能体，记录 `.audit/r257/imageviewer-fix.md`）：照 `popup.go` 两拍生命周期（`alive` 开 Overlay+Modal 层、`shown` 单行 `ui.For` 行、`rows` ghost 计数；`ui.AfterFrame` 在层已 laid 后置 shown）；整层视觉根 `viewer` 带 `overlayBlack(0.75)` + `maskSpring` opacity + `Enter(Opacity 0)`/`Exit(Opacity 0)`，把图片 PageView+Zoomable、页码 RoleStatus、关闭按钮都包在里面；退场 ghost 到 rest 后 OnCleanup 行计数归零再 alive=false 关层/归还焦点。初始 `open=true` 直接终态（对齐 Mask 初值/Popup）；`closeViewer` 增加 `!open.Peek()` 守卫防退场 ghost 重复 OnClose；退场中重开经 AfterFrame+needFocus 重聚焦关闭按钮。保留单击 250ms 延迟、双击缩放、Esc、关闭按钮、翻页/缩放、OnIndexChange、焦点循环/读屏语义。
+- Lead 集成修正：`samples/mobile/official_pages_test.go` 的轻点关闭场景在断言 OnClose 后再 `settle(tt)` 等待 spring ghost 卸载，再验证页面按钮可重新点击（旧实现首帧即卸载，新实现正确淡出需要等待；不改变关闭回调/延迟语义）。
+
+### 268.2 测试与验证
+
+- 新增 `ant-mobile/uiux_imageviewer_motion_test.go`：`TestUIUXMobileImageViewerMotion`（Light390×300 白底 base=765；打开 shade first=750→mid=270→final=192，13 帧单调变暗，首帧 Animating/FrameRequested=true；关闭 246→50ms=462→100ms=624，ghost 文本像素 133/133/123，重复 Esc 仍 OnClose=1，rest 后 shade=765、无残留、焦点回打开按钮）；`TestUIUXMobileImageViewerReopenDuringExit`（退场 50ms 重开稳定、关闭计数不增、再次关闭完整卸载）。旧实现独立 worktree 跑新测试两处失败（无入场/无退场）。
+- 定向 `go test ./ant-mobile -run 'ImageViewer|Image'` PASS；新测 `-count=5` PASS；完整 `go test ./ant-mobile -count=1` 由子智能体/Lead 多次通过；`samples/mobile` ImageViewer 官方示例交互补齐 `settle` 后 PASS。
+- 无公共 API/移动端 16 张 golden 变化；`docs/design/16-mobile.md` 旧“ImageViewer 75% 遮罩从 0 淡入”一句更正为“整层（遮罩+图片/页码/关闭）一起淡入淡出（Round257 两拍生命周期生效）”。
+- 边界：初始 open=true 不播入场（上游同语义）；首帧 Enter opacity=0 时整层不可命中（真实 16ms 内不会点击，新测按帧推进）；`maskSpring` 未 clamp（8bit 过冲不可见）；单击空白/图片仍走 250ms 延迟关闭，未另加 Mask OnClick；不测 Dark/Compact/HighContrast/RTL/ReduceMotion/真实触摸、翻页过冲/PageView spring 与 40vh 图高以外的其它项；整体 goal 保持 active。
+
+## 269. Round 257 续 4：ant-mobile 视觉审查 P1/P2（Dialog/Toast 限高滚动、Checkbox 半选边框）与集成修正（2026-12-28，goal round 257）
+
+### 269.1 对照与实现
+
+- 移动端视觉只读审查 `.audit/r257/audit-mobile-visual.md` 前三项：
+  1. **Dialog 长正文/图片限高滚动（P1）**：上游 `dialog.css:8-20,41-45` body/content `max-height:70vh; overflow-y:auto`、图片容器 `40vh`。`ant-mobile/dialog.go`：正文/body 区 `MaxHeight(windowHeight*0.7)`（reactive，fallback 600）+ `Overflow(Clip)`，实际正文滚动区 `Grow(1)/Shrink(1)/MinHeight(0)/Overflow(Scroll)`，标题/header/图片/footer `Shrink(0)`；图片高宽限 `40vh`（fallback 240）；按钮保持在窗口内可点。实测 390×500 body `Y=75 H=350`、按钮 `Y=390 H=25` 底 415≤500、滚动前正文 bottom 1010→滚到底 359.5；390×844 body H=590.8；600 高图可见区 H=200。
+  2. **Checkbox checked+indeterminate（P2）**：上游 `checkbox.js:74` checked 类名仅 `checked && !indeterminate`，css 指示半选时外框保持 Light。`ant-mobile/checkbox.go` 半选分支固定 `BorderColor(tok.Light)`（不再随 checked 用 Primary）；实测混合态边框与纯 indeterminate 均 `{205,205,205}`（Light 204 的 1px 抗锯齿），内部半选圆仍 Primary `{22,119,255}`；checked-only 仍 Primary，unchecked 仍 Light。
+  3. **Toast 长内容 70% 限高 + 滚动 + 多行左对齐（P2）**：上游 `toast.css:15-17,26` 卡片 `max-height:70%; overflow:auto`、块居中行内左对齐。`ant-mobile/toast.go` 卡片 `MaxHeight(sizeReader*0.7)`（fallback 420），长内容可滚动；去掉 Title/Description `TextAlign(Center)` 保留块居中。实测 390×500 卡片 `X=93 Y=75 W=204 H=350`（像素 75..424），滚到底文本 bottom 413、墨迹底 409、卡片底 425；390×844 H=590.8；短提示仍 X160.5 Y226.75 W69 H46.5 居中；多行左右墨迹首 x=105/106（差1）对齐。
+- **Lead 集成修正（关键）**：去掉卡片 `IgnoreInput(true)` 后，短 Toast 即使没溢出也因 `Overflow(Scroll)` 吞掉页面滚轮，导致 `habit-mobile` 排序后 `scrollHabitTop` 滚不回顶部、「新建主题」离开视口（全仓首跑暴露）。修复为 `toastMaxHeight` 计算 + `overflow` 信号：默认 `maskClickable=true` 卡片先 `IgnoreInput(func() bool { return !overflow.Get() })`；`ui.Watch` 以实测 `root.Size().Get().Height >= 70%上限-0.5` 判定溢出，仅溢出时动态切 `Overflow(Scroll)` 并接管输入。短提示保持穿透（点击/滚轮都透传，读屏仍 RoleStatus），长文案仍可滚动。
+- 新增 `TestUIUXMobileRound257ToastShortDoesNotStealWheel` 锁定上述回归（390×500 滚动页 + 居中短 Toast；`tt.Scroll` at (195,250) 后 scrollY 增加、Toast 仍在文本树）。`TestToastMaskClickablePassesPointer`、`TestToastSpringFade`、长 Toast 几何/滚动测试全部保持 PASS；`TestHabitCustomThemeEditAndSortUI` 恢复 PASS。
+- 无新增公共 API，移动端 16 张 golden 不变（短 Dialog/Checkbox golden 逐字节通过）。新增回归文件 `ant-mobile/uiux_mobile_visual_round257_test.go`（`TestUIUXMobileRound257*`，含 DialogLongContentBounds、DialogTallImageBounds、CheckboxMixedBorder、ToastLongContentBounds、ToastShortStaysCentered、ToastMultilineLeftAligned，及 Lead 的 ToastShortDoesNotStealWheel）。
+
+### 269.2 验证与边界
+
+- 子智能体：7 个 Round257 测试 PASS；`go test ./ant-mobile -run 'Round257|Dialog|Checkbox|Toast|Modal'` PASS；完整 `go test ./ant-mobile` PASS（54.189s）；`go run ./internal/check` 通过；`go vet ./ant-mobile` 无输出。
+- Lead 集成后复测：`TestHabitCustomThemeEditAndSortUI` PASS、`samples/mobile` ImageViewer 子测 PASS、Toast 相关测试 PASS；最终全仓结果见 §271。
+- 边界：Dialog 只纵向滚动（上游 `overflow-y:auto`），未处理横向超宽；fallback 高度为 Dialog 600 / 图片 240 / Toast 420，正常窗口用 reactive 高度；Toast 溢出判定以 `root.Size().Get().Height` 达到 70% 上限-0.5 近似（内容恰好贴近上限的情况，短文案可能临界；以单测 Light 390/500、844 覆盖，未测极端缩放/旋转）；短 Toast 可穿透点击/滚轮（沿用既有本地取舍，上游 DOM 卡片实际会拦指针，但 habit/旧回归要求穿透）；图片/长文/多行只测 Light 标准档，未测 Dark/Compact/HighContrast/RTL/ReduceMotion/真实读屏/触摸/键盘。整体 goal 保持 active。
+
+## 270. Round 257 并行只读审查索引与下一轮候选
+
+- 本轮 5 个只读审查子智能体报告（均 `.audit/r257/`，gitignored）：
+  - `audit-desktop-motion.md`：已关闭 Dropdown 延迟（§266）；保留 Button 动态 loading 过渡（需信号 API）、Tree 子树展开高度（需 MyGo TreeBase 能力）、Tooltip 离开 100ms（上游 tipState）、Popover hover 生命周期、ContextMenu 面板 slide/条目过渡；**更正旧 backlog：TextInput 长值横向滚动实测已可用（Home→End 墨迹 0→187、caret x 36→263），旧“长值滚动未做”记录过期，撤销该边界，仅保留 caret blink 530ms/30s 为 MyGo 既有行为；Notification 共享容器 600ms+200ms 只影响列表总高、卡片 300ms 位移已对齐，收益低不立项**。
+  - `audit-desktop-visual.md`：已关闭 Tooltip 深色反色与几何（§267）；保留 P2 Steps 480 窄宽副标题被下一步图标遮挡/截断（`ant/steps.go:572-581,748` 的 NoShrink/子容器无 MinWidth）；P2 浮层面板仅 antd `boxShadowSecondary` 三层之一且多 1px 边（`internal/popup.go:35-37,60-62`、FloatButton 同款；Go `style.Shadow` 支持多层、亮色可补，Dark 全透明为已登记方角阴影取舍）；未发现新 P0/P1（除已修 P1）。
+  - `audit-mobile-motion.md`：已关闭 ImageViewer 入退场（§268）；保留 P2 Popup 家族遮罩打开不淡入（`popup.go:192-200` 只有 Exit；补 Enter 需改“打开即点遮罩”测试时序）、Toast 同 key 替换 ghost 与新卡重叠（需自建 Toast 宿主）、VirtualInput 长值光标画到框外/空值聚焦无光标（`experimental.go:496-613`）、ImageViewer/Swiper PageView 用 `ui.Snappy` 过冲 2.44px、Swiper 自动播放在拖动时不暂停。
+  - `audit-mobile-visual.md`：已关闭三项（§269）；保留 P3 Gallery Swiper 首屏活跃点与 Accent 背景同色（示例显式 `SwiperIndicatorWhite(false)`）、Toast 多行左对齐已随 §269 修复（旧仅记录，现关闭）；未发现其它新 P0/P1。
+  - `audit-mobile-props.md`：top 未移植 API 为 Form 字段体系/rules/validate、DatePicker min/max/precision/filter/tillNow/renderLabel、List.Item 富内容（children/description/extra 节点化、clickable、arrow=false）、Picker 实时 onSelect/独立 onConfirm/onCancel/按钮文案、Tabs 面板保活 forceRender/destroyOnClose 与富标题、TextArea autoSize/readOnly/rows（§265 已关闭大部分、仍留 showCount 函数式等）、Input/TextArea 软键盘属性、Switch 异步 beforeChange/onChange loading；报告确认 antd-mobile 5.43.0 无 Tooltip 导出（最接近 Popover）。
+- 上述未关闭项留作下一轮（按用户“每个控件”的完整目标继续，整体 goal 仍 active，不提前标 complete）。
+
+## 271. Round 257 最终验证（2026-12-28）
+
+- `go test ./... -count=1 -timeout 360s`：**全部通过**。关键耗时：ant 34.629s、ant-mobile 60.484s、samples 57.458s、docs/tutorial 54.059s、tools/docsite 24.600s、gallery 5.664s、gallery-mobile 3.193s、habit-mobile 11.506s、samples/mobile 5.014s；其余包均 ok。
+- 桌面逐示例截图 1556 张：`samples` 全过；本轮预期更新 20 张（Tooltip 反色/几何 16 张：feedback-15/23/27、theme-06 ×4 主题；Dropdown 悬停延迟 4 张：nav-14 ×4 主题），其余 1536 张不变。移动端 16 张固定 golden 未变（ant-mobile 全过）。
+- `gofmt -l ant ant-mobile internal samples gallery tools`：空；`go vet ./...`：无输出；`go run ./internal/check`：通过（样式铁律/Locale/模块路径/MyGo 版本）；`git diff --check`：无输出；`golangci-lint run ./...`：**0 issues**（修掉 `uiux_textarea_rows_autosize_test.go` 一处未检查 `tt.Focus` errcheck）。
+- `go test ./tools/docsite -run 'TestDocsStatsUpToDate|TestSamplesCoverExportedAPI'`：通过（全量 tools/docsite 亦通过）；构造数/控件页/示例/基线总数不变，仅新增 2 个 ant-mobile Option：`TextAreaAutoSize`、`TextAreaReadOnly`，`api/ant-mobile.txt` 已重生且不带 `-w` 的 apidiff 无输出；`api/ant.txt` 无本轮导出变更（apidiff 仅报历史已兼容的 4 个 NumberInput 选项新增项，无 Incompatible）；`api/internal.txt` 未动。
+- 集成期间修复的两处回归（均已保留为正式回归）：(1) Toast 取消 IgnoreInput 后短提示截获滚轮，`TestHabitCustomThemeEditAndSortUI` 失败 → `toast.go` 按 70% 溢出动态接管输入，新增 `TestUIUXMobileRound257ToastShortDoesNotStealWheel`；(2) ImageViewer 淡出 ghost 仍在屏时旧测试 320ms 后就点击背景按钮 → `official_pages_test.go` 增加 `settle(tt)` 等待退场完成后再验证页面按钮可点。
+- 子智能体与 Lead 分工：`audit-{desktop-motion,desktop-visual,mobile-motion,mobile-visual,mobile-props}` 只读报告；`fix-mobile-imageviewer-motion`（§268）、`fix-mobile-visual-audit`（§269）在互不重叠文件实现；Lead 完成 TextArea（§265）、Dropdown（§266）、Tooltip（§267）、Toast 溢出穿透修正、文档/基线与最终门禁。所有子智能体已 inactive，无临时测试/探针残留（`.audit/r257/` 报告与旧 nav 对照图仅本地 gitignored）。
