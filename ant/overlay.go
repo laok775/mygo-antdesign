@@ -204,6 +204,7 @@ type popconfirmConfig struct {
 	onTrigger      func()
 	onTriggerClick bool
 	danger         bool
+	hover          bool
 	title          string
 	okText         string
 	cancelText     string
@@ -246,6 +247,26 @@ func PopconfirmCancelText(s string) PopconfirmOption {
 	return func(c *popconfirmConfig) { c.cancelText = s }
 }
 
+// PopconfirmHover 为 Popconfirm 开启 antd trigger="hover" 的 100ms 悬停生命
+// 周期（opt-in；不传时保持默认的 antd click 行为，悬停不打开也不关闭）：指针
+// 进入锚点并停留 100ms（antd mouseEnterDelay 默认 0.1s）后打开面板；离开锚点
+// 与面板后保持 100ms（mouseLeaveDelay 默认 0.1s）再关闭；锚点与面板互移时
+// 取消待关闭，进入延迟期间离开则撤销待打开，不留幽灵气泡。
+//
+// 只有由悬停打开的（hoverOwned）才会在离开后自动关闭；经指针点击、Enter/Space、
+// PopconfirmOnTriggerClick 或辅助技术打开的不会因指针离开被误关。点击外部或
+// Esc 仍由 PopoverBase 立即关闭；面板内的确认/取消按钮可正常交互，
+// PopconfirmOnConfirm 恰好触发一次。组件卸载或关闭时取消 pending 定时器。
+//
+// 与 antd 的差异：antd trigger="hover" 由 rc-trigger 仅挂 hover 分支（不处理
+// click/focus），鼠标点击与键盘 Enter 都不打开；本库把悬停作为附加触发，保留
+// 原有的指针释放、Enter/Space、PopconfirmOnTriggerClick 与触发器自己的 OnClick
+// 路径（本地触发器仍需可聚焦、可键盘操作）。因此 hover 模式下点击锚点仍按本地
+// toggle 开合：悬停打开后点击锚点会收起。进入/离开延迟固定 100ms，不提供自定义。
+func PopconfirmHover() PopconfirmOption {
+	return func(c *popconfirmConfig) { c.hover = true }
+}
+
 // Popconfirm 气泡确认（antd Popconfirm）：点击触发器弹出确认气泡，
 // 确认后执行 PopconfirmOnConfirm。message 为必填正文（antd description），
 // 位置参数顺序与 Tooltip(text, anchor) 一致；确认按钮默认主色，
@@ -266,6 +287,12 @@ func PopconfirmCancelText(s string) PopconfirmOption {
 //
 // 气泡的开关由内部 *ui.Signal[bool] 持有：点击触发器开合，点击外部或按 Esc
 // 由 MyGo 1.0 的 PopoverBase 关闭。
+//
+// 传入 PopconfirmHover() 时额外获得 100ms 悬停进入/离开生命周期（见该选项）；
+// 它不替换上述点击/Enter-Space/OnTriggerClick 路径，所以 hover 模式下触发器
+// 仍可点击与键盘开合，且只有悬停打开的才会被指针离开自动关闭。antd 的
+// trigger="hover" 在 rc-trigger 只挂 hover 分支、不处理点击/焦点，这是本地为
+// 键盘可操作与旧路径保留的有意差异。
 //
 // 重要：真实动作只放 PopconfirmOnConfirm，由气泡确认后调用。默认路径会同时
 // 执行 trigger 自己的 OnClick（如直接删除），因此不要在那里挂真实动作；opt-in
@@ -288,6 +315,13 @@ func Popconfirm(message string, trigger func() ui.Element,
 		anchor = ui.Row()
 		anchor.Children(func() { trig = trigger() })
 	})
+	var hover *hoverLifecycle
+	if cfg.hover {
+		// cancelOnOpen：hover 进入延迟内被点击/键盘/外部打开时立即撤销 pending
+		// enter；关闭时也清掉 close 定时器，避免与点击路径叠 timer。
+		hover = newHoverLifecycle(c, open, true)
+		anchor.OnHover(hover.anchor)
+	}
 	if cfg.onTriggerClick {
 		// 显式 opt-in：MyGo 的 OnClick 单槽同时承担鼠标、键盘与 AccessPress。
 		// 这会取代 trigger 内已有的点击处理，调用方改用 onTrigger 提供附带逻辑。
@@ -333,6 +367,9 @@ func Popconfirm(message string, trigger func() ui.Element,
 	}
 
 	ui.PopoverBase(anchor, open, func(panel ui.Element) {
+		if cfg.hover {
+			panel.OnHover(hover.panel)
+		}
 		panel = internal.PopupPanel(t, panel)
 		panel.DrawOver(func(p *ui.Painter, r ui.Rect) {
 			drawPanelArrow(p, panel, anchor, r, internal.BgElevated(t))
@@ -418,6 +455,101 @@ func PopoverHover() PopoverOption {
 	return func(c *popoverConfig) { c.hover = true }
 }
 
+// hoverTriggerDelay 是 PopoverHover / PopconfirmHover 的进入与离开延迟：antd
+// 6.7.2 Popover/Popconfirm 的 mouseEnterDelay/mouseLeaveDelay 默认 0.1s。
+const hoverTriggerDelay = 100 * time.Millisecond
+
+// hoverLifecycle 是 PopoverHover 与 PopconfirmHover 共用的 100ms 双区悬停状态
+// 机：指针在锚点或面板内（anchorHover/panelHover）时延迟打开；两者都离开后
+// 延迟关闭。只有 hoverOwned（由悬停打开的）会被离开自动关闭；外部/点击/键盘
+// 打开的不会被误关。open 变 false 或组件清理时取消 pending 定时器并清所有权；
+// cancelOnOpen 为真时打开也会取消 pending 的进入/关闭定时器。
+type hoverLifecycle struct {
+	c                      *ui.Context
+	open                   *ui.Signal[bool]
+	anchorHover            bool
+	panelHover             bool
+	hoverOwned             bool
+	enterTimer, closeTimer func()
+	cancelOnOpen           bool
+}
+
+func newHoverLifecycle(c *ui.Context, open *ui.Signal[bool], cancelOnOpen bool) *hoverLifecycle {
+	h := &hoverLifecycle{c: c, open: open, cancelOnOpen: cancelOnOpen}
+	ui.Watch(open.Get, func(on, _ bool) {
+		if on {
+			if h.cancelOnOpen {
+				h.cancelEnter()
+				h.cancelClose()
+			}
+			return
+		}
+		h.cancelEnter()
+		h.cancelClose()
+		h.panelHover = false
+		h.hoverOwned = false
+	})
+	ui.OnCleanup(func() {
+		h.cancelEnter()
+		h.cancelClose()
+	})
+	return h
+}
+
+func (h *hoverLifecycle) cancelEnter() {
+	if h.enterTimer != nil {
+		h.enterTimer()
+		h.enterTimer = nil
+	}
+}
+
+func (h *hoverLifecycle) cancelClose() {
+	if h.closeTimer != nil {
+		h.closeTimer()
+		h.closeTimer = nil
+	}
+}
+
+// anchor 记录指针是否在锚点（含其子元素）内；panel 记录是否在面板内。
+func (h *hoverLifecycle) anchor(in bool) {
+	h.anchorHover = in
+	h.change()
+}
+
+func (h *hoverLifecycle) panel(in bool) {
+	h.panelHover = in
+	h.change()
+}
+
+func (h *hoverLifecycle) change() {
+	if h.anchorHover || h.panelHover {
+		h.cancelClose()
+		if h.open.Peek() || h.enterTimer != nil {
+			return
+		}
+		h.enterTimer = h.c.After(hoverTriggerDelay, func() {
+			h.enterTimer = nil
+			if (h.anchorHover || h.panelHover) && !h.open.Peek() {
+				h.hoverOwned = true
+				h.open.Set(true)
+			}
+		})
+		return
+	}
+	h.cancelEnter()
+	h.cancelClose()
+	if !h.open.Peek() || !h.hoverOwned {
+		return
+	}
+	h.closeTimer = h.c.After(hoverTriggerDelay, func() {
+		h.closeTimer = nil
+		if !h.anchorHover && !h.panelHover && h.hoverOwned {
+			h.hoverOwned = false
+			h.open.Set(false)
+		}
+	})
+}
+
 // Popover 通用气泡卡片（antd Popover）：完全由 open 信号控制的锚定浮层（本控件
 // 不处理点击，点击开合请在 anchor 闭包里自己置位），内容与触发器都可由调用方
 // 构建。open 由调用方用 ui.NewSignal 创建并持有：
@@ -446,77 +578,17 @@ func Popover(anchor func(), open *ui.Signal[bool], body func(), opts ...PopoverO
 		anchorEl = ui.Row()
 		anchorEl.Children(anchor)
 	})
-	var anchorHover, panelHover, hoverOwned bool
-	var enterTimer, closeTimer func()
-	cancelEnter := func() {
-		if enterTimer != nil {
-			enterTimer()
-			enterTimer = nil
-		}
-	}
-	cancelClose := func() {
-		if closeTimer != nil {
-			closeTimer()
-			closeTimer = nil
-		}
-	}
-	// 与 antd Popover（tooltip/index.js:76-77）默认同为 100ms 进入/离开。
-	const hoverDelay = 100 * time.Millisecond
-	onHoverChange := func() {
-		if !cfg.hover {
-			return
-		}
-		if anchorHover || panelHover {
-			cancelClose()
-			if open.Peek() || enterTimer != nil {
-				return
-			}
-			enterTimer = c.After(hoverDelay, func() {
-				enterTimer = nil
-				if (anchorHover || panelHover) && !open.Peek() {
-					hoverOwned = true
-					open.Set(true)
-				}
-			})
-			return
-		}
-		cancelEnter()
-		cancelClose()
-		if !open.Peek() || !hoverOwned {
-			return
-		}
-		closeTimer = c.After(hoverDelay, func() {
-			closeTimer = nil
-			if !anchorHover && !panelHover && hoverOwned {
-				hoverOwned = false
-				open.Set(false)
-			}
-		})
-	}
+	var hover *hoverLifecycle
 	if cfg.hover {
-		anchorEl.OnHover(func(in bool) {
-			anchorHover = in
-			onHoverChange()
-		})
+		// 与 antd Popover（tooltip/index.js:76-77）默认同为 100ms 进入/离开。
+		// Popover 的受控 open 可在进入延迟中被外部置 true：保持原语义（不取消
+		// 定时器，回调触发时看到 open 已 true 即不夺取所有权）。
+		hover = newHoverLifecycle(c, open, false)
+		anchorEl.OnHover(hover.anchor)
 	}
-	ui.Watch(open.Get, func(on, _ bool) {
-		if !on {
-			cancelEnter()
-			cancelClose()
-			panelHover = false
-			hoverOwned = false
-		}
-	})
-	ui.OnCleanup(func() {
-		cancelEnter()
-		cancelClose()
-	})
 	ui.PopoverBase(anchorEl, open, func(panel ui.Element) {
 		if cfg.hover {
-			panel.OnHover(func(in bool) {
-				panelHover = in
-				onHoverChange()
-			})
+			panel.OnHover(hover.panel)
 		}
 		panel = internal.PopupPanel(t, panel)
 		panel.DrawOver(func(p *ui.Painter, r ui.Rect) {
