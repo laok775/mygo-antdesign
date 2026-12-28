@@ -547,7 +547,8 @@ func FormDemo() {
 				ant.FormItemValueBinding(func() string { return name.Get() }, name.Set))
 			ant.FormItem("邮箱", func() {
 				ant.TextInput(email, ant.Placeholder("name@example.com"))
-			}, ant.FormItemHelp("用于接收通知"), ant.FormItemErrorText("邮箱格式不正确"))
+			}, ant.FormItemHelp("用于接收通知"), ant.FormItemErrorText("邮箱格式不正确"),
+				ant.FormItemValueBinding(func() string { return email.Get() }, email.Set))
 		}, ant.FormController(form), ant.FormOnFinish(nil),
 			ant.FormOnFinishFailed(nil), ant.FormOnValidateFailed(nil))
 		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
