@@ -921,10 +921,12 @@ func TestFormGetValueGetterReentrantMethods(t *testing.T) {
 }
 
 // GetFieldsValue / GetFieldValue 的 getter 重入使后续字段/绑定失效或重建：
-// - 隐藏后续字段 → 跳过并继续；
-// - 重新显示后续字段 → 使用重新活动的新 getter；
-// - 卸载整个 Form（绑定失效）→ 停止剩余 getter，返回已收集（当前字段不计）；
-// - Dynamic 重建后续字段 → 使用新活动 getter，旧 getter 不再调用。
+//   - 隐藏后续字段 → 跳过并继续；
+//   - 重新显示后续字段 → 使用重新活动的新 getter；
+//   - 卸载整个 Form（绑定失效）→ 停止剩余 getter，返回已收集（当前字段不计）；
+//   - Dynamic 重建后续字段 → 使用新活动 getter，旧 getter 不再调用；
+//   - getter 隐藏/重建自身 → 本次读取作废（GetFieldValue 返回 ""，GetFieldsValue
+//     跳过该字段并继续后续字段）；下一次按新的活动状态读取。
 func TestFormGetValueReentrantInvalidationAndRebuild(t *testing.T) {
 	t.Run("HideLaterFieldSkipsAndContinues", func(t *testing.T) {
 		inst := ant.NewFormInstance()
@@ -1100,6 +1102,143 @@ func TestFormGetValueReentrantInvalidationAndRebuild(t *testing.T) {
 		}
 		if gate.Peek() != 1 {
 			t.Fatalf("getter 内 gate.Set(1) 未生效: gate=%d", gate.Peek())
+		}
+	})
+
+	t.Run("SelfHideSkipsFieldAndContinues", func(t *testing.T) {
+		inst := ant.NewFormInstance()
+		show := ui.NewSignal(true)
+		armed := false
+		callsB := 0
+		tt := fiMount(t, 360, func() {
+			ui.Show(show.Get, func() {
+				ant.FormItem("甲", func() {}, ant.FormItemValueBinding(func() string {
+					if armed {
+						armed = false
+						show.Set(false)
+					}
+					return "a"
+				}, func(string) {}))
+			})
+			ant.FormItem("乙", func() {}, ant.FormItemValue(func() string {
+				callsB++
+				return "b"
+			}))
+		}, ant.FormController(inst))
+		defer tt.Close()
+		tt.Frame()
+
+		// GetFieldValue：getter 自隐藏后本次读取作废返回 ""，下一次仍不可读。
+		callsB = 0
+		armed = true
+		res := fiCall(t, "GetFieldValue 内隐藏自身", func() any {
+			return inst.GetFieldValue("甲")
+		})
+		if v, ok := res.(string); !ok || v != "" {
+			t.Fatalf("getter 自隐藏后 GetFieldValue=(%q,%v), want 空串", v, ok)
+		}
+		if show.Peek() {
+			t.Fatal("getter 内 show.Set(false) 未生效")
+		}
+		if v := inst.GetFieldValue("甲"); v != "" {
+			t.Fatalf("自隐藏后再次 GetFieldValue=%q, want 空串", v)
+		}
+		if got := inst.GetFieldsValue(); !maps.Equal(got, map[string]string{"乙": "b"}) {
+			t.Fatalf("自隐藏后 GetFieldsValue()=%v, want {乙: b}", got)
+		}
+		if callsB == 0 {
+			t.Fatal("绑定仍可用时，GetFieldsValue 应继续读取后续字段 乙")
+		}
+
+		// GetFieldsValue：getter 在遍历中隐藏自身 → 跳过 甲，继续读 乙。
+		show.Set(true)
+		tt.Frame()
+		callsB = 0
+		armed = true
+		got := fiCall(t, "GetFieldsValue 内隐藏自身", func() any {
+			return inst.GetFieldsValue()
+		}).(map[string]string)
+		if !maps.Equal(got, map[string]string{"乙": "b"}) {
+			t.Fatalf("getter 自隐藏后 GetFieldsValue()=%v, want {乙: b}（甲 跳过）", got)
+		}
+		if show.Peek() || callsB == 0 {
+			t.Fatalf("自隐藏/后续读取状态: show=%v callsB=%d", show.Peek(), callsB)
+		}
+		if next := inst.GetFieldsValue(); !maps.Equal(next, map[string]string{"乙": "b"}) {
+			t.Fatalf("自隐藏后下一次 GetFieldsValue()=%v, want {乙: b}", next)
+		}
+	})
+
+	t.Run("SelfRebuildSkipsOldValueAndNextReadsNew", func(t *testing.T) {
+		inst := ant.NewFormInstance()
+		gate := ui.NewSignal(0)
+		armed := false
+		oldCalls, newCalls := 0, 0
+		tt := fiMount(t, 360, func() {
+			ui.Dynamic(func() {
+				if gate.Get() == 0 {
+					ant.FormItem("甲", func() {}, ant.FormItemValueBinding(func() string {
+						oldCalls++
+						if armed {
+							armed = false
+							gate.Set(1)
+						}
+						return "old"
+					}, func(string) {}))
+					return
+				}
+				ant.FormItem("甲", func() {}, ant.FormItemValueBinding(func() string {
+					newCalls++
+					return "new"
+				}, func(string) {}))
+			})
+			ant.FormItem("乙", func() {}, ant.FormItemValue(func() string { return "b" }))
+		}, ant.FormController(inst))
+		defer tt.Close()
+		tt.Frame()
+
+		// GetFieldValue：getter 重建同 label → 本次作废 ""，下一次读到 new。
+		oldCalls, newCalls = 0, 0
+		armed = true
+		res := fiCall(t, "GetFieldValue 内重建自身", func() any {
+			return inst.GetFieldValue("甲")
+		})
+		if v, ok := res.(string); !ok || v != "" {
+			t.Fatalf("getter 重建自身后 GetFieldValue=(%q,%v), want 空串", v, ok)
+		}
+		if gate.Peek() != 1 || oldCalls != 1 {
+			t.Fatalf("自重建状态: gate=%d oldCalls=%d, want 1/1", gate.Peek(), oldCalls)
+		}
+		if got := inst.GetFieldValue("甲"); got != "new" {
+			t.Fatalf("重建后下一次 GetFieldValue=%q, want new", got)
+		}
+		oldBefore := oldCalls
+		if got := inst.GetFieldsValue(); !maps.Equal(got, map[string]string{"甲": "new", "乙": "b"}) {
+			t.Fatalf("重建后 GetFieldsValue()=%v, want {甲: new, 乙: b}", got)
+		}
+		if oldCalls != oldBefore {
+			t.Fatalf("旧 getter 不应再调用: oldCalls=%d, want %d", oldCalls, oldBefore)
+		}
+
+		// 回到旧分支后 GetFieldsValue：遍历中自重建 → 跳过 甲、继续 乙；下次读到 new。
+		gate.Set(0)
+		tt.Frame()
+		oldCalls, newCalls = 0, 0
+		armed = true
+		got := fiCall(t, "GetFieldsValue 内重建自身", func() any {
+			return inst.GetFieldsValue()
+		}).(map[string]string)
+		if !maps.Equal(got, map[string]string{"乙": "b"}) {
+			t.Fatalf("遍历中自重建后 GetFieldsValue()=%v, want {乙: b}（甲 跳过）", got)
+		}
+		if gate.Peek() != 1 || oldCalls != 1 {
+			t.Fatalf("遍历中自重建状态: gate=%d oldCalls=%d, want 1/1", gate.Peek(), oldCalls)
+		}
+		if next := inst.GetFieldsValue(); !maps.Equal(next, map[string]string{"甲": "new", "乙": "b"}) {
+			t.Fatalf("重建后下一次 GetFieldsValue()=%v, want {甲: new, 乙: b}", next)
+		}
+		if oldCalls != 1 {
+			t.Fatalf("旧 getter 不应再调用: oldCalls=%d, want 1", oldCalls)
 		}
 	})
 }
