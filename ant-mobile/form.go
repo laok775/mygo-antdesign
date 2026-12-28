@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"regexp"
 	"sync"
+	"sync/atomic"
 	"unicode/utf8"
 	"weak"
 
@@ -74,7 +75,9 @@ type FormItemConfig struct {
 	// ValidateField）都会重新调用，不缓存。Value 为 nil 时按空串 "" 处理：
 	// Required 将其视为空值而失败，未设 Required 时 MinLen/MaxLen 与合法
 	// Pattern 跳过空串（非法 Pattern 仍失败），Validator 仍以空串调用。没有
-	// Rules 的项完全不调用 Value。
+	// Rules 的项完全不调用 Value。回调在不持有控制器内部锁时调用，可以同步
+	// 重入 FormInstance 的方法（重入/并发语义见 FormInstance）；递归调用自身
+	// 的终止由应用侧负责。
 	//
 	// 字段顺序：Value / Rules 仅追加在 FormItemConfig 末尾，以保持既有字段的
 	// 相对顺序与类型不变；旧的未键名字面量只需在末尾补上这两个零值即可继续
@@ -129,7 +132,9 @@ type FormRule struct {
 	MinLen int
 	MaxLen int
 	// Validator 自定义校验：接收原始 value（不 trim），返回非空字符串即错误
-	// 消息（原样显示）；返回空串表示通过。nil 表示未设置。
+	// 消息（原样显示）；返回空串表示通过。nil 表示未设置。回调在不持有控制器
+	// 内部锁时调用，可以同步重入 FormInstance 的方法（重入/并发语义见
+	// FormInstance）；递归调用自身的终止由应用侧负责。
 	Validator func(value string) string
 	// Message 内置规则（Required / Pattern / MinLen / MaxLen）失败时的文案；
 	// 空串则用当前 Locale 的默认文案。不影响 Validator 的返回值。
@@ -235,12 +240,53 @@ func FormVertical(b bool) FormOption { return func(c *formConfig) { c.vertical =
 //   - 同一个实例绑定多个 Form 时后构建者生效：控制器方法只操作最近一次构建的
 //     Form；更早构建的 Form 仍照常渲染，其自身 footer 按钮仍按自己的 items
 //     校验并刷新自己的错误，只是不再是控制器目标。按同一实例重建 Form 同样
-//     改绑到新构建。绑定状态由实例强引用持有（不依赖弱引用），不会因 GC 丢失。
+//     改绑到新构建。绑定状态在 Form 存活期间由实例强引用持有（不依赖弱引用），
+//     不会因 GC 丢失。
+//   - Form 所在作用域卸载（ui.Show 隐藏、ui.Dynamic 重建、窗口销毁等使本次构建
+//     离开视图）时，构建时注册的 ui.OnCleanup 按绑定身份自动解绑：仅当实例当前
+//     仍是该次构建时清空绑定；已被后构建 Form 覆盖的旧绑定清理不会清掉新绑定。
+//     最新构建卸载后控制器变为未绑定，不回退到较早构建的 Form（较早且仍存活
+//     Form 的 footer 仍独立工作）。解绑/清理后的绑定立即失效：控制器方法对
+//     已失效绑定不写快照/信号、不调用其 Value / Validator / OnSubmit /
+//     OnFinishFailed / OnValidateFailed；此时 ValidateFields / ValidateField
+//     返回 nil / ""，Submit / ResetFields 无操作，GetFieldError / GetFieldsError
+//     返回 "" / nil。重新显示或重建 Form 会构建新绑定并恢复控制器。
 //
-// 并发：绑定切换与错误快照由互斥锁保护，控制器方法可并发调用。与点击提交
-// 按钮的闭包一致，校验与 Submit 在调用线程同步读取 Value、调用 Validator、
-// 写回规则错误信号并触发回调；规则错误信号属于窗口线程，从其他协程调用并
-// 需要刷新界面时，请按 MyGo 约定经该窗口的 Context.Post 投递到窗口线程。
+// 并发与重入：
+//   - Value、Validator、OnSubmit、OnFinishFailed、OnValidateFailed 都在不持有
+//     控制器内部互斥锁时调用；它们可以同步重入任意 FormInstance 方法
+//     （ValidateFields / ValidateField / Submit / ResetFields / GetFieldError /
+//     GetFieldsError），不会自死锁或 panic。回调内再次调用 Submit 是普通嵌套
+//     调用，没有内部防抖/深度限制：无限递归由应用侧回调自行终止；有限层的
+//     嵌套每次都会完整评估并按本调用结果触发回调。
+//   - 每次校验、提交的校验阶段与 ResetFields 在开始时按绑定分配单调递增的
+//     操作序号；评估在锁外完成后回到绑定提交时按项比较序号：仅当本次序号
+//     比该项已提交的序号更新时才写入该项错误快照。较晚开始的操作（如
+//     Validator / Value 内重入的 ResetFields、ValidateFields、ValidateField、
+//     Submit）不会被较早开始但较晚结束的评估覆盖；ResetFields 以新序号清空
+//     所有尚未被更新序号覆盖的项；ValidateField 只更新目标项，并发/重入写
+//     其它字段互不覆盖，也不受其它字段写入影响。最终每项由「开始最晚且已
+//     完成提交」的操作为准，与并发完成顺序无关。
+//   - ValidateFields 返回的失败列表、ValidateField 返回的文案、Submit 选择
+//     成功还是失败回调，都来自本次调用自己的评估结果（与既有行为一致）；即使
+//     该次写入随后被更新序号的操作覆盖，也不改写本次返回值。绑定保持有效时，
+//     每次 Submit 仍先调用 OnValidateFailed 再调用 OnFinishFailed（若设）各
+//     至多一次，成功则只调用 OnSubmit 一次；其它并发/重入操作不丢也不重复这些
+//     回调。若回调使绑定失效（卸载或控制器重绑到新 Form），后续旧绑定回调
+//     不再调用。
+//   - 评估或提交期间若当前绑定被卸载，或控制器被重绑定到新 Form，本次调用
+//     立即中止：不再调用剩余 Value / Validator，不写失效绑定，不调用该绑定的
+//     提交/失败回调；ValidateFields / ValidateField 返回 nil / ""，Submit 无
+//     操作。Form 自身的 footer 提交闭包只受卸载影响，不受控制器重绑定影响
+//     （旧 Form 仍存活时仍独立校验、刷新自己的错误并触发自己的回调）。
+//   - 错误快照由绑定内 stateMu 保护，只在内存快照读写时短暂持有；规则错误
+//     信号永远不持有控制器锁发布，且同一绑定同一时刻只有一个发布者，发布
+//     期间若快照被并发/重入更新则继续发布到最新快照，因此 reactive 订阅者
+//     在信号发布中重入控制器也不会自死锁；此时嵌套写入的快照立即可读，其
+//     信号由当前发布者在订阅者返回后一并对齐到最新快照。与点击提交按钮的
+//     闭包一致，校验与 Submit 在调用线程同步读取 Value、调用 Validator、发布
+//     规则错误信号并触发回调；规则错误信号属于窗口线程，从其它协程调用并
+//     需要刷新界面时，请按 MyGo 约定经该窗口的 Context.Post 投递到窗口线程。
 type FormInstance struct {
 	mu      sync.Mutex
 	binding *formInstanceBinding
@@ -258,9 +304,13 @@ func FormController(inst *FormInstance) FormOption {
 }
 
 // formInstanceBinding 是 Form 某一次构建安装到 FormInstance 的状态。items /
-// ruleErrs / 回调在构建期填好，此后只读；errors 是当前规则错误快照（长度恒
-// 等于 items 数，无错为 ""），由 stateMu 保护；opMu 串行化校验、提交的校验
-// 阶段与 ResetFields 对错误快照和信号的全部写入。
+// ruleErrs / 回调在构建期填好，此后只读；closed 标记本次构建所在 Form 作用域
+// 已清理（在解绑前置位，使在途评估/提交能立即发现失效）。errors 是当前规则
+// 错误快照（长度恒等于 items 数，无错为 ""）；lastSeq 记录每项最后一次被接受
+// 的写入序号；nextSeq 分配操作序号；revision / publishing 协调规则错误信号
+// 的串行发布。以上状态字段由 stateMu 保护，且 stateMu 只在内存快照读写时
+// 短暂持有，绝不在调用用户 Value / Validator / 提交回调或设置规则错误信号时
+// 持有。
 type formInstanceBinding struct {
 	items            []FormItemConfig
 	ruleErrs         []*ui.Signal[string]
@@ -269,9 +319,14 @@ type formInstanceBinding struct {
 	onFinishFailed   func()
 	onValidateFailed func(errors []string)
 
-	opMu    sync.Mutex
-	stateMu sync.RWMutex
-	errors  []string
+	closed atomic.Bool
+
+	stateMu    sync.RWMutex
+	errors     []string
+	lastSeq    []uint64
+	nextSeq    uint64
+	revision   uint64
+	publishing bool
 }
 
 // bind 安装最新一次构建的绑定；后绑定覆盖先绑定（FormInstance godoc）。
@@ -281,6 +336,21 @@ func (inst *FormInstance) bind(b *formInstanceBinding) {
 	}
 	inst.mu.Lock()
 	inst.binding = b
+	inst.mu.Unlock()
+}
+
+// unbind 在 Form 作用域清理时按绑定身份解绑：先关闭本次构建的绑定（让在途
+// 评估/提交立即发现失效），再仅在实例当前绑定仍是它时置 nil——旧 Form 清理
+// 不会误清后构建的新绑定。最新构建卸载后控制器变为未绑定，不回退旧 Form。
+func (inst *FormInstance) unbind(b *formInstanceBinding) {
+	if inst == nil || b == nil {
+		return
+	}
+	b.closed.Store(true)
+	inst.mu.Lock()
+	if inst.binding == b {
+		inst.binding = nil
+	}
 	inst.mu.Unlock()
 }
 
@@ -294,79 +364,219 @@ func (inst *FormInstance) currentBinding() *formInstanceBinding {
 	return inst.binding
 }
 
-// evaluate 按 items 顺序计算所有含 Rules 项的错误（不短路）：无 Rules 的项
-// 跳过且不调用 Value；规则错误取首条失败规则文案。msgs 长度恒为 items 数，
-// 失败项对应的下标非空、通过项与无 Rules 项为 ""；failed 只含失败项的首条
-// 文案，按 items 顺序排列。调用方需持有 opMu（见 validateLocked）。
-func (b *formInstanceBinding) evaluate() (msgs, failed []string) {
+// usable 报告该绑定是否仍可用于一次操作。owner == nil 是 Form 自身 footer
+// 提交路径，只受卸载影响；owner 非 nil 是控制器调用，控制器被重绑到别的
+// Form 后旧绑定也不再可用。
+func (b *formInstanceBinding) usable(owner *FormInstance) bool {
+	if b == nil || b.closed.Load() {
+		return false
+	}
+	if owner == nil {
+		return true
+	}
+	return owner.currentBinding() == b
+}
+
+// allocSeq 分配本次操作序号（调用开始时）。序号只增不减，是重入/并发提交
+// 时「较晚开始者胜出」的依据。
+func (b *formInstanceBinding) allocSeq() uint64 {
+	b.stateMu.Lock()
+	b.nextSeq++
+	seq := b.nextSeq
+	b.stateMu.Unlock()
+	return seq
+}
+
+// markChangedLocked 在已持有 stateMu 写锁、错误快照被接受后递增 revision，
+// 并返回调用方是否应成为唯一信号发布者。已有发布者时由它循环发布到最新
+// 快照，新提交者直接返回（不在锁内/发布中等待，避免重入自锁）。
+func (b *formInstanceBinding) markChangedLocked() bool {
+	b.revision++
+	if b.publishing {
+		return false
+	}
+	b.publishing = true
+	return true
+}
+
+// stopPublishing 在发布因绑定失效中止时释放发布者标记。
+func (b *formInstanceBinding) stopPublishing() {
+	b.stateMu.Lock()
+	b.publishing = false
+	b.stateMu.Unlock()
+}
+
+// drainPublish 串行发布规则错误信号到最新快照：不持有 stateMu 调用 Signal.Set
+// （订阅者的 reactive 回调可能同步执行并可重入控制器），发布前后用 revision
+// 判断快照是否又被更新，直到信号与快照一致。绑定已清理时立即停止，不再写
+// 旧信号。
+func (b *formInstanceBinding) drainPublish() {
+	for {
+		if b.closed.Load() {
+			b.stopPublishing()
+			return
+		}
+		b.stateMu.RLock()
+		rev := b.revision
+		vals := append([]string(nil), b.errors...)
+		b.stateMu.RUnlock()
+		for i, sig := range b.ruleErrs {
+			if sig == nil {
+				continue
+			}
+			if b.closed.Load() {
+				b.stopPublishing()
+				return
+			}
+			sig.Set(vals[i])
+		}
+		b.stateMu.Lock()
+		if b.revision == rev {
+			b.publishing = false
+			b.stateMu.Unlock()
+			return
+		}
+		b.stateMu.Unlock()
+	}
+}
+
+// commit 在绑定锁内提交一次快照写入并（若需要）发布信号。owner == nil 是
+// Form 自身 footer 路径，只检查绑定未清理；owner 非 nil 是控制器路径，还要求
+// 绑定仍是实例当前目标（锁序：inst.mu -> b.stateMu，不跨用户回调）。
+// 写入闭包只能做内存快照写入，不得调用用户代码或设置信号。
+func (b *formInstanceBinding) commit(owner *FormInstance, write func() []int) (updated []int, live bool) {
+	var drain bool
+	if owner != nil {
+		owner.mu.Lock()
+		if owner.binding != b || b.closed.Load() {
+			owner.mu.Unlock()
+			return nil, false
+		}
+		b.stateMu.Lock()
+		updated = write()
+		if len(updated) > 0 {
+			drain = b.markChangedLocked()
+		}
+		b.stateMu.Unlock()
+		owner.mu.Unlock()
+	} else {
+		if b.closed.Load() {
+			return nil, false
+		}
+		b.stateMu.Lock()
+		updated = write()
+		if len(updated) > 0 {
+			drain = b.markChangedLocked()
+		}
+		b.stateMu.Unlock()
+	}
+	if drain {
+		b.drainPublish()
+	}
+	return updated, true
+}
+
+// commitAll 按操作序号提交全部项（msgs 长度 = items 数）。只有序号比该项
+// lastSeq 更新的项才被接受；返回被接受的项下标与绑定是否仍有效。
+func (b *formInstanceBinding) commitAll(owner *FormInstance, seq uint64, msgs []string) ([]int, bool) {
+	return b.commit(owner, func() []int {
+		var updated []int
+		for i := range b.errors {
+			if seq <= b.lastSeq[i] {
+				continue
+			}
+			b.errors[i] = msgs[i]
+			b.lastSeq[i] = seq
+			updated = append(updated, i)
+		}
+		return updated
+	})
+}
+
+// commitOne 只按操作序号提交一项（ValidateField）：不影响其它项，也不受
+// 其它项更新序号影响。
+func (b *formInstanceBinding) commitOne(owner *FormInstance, seq uint64, index int, msg string) ([]int, bool) {
+	return b.commit(owner, func() []int {
+		if seq <= b.lastSeq[index] {
+			return nil
+		}
+		b.errors[index] = msg
+		b.lastSeq[index] = seq
+		return []int{index}
+	})
+}
+
+// evaluate 在锁外按 items 顺序计算所有含 Rules 项的错误（不短路）：无 Rules
+// 的项跳过且不调用 Value；规则错误取首条失败规则文案。msgs 长度恒为 items
+// 数，失败项对应的下标非空、通过项与无 Rules 项为 ""；failed 只含失败项的首条
+// 文案，按 items 顺序排列。still 非 nil 时每次调用用户 Value / Validator 前后
+// 检查绑定是否仍有效；失效立即返回 ok=false，不再调用剩余用户回调。
+func (b *formInstanceBinding) evaluate(still func() bool) (msgs, failed []string, ok bool) {
 	msgs = make([]string, len(b.items))
 	for i := range b.items {
 		if b.ruleErrs[i] == nil {
 			continue
 		}
+		if still != nil && !still() {
+			return nil, nil, false
+		}
 		value := ""
 		if b.items[i].Value != nil {
 			value = b.items[i].Value()
 		}
-		msg := formRulesError(b.items[i].Rules, value)
+		if still != nil && !still() {
+			return nil, nil, false
+		}
+		msg, ruleOK := formRulesErrorStop(b.items[i].Rules, value, still)
+		if !ruleOK || (still != nil && !still()) {
+			return nil, nil, false
+		}
 		msgs[i] = msg
 		if msg != "" {
 			failed = append(failed, msg)
 		}
 	}
-	return msgs, failed
-}
-
-// applyErrorsLocked 把错误快照与规则错误信号一起写成 msgs（调用方持有 opMu）。
-// 先更新快照再写信号：GetFieldError / GetFieldsError 立即可见最新规则错误，
-// 界面在下一次帧读取信号后刷新。
-func (b *formInstanceBinding) applyErrorsLocked(msgs []string) {
-	b.stateMu.Lock()
-	b.errors = msgs
-	b.stateMu.Unlock()
-	for i, sig := range b.ruleErrs {
-		if sig != nil {
-			sig.Set(msgs[i])
-		}
-	}
-}
-
-// validateLocked 校验全部含 Rules 项并写回错误（调用方持有 opMu）。无 Rules
-// 的表单返回全空错误快照，不调用任何 Value。
-func (b *formInstanceBinding) validateLocked() (msgs, failed []string) {
-	if b.hasRules {
-		msgs, failed = b.evaluate()
-	} else {
-		msgs = make([]string, len(b.items))
-	}
-	b.applyErrorsLocked(msgs)
-	return msgs, failed
+	return msgs, failed, true
 }
 
 // submit 是表单提交按钮与 FormInstance.Submit 共用的完整提交路径：无 Rules
 // 沿旧路径直接调用 FormOnSubmit；有 Rules 时先校验全部项，失败先调用
 // FormOnValidateFailed（若设）再调用 FormOnFinishFailed（若设）各一次且不调
-// FormOnSubmit，通过时清规则错误并调用 FormOnSubmit 一次。
-func (b *formInstanceBinding) submit() {
+// FormOnSubmit，通过时清规则错误并调用 FormOnSubmit 一次。owner == nil 是
+// Form 自身 footer 路径，owner 非 nil 是控制器 Submit 路径（见 usable）。
+// 所有用户回调都在锁外调用；绑定失效后不再调用旧回调。
+func (b *formInstanceBinding) submit(owner *FormInstance) {
+	if !b.usable(owner) {
+		return
+	}
 	if !b.hasRules {
-		if b.onSubmit != nil {
+		if b.usable(owner) && b.onSubmit != nil {
 			b.onSubmit()
 		}
 		return
 	}
-	b.opMu.Lock()
-	_, failed := b.validateLocked()
-	b.opMu.Unlock()
+	seq := b.allocSeq()
+	still := func() bool { return b.usable(owner) }
+	if !still() {
+		return
+	}
+	msgs, failed, ok := b.evaluate(still)
+	if !ok {
+		return
+	}
+	if _, live := b.commitAll(owner, seq, msgs); !live {
+		return
+	}
 	if len(failed) > 0 {
-		if b.onValidateFailed != nil {
+		if still() && b.onValidateFailed != nil {
 			b.onValidateFailed(append([]string(nil), failed...))
 		}
-		if b.onFinishFailed != nil {
+		if still() && b.onFinishFailed != nil {
 			b.onFinishFailed()
 		}
 		return
 	}
-	if b.onSubmit != nil {
+	if still() && b.onSubmit != nil {
 		b.onSubmit()
 	}
 }
@@ -379,12 +589,21 @@ func (b *formInstanceBinding) submit() {
 // 请用 Submit。未绑定时返回 nil。
 func (inst *FormInstance) ValidateFields() []string {
 	b := inst.currentBinding()
-	if b == nil || !b.hasRules {
+	if b == nil || b.closed.Load() || !b.hasRules {
 		return nil
 	}
-	b.opMu.Lock()
-	defer b.opMu.Unlock()
-	_, failed := b.validateLocked()
+	seq := b.allocSeq()
+	still := func() bool { return b.usable(inst) }
+	if !still() {
+		return nil
+	}
+	msgs, failed, ok := b.evaluate(still)
+	if !ok {
+		return nil
+	}
+	if _, live := b.commitAll(inst, seq, msgs); !live {
+		return nil
+	}
 	if len(failed) == 0 {
 		return nil
 	}
@@ -398,10 +617,10 @@ func (inst *FormInstance) ValidateFields() []string {
 // FormOnSubmit 一次。未绑定或 nil 实例为安全空操作。
 func (inst *FormInstance) Submit() {
 	b := inst.currentBinding()
-	if b == nil {
+	if b == nil || b.closed.Load() {
 		return
 	}
-	b.submit()
+	b.submit(inst)
 }
 
 // GetFieldError 返回第 index 项（items 顺序，0 起）当前保存的规则错误文案；
@@ -442,12 +661,11 @@ func (inst *FormInstance) GetFieldsError() []string {
 // 实例为安全空操作。
 func (inst *FormInstance) ResetFields() {
 	b := inst.currentBinding()
-	if b == nil {
+	if b == nil || b.closed.Load() {
 		return
 	}
-	b.opMu.Lock()
-	defer b.opMu.Unlock()
-	b.applyErrorsLocked(make([]string, len(b.items)))
+	seq := b.allocSeq()
+	b.commitAll(inst, seq, make([]string, len(b.items)))
 }
 
 // ValidateField 是本地扩展的单字段显式校验：只校验第 index 项（items 顺序，
@@ -456,36 +674,52 @@ func (inst *FormInstance) ResetFields() {
 // FormOnFinishFailed / FormOnValidateFailed。
 func (inst *FormInstance) ValidateField(index int) string {
 	b := inst.currentBinding()
-	if b == nil {
+	if b == nil || b.closed.Load() {
 		return ""
 	}
-	b.opMu.Lock()
-	defer b.opMu.Unlock()
 	if index < 0 || index >= len(b.items) || b.ruleErrs[index] == nil {
+		return ""
+	}
+	seq := b.allocSeq()
+	still := func() bool { return b.usable(inst) }
+	if !still() {
 		return ""
 	}
 	value := ""
 	if b.items[index].Value != nil {
 		value = b.items[index].Value()
 	}
-	msg := formRulesError(b.items[index].Rules, value)
-	b.stateMu.Lock()
-	b.errors[index] = msg
-	b.stateMu.Unlock()
-	b.ruleErrs[index].Set(msg)
+	if !still() {
+		return ""
+	}
+	msg, ok := formRulesErrorStop(b.items[index].Rules, value, still)
+	if !ok || !still() {
+		return ""
+	}
+	if _, live := b.commitOne(inst, seq, index, msg); !live {
+		return ""
+	}
 	return msg
 }
 
 // formRuleError 评估单条规则：通过返回 ""，失败返回首条错误文案。顺序与
 // 空值约定见 FormRule godoc。
 func formRuleError(rule FormRule, value string) string {
+	msg, _ := formRuleErrorStop(rule, value, nil)
+	return msg
+}
+
+// formRuleErrorStop 是 formRuleError 的可中止版本：still 非 nil 时在调用用户
+// Validator 前检查绑定是否仍有效，失效返回 ok=false（不再调用该 Validator）。
+// 内置规则不调用用户代码，不检查。formRuleError 保留原签名供既有调用/测试。
+func formRuleErrorStop(rule FormRule, value string, still func() bool) (msg string, ok bool) {
 	l, def := installedLocale(), DefaultLocale()
-	msg := rule.Message
+	msg = rule.Message
 	if rule.Required && value == "" {
 		if msg != "" {
-			return msg
+			return msg, true
 		}
-		return locOr(l.FormRequired, def.FormRequired)
+		return locOr(l.FormRequired, def.FormRequired), true
 	}
 	var re *regexp.Regexp
 	if rule.Pattern != "" {
@@ -493,9 +727,9 @@ func formRuleError(rule FormRule, value string) string {
 		if err != nil {
 			// 编译失败按校验失败处理（即使 value 为空），不 panic。
 			if msg != "" {
-				return msg
+				return msg, true
 			}
-			return locOr(l.FormPattern, def.FormPattern)
+			return locOr(l.FormPattern, def.FormPattern), true
 		}
 		re = compiled
 	}
@@ -503,39 +737,53 @@ func formRuleError(rule FormRule, value string) string {
 		runes := utf8.RuneCountInString(value)
 		if rule.MinLen > 0 && runes < rule.MinLen {
 			if msg != "" {
-				return msg
+				return msg, true
 			}
-			return fmt.Sprintf(locOr(l.FormMinLenFormat, def.FormMinLenFormat), rule.MinLen)
+			return fmt.Sprintf(locOr(l.FormMinLenFormat, def.FormMinLenFormat), rule.MinLen), true
 		}
 		if rule.MaxLen > 0 && runes > rule.MaxLen {
 			if msg != "" {
-				return msg
+				return msg, true
 			}
-			return fmt.Sprintf(locOr(l.FormMaxLenFormat, def.FormMaxLenFormat), rule.MaxLen)
+			return fmt.Sprintf(locOr(l.FormMaxLenFormat, def.FormMaxLenFormat), rule.MaxLen), true
 		}
 		if re != nil && !re.MatchString(value) {
 			if msg != "" {
-				return msg
+				return msg, true
 			}
-			return locOr(l.FormPattern, def.FormPattern)
+			return locOr(l.FormPattern, def.FormPattern), true
 		}
 	}
 	if rule.Validator != nil {
+		if still != nil && !still() {
+			return "", false
+		}
 		if errText := rule.Validator(value); errText != "" {
-			return errText
+			return errText, true
 		}
 	}
-	return ""
+	return "", true
 }
 
 // formRulesError 按 Rules 切片顺序取第一条失败规则的文案；全通过返回 ""。
 func formRulesError(rules []FormRule, value string) string {
+	msg, _ := formRulesErrorStop(rules, value, nil)
+	return msg
+}
+
+// formRulesErrorStop 是 formRulesError 的可中止版本：在调用用户 Validator 前
+// 逐条检查 still，失效时返回 ok=false 并停止评估剩余规则（不调用它们）。
+func formRulesErrorStop(rules []FormRule, value string, still func() bool) (string, bool) {
 	for _, rule := range rules {
-		if msg := formRuleError(rule, value); msg != "" {
-			return msg
+		msg, ok := formRuleErrorStop(rule, value, still)
+		if !ok {
+			return "", false
+		}
+		if msg != "" {
+			return msg, true
 		}
 	}
-	return ""
+	return "", true
 }
 
 // Form 表单容器（项切片驱动；提交按钮由 FormFooter 提供）：
@@ -556,7 +804,9 @@ func formRulesError(rules []FormRule, value string) string {
 // 传入 FormController(inst) 时本次构建绑定为 inst 的当前目标：
 // FormInstance.ValidateFields / ValidateField 只校验并写回规则错误（不调用
 // 提交/失败回调），ResetFields 清空规则错误，GetFieldError / GetFieldsError
-// 读取当前规则错误；同一实例后构建者生效（见 FormInstance）。
+// 读取当前规则错误；同一实例后构建者生效（见 FormInstance）。Form 所在作用域
+// 清理（隐藏/重建/窗口销毁）时按绑定身份自动从实例解绑；同一表单 footer 的
+// 提交闭包始终持有本次构建的绑定，不因控制器被重绑而失效。
 func Form(items []FormItemConfig, opts ...FormOption) ui.Element {
 	cfg := formConfig{}
 	for _, o := range opts {
@@ -591,13 +841,19 @@ func Form(items []FormItemConfig, opts ...FormOption) ui.Element {
 		onFinishFailed:   cfg.onFinishFailed,
 		onValidateFailed: cfg.onValidateFailed,
 		errors:           make([]string, len(items)),
+		lastSeq:          make([]uint64, len(items)),
 	}
 	if cfg.instance != nil {
 		// 只安装引用，不改写/清空实例上的任何东西：后构建者覆盖先前的绑定，
 		// 旧 Form 自己的 footer 提交闭包仍持有自己的 b 并正常工作。
-		cfg.instance.bind(b)
+		inst := cfg.instance
+		inst.bind(b)
+		// Form 作用域清理时按绑定身份解绑（ui.Show 隐藏 / ui.Dynamic 重建 /
+		// 窗口销毁都会 Dispose 本次构建所在 owner 并运行此回调）。unbind 仅在
+		// inst.binding 仍是 b 时置 nil，旧 Form 清理不会误清后绑定的新 Form。
+		ui.OnCleanup(func() { inst.unbind(b) })
 	}
-	submit := b.submit
+	submit := func() { b.submit(nil) }
 
 	root := ui.Column().Style(s.AlignSelf(s.Stretch), s.Background(tok.Background))
 	root.Children(func() {
