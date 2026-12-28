@@ -133,6 +133,9 @@ func optionMatrix() []matrixRow {
 		{"TreeSelect", func(o ...ant.ControlOption) ui.Element {
 			return ant.TreeSelect(str, []ant.TreeNode{{Label: "a"}}, o...)
 		}, [9]optionSupport{yes, yes, no, yes, yes, yes, yes, yes, no}},
+		{"TreeSelectChecked", func(o ...ant.ControlOption) ui.Element {
+			return ant.TreeSelectChecked(ui.NewSet[string](), []ant.TreeNode{{Label: "a"}}, o...)
+		}, [9]optionSupport{yes, yes, no, yes, yes, yes, yes, yes, no}},
 		{"Transfer", func(o ...ant.ControlOption) ui.Element {
 			return ant.Transfer(strs, []ant.TransferItem{{Key: "a"}}, o...)
 		}, [9]optionSupport{no, yes, no, yes, no, no, yes, no, no}},

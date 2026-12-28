@@ -145,6 +145,12 @@ type controlConfig struct {
 	// 后按当前草稿半天过滤；字段改为自绘 12 小时分段输入（MyGo 原生 ui.TimeInput
 	// 的 12 小时制只跟随窗口 Region，不能按控件覆盖）。tm 始终保存 24 小时值。
 	timeUse12Hours bool
+
+	// —— TreeSelect 专属（仅 TreeSelectChecked 读取，其它控件忽略）——
+	// treeCheckStrictly 父子勾选完全解耦（TreeSelectCheckStrictly，默认 false）：
+	// true 时无半选，checked Set 成员即实际勾选，触发器按树前序显示 Set 全部
+	// 节点；false 时走 Tree 的三态传导，摘要默认 SHOW_CHILD（只显示全选叶子）。
+	treeCheckStrictly bool
 }
 
 // NumberRange 数值类控件的取值区间（antd InputNumber / Slider 的 min / max）。

@@ -72,6 +72,11 @@ type treeConfig struct {
 	// activate 仅由 TreeSelect 传入：TreeBase 的 OnActivate（Enter / 双击）触发时
 	// 调用，用来提交键盘高亮的行并收起浮层（普通 Tree 不用）。
 	activate func(key string)
+	// checkRowClick 仅 TreeSelectChecked 通过私有 treeCheckRowClick 传入（须
+	// 同时开 checkable）：点击整行（复选框与 switcher 自己的命中区除外）或
+	// Enter 切换该行勾选，不展开、不触发 TreeOnSelect 的提交；Tree 默认路径
+	// 与旧 TreeSelect 不受影响（默认 false）。
+	checkRowClick bool
 	// checkable 开启三态复选框（默认关，TreeSelect 不传）。
 	checkable bool
 	// checkStrictly 父子勾选完全解耦（默认 false，父子全选/半选传导）。
@@ -261,6 +266,13 @@ func treeSize(s internal.SizeKind) TreeOption { return func(c *treeConfig) { c.s
 // 提交当前高亮的行；不新增导出 API。
 func treeOnActivate(fn func(key string)) TreeOption {
 	return func(c *treeConfig) { c.activate = fn }
+}
+
+// treeCheckRowClick 由 TreeSelectChecked 传入：checkable 模式下整行（标题 /
+// 行空白）点击与树聚焦时的 Enter 切换当前行勾选，不展开分支、不提交单个
+// 选择。普通 Tree 与旧 TreeSelect 不传，默认行为不变。
+func treeCheckRowClick() TreeOption {
+	return func(c *treeConfig) { c.checkRowClick = true }
 }
 
 // treeRowHeight 树行的尺寸档高度：中档 28（既有基线），小 / 大档按档缩放。
@@ -698,6 +710,21 @@ func Tree(nodes []TreeNode, opts ...TreeOption) ui.Element {
 			})
 			titleWraps[k] = titleWrap
 		})
+		if cfg.checkRowClick && cfg.checkable {
+			// 仅 TreeSelectChecked：整行（标题胶囊及其右侧空白）是勾选命中区，
+			// 但内层 switcher / 复选框各有自己的按钮命中块，MyGo 只把点击交给最
+			// 内层命中块，所以箭头仍只展开、复选框仍只切勾选。行点击同时把该行
+			// 设为键盘当前行（与 Tree 的键盘高亮一致），不提交单值选择。
+			row.OnClick(func() {
+				if toggleCheck != nil {
+					toggleCheck(k)
+				}
+				if listSel.Peek() != k {
+					listSel.Set(k)
+				}
+				host.Focus()
+			})
+		}
 	}).
 		Expanded(expanded).
 		RowHeight(treeRowHeight(t, cfg.size)).
@@ -725,6 +752,14 @@ func Tree(nodes []TreeNode, opts ...TreeOption) ui.Element {
 		p.FocusRing(b, t.Radius)
 	})
 	host.OnActivate(func(n TreeNode) {
+		if cfg.checkRowClick && cfg.checkable {
+			// TreeSelectChecked：Enter / 双击切换当前行勾选而不提交、不展开；
+			// Enter 通常已由下面的 OnKey 先处理（保持 active 行为一致）。
+			if toggleCheck != nil {
+				toggleCheck(key(n))
+			}
+			return
+		}
 		// Enter / 双击：分支切换展开（受控模式不单独切换），并交给 TreeSelect
 		// 提交当前行（treeOnActivate）；普通 Tree 不设置后者。
 		if cfg.controlled == nil && len(children(n)) > 0 {
@@ -739,7 +774,28 @@ func Tree(nodes []TreeNode, opts ...TreeOption) ui.Element {
 		// 不移动选中、不展开（返回 true 吞掉，避免 Space 变成列表翻页滚动）。
 		// 焦点在复选框上时由复选框自己的 OnKey 处理，这里不重复触发。
 		host.OnKey(func(k ui.KeyEvent) bool {
-			if k.Mods != 0 || k.Key != ui.KeySpace || !host.Focused() {
+			if k.Mods != 0 || !host.Focused() {
+				return false
+			}
+			if k.Key == ui.KeyEnter && cfg.checkRowClick {
+				// TreeSelectChecked：Enter 与 Space 一样切换当前 active 行勾选，
+				// 不展开分支、不关闭浮层、不提交单值（对齐 rc-tree-select 的
+				// OptionList 在 multiple/checkable 下 Enter 走 onInternalSelect）。
+				active := activeTreeKey()
+				if active == "" {
+					return false
+				}
+				ent := checkInfo.nodes[active]
+				if ent == nil {
+					return false
+				}
+				if ent.disabled {
+					return true
+				}
+				toggleCheck(active)
+				return true
+			}
+			if k.Key != ui.KeySpace {
 				return false
 			}
 			active := activeTreeKey()
