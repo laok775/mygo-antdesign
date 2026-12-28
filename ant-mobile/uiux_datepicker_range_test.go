@@ -206,7 +206,7 @@ func TestUIUXDatePickerRangeDefaultGeometryAndVisual(t *testing.T) {
 		popupDay := dpRangeImage(newPopup(DatePickerPrecision(kind)), 390, 600)
 		assertSameImage(t, "DatePicker Precision("+string(kind)+") vs 默认 Day", popupBase, popupDay)
 	}
-	for _, kind := range []DatePickerPrecisionKind{"hour", "minute", "second", "week", "quarter", "bogus"} {
+	for _, kind := range []DatePickerPrecisionKind{"week", "quarter", "bogus"} {
 		viewDay := dpRangeImage(newView(DatePickerPrecision(kind)), 390, 240)
 		assertSameImage(t, "未知精度 "+string(kind)+" 回退 Day（View）", dpRangeImage(newView(), 390, 240), viewDay)
 		popupDay := dpRangeImage(newPopup(DatePickerPrecision(kind)), 390, 600)
@@ -1338,19 +1338,22 @@ func TestUIUXDatePickerRangeModelBoundarySemantics(t *testing.T) {
 
 	t.Run("precision normalization", func(t *testing.T) {
 		if normalizeDatePickerPrecision("") != DatePickerPrecisionDay ||
-			normalizeDatePickerPrecision("hour") != DatePickerPrecisionDay ||
-			normalizeDatePickerPrecision("minute") != DatePickerPrecisionDay ||
-			normalizeDatePickerPrecision("second") != DatePickerPrecisionDay ||
+			normalizeDatePickerPrecision("hour") != DatePickerPrecisionHour ||
+			normalizeDatePickerPrecision("minute") != DatePickerPrecisionMinute ||
+			normalizeDatePickerPrecision("second") != DatePickerPrecisionSecond ||
 			normalizeDatePickerPrecision("week") != DatePickerPrecisionDay ||
 			normalizeDatePickerPrecision("quarter") != DatePickerPrecisionDay ||
 			normalizeDatePickerPrecision("unknown") != DatePickerPrecisionDay {
-			t.Error("零值 / 未支持精度应归一为 Day")
+			t.Error("零值 / week / quarter / unknown 应归一为 Day，hour / minute / second 应保留")
 		}
 		if datePickerColumnCount(DatePickerPrecisionYear) != 1 ||
 			datePickerColumnCount(DatePickerPrecisionMonth) != 2 ||
 			datePickerColumnCount(DatePickerPrecisionDay) != 3 ||
+			datePickerColumnCount(DatePickerPrecisionHour) != 4 ||
+			datePickerColumnCount(DatePickerPrecisionMinute) != 5 ||
+			datePickerColumnCount(DatePickerPrecisionSecond) != 6 ||
 			datePickerColumnCount("") != 3 {
-			t.Error("precision 列数应为 year=1 month=2 day/zero=3")
+			t.Error("precision 列数应为 year=1 month=2 day/zero=3 hour=4 minute=5 second=6")
 		}
 	})
 

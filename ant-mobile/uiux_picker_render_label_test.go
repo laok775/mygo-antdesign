@@ -774,7 +774,7 @@ func TestUIUXMobileDatePickerRenderLabelPrecision(t *testing.T) {
 			absentCols: []string{loc().WheelDay}, wantTexts: []string{"2026 年", "3 月", "4 月"},
 		},
 		{
-			name: "unknown-hour-falls-back-day", precision: DatePickerPrecisionKind("hour"),
+			name: "unknown-week-falls-back-day", precision: DatePickerPrecisionKind("week"),
 			wantYears: []int{2026}, wantMonths: []int{3, 4}, wantDays: prlIntRange(15, 31),
 			wantCols:  []string{loc().WheelYear, loc().WheelMonth, loc().WheelDay},
 			wantTexts: []string{"2026 年", "3 月", "4 月", "15 日", "31 日"},
