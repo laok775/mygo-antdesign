@@ -574,6 +574,7 @@ func TabsDemo() {
 		antmobile.Tabs(cur, []string{"全部", "待付款", "已完成", "已取消"},
 			antmobile.TabsDisabled([]bool{false, false, true, false}),
 			antmobile.TabsStretch(true),
+			antmobile.TabsAutoScroll(true),
 			antmobile.TabsOnChange(func(index int) {}),
 			antmobile.TabsTitleContent(nil),
 			antmobile.TabsContent(func(index int) {
@@ -686,7 +687,7 @@ func RadioList() {
 	cur := ui.NewSignal(0)
 	names := []string{"标准配送", "次日达", "自提（暂不可选）", "匿名购买"}
 	ui.Column().Style(s.Gap(10), s.AlignSelf(s.Stretch)).Children(func() {
-		antmobile.Radio(cur, 0, "标准配送")
+		antmobile.Radio(cur, 0, "标准配送", antmobile.RadioLabelContent(nil))
 		antmobile.Radio(cur, 1, "次日达")
 		antmobile.Radio(cur, 2, "自提（暂不可选）", antmobile.RadioDisabled(true))
 		antmobile.Radio(cur, 3, "匿名购买", antmobile.RadioOnChange(func() {}))
@@ -725,7 +726,10 @@ func DatePickerViewDemo() {
 		ui.Text(func() string {
 			return "当前日期：" + day.Get().Format("2006-01-02")
 		}).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
-		antmobile.DatePickerView(day)
+		antmobile.DatePickerView(day,
+			antmobile.DatePickerMin(time.Now().AddDate(-1, 0, 0)),
+			antmobile.DatePickerMax(time.Now().AddDate(1, 0, 0)),
+			antmobile.DatePickerPrecision(antmobile.DatePickerPrecisionDay))
 		ui.Text("加载状态：DatePickerLoading(true)").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 		antmobile.DatePickerView(ui.NewSignal(day.Get()), antmobile.DatePickerLoading(true),
 			antmobile.DatePickerLoadingContent(func() ui.Element { return ui.Text("正在加载日期…") }))

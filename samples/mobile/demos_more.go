@@ -327,6 +327,9 @@ func CardDemo() {
 		antmobile.CardExtra("查看"),
 		antmobile.CardIcon(""),
 		antmobile.CardFooter("更新时间 12:00"),
+		antmobile.CardTitleContent(nil), antmobile.CardSubtitleContent(nil),
+		antmobile.CardExtraContent(nil), antmobile.CardFooterContent(nil),
+		antmobile.CardIconContent(nil),
 		antmobile.CardOnHeaderClick(nil),
 		antmobile.CardOnBodyClick(nil),
 		antmobile.CardOnClick(func() { clicked.Set("点击了卡片") }),
@@ -412,6 +415,7 @@ func navDemo() sample.WidgetDemo {
 // NavBarDemo 导航栏。
 func NavBarDemo() {
 	antmobile.NavBar("订单详情", antmobile.NavBarBack(true), antmobile.NavBarBackIcon(""), antmobile.NavBarBackText("返回"),
+		antmobile.NavBarBackArrow(true), antmobile.NavBarBackIconContent(nil), antmobile.NavBarBackContent(nil),
 		antmobile.NavBarRight(func() {
 			antmobile.Icon(antmobile.IconSearchOutline, antmobile.IconSizeDIP(22))
 		}))
@@ -461,6 +465,7 @@ func SideTabsDemo() {
 			}))
 		ui.Box().Style(s.Grow(1), s.Shrink(1)).Children(func() {
 			antmobile.Tabs(tab, []string{"全部", "待付款", "已完成"},
+				antmobile.TabsAutoScroll(true),
 				antmobile.TabsOnChange(func(i int) {
 					if i >= 0 && i < len(sideItems)-1 {
 						side.Set(i)

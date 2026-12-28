@@ -421,6 +421,7 @@ func CheckboxOfficial() {
 	ui.Column().Style(s.Gap(12), s.AlignSelf(s.Stretch)).Children(func() {
 		ui.Dynamic(func() {
 			antmobile.Checkbox(all, "全选",
+				antmobile.CheckboxLabelContent(nil),
 				antmobile.CheckboxIndeterminate(sel.Len() > 0 && sel.Len() < len(items)),
 				antmobile.CheckboxOnChange(func() {
 					if all.Get() {
