@@ -134,6 +134,17 @@ type controlConfig struct {
 	timeDisabledHours   func() []int
 	timeDisabledMinutes func(hour int) []int
 	timeDisabledSeconds func(hour, minute int) []int
+	// timeHideDisabledOptions 隐藏禁用时段（TimeInputHideDisabledOptions，默认
+	// 关）：仅在至少一个可见列有禁用回调时生效；在 Steps 候选之后过滤小时 /
+	// 分钟 / 秒列（AM/PM 列按上游仍保留并置灰），被隐藏项不渲染、不参与键盘 /
+	// Home/End 导航、滚动定位与 ActiveDescendant。未传 / 无禁用回调时保持旧
+	// 的全量可见（Steps 造成的空缺仍保留）。
+	timeHideDisabled bool
+	// timeUse12Hours 启用 12 小时制（TimeInputUse12Hours，默认关）：面板列变为
+	// 小时(1–12) + 分钟 + [秒] + AM/PM（最后），小时候选仍按 0–23 与 Steps 生成
+	// 后按当前草稿半天过滤；字段改为自绘 12 小时分段输入（MyGo 原生 ui.TimeInput
+	// 的 12 小时制只跟随窗口 Region，不能按控件覆盖）。tm 始终保存 24 小时值。
+	timeUse12Hours bool
 }
 
 // NumberRange 数值类控件的取值区间（antd InputNumber / Slider 的 min / max）。

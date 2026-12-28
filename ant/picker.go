@@ -2,6 +2,7 @@ package ant
 
 import (
 	"fmt"
+	"strconv"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -34,7 +35,9 @@ func DateInput(date *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 // 秒列候选 0–59（受 TimeInputSteps 秒步进约束）。只影响 TimeInput 面板，其它
 // 控件忽略。关闭时保持旧两列 HH/MM、选小时 / 分钟仍保留 tm 原有秒与纳秒且点
 // 分钟提交关闭；开启后点小时 / 分钟保持打开、点秒提交关闭，写回所选秒并保留
-// 纳秒（零值仍按当天日期承载、纳秒 0）。
+// 纳秒（零值仍按当天日期承载、纳秒 0）。与 TimeInputUse12Hours 同用时末列是
+// AM/PM：点小时 / 分钟 / 秒都保持打开，点 AM/PM 才提交关闭（NeedConfirm 下
+// 仍由「确定」提交）。
 func TimeInputShowSecond() ControlOption {
 	return func(c *controlConfig) { c.timeShowSecond = true }
 }
@@ -113,8 +116,9 @@ func TimeInputNeedConfirm() ControlOption {
 //     渲染但 AccessDisabled=true、文字用主题禁用色、不响应 hover / 点击，键盘
 //     ↑↓ / Home/End 跳过；不在 Steps 候选里的禁用值无影响。
 //   - 回调返回的负数、超出 0..23 的值与重复值忽略。
-//   - 禁用项保持可见并置灰（对齐 antd 默认 hideDisabledOptions=false）；本轮
-//     不提供 TimeInputHideDisabledOptions 隐藏选项，所有候选始终保留在列中。
+//   - 默认保持可见并置灰（对齐 antd 默认 hideDisabledOptions=false）；可另传
+//     TimeInputHideDisabledOptions() 在禁用回调生效时把禁用项从列中移除（见该
+//     选项 godoc）。
 //   - 某列全部候选都禁用时，该列仍渲染全部置灰选项，键盘在该列无可用目标
 //     （↑↓ / Home/End 不改变草稿），NeedConfirm 下「确定」保持 Disabled；
 //     非 NeedConfirm 下点击不会写入非法时间。
@@ -166,6 +170,126 @@ func TimeInputDisabledMinutes(fn func(hour int) []int) ControlOption {
 // 回调不缓存，每次求值重新读取。
 func TimeInputDisabledSeconds(fn func(hour, minute int) []int) ControlOption {
 	return func(c *controlConfig) { c.timeDisabledSeconds = fn }
+}
+
+// TimeInputHideDisabledOptions 在禁用时段生效时隐藏被禁用的时段选项（antd
+// TimePicker 的 hideDisabledOptions，默认 false；无参开关，默认关＝旧的全量
+// 可见行为）。只影响 TimeInput 的**小时 / 分钟 / 秒**列；12 小时制下追加的
+// AM/PM 列按上游不参与隐藏（rc-picker 的 meridiemUnits 独立生成，某半天没有
+// 可用小时时仍保留该半天并置灰 Disabled）；其它控件忽略。
+//
+// 语义（对齐 antd 6.7.2 / @rc-component/picker 1.17.0 useTimeInfo.generateUnits：
+// `if (!disabled || !hideDisabledOptions) units.push(...)`）：
+//   - 仅在至少一个可见列配置了禁用回调时生效（TimeInputDisabledHours /
+//     Minutes / Seconds；秒回调还必须开启 TimeInputShowSecond）。未传禁用回调、
+//     回调和 nil 等价、或只传了未开启秒列的秒回调时保持旧的全量可见，隐藏选项
+//     不改变任何像素。
+//   - 候选先生成（小时 0..23、分 / 秒 0..59，受 TimeInputSteps 约束），再按
+//     禁用集合过滤：只移除被回调禁用的候选；Steps 造成的步进空缺本来就不在候选
+//     里，保持缺席（"只对禁用项生效"）。负数、超范围、重复的禁用值仍忽略。
+//   - 被隐藏的项不渲染：列中不存在对应 option 节点，因此不再有 AccessDisabled
+//     的禁用项，读屏与遍历只会看到合法组合；↑↓ / Home / End 仍按"可用候选"导
+//     航（隐藏与否结果一致，跳过禁用值），滚动 reveal 与 listbox 的
+//     ActiveDescendant 也按可见（已过滤）列表定位。
+//   - 当前 tm / 草稿落在被隐藏的禁用值时：值本身保持不变（字段仍显示原值，
+//     草稿仍持有该值），该列**没有选中行**（值不在可见列表里）；ActiveDescendant
+//     与滚动定位落在可见列表中"不大于当前值的最大候选"，没有则取第一个可见候选
+//     （与 findValidateTime 的向下对齐 / 回绕规则一致）。合法性判断不变：当前值
+//     仍被视为无效，NeedConfirm 下「确定」保持 Disabled；非 NeedConfirm 下点别的
+//     可用项、或「此刻」，仍先经 normalize 向下对齐到可用候选，对齐不出合法组合
+//     则不写值、不回调、不关闭（点击的列自身保持原草稿）。
+//   - 某列**全部候选都被禁用**（隐藏后该列空）：该 listbox 仍渲染且可聚焦，但
+//     没有任何 option 行；↑↓ / Home / End 无可用目标（不改变草稿），不会写入
+//     非法值，也不会因空列表下标越界 panic。此时该列不设置 ActiveDescendant（无
+//     目标可指；若此前曾指向旧选项，旧节点已随过滤移除，不再存在于可访问树），
+//     滚动保持 0。NeedConfirm 下「确定」Disabled；「此刻」不写、不回调、不关闭。
+//   - 回调不缓存：显示 / 绘制与每次交互重新读取；被隐藏列的交互不会读取/点击
+//     已不存在的禁用项（禁用回调仍可能被多次调用，请保持纯函数）。
+//
+// 与其它选项组合：Steps 候选先于过滤；ShowSecond 决定秒列与秒回调是否参与；
+// NeedConfirm 下过滤随草稿（小时决定分钟禁用集、时 + 分决定秒禁用集）动态重建，
+// 当前禁用值 / 空列策略同上；ShowNow 立即写入规则不变（对齐失败则 no-op）；
+// Use12Hours 下小时列先按当前半天展示、再移除其中被禁用的小时，AM/PM 仍置灰
+// 不隐藏。不传本选项时（默认）全部候选保留并置灰，与旧版逐字节一致。
+func TimeInputHideDisabledOptions() ControlOption {
+	return func(c *controlConfig) { c.timeHideDisabled = true }
+}
+
+// TimeInputUse12Hours 启用 TimeInput 的 12 小时制（antd TimePicker 的
+// use12Hours，默认 false；无参开关，默认关＝旧的 24 小时制行为与原生
+// ui.TimeInput 字段完全不变）。只影响 TimeInput，其它控件忽略。
+//
+// 上游核实（antd 6.7.2 TimePicker 文档 + @rc-component/picker 1.17.0
+// TimePanelBody / useTimeInfo / TimeColumn）：
+//   - 面板列顺序：小时 → 分钟 →（开启秒列时）秒 → AM/PM；AM/PM 是**最后**一列
+//     （rc-picker TimePanelBody 依次渲染 hour / minute / second / millisecond /
+//     meridiem；本地无毫秒列）。小时列标签 `leftPad(h%12||12, 2)`，即
+//     "12","01",…,"11"（带两位补零）；面板宽度比 24h 多一列（16 主题单位）。
+//   - 小时候选仍由 0..23 按 TimeInputSteps 生成，再只展示当前草稿小时所在的半天
+//     （<12 为 AM：0..11；≥12 为 PM：12..23）。Step 候选被半天过滤后可能只剩
+//     一两个（如 hourStep 5：AM 为 12/05/10，PM 为 03/08），标签按上面的映射。
+//   - TimeInputDisabledHours 返回值仍是 **0..23**（上游 generateUnits(0,23,..)
+//     直接比较）；TimeInputDisabledMinutes(hour) / DisabledSeconds(hour, minute)
+//     收到的 hour 是**真实 24 小时值 0..23**（不是 1..12 的显示小时），minute
+//     仍是 0..59（上游 getMinuteUnits(validHour) / getSecondUnits(validHour,
+//     validMinute)，validHour 来自 rowHourUnits 的 unit.value）。显示 / 草稿 /
+//     对齐阶段与 24 小时制完全相同，只额外做"当前半天"过滤。
+//   - AM/PM 列两个选项的文案取 Locale.TimeAM / TimePM（空串回退
+//     DefaultLocale().TimeAM / TimePM，默认「上午 / 下午」，对齐 antd zh_CN 的
+//     AM/PM 列：rc-picker 以 9 点 / 15 点生成标签，dayjs zh-cn 返回 上午 / 下午；
+//     本地字段复用同一对文案，不细分 dayjs zh-cn 在其它小时可能给出的 凌晨 /
+//     早上 / 中午 / 晚上 变体）；AM 的值为半天 0（0..11）、PM 为半天 1（12..23）。某半天
+//     在小时候选里没有任何可用（未禁用）选项时，该 AM/PM 选项 Disabled（上游
+//     `rowHourUnits.every(h => h.disabled || !isAM(h.value))`），仍在列中（不因
+//     TimeInputHideDisabledOptions 隐藏），不可点击、键盘跳过。
+//   - 当前值：本地 TimeInputSteps 的旧规则仍是"当前值先向下对齐为草稿/选中候选"，
+//     12 小时制的半天与 AM/PM 选中由**对齐后的草稿小时**决定（默认步长 1 时即
+//     当前 tm 小时）。例：Steps(5,…) 且 tm=14:30 → 对齐小时 10（AM），面板小时
+//     列显示 AM 并选中 "10"，AM/PM 选中 AM；字段仍显示原值 "02:30 下午"。改任意
+//     列 / 点「此刻」按旧 normalize 规则写回 24 小时值（上面的例子点分钟后写
+//     10:45）。字段始终显示 tm 原值（与 24h 时字段显示 14、面板选中 10 的旧差异
+//     一致）。
+//   - 点击 AM/PM：把草稿小时改为"当前草稿小时 % 12 + 12×目标半天"（即 AM→PM 加
+//     12、PM→AM 减 12；23:30 点 AM → 11:30），保持分 / 秒，再走旧 normalize
+//     （禁用 + Steps 向下对齐），对齐不出合法组合同样 no-op。非 NeedConfirm 下
+//     点 AM/PM 是最后一列：写值（真实变化才回调 OnChange）并关闭；NeedConfirm 下
+//     只改草稿、面板保持打开，「确定」按草稿提交。键盘上 AM/PM 列 ↑↓ 在可用
+//     半天间循环、Home/End 取首个 / 末个可用半天（目标半天 Disabled 则跳过），
+//     ←→ 在相邻列间移动，Enter 在最后一列关闭（NeedConfirm 下聚焦「确定」）。
+//     AM/PM 列本身的 ↑↓ 不是"小时 ±1"——小时列 ↑↓ 只在当前半天内按候选循环
+//     （↑ 取上一项、↓ 取下一项并首尾循环；11 AM ↓ 回到 12 AM，与上游小时列只
+//     含当前半天候选一致），跨半天用 AM/PM 列。
+//   - 与 TimeInputShowSecond / Steps / ShowNow / NeedConfirm /
+//     TimeInputHideDisabledOptions 全部组合生效：秒列插在分钟和 AM/PM 之间；
+//     非 NeedConfirm 下点击保持打开的列是小时 / 分钟 / 秒（末列是 AM/PM，只有
+//     点 AM/PM 才提交关闭，无秒列时点分钟也不关闭）；Steps 只影响候选；「此刻」
+//     照旧按真实当前时刻取 24h 时 / 分 / 秒、Steps
+//     对齐、禁用对齐、NeedConfirm 下仍立即写值并关闭；隐藏只移除小时 / 分 /
+//     秒里被禁用的项，小时列的空列 / 当前禁用值 / ActiveDescendant / reveal 策
+//     略同 TimeInputHideDisabledOptions；AM/PM 仍保留置灰。
+//   - 字段显示与编辑：MyGo 原生 ui.TimeInput 只能跟随窗口级 Context.Region 的
+//     HourCycle，没有按控件切换 12h 的选项（Region 是窗口 / 系统设置，不能为单
+//     个控件覆盖），所以开启本选项时 TimeInput 改用本包自绘的 12 小时分段字段
+//     （未开启时仍是原生 ui.TimeInput，逐字节不变）：显示 `h:mm` 或开启
+//     ShowSecond 时 `h:mm:ss`，后接空格与 TimeAM / TimePM（h 为 1..12、不补零，
+//     0→12、12→12、23→11；分钟 / 秒两位补零）。小时段可点击后键入 1–12（键入
+//     "12" 在 AM 得到 0 点、在 PM 得到 12 点）、↑↓ 在当前半天内按 12→1…11 循
+//     环；分钟 / 秒段键入两位数字、↑↓ 按 60 循环；AM/PM 段点击、↑↓、键入 A/P
+//     切换半天；←→ 与 Tab 在小时 → 分钟 →[秒 →] AM/PM → 时钟按钮间移动；键入
+//     完两位小时 / 分钟（开启秒列时）/ 秒后自动移到下一段。字段始终读写 tm 的
+//     24 小时值：非零值保留原日期、location、未展示的秒与纳秒（开启 ShowSecond
+//     时写回所选秒并保留纳秒）；零值首次编辑以当天日期承载（与面板旧规则一致，
+//     纳秒 0）；字段编辑不套用 Steps、不检查禁用回调（禁用只约束面板，与旧
+//     原生字段一致），不改变面板当前是否打开；每次真实变化写入 tm 并触发
+//     OnChange 一次（NeedConfirm 只约束面板选择，字段编辑与旧行为一样直接写
+//     tm）；Disabled / InputReadOnly 时字段不可编辑。字段的读屏语义是 RoleGroup
+//     （控件标签）+ 若干 RoleStepper，朗读名沿用原生字段的英文 hour/minute/
+//     second/AM-PM 词并带当前值（如 "开始时间 hours 3 下午"），AM/PM 文案走
+//     Locale；外部 tm 变化时字段文本与朗读名同步。
+//
+// 不传本选项时（默认）面板与原生字段、像素、键盘、提交与旧版完全一致。
+func TimeInputUse12Hours() ControlOption {
+	return func(c *controlConfig) { c.timeUse12Hours = true }
 }
 
 // timeInputStep 归一化时间列步长：<=0 或超过列上限（23 / 59）都回落 1。上限即
@@ -351,7 +475,9 @@ func timeInputEdgeEnabled(cands []int, disabled map[int]bool, last bool) (int, b
 //     选小时 / 分钟沿用旧规则保留 tm 原有秒与纳秒。开启后可选秒：写回所选秒并
 //     保留原纳秒（零值仍以当天日期承载，纳秒为 0）。三列时点小时 / 分钟更新并
 //     保持打开，点秒提交并关闭；键盘 ←→ 在 HH→MM→SS 间移动，Enter 在非末列
-//     移到下一列、在末列（SS）关闭。↑↓ 始终在候选间循环且不改关闭状态。
+//     移到下一列、在末列（SS）关闭。↑↓ 始终在候选间循环且不改关闭状态。与
+//     TimeInputUse12Hours 同用时末列是 AM/PM：点小时 / 分钟 / 秒都保持打开，
+//     点 AM/PM 才提交关闭（NeedConfirm 下仍由「确定」提交）。
 //   - TimeInputSteps(hour, minute, second int)：各列候选为 0, step, 2step… ≤
 //     23（时）/ 59（分、秒），不要求整除上限；默认 (1,1,1) 即旧的全集 0..23 /
 //     0..59。<=0 或超过列上限的步长回落 1（整数签名不存在 NaN）；秒步进仅在
@@ -375,6 +501,14 @@ func timeInputEdgeEnabled(cands []int, disabled map[int]bool, last bool) (int, b
 //     禁用时段时保留显示但不可选、NeedConfirm 下「确定」Disable，点击 / Now 按
 //     findValidateTime 向下对齐到可用候选（详见各选项 godoc）。秒回调仅
 //     TimeInputShowSecond 开启时生效。
+//   - TimeInputHideDisabledOptions()：在禁用回调生效时把小时 / 分钟 / 秒列里被
+//     禁用的选项从列中移除（而非置灰）；Steps 空缺仍保留，当前禁用值 / 全列禁
+//     用 / 键盘 / reveal / ARIA 策略见该选项 godoc。默认关＝旧的全量可见。
+//   - TimeInputUse12Hours()：启用 12 小时制——面板小时列显示 1–12 并多一列末尾
+//     AM/PM（上午 / 下午，文案取 Locale.TimeAM / TimePM）；字段切到本包自绘的
+//     12 小时分段输入（h:mm[:ss] AM/PM），tm 始终是 24 小时值，禁用回调小时参
+//     数仍是 0..23，Steps / ShowSecond / ShowNow / NeedConfirm / 隐藏选项全组合生
+//     效；详见该选项 godoc。默认关＝旧 24 小时面板与原生字段逐字节不变。
 //
 // 默认模式下数值每次真实变化（包括面板选择、键盘与「此刻」）触发 OnChange 一次；
 // NeedConfirm 下仅「确定」与「此刻」提交时触发。Disabled / InputReadOnly 时不提供
@@ -402,7 +536,16 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 	outer.Children(func() {
 		// TimeInput 的每个分段自带原生焦点 pill/ring（键盘 Tab 可见），
 		// 这里只接 outlined 边框的 hover/focus 过渡，不再叠加外框 2px halo。
-		pick := wrapPickerWidth(func() ui.Element { return ui.TimeInput(tm) }, opts, 56, false)
+		// 12 小时制必须同时改字段显示 / 输入；MyGo 原生 ui.TimeInput 的 12h 只跟
+		// 窗口 Region，不能按控件覆盖，所以开启 Use12Hours 时用本包自绘的 12h
+		// 分段字段。默认（不传）仍是原生 ui.TimeInput，逐字节不变。
+		buildField := func() ui.Element {
+			if cfg.timeUse12Hours {
+				return timeInput12Field(t, cfg, tm)
+			}
+			return ui.TimeInput(tm)
+		}
+		pick := wrapPickerWidth(buildField, opts, 56, false)
 		pick.Style(s.Width(s.Fill), s.Height(s.Fill))
 		if cfg.disabled || cfg.readonly {
 			return
@@ -433,12 +576,15 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 	showSecond := cfg.timeShowSecond
 	showNow := cfg.timeShowNow
 	needConfirm := cfg.timeNeedConfirm
+	use12 := cfg.timeUse12Hours
 	disabledHoursFn := cfg.timeDisabledHours
 	disabledMinutesFn := cfg.timeDisabledMinutes
 	disabledSecondsFn := cfg.timeDisabledSeconds
 	// 可见列里是否有生效的禁用回调：未开秒列时秒回调不参与，保持旧行为。
 	hasDisabledVisible := disabledHoursFn != nil || disabledMinutesFn != nil ||
 		(showSecond && disabledSecondsFn != nil)
+	// 隐藏只在禁用回调实际生效时启用；否则保持旧的全量可见路径（零变化）。
+	hideDisabled := cfg.timeHideDisabled && hasDisabledVisible
 	hourCands := timeInputCandidates(23, cfg.timeHourStep)
 	minuteCands := timeInputCandidates(59, cfg.timeMinuteStep)
 	var secondCands []int
@@ -450,6 +596,14 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 	if showSecond {
 		labels = append(labels, "SS")
 		cands = append(cands, secondCands)
+	}
+	// 12 小时制在末尾追加 AM/PM 列（上游 TimePanelBody 的 hour → minute →
+	// second → meridiem 顺序）。meridiemCol 是特殊列下标（值不是 0..59 的候选，
+	// 而是半天 0=AM / 1=PM）；columnCount 是渲染的列数。
+	meridiemCol := len(cands)
+	columnCount := len(cands)
+	if use12 {
+		columnCount++
 	}
 
 	// snapped 把当前 tm 的三列按候选向下对齐；未落候选的列取不大于当前值的
@@ -592,6 +746,73 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 		if disableRev != nil {
 			disableRev.Set(disableRev.Peek() + 1)
 		}
+	}
+
+	// 12 小时制的 AM / PM 文案（Locale 为空时回退 DefaultLocale，对齐 antd
+	// zh_CN 的「上午 / 下午」）。只在 use12 时被读取，24h 默认路径不改变任何
+	// 构建结果。
+	timeAM, timePM := loc().TimeAM, loc().TimePM
+	if timeAM == "" {
+		timeAM = DefaultLocale().TimeAM
+	}
+	if timePM == "" {
+		timePM = DefaultLocale().TimePM
+	}
+	// halfOf 把 24 小时值映射到半天：0=AM（0..11）、1=PM（12..23）。
+	halfOf := func(h int) int {
+		if h >= 12 {
+			return 1
+		}
+		return 0
+	}
+	// visibleValues 返回某值列（小时 / 分 / 秒）当前应渲染的候选：12 小时制的
+	// 小时列只留当前草稿半天；hideDisabled 时再移除禁用集合里的值（Steps 空缺
+	// 本来就不在候选里，保持缺席）。ds 仅在 hideDisabled 时被读取。
+	visibleValues := func(col int, d [3]int, ds timeInputDisabledSets) []int {
+		src := cands[col]
+		out := make([]int, 0, len(src))
+		for _, v := range src {
+			if use12 && col == 0 && halfOf(v) != halfOf(d[0]) {
+				continue
+			}
+			if hideDisabled && ds[col][v] {
+				continue
+			}
+			out = append(out, v)
+		}
+		return out
+	}
+	// meridiemEnabled 判断某半天在小时候选里是否还有可用项（上游
+	// `rowHourUnits.every(h => h.disabled || !isAM(h.value))` 的反面）。无禁用
+	// 回调时恒为 true。只在 use12 且渲染 / 交互 AM/PM 时调用。
+	meridiemEnabled := func(half int) bool {
+		if !hasDisabledVisible {
+			return true
+		}
+		ds := disabled.Get()
+		for _, h := range hourCands {
+			if halfOf(h) == half && !ds[0][h] {
+				return true
+			}
+		}
+		return false
+	}
+	// meridiemDisabledMap 供键盘 ↑↓ / Home/End 跳过被整半天禁用的 AM/PM。
+	meridiemDisabledMap := func() map[int]bool {
+		if !hasDisabledVisible {
+			return nil
+		}
+		m := make(map[int]bool, 2)
+		if !meridiemEnabled(0) {
+			m[0] = true
+		}
+		if !meridiemEnabled(1) {
+			m[1] = true
+		}
+		if len(m) == 0 {
+			return nil
+		}
+		return m
 	}
 
 	// normalize 在点击 / 键盘 / 此刻后按 findValidateTime 规则把三列向下对齐到
@@ -761,32 +982,53 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 		// antd TimePicker 面板走 slide-up/slide-down（200ms，入场 EaseOutQuint /
 		// 退场 EaseInQuint），不是 zoom-big（date-picker/style/index.js:445）。
 		internal.PopupPanelSlide(t, panel)
-		// 面板内容：默认两列（小时 / 分钟），ShowSecond 加第三列秒。每列是可
-		// 聚焦的 listbox，选项为 RoleOption + 选中态；选项本身不占 Tab 位（键盘
-		// 在列内用 ↑↓ 调整）。多一列宽 15 + 列间距 1 = 16 主题单位，默认 38 不变。
+		// 面板内容：默认两列（小时 / 分钟），ShowSecond 加第三列秒，Use12Hours
+		// 在末尾再加一列 AM/PM。每列是可聚焦的 listbox，选项为 RoleOption + 选中
+		// 态；选项本身不占 Tab 位（键盘在列内用 ↑↓ 调整）。多一列宽 15 + 列间距
+		// 1 = 16 主题单位，默认 38 不变。
 		panelWidth := float32(38)
 		if showSecond {
 			panelWidth += 16
 		}
-		// syncActive 在列构建前声明（点击回调引用），构建完成后赋值。
+		if use12 {
+			panelWidth += 16
+		}
+		// syncActive / reveal 在列构建前声明为变量，在 buildRow 之前赋值：隐藏
+		// 选项 / 12 小时制的小时列会在 ui.Dynamic 中按草稿重新生成候选，动态回调
+		// 需要能调用它们（此时 boxes 可能只建好前几列，函数内自行跳过未建列）。
 		var syncActive func()
-		// reveal 同样在列构建前声明（点击 / 键盘回调引用），构建完成后赋值。
 		var reveal func()
 		// okBtn 供 NeedConfirm 的末列 Enter 聚焦「确定」；页脚构建时赋值。
 		var okBtn ui.Element
-		// buildColumn 按候选值建一列；col=0 时、1 分、2 秒。
+		var boxes []ui.Element
+		var opts [][]ui.Element
+		var optVals [][]int
+		// buildColumn 按候选值建一列；col=0 时、1 分、2 秒。use12 的小时列标签
+		// 是 h%12（0→12，两位补零），值仍是 24 小时值；隐藏选项 / use12 的小时
+		// 列用 ui.Dynamic 随草稿重建选项（只重建列表内的 option，listbox 本身保
+		// 持稳定以保留焦点），每次重建后更新 opts[col] / optVals[col] 并同步
+		// ActiveDescendant。默认（无隐藏、非 12h）仍是静态全量列表，与旧版一致。
 		buildColumn := func(label string, values []int, col int) (ui.Element, []ui.Element) {
-			var opts []ui.Element
+			var curOpts []ui.Element
 			scroll := ui.ScrollView().Style(
 				s.Width(t.Space(15)),
 				s.MaxHeight(t.Space(40)),
 				s.Shrink(1),
 			).Role(ui.RoleListBox).Label(label).Focusable()
-			scroll.Children(func() {
+			buildItems := func(vals []int) {
+				curOpts = make([]ui.Element, 0, len(vals))
 				list := ui.Column().Style(s.Width(s.Fill), s.Gap(0))
 				list.Children(func() {
-					for _, value := range values {
+					for _, value := range vals {
 						val := value
+						shown := val
+						if use12 && col == 0 {
+							shown = val % 12
+							if shown == 0 {
+								shown = 12
+							}
+						}
+						optionName := fmt.Sprintf("%02d", shown)
 						item := ui.Box().Style(
 							s.Width(s.Fill),
 							s.Height(internal.ControlHeight(t, cfg.size)),
@@ -808,7 +1050,7 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 								return s.Of(s.Hover(s.Background(t.SurfaceHover)))
 							}),
 							ui.Animate(&ui.Transition{Animation: pickerCellColorMotion, Colors: true}),
-						).Role(ui.RoleOption).Label(fmt.Sprintf("%02d", val)).AccessSelected(func() bool {
+						).Role(ui.RoleOption).Label(optionName).AccessSelected(func() bool {
 							return draftDisplay()[col] == val
 						})
 						if hasDisabledVisible {
@@ -817,7 +1059,7 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 							})
 						}
 						item.Children(func() {
-							text := ui.Text(fmt.Sprintf("%02d", val))
+							text := ui.Text(optionName)
 							if hasDisabledVisible {
 								text.Style(
 									s.TextColor(func() s.Color {
@@ -875,26 +1117,229 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 								syncActive()
 								return
 							}
-							// 无秒列时点分钟即提交关闭（旧行为）；有秒列时点小时 /
-							// 分钟保持打开，点秒提交关闭。每次改值都同步其它列候选。
-							setTime(nd[0], nd[1], nd[2], showSecond, col == len(cands)-1)
+							// 末列（24h 为分钟或秒；12h 为 AM/PM）点击提交并关闭；
+							// 其余列保持打开。每次改值都同步其它列候选。
+							setTime(nd[0], nd[1], nd[2], showSecond, col == columnCount-1)
 							syncActive()
+							// 默认 24h（无隐藏、非 12h）点击后不主动滚列，保持旧滚动
+							// 位置与旧测试；隐藏过滤 / 12h 小时列的可见列表随草稿变
+							// 化，重建后需要把新活动项滚入视野。
+							if hideDisabled || use12 {
+								reveal()
+							}
 						})
-						opts = append(opts, item)
+						curOpts = append(curOpts, item)
+					}
+				})
+				opts[col] = curOpts
+				optVals[col] = append(optVals[col][:0], vals...)
+			}
+			dynamic := hideDisabled || (use12 && col == 0)
+			scroll.Children(func() {
+				if dynamic {
+					ui.Dynamic(func() {
+						d := draftDisplay()
+						var ds timeInputDisabledSets
+						if hideDisabled {
+							ds = disabled.Get()
+						}
+						buildItems(visibleValues(col, d, ds))
+						syncActive()
+					})
+					return
+				}
+				buildItems(values)
+			})
+			return scroll, curOpts
+		}
+		// buildMeridiemColumn 建 12 小时制末尾的 AM/PM 列（上游最后一列）：两个
+		// 选项的值是半天 0/1，文案取 Locale.TimeAM / TimePM；选中按当前草稿小时
+		// 的半天，禁用按"该半天没有任何可用小时候选"（上游 meridiemUnits）；
+		// hideDisabledOptions 不隐藏 AM/PM（两只仍渲染，禁用者置灰）。
+		buildMeridiemColumn := func() (ui.Element, []ui.Element) {
+			var curOpts []ui.Element
+			scroll := ui.ScrollView().Style(
+				s.Width(t.Space(15)),
+				s.MaxHeight(t.Space(40)),
+				s.Shrink(1),
+			).Role(ui.RoleListBox).Label("AM/PM").Focusable()
+			scroll.Children(func() {
+				list := ui.Column().Style(s.Width(s.Fill), s.Gap(0))
+				list.Children(func() {
+					for half := 0; half < 2; half++ {
+						halfVal := half
+						name := timeAM
+						if halfVal == 1 {
+							name = timePM
+						}
+						item := ui.Box().Style(
+							s.Width(s.Fill),
+							s.Height(internal.ControlHeight(t, cfg.size)),
+							s.Padding(0, t.Space(2)),
+							s.Radius(internal.ControlRadius(t, cfg.size)),
+							s.Align(s.Center),
+							s.Justify(s.Center),
+							s.Dynamic(func() s.Attr {
+								d := draftDisplay()
+								if halfOf(d[0]) == halfVal {
+									return s.Of(s.Background(SelectionBg(t)))
+								}
+								if hasDisabledVisible && !meridiemEnabled(halfVal) {
+									return s.Of(s.Background(s.Transparent))
+								}
+								return s.Of(s.Hover(s.Background(t.SurfaceHover)))
+							}),
+							ui.Animate(&ui.Transition{Animation: pickerCellColorMotion, Colors: true}),
+						).Role(ui.RoleOption).Label(name).AccessSelected(func() bool {
+							return halfOf(draftDisplay()[0]) == halfVal
+						})
+						if hasDisabledVisible {
+							item.AccessDisabled(func() bool {
+								return !meridiemEnabled(halfVal)
+							})
+						}
+						item.Children(func() {
+							text := ui.Text(name)
+							if hasDisabledVisible {
+								text.Style(
+									s.TextColor(func() s.Color {
+										if !meridiemEnabled(halfVal) {
+											return internal.TextDisabled(t)
+										}
+										return t.Text
+									}),
+									s.FontSize(internal.ControlFont(t, cfg.size)),
+									s.SingleLine(true),
+								)
+							} else {
+								text.Style(
+									s.TextColor(t.Text),
+									s.FontSize(internal.ControlFont(t, cfg.size)),
+									s.SingleLine(true),
+								)
+							}
+						})
+						item.OnClick(func() {
+							bumpDisabled()
+							cur := draftPeek()
+							if hasDisabledVisible && !meridiemEnabled(halfVal) {
+								return
+							}
+							nd := cur
+							nd[0] = nd[0]%12 + halfVal*12
+							valid := true
+							if hasDisabledVisible {
+								nd, valid = normalize(nd)
+							}
+							if needConfirm {
+								draft.Set(nd)
+								syncActive()
+								reveal()
+								return
+							}
+							if !valid {
+								syncActive()
+								return
+							}
+							// AM/PM 是 12 小时制的最后一列：非 NeedConfirm 下点击提交
+							// 并关闭（同旧的末列规则）；同半天点击不改值也关闭。
+							setTime(nd[0], nd[1], nd[2], showSecond, true)
+							syncActive()
+							reveal()
+						})
+						curOpts = append(curOpts, item)
 					}
 				})
 			})
-			return scroll, opts
+			opts[meridiemCol] = curOpts
+			optVals[meridiemCol] = []int{0, 1}
+			return scroll, curOpts
 		}
-		var boxes []ui.Element
-		var opts [][]ui.Element
+		opts = make([][]ui.Element, columnCount)
+		optVals = make([][]int, columnCount)
+		// syncActive 让各列 listbox 的 ActiveDescendant 指向可见列表里当前草稿
+		// （对齐后）候选所在位置：隐藏 / 12h 下用过滤后的可见候选列表；当前草稿
+		// 值不在可见列表（落在被隐藏的禁用时段）时指向"不大于它的最大可见候选"
+		// （没有则第一个），该列没有选中行；空列不设置（无目标可指）。默认路径
+		// 可见列表就是全部候选，结果与旧版一致。
+		syncActive = func() {
+			d := draftPeek()
+			var ds timeInputDisabledSets
+			if hideDisabled {
+				ds = disabled.Get()
+			}
+			for col := range boxes {
+				if col >= len(opts) || col >= len(optVals) {
+					continue
+				}
+				if col == meridiemCol {
+					idx := halfOf(d[0])
+					if idx < len(opts[col]) && idx < len(optVals[col]) && optVals[col][idx] == idx {
+						boxes[col].ActiveDescendant(opts[col][idx])
+					}
+					continue
+				}
+				vis := visibleValues(col, d, ds)
+				if len(vis) == 0 {
+					continue
+				}
+				idx := timeInputFloorIndex(vis, d[col])
+				if idx < 0 || idx >= len(opts[col]) || idx >= len(optVals[col]) || optVals[col][idx] != vis[idx] {
+					continue
+				}
+				boxes[col].ActiveDescendant(opts[col][idx])
+			}
+		}
+		// reveal 让各列可见列表的当前候选滚到列中可见处（面板打开时即定位；
+		// 键盘改值后跟随，只滚列不带动外层页面）。隐藏 / 12h 下按过滤后的候选
+		// 数与下标计算；空列滚回 0，不滚动不 panic。
+		reveal = func() {
+			d := draftPeek()
+			var ds timeInputDisabledSets
+			if hideDisabled {
+				ds = disabled.Get()
+			}
+			rowH := internal.ControlHeight(t, cfg.size)
+			viewH := t.Space(40)
+			scrollTo := func(box ui.Element, idx, count int) {
+				if count <= 0 {
+					box.ScrollTo(0, 0)
+					return
+				}
+				off := float32(idx)*rowH - (viewH-rowH)/2
+				if maxOff := float32(count)*rowH - viewH; off > maxOff {
+					off = maxOff
+				}
+				if off < 0 {
+					off = 0
+				}
+				box.ScrollTo(0, off)
+			}
+			for col := range boxes {
+				if col == meridiemCol {
+					scrollTo(boxes[col], halfOf(d[0]), 2)
+					continue
+				}
+				vis := visibleValues(col, d, ds)
+				if len(vis) == 0 {
+					boxes[col].ScrollTo(0, 0)
+					continue
+				}
+				idx := timeInputFloorIndex(vis, d[col])
+				scrollTo(boxes[col], idx, len(vis))
+			}
+		}
 		buildRow := func() {
 			row := ui.Row().Style(s.Gap(t.Space(1)), s.Align(s.Start))
 			row.Children(func() {
-				for col := range cands {
-					b, o := buildColumn(labels[col], cands[col], col)
+				for col := 0; col < columnCount; col++ {
+					var b ui.Element
+					if col == meridiemCol {
+						b, _ = buildMeridiemColumn()
+					} else {
+						b, _ = buildColumn(labels[col], cands[col], col)
+					}
 					boxes = append(boxes, b)
-					opts = append(opts, o)
 				}
 			})
 		}
@@ -999,43 +1444,15 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 			body := ui.Column().Style(s.Width(t.Space(panelWidth)), s.Padding(t.Space(2)), s.Gap(t.Space(1)))
 			body.Children(buildRow)
 		}
-		// ActiveDescendant 始终指向各列当前候选（NeedConfirm 下为草稿列，其余
-		// 为当前 tm 向下对齐的候选，供读屏在列表内定位）。
-		syncActive = func() {
-			d := draftPeek()
-			for col := range boxes {
-				idx := timeInputFloorIndex(cands[col], d[col])
-				boxes[col].ActiveDescendant(opts[col][idx])
-			}
-		}
-		// reveal 让各列当前候选滚到列中可见处（面板打开时即定位到当前时间；键盘
-		// 改值后跟随，只滚列不带动外层页面）。按动态候选数与行高算偏移，不依赖
-		// 首帧尚未布局完成的元素几何。
-		reveal = func() {
-			d := draftPeek()
-			rowH := internal.ControlHeight(t, cfg.size)
-			viewH := t.Space(40)
-			scrollTo := func(box ui.Element, idx, count int) {
-				off := float32(idx)*rowH - (viewH-rowH)/2
-				if maxOff := float32(count)*rowH - viewH; off > maxOff {
-					off = maxOff
-				}
-				if off < 0 {
-					off = 0
-				}
-				box.ScrollTo(0, off)
-			}
-			for col := range boxes {
-				idx := timeInputFloorIndex(cands[col], d[col])
-				scrollTo(boxes[col], idx, len(cands[col]))
-			}
-		}
 		// 各列共用同一套按键规则：↑↓ 在可用候选间循环并跳过禁用项（无禁用回调
 		// 时即旧的全候选循环），保持打开；←→ 在相邻列间移动（首列 ← / 末列 →
 		// 不动）；Home/End 在配置了禁用时段或 NeedConfirm 模式下跳到第一个 / 最后
-		// 一个可用候选（默认不传新选项时保持旧键盘行为，不处理这两个键）；Enter 在非末列移到下一列，
-		// 末列在旧模式关闭、NeedConfirm 下改为聚焦「确定」（不关闭、不提交）；
-		// 任一列 Esc 关闭，NeedConfirm 下丢弃草稿。按键只在本列 listbox 聚焦时到达。
+		// 一个可用候选（默认不传新选项时保持旧键盘行为，不处理这两个键；12 小时
+		// 制下额外启用——小时列限于当前半天，AM/PM 列取首个 / 末个可用半天）；
+		// Enter 在非末列移到下一列，末列在旧模式关闭、NeedConfirm 下改为聚焦「确
+		// 定」（不关闭、不提交）；任一列 Esc 关闭，NeedConfirm 下丢弃草稿。按键只
+		// 在本列 listbox 聚焦时到达。12h 下 ↑↓ 在小时列只于当前半天候选内循环，
+		// 跨半天用末尾的 AM/PM 列（同上游小时列只含当前半天候选）。
 		keyFn := func(col int) func(ui.KeyEvent) bool {
 			return func(k ui.KeyEvent) bool {
 				if k.Mods != 0 {
@@ -1050,6 +1467,76 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 					syncActive()
 					reveal()
 				}
+				if col == meridiemCol {
+					// AM/PM 列：↑↓ 在可用半天间循环（两个半天都可用时即切换），
+					// Home/End 取首个 / 末个可用半天；目标半天无可用小时则跳过。
+					switch k.Key {
+					case ui.KeyUp, ui.KeyDown:
+						bumpDisabled()
+						d := draftPeek()
+						dir := -1
+						if k.Key == ui.KeyDown {
+							dir = 1
+						}
+						next, ok := timeInputNextEnabled([]int{0, 1}, meridiemDisabledMap(), halfOf(d[0]), dir)
+						if !ok || next == halfOf(d[0]) {
+							return true
+						}
+						nd := d
+						nd[0] = nd[0]%12 + next*12
+						valid := true
+						if hasDisabledVisible {
+							nd, valid = normalize(nd)
+						}
+						applyDraft(nd, valid)
+						return true
+					case ui.KeyHome, ui.KeyEnd:
+						bumpDisabled()
+						d := draftPeek()
+						next, ok := timeInputEdgeEnabled([]int{0, 1}, meridiemDisabledMap(), k.Key == ui.KeyEnd)
+						if !ok || next == halfOf(d[0]) {
+							return true
+						}
+						nd := d
+						nd[0] = nd[0]%12 + next*12
+						valid := true
+						if hasDisabledVisible {
+							nd, valid = normalize(nd)
+						}
+						applyDraft(nd, valid)
+						return true
+					case ui.KeyLeft:
+						if col > 0 {
+							boxes[col-1].Focus(ui.FocusOptions{PreventScroll: true})
+						}
+						return true
+					case ui.KeyRight:
+						return true
+					case ui.KeyEnter:
+						if needConfirm {
+							okBtn.Focus(ui.FocusOptions{PreventScroll: true})
+						} else {
+							open.Set(false)
+						}
+						return true
+					case ui.KeyEscape:
+						if needConfirm {
+							resetDraft()
+						}
+						open.Set(false)
+						return true
+					}
+					return false
+				}
+				// 当前列的可见候选（12h 小时列只含当前半天；隐藏时排除禁用项），
+				// 导航在这个列表上按启用项跳过；与 24h 默认全候选行为一致。
+				nav := func(d [3]int) []int {
+					var ds timeInputDisabledSets
+					if hideDisabled {
+						ds = disabled.Get()
+					}
+					return visibleValues(col, d, ds)
+				}
 				switch k.Key {
 				case ui.KeyUp, ui.KeyDown:
 					bumpDisabled()
@@ -1062,7 +1549,7 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 					if hasDisabledVisible {
 						dis = disabledColMap(col, d)
 					}
-					next, ok := timeInputNextEnabled(cands[col], dis, d[col], dir)
+					next, ok := timeInputNextEnabled(nav(d), dis, d[col], dir)
 					if !ok {
 						return true
 					}
@@ -1075,12 +1562,12 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 					applyDraft(nd, valid)
 					return true
 				case ui.KeyHome, ui.KeyEnd:
-					if !hasDisabledVisible && !needConfirm {
+					if !hasDisabledVisible && !needConfirm && !use12 {
 						return false
 					}
 					bumpDisabled()
 					d := draftPeek()
-					next, ok := timeInputEdgeEnabled(cands[col], disabledColMap(col, d), k.Key == ui.KeyEnd)
+					next, ok := timeInputEdgeEnabled(nav(d), disabledColMap(col, d), k.Key == ui.KeyEnd)
 					if !ok {
 						return true
 					}
@@ -1143,6 +1630,339 @@ func TimeInput(tm *ui.Signal[time.Time], opts ...ControlOption) ui.Element {
 		})
 	})
 	return outer
+}
+
+// timeInput12Field 建 TimeInput 12 小时制（TimeInputUse12Hours）的字段：本包
+// 自绘的分段输入（MyGo 原生 ui.TimeInput 的 12 小时制只跟随窗口级
+// Context.Region，不能按控件开关）。显示 `h:mm` / 开启 ShowSecond 时
+// `h:mm:ss`，后接空格与 Locale.TimeAM / TimePM（h 为 1..12、不补零，0→12、
+// 12→12、23→11；分 / 秒两位补零）。各段 Focusable + RoleStepper：点击或 Tab
+// 聚焦后可键入数字、↑↓ 步进、←→ 换段；小时 ↑↓ 只在当前半天内 12→1…11 循环
+// （跨半天用 AM/PM 段：点击、↑↓ 或键入 A / P 切换），分钟 / 秒 ↑↓ 按 60 循
+// 环；键入两位（小时首位 >=2 时一位）会自动移到下一段。读屏朗读名沿用原生字
+// 段的英文词（hours / minutes / seconds / AM/PM），加控件标签前缀与当前显示
+// 值（如 "开始时间 hours 3 下午"）。字段始终读写 tm 的 24 小时值：非零值保留
+// 日期、location、未展示的秒与纳秒；零值首次编辑以当天日期承载（同面板旧规
+// 则）；字段编辑不套用 Steps、不检查禁用回调（禁用只约束面板）；每次真实变化
+// 写 tm 并 SetChanged 触发一次 OnChange（NeedConfirm 只约束面板）。Disabled /
+// InputReadOnly 时不可编辑。默认 24 小时制不经此函数（仍为原生 ui.TimeInput）。
+func timeInput12Field(t *ui.Theme, cfg *controlConfig, tm *ui.Signal[time.Time]) ui.Element {
+	c := ui.Current()
+	showSecond := cfg.timeShowSecond
+	amLabel, pmLabel := loc().TimeAM, loc().TimePM
+	if amLabel == "" {
+		amLabel = DefaultLocale().TimeAM
+	}
+	if pmLabel == "" {
+		pmLabel = DefaultLocale().TimePM
+	}
+	period := func(h int) string {
+		if h < 12 {
+			return amLabel
+		}
+		return pmLabel
+	}
+	// 段 kind：0 小时、1 分钟、2 秒、3 AM/PM。视觉顺序固定为 时 → 分 → [秒 →]
+	// 上午/下午（对齐 antd zh_CN 12 小时制 h:mm[:ss] a 的排列）。
+	order := []int{0, 1}
+	if showSecond {
+		order = append(order, 2)
+	}
+	order = append(order, 3)
+	var segs [4]ui.Element
+	var typed [4]string
+	var typedAt [4]time.Time
+	// 12 小时字段的时钟按钮占右端 28 + 4px；保留右侧内边距避免分段文字与时钟
+	// 图标重叠（禁用 / 只读时没有时钟，退回对称的 8px）。
+	padRight := float32(2)
+	if !cfg.disabled && !cfg.readonly {
+		padRight = 8
+	}
+	row := ui.Row().Style(
+		s.Direction(s.Horizontal),
+		s.Align(s.Center),
+		s.Padding(t.Space(1.5), t.Space(padRight), t.Space(1.5), t.Space(2)),
+		s.MinHeight(t.Space(7)),
+		s.NoShrink(true),
+	).Role(ui.RoleGroup)
+	root := row
+	// write 把 24 小时值写回 tm：非零值保留日期与 location；零值以当天日期承载
+	// （纳秒 0）。writeSecond=false 时保留当前秒与纳秒（ShowSecond 关闭的分段
+	// 编辑旧规则）；true 时写回所选秒并保留纳秒。真实变化才写并触发 OnChange。
+	write := func(h, m, sec int, writeSecond bool) {
+		if cfg.disabled || cfg.readonly {
+			return
+		}
+		cur := tm.Peek()
+		secVal, nsec := cur.Second(), cur.Nanosecond()
+		if cur.IsZero() {
+			secVal, nsec = 0, 0
+		}
+		if writeSecond {
+			secVal = sec
+		}
+		base := cur
+		if base.IsZero() {
+			base = time.Now()
+		}
+		next := time.Date(base.Year(), base.Month(), base.Day(), h, m, secVal, nsec, base.Location())
+		if next.Equal(cur) {
+			return
+		}
+		tm.Set(next)
+		root.SetChanged()
+	}
+	posOf := func(kind int) int {
+		for i, k := range order {
+			if k == kind {
+				return i
+			}
+		}
+		return -1
+	}
+	focusKind := func(kind int) {
+		if e := segs[kind]; e.ID() != 0 {
+			e.Focus(ui.FocusOptions{PreventScroll: true})
+		}
+	}
+	// segLabel 构造当前段的朗读名：控件标签（AriaLabel / FormItem）优先前缀，
+	// 后接原生字段的英文段名与当前显示值（读屏可听到实际时间与 AM/PM）。
+	segBase := func(kind int) string {
+		cur := tm.Get()
+		switch kind {
+		case 0:
+			h := cur.Hour() % 12
+			if h == 0 {
+				h = 12
+			}
+			return fmt.Sprintf("hours %d %s", h, period(cur.Hour()))
+		case 1:
+			return fmt.Sprintf("minutes %02d", cur.Minute())
+		case 2:
+			return fmt.Sprintf("seconds %02d", cur.Second())
+		default:
+			return "AM/PM " + period(cur.Hour())
+		}
+	}
+	segLabel := func(kind int) func() string {
+		return func() string {
+			name := segBase(kind)
+			if cfg.label != "" {
+				return cfg.label + " " + name
+			}
+			return name
+		}
+	}
+	// segKey 为小时 / 分 / 秒 / AM-PM 段的键盘处理（镜像原生 ui.TimeInput 的
+	// 核心规则，额外支持 60 循环的秒段与 AM/PM 的 A/P / 点击切换）。
+	segKey := func(kind int) func(ui.KeyEvent) bool {
+		return func(ev ui.KeyEvent) bool {
+			if cfg.disabled {
+				return false
+			}
+			if ev.Mods&^ui.Shift != 0 {
+				return false
+			}
+			cur := tm.Peek()
+			h, m, sec := cur.Hour(), cur.Minute(), cur.Second()
+			switch ev.Key {
+			case ui.KeyLeft:
+				if p := posOf(kind); p > 0 {
+					focusKind(order[p-1])
+				}
+				return true
+			case ui.KeyRight:
+				if p := posOf(kind); p >= 0 && p+1 < len(order) {
+					focusKind(order[p+1])
+				}
+				return true
+			}
+			if kind == 3 {
+				switch ev.Key {
+				case ui.KeyUp, ui.KeyDown:
+					if cfg.readonly {
+						return true
+					}
+					nh := h + 12
+					if h >= 12 {
+						nh = h - 12
+					}
+					write(nh, m, sec, false)
+					return true
+				case ui.KeyA:
+					if cfg.readonly {
+						return true
+					}
+					write(h%12, m, sec, false)
+					return true
+				case ui.KeyP:
+					if cfg.readonly {
+						return true
+					}
+					write(h%12+12, m, sec, false)
+					return true
+				}
+				return false
+			}
+			step := 0
+			switch ev.Key {
+			case ui.KeyUp:
+				step = 1
+			case ui.KeyDown:
+				step = -1
+			}
+			digit := -1
+			if ev.Key >= ui.Key0 && ev.Key <= ui.Key9 {
+				digit = int(ev.Key - ui.Key0)
+			}
+			if step == 0 && digit < 0 {
+				return false
+			}
+			if cfg.readonly {
+				return true
+			}
+			now := c.Now()
+			if now.Sub(typedAt[kind]) > time.Second {
+				typed[kind] = ""
+			}
+			typedAt[kind] = now
+			if step != 0 {
+				typed[kind] = ""
+				switch kind {
+				case 0:
+					// 12 小时制的小时只在本半天内循环（11 AM ↑ → 12 AM，同原生
+					// 与上游只含当前半天候选的小时列）。
+					half := h / 12 * 12
+					write(half+(h%12+step+12)%12, m, sec, false)
+				case 1:
+					write(h, (m+step+60)%60, sec, false)
+				default:
+					write(h, m, (sec+step+60)%60, true)
+				}
+				return true
+			}
+			// 数字输入：首位可等待第二位；超过段上限（时 13、分 / 秒 60）重置为
+			// 单个数字；小时的 0 等第二位（"01" → 1，"00" 不改并换段）。
+			top := 60
+			if kind == 0 {
+				top = 13
+			}
+			d := string(rune('0' + digit))
+			nextTyped := typed[kind] + d
+			n, err := strconv.Atoi(nextTyped)
+			if err != nil || len(nextTyped) > 2 || n >= top {
+				nextTyped = d
+				n = digit
+			}
+			typed[kind] = nextTyped
+			switch kind {
+			case 0:
+				if n != 0 {
+					half := h / 12 * 12
+					write(half+n%12, m, sec, false)
+				}
+			case 1:
+				write(h, n, sec, false)
+			default:
+				write(h, m, n, true)
+			}
+			// 自动换段：小时两位（或首位 >=2）→ 分钟；分钟两位且开启秒列 → 秒；
+			// 秒两位 → AM/PM。未开秒列的分钟不自动跳 AM/PM（同原生小时→分钟的
+			// 行为，留给用户继续改或按 →）。
+			var advance bool
+			switch kind {
+			case 0:
+				advance = len(nextTyped) == 2 || n*10 >= top
+				if advance {
+					typed[0] = ""
+				}
+			case 1:
+				advance = showSecond && len(nextTyped) == 2
+				if advance {
+					typed[1] = ""
+				}
+			default:
+				advance = len(nextTyped) == 2
+				if advance {
+					typed[2] = ""
+				}
+			}
+			if advance {
+				switch kind {
+				case 0:
+					focusKind(1)
+				case 1:
+					focusKind(2)
+				default:
+					focusKind(3)
+				}
+			}
+			return true
+		}
+	}
+	row.Children(func() {
+		for i, kind := range order {
+			if i > 0 {
+				if kind == 3 {
+					ui.Box().Style(s.Width(t.Space(1)))
+				} else {
+					ui.Text(":").Style(s.TextColor(t.TextMuted), s.Padding(0, t.Space(0.25)))
+				}
+			}
+			seg := ui.Box().Style(
+				s.Padding(0, t.Space(0.5)),
+				s.Radius(t.Radius),
+				s.Focused(s.Background(t.Accent), s.TextColor(t.AccentText)),
+			).Role(ui.RoleStepper).Label(segLabel(kind)).Focusable()
+			if kind != 3 {
+				seg.Step(1)
+			}
+			seg.Children(func() {
+				ui.Text(func() string {
+					cur := tm.Get()
+					switch kind {
+					case 0:
+						h := cur.Hour() % 12
+						if h == 0 {
+							h = 12
+						}
+						return fmt.Sprintf("%d", h)
+					case 1:
+						return fmt.Sprintf("%02d", cur.Minute())
+					case 2:
+						return fmt.Sprintf("%02d", cur.Second())
+					default:
+						return period(cur.Hour())
+					}
+				})
+			})
+			seg.OnFocus(func(in bool) {
+				if in {
+					typed[kind] = ""
+					typedAt[kind] = time.Time{}
+				}
+			})
+			seg.OnKey(segKey(kind))
+			if kind == 3 {
+				// 点击 AM/PM 切换半天（原生触屏点按的语义，桌面鼠标同样可点；↑↓ /
+				// A / P 也可切换）。点击已聚焦的段仍会切换——它是开关不是输入槽。
+				seg.OnClick(func() {
+					if cfg.disabled || cfg.readonly {
+						return
+					}
+					cur := tm.Peek()
+					h := cur.Hour()
+					nh := h + 12
+					if h >= 12 {
+						nh = h - 12
+					}
+					write(nh, cur.Minute(), cur.Second(), false)
+				})
+			}
+			segs[kind] = seg
+		}
+	})
+	return row
 }
 
 // timePickerTriggerLabel 时钟按钮的可访问名：显式标签（AriaLabel / FormItem

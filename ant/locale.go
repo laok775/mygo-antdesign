@@ -37,6 +37,14 @@ type Locale struct {
 	// TimeNow TimeInput 时间面板页脚「此刻」按钮文案（antd TimePicker
 	// locale.now）。留空时控件回退到 DefaultLocale().TimeNow（「此刻」）。
 	TimeNow string
+	// TimeAM / TimePM TimeInput 12 小时制（TimeInputUse12Hours）的上午 / 下午
+	// 文案：同时用于面板末尾的 AM/PM 列与字段的分段显示。默认取 antd zh_CN
+	// 12 小时制 AM/PM 列的「上午 / 下午」：rc-picker 的 meridiemUnits 以 9 点 /
+	// 15 点生成标签，dayjs zh-cn 对其返回「上午 / 下午」（对应 cellMeridiemFormat
+	// "A"）；本地字段复用同一对文案，不细分 dayjs zh-cn 在其它小时可能给出的
+	// 凌晨 / 早上 / 中午 / 晚上（Locale 只有两个字段）。留空时控件回退到
+	// DefaultLocale().TimeAM / TimePM。只影响 12 小时制，24 小时制不显示。
+	TimeAM, TimePM string
 	// Search 搜索按钮与搜索框占位（antd Search / Transfer 搜索）。
 	Search string
 	// FindPrevious / FindNext 查找栏（FindBar）上一个 / 下一个匹配的按钮
@@ -152,6 +160,8 @@ func DefaultLocale() Locale {
 		PasswordHide:                "隐藏密码",
 		SelectPlaceholder:           "请选择",
 		TimeNow:                     "此刻",
+		TimeAM:                      "上午",
+		TimePM:                      "下午",
 		Search:                      "搜索",
 		FindPrevious:                "上一个",
 		FindNext:                    "下一个",
