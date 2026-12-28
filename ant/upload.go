@@ -316,6 +316,10 @@ func Upload(files *ui.Signal[[]UploadFile], opts ...UploadOption) ui.Element {
 						// Hovered()。
 						// 状态行固定预留一行高度，hover 只改透明度，不再造成内容上移。
 						hovered := ui.NewSignal(false)
+						// 卡片本体键盘聚焦：与悬停、操作按钮聚焦并列，任一为真时底部
+						// 操作行显现；只给有新增操作入口的卡片挂 OnFocus，旧卡片/禁用
+						// 卡片不接，保持原样。
+						cardFocus := ui.NewSignal(false)
 						// 新增的预览 / 下载 / 移除图标按钮的聚焦态：任一聚焦时整行操作
 						// 按钮显现（与列表行一致），保证键盘 Tab 到透明按钮时可见。
 						previewFocused := ui.NewSignal(false)
@@ -373,6 +377,12 @@ func Upload(files *ui.Signal[[]UploadFile], opts ...UploadOption) ui.Element {
 							})
 							if !hasNewActions {
 								cell.OnHover(func(in bool) { hovered.Set(in) })
+							}
+							if hasNewActions {
+								// 卡片本体 Tab / 点击聚焦时也显示底部操作行（godoc
+								// 「悬停 / 聚焦」）；失焦交给操作按钮的聚焦信号继续
+								// 维持显示，两者都不再聚焦时才恢复透明。
+								cell.OnFocus(func(in bool) { cardFocus.Set(in) })
 							}
 							cell.Children(func() {
 								ui.Dynamic(func() {
@@ -500,7 +510,7 @@ func Upload(files *ui.Signal[[]UploadFile], opts ...UploadOption) ui.Element {
 									return
 								}
 								actionOpacity := func() float32 {
-									if hovered.Get() || previewFocused.Get() || downloadFocused.Get() || removeFocused.Get() {
+									if hovered.Get() || cardFocus.Get() || previewFocused.Get() || downloadFocused.Get() || removeFocused.Get() {
 										return 1
 									}
 									return 0
