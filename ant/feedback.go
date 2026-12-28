@@ -77,13 +77,43 @@ func alertGlyph(typ Status, fg style.Color, size float32) {
 type AlertOption func(*alertConfig)
 
 type alertConfig struct {
-	typ         Status
-	typeSet     bool // 显式设置过 AlertType；banner 默认级别只在未设置时生效
-	description string
-	closable    bool
-	onClose     func()
-	showIcon    bool
-	banner      bool
+	typ          Status
+	typeSet      bool // 显式设置过 AlertType；banner 默认级别只在未设置时生效
+	description  string
+	closable     bool
+	onClose      func()
+	showIcon     bool
+	banner       bool
+	action       func()
+	iconSVG      string
+	iconContent  func()
+	closeIconSVG string
+	closeContent func()
+	variant      AlertVariantKind
+	onClick      func()
+	afterClose   func()
+}
+
+// AlertVariantKind 是 Alert 的样式变体（antd 6.4+ 的 variant）。
+type AlertVariantKind string
+
+const (
+	// AlertVariantOutlined 保留语义色 1px 描边（antd 6.7.2 的默认变体）。
+	AlertVariantOutlined AlertVariantKind = "outlined"
+	// AlertVariantFilled 隐藏边框（antd 6.7.2 alert/style/index.js 的
+	// `&-filled` 仅覆盖 borderColor: transparent；边框宽度仍占 1px，底色
+	// colorXxxBg、标题/描述文字、语义图标与关闭按钮颜色/交互均与 outlined
+	// 完全一致）。
+	AlertVariantFilled AlertVariantKind = "filled"
+)
+
+// alertVariantOf 把未设置/未知的变体归一到 outlined，与 antd useVariant 的
+// defaultVariant 一致，也保持旧 Alert 的画面。
+func alertVariantOf(v AlertVariantKind) AlertVariantKind {
+	if v == AlertVariantFilled {
+		return AlertVariantFilled
+	}
+	return AlertVariantOutlined
 }
 
 // AlertBanner 横幅样式（antd banner）：去圆角与描边（内边距与常规 Alert 一致，
@@ -111,6 +141,85 @@ func AlertClosable() AlertOption { return func(c *alertConfig) { c.closable = tr
 // AlertOnClose 点击关闭按钮时的回调（antd onClose；需同时 AlertClosable）。
 func AlertOnClose(fn func()) AlertOption { return func(c *alertConfig) { c.onClose = fn } }
 
+// AlertAction 在标题/描述右侧、关闭按钮左侧放置操作区（antd action，对应
+// `.ant-alert-actions`，margin-inline-start: marginXS 8px）。fn 内可以放
+// Button / Link / Text；直接放入多个子项时按 8px 间距排布，也可自行用
+// Row/Space 控制间距。与 antd 一致，操作区不在标题列内：长标题/长描述先
+// 换行收缩，操作区保持完整，不压住文字或关闭按钮；无 description 时与标题
+// 垂直居中，有 description 时与标题顶对齐。
+//
+// 点击操作区不会关闭 Alert，也不会触发 AlertOnClick；嵌套的 Button / Link
+// 只走自身回调（操作区容器会吸收落在空白处的点击）。交互操作请使用
+// Button / Link 等可聚焦、可被读屏命名的控件。未传时布局与旧 Alert 完全相同。
+func AlertAction(fn func()) AlertOption { return func(c *alertConfig) { c.action = fn } }
+
+// AlertIcon 自定义级别图标（antd icon）：svg 为内置图标常量的值或任意 SVG
+// 源码。它替换默认 alertGlyph，仍渲染在默认图标槽，尺寸与默认一致（常规
+// 跟随正文基准字号、带描述为 24 DIP），并沿用级别的语义色（成功绿 / 警告
+// 金 / 错误红 / 信息主色）；需要别的颜色请用 AlertIconContent 在节点里显式
+// 设置。空串或无法解析的 SVG 回退默认 alertGlyph（不会出现 “?” 占位）。
+// AlertShowIcon(false) 隐藏图标且不占位。与 AlertIconContent 同时出现时后传
+// 的生效。未传时逐像素保持旧 Alert 画面。
+func AlertIcon(svg string) AlertOption {
+	return func(c *alertConfig) { c.iconSVG, c.iconContent = svg, nil }
+}
+
+// AlertIconContent 函数式自定义图标（antd icon 可换任意 ReactNode）：内容
+// 渲染在默认图标槽中并继承级别的语义色（ant.Icon 默认跟随文字色），尺寸由
+// 调用方控制（槽位本身与默认图标同大小且不裁剪内容；ant.Icon 默认 16 DIP，
+// 常规槽位为主题基准字号、默认 14 DIP，带描述为 24 DIP，可用
+// ant.IconSizeDIP 对齐）；需要自定义颜色可在内容里用 ant.IconColor 或
+// TextColor 显式覆盖。与 AlertIcon 同时出现时后传的生效；nil 等同于未设置。
+// AlertShowIcon(false) 仍会隐藏图标且不占位。未传时保持旧画面。
+func AlertIconContent(fn func()) AlertOption {
+	return func(c *alertConfig) { c.iconSVG, c.iconContent = "", fn }
+}
+
+// AlertCloseIcon 自定义关闭图形（antd closeIcon）：svg 为空串或无法解析时
+// 回退默认 Close；只在 AlertClosable() 时生效。自定义后仍保留关闭按钮语义、
+// 读屏名（ant.CurrentLocale().Close）、可聚焦点击、悬停色过渡与点击后的
+// 300ms 退场 / AlertOnClose / AlertAfterClose；不会额外再画默认叉号。
+// 未传或 AlertClosable 未开时逐像素保持旧画面。
+func AlertCloseIcon(svg string) AlertOption {
+	return func(c *alertConfig) { c.closeIconSVG, c.closeContent = svg, nil }
+}
+
+// AlertCloseIconContent 函数式自定义关闭节点（antd closeIcon 的 ReactNode
+// 形态），与 AlertCloseIcon 的语义/回落/点击行为相同，并继承关闭按钮的
+// colorIcon 文字色（悬停过渡到 colorTextHeading）；内容自行决定矢量尺寸
+// （默认叉号是 12 DIP）。与 AlertCloseIcon 同时出现时后传的生效；nil 等同
+// 未设置。仅在 AlertClosable() 时生效。
+func AlertCloseIconContent(fn func()) AlertOption {
+	return func(c *alertConfig) { c.closeIconSVG, c.closeContent = "", fn }
+}
+
+// AlertVariant 设置 Alert 样式变体。未传、零值或未知值均按 AlertVariantOutlined
+// 处理（antd 6.7.2 的 defaultVariant 也是 outlined），因此未传时与旧 Alert
+// 逐像素一致；显式 AlertVariantOutlined 也得到同一画面。AlertVariantFilled
+// 与上游一致地只隐藏 1px 边框（borderColor transparent，边框仍占位，尺寸
+// 不变），底色仍是 colorXxxBg、文字/图标/关闭按钮颜色与交互都不变——上游
+// style/index.js 的 `&-filled` 只覆盖 borderColor。banner 优先于 variant：
+// antd 的 `.ant-alert-banner` 是 `border: 0 !important`，故横幅无论 outlined
+// 还是 filled 都无边框、无圆角。
+func AlertVariant(v AlertVariantKind) AlertOption {
+	return func(c *alertConfig) { c.variant = v }
+}
+
+// AlertOnClick 点击整条 Alert 时的回调（antd onClick）。点击标题、描述、
+// 图标或空白处触发；点击关闭按钮或 AlertAction 操作区不触发（操作区会吸收
+// 落在其范围内的点击，嵌套 Button/Link 也只走自身回调）。与 antd 相同，
+// 这个选项不把整条 Alert 变成焦点目标、不改变读屏角色：键盘可达性请由
+// 操作区里的 Button/Link 提供。未传时不注册点击处理，旧画面/行为不变。
+func AlertOnClick(fn func()) AlertOption { return func(c *alertConfig) { c.onClick = fn } }
+
+// AlertAfterClose 关闭收束完成后的回调（antd afterClose / closable.afterClose）。
+// 时序与 antd 一致：点击关闭当刻先触发 AlertOnClose；300ms 退场结束并移除
+// 后再触发 AlertAfterClose 一次。ReduceMotion 没有退场动画，关闭立即完成，
+// 在 AlertOnClose 返回后立即调用一次。重复点关闭不会重复触发；带退场动画
+// 的关闭若在收束完成前被卸载（例如在 AlertOnClose 里同步移除），定时器随
+// 组件清理取消，AlertAfterClose 不会迟到触发。未传时行为不变。
+func AlertAfterClose(fn func()) AlertOption { return func(c *alertConfig) { c.afterClose = fn } }
+
 // Alert 提示条（antd Alert）：淡底、彩色图标与标题，可带说明与关闭：
 //
 //	ant.Alert("保存成功", ant.AlertType(ant.StatusSuccess), ant.AlertDescription("配置已写入 server.json"))
@@ -119,6 +228,12 @@ func AlertOnClose(fn func()) AlertOption { return func(c *alertConfig) { c.onClo
 // 透明度与上下内边距，再移除自身（无障碍树立即隐藏）；AlertOnClose 在点击
 // 当刻触发一次，ReduceMotion 时直接移除。调用方若在该回调里同步卸载 Alert，
 // 会立即截断退场。
+//
+// antd 6.7.2 的 action / icon / closeIcon / variant 分别由 AlertAction、
+// AlertIcon / AlertIconContent、AlertCloseIcon / AlertCloseIconContent、
+// AlertVariant 提供；AlertOnClick / AlertAfterClose 对应 onClick / afterClose。
+// 不传这些新选项时，布局、颜色与后者的旧时序（AlertOnClose 后 300ms 退场、
+// ReduceMotion 立即关闭）逐像素/逐步保持不变。
 func Alert(title string, opts ...AlertOption) ui.Element {
 	c := ui.Current()
 	cfg := &alertConfig{typ: StatusInfo, showIcon: true}
@@ -132,6 +247,8 @@ func Alert(title string, opts ...AlertOption) ui.Element {
 	}
 	t := ui.Untrack(c.Theme)
 	color := alertColor(t, cfg.typ)
+	filled := alertVariantOf(cfg.variant) == AlertVariantFilled
+	hasAction := cfg.action != nil
 
 	// 组件内关闭状态：关闭后先原地播退场，结束再整条从树上移除
 	// （ui.Show 跟随 visible）。antd Alert leave 同时收束 max-height、opacity、
@@ -150,6 +267,7 @@ func Alert(title string, opts ...AlertOption) ui.Element {
 	closing := ui.NewSignal(false)
 	padVAnim := ui.NewAnimated(padV, alertMotion)
 	var closeTimer func()
+	var closedOnce bool
 	ui.OnCleanup(func() {
 		if closeTimer != nil {
 			closeTimer()
@@ -160,8 +278,15 @@ func Alert(title string, opts ...AlertOption) ui.Element {
 		ui.Show(visible, func() {
 			radius := t.Radius + t.Space(0.5)
 			borderW := float32(1)
+			borderColor := BorderColor(t, color)
+			if filled {
+				// antd 6.7.2 alert/style/index.js:56-58：&-filled 只把边框色
+				// 改为 transparent，边框宽度、底色、文字/图标/关闭颜色不变。
+				borderColor = style.Transparent
+			}
 			if cfg.banner {
 				// antd banner：无描边、无圆角，内边距与常规 Alert 一致（可无缝堆叠）。
+				// 上游 `.ant-alert-banner` 的 `border: 0 !important` 优先于 variant。
 				radius, borderW = 0, 0
 			}
 			// antd Alert：内边距 8px 12px、圆角 8、底色 colorXxxBg（色板 1 号）、
@@ -176,7 +301,12 @@ func Alert(title string, opts ...AlertOption) ui.Element {
 				align, titleSize, iconSize = style.Start, internal.Rem(t, 1.14), t.Space(6)
 				rowGap = t.Space(3)
 			}
-			el := ui.Row().Style(
+			// antd 布局：图标 / section(flex:1,min-width:0) / actions(margin-left 8)
+			// / close(margin-left 8)。无 action 时沿用旧实现的 Row gap（rowGap），
+			// 保证旧 Alert 逐像素不变；有 action 时改用与上游一致的 8px 边距——
+			// 图标后仍保留 rowGap（常规 8 / 带描述 12），action 与 close 前各 8。
+			marginXS := t.Space(2)
+			rowStyle := []style.Attr{
 				style.Width(style.Fill),
 				style.Dynamic(func() style.Attr { return style.Padding(padVAnim.Get(), padH) }),
 				style.Dynamic(func() style.Attr {
@@ -185,26 +315,65 @@ func Alert(title string, opts ...AlertOption) ui.Element {
 					}
 					return style.Of(style.Collapse(false), style.Opacity(1))
 				}),
-				style.Gap(rowGap),
+			}
+			if !hasAction {
+				rowStyle = append(rowStyle, style.Gap(rowGap))
+			}
+			rowStyle = append(rowStyle,
 				style.Radius(radius),
 				// antd Alert 关闭：closing 驱动 live 样式，300ms 同时收束 Collapse
 				// 高度、透明度与上下内边距；结束时 timer 才把提示从 ui.Show 移除。
 				ui.Animate(&ui.Transition{Animation: alertMotion, Opacity: true}),
 				style.Background(BgColor(t, color)),
 				style.BorderWidth(borderW),
-				style.BorderColor(BorderColor(t, color)),
+				style.BorderColor(borderColor),
 				style.Align(align),
 			)
+			el := ui.Row().Style(rowStyle...)
 			el.AccessHidden(closing)
+			if cfg.onClick != nil {
+				el.OnClick(cfg.onClick)
+			}
 			el.Children(func() {
 				if cfg.showIcon {
-					// 语义色字形（实心圆内的白色勾 / 叉 / 感叹号 / 信息点）。
-					badge := ui.Box().Style(style.Width(iconSize), style.Height(iconSize), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center))
+					// 语义色字形（实心圆内的白色勾 / 叉 / 感叹号 / 信息点）；
+					// AlertIcon / AlertIconContent 可替换槽内图形，仍保持槽位大小
+					// 与语义色（有 action 时图标后改用 margin 8/12，替代旧 Row gap）。
+					iconStyle := []style.Attr{
+						style.Width(iconSize), style.Height(iconSize),
+						style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center),
+					}
+					if hasAction {
+						iconStyle = append(iconStyle, style.MarginEnd(rowGap))
+					}
+					if cfg.iconContent != nil {
+						// antd `.ant-alert-icon` 的 color 会继承给自定义节点；
+						// 内容里的显式颜色（IconColor / TextColor）仍优先。
+						iconStyle = append(iconStyle, style.TextColor(color))
+					}
+					badge := ui.Box().Style(iconStyle...)
 					badge.Children(func() {
-						alertGlyph(cfg.typ, color, iconSize)
+						switch {
+						case cfg.iconContent != nil:
+							cfg.iconContent()
+						case cfg.iconSVG != "":
+							if _, ok := parseSVG(cfg.iconSVG); ok {
+								Icon(cfg.iconSVG, IconSizeDIP(iconSize), IconColor(color))
+							} else {
+								alertGlyph(cfg.typ, color, iconSize)
+							}
+						default:
+							alertGlyph(cfg.typ, color, iconSize)
+						}
 					})
 				}
-				body := ui.Column().Style(style.Grow(1), style.Gap(t.Space(2))) // antd 带描述时标题与描述间距 8px
+				bodyStyle := []style.Attr{style.Grow(1), style.Gap(t.Space(2))} // antd 带描述时标题与描述间距 8px
+				if hasAction {
+					// antd `.ant-alert-section { flex:1; min-width:0 }`：有操作区时
+					// 允许标题/描述列收缩换行，不把操作区/关闭按钮挤出或压住。
+					bodyStyle = append(bodyStyle, style.MinWidth(style.Percent(0)))
+				}
+				body := ui.Column().Style(bodyStyle...)
 				body.Children(func() {
 					ui.Text(title).Style(style.TextColor(style.Palette.Text), style.FontSize(titleSize))
 					if cfg.description != "" {
@@ -213,10 +382,25 @@ func Alert(title string, opts ...AlertOption) ui.Element {
 						ui.Text(cfg.description).Style(style.TextColor(style.Palette.Text), style.FontSize(t.FontSize))
 					}
 				})
+				if hasAction {
+					actions := ui.Row().Style(
+						style.NoShrink(true),
+						style.MarginStart(marginXS),
+						style.Align(style.Center),
+						style.Gap(t.Space(2)),
+					)
+					if cfg.onClick != nil {
+						// 操作区是独立命中目标：吸收落在空白/纯文本上的点击，
+						// 防止冒到整条的 AlertOnClick（MyGo 只派给最内层目标；
+						// 嵌套 Button/Link 会先成为目标，只执行自身回调）。
+						actions.OnClick(func() {})
+					}
+					actions.Children(cfg.action)
+				}
 				if cfg.closable {
 					// antd 关闭图标 colorIcon，悬停 colorTextHeading。Icon 不显式给
 					// IconColor 时跟随父级文字色，所以悬停改父级 TextColor 即可。
-					x := ui.ButtonBase().Style(
+					closeStyle := []style.Attr{
 						style.Width(t.Space(4)),
 						style.Height(t.Space(4)),
 						style.Align(style.Center),
@@ -227,24 +411,51 @@ func Alert(title string, opts ...AlertOption) ui.Element {
 						// color 200ms（未写 timing-function → CSS ease），hover
 						// 由 colorIcon 过渡到 colorIconHover（本库 Text）。
 						ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: internal.EaseCSS}, Colors: true}),
-					).Label(loc().Close)
+					}
+					if hasAction {
+						// 有 action 时关闭按钮前是 antd 的 8px margin（不是 Row gap）；
+						// 且不随窄宽收缩，保证关闭命中区完整可见。
+						closeStyle = append(closeStyle, style.MarginStart(marginXS), style.NoShrink(true))
+					}
+					x := ui.ButtonBase().Style(closeStyle...).Label(loc().Close)
 					x.Children(func() {
-						Icon(Close, IconSizeDIP(t.Space(3)))
+						switch {
+						case cfg.closeContent != nil:
+							cfg.closeContent()
+						case cfg.closeIconSVG != "":
+							if _, ok := parseSVG(cfg.closeIconSVG); ok {
+								Icon(cfg.closeIconSVG, IconSizeDIP(t.Space(3)))
+							} else {
+								Icon(Close, IconSizeDIP(t.Space(3)))
+							}
+						default:
+							Icon(Close, IconSizeDIP(t.Space(3)))
+						}
 					})
 					x.OnClick(func() {
-						if closing.Peek() {
+						if closedOnce || closing.Peek() {
 							return
 						}
+						closedOnce = true
 						if ui.Untrack(c.Preferences).ReduceMotion {
 							visible.Set(false)
-						} else {
-							closing.Set(true)
-							padVAnim.Set(0)
-							closeTimer = c.After(alertMotion.Duration, func() {
-								closeTimer = nil
-								visible.Set(false)
-							})
+							if cfg.onClose != nil {
+								cfg.onClose()
+							}
+							if cfg.afterClose != nil {
+								cfg.afterClose()
+							}
+							return
 						}
+						closing.Set(true)
+						padVAnim.Set(0)
+						closeTimer = c.After(alertMotion.Duration, func() {
+							closeTimer = nil
+							visible.Set(false)
+							if cfg.afterClose != nil {
+								cfg.afterClose()
+							}
+						})
 						if cfg.onClose != nil {
 							cfg.onClose()
 						}
