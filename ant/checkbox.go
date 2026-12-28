@@ -50,7 +50,7 @@ func Checkbox(checked *ui.Signal[bool], label string, opts ...ControlOption) ui.
 	var hover *ui.Signal[bool]
 	if !cfg.disabled {
 		// antd Checkbox.js 把 TARGET_CLS 加在 16px 图标本体，component=Checkbox
-		// 走 wave-quick（300ms EaseInOutCSS）；WaveEffect 只给勾选后的状态，
+		// 走 wave-quick（300ms motionEaseInOut = internal.EaseAntdInOut）；WaveEffect 只给勾选后的状态，
 		// 取消勾选不播（input.checked 为 false）。
 		hover = ui.NewSignal(false)
 		wave = newClickWave(row, clickWaveConfig{

@@ -191,7 +191,7 @@ func waveFaceInRow(b ui.Rect, size float32) ui.Rect {
 }
 
 // TestUIUXClickWaveCheckboxQuick：Checkbox 的 TARGET_CLS 在 16px 本体上，
-// 走 300ms EaseInOutCSS 的 wave-quick；只在勾选后播，取消勾选不播。
+// 走 300ms EaseAntdInOut（motionEaseInOut）的 wave-quick；只在勾选后播，取消勾选不播。
 func TestUIUXClickWaveCheckboxQuick(t *testing.T) {
 	agree := ui.NewSignal(false)
 	tt := ui.NewTester(func() {

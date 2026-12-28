@@ -21,6 +21,9 @@ const (
 	waveSpreadDuration = 400 * time.Millisecond
 	waveFadeDuration   = 2 * time.Second
 	waveQuickDuration  = 300 * time.Millisecond
+	// waveMaxRings 限制同时存活的环数量：每次跨帧有效点击都会追加一条，
+	// 环自身最迟 2s 到期，因此这里只是额外的硬上限；超出时丢弃最旧环。
+	waveMaxRings = 8
 )
 
 // clickWaveConfig 是单个控件的波纹外观与目标区。rect 把宿主盒收窄到
@@ -35,18 +38,28 @@ type clickWaveConfig struct {
 	fallback s.Color
 }
 
+// waveRing 是一次有效点击建立的独立环。antd 每次跨帧点击都会新建一个
+// .ant-wave holder（WaveEffect.js:117-135），旧 holder 不因新点击消失；
+// 因此每个环固定自己的起点、颜色和目标盒，独立推进、独立淡出卸载。
+type waveRing struct {
+	since time.Time
+	color s.Color
+	box   ui.Rect
+	radii [4]float32
+}
+
 // clickWave 是一个可重叠、可重触发且不占布局的 Wave。触发只登记一个
-// 待绘制标记；下一帧在 DrawOver 里按 Painter.Now 建立起点并按时间推进，
-// 所以 Tester.Advance 推进虚拟时钟、真实窗口和 ReduceMotion 都用同一通路。
+// 待绘制标记；下一帧在 DrawOver 里按 Painter.Now 把待绘制环追加到 rings
+// 并按各自 since 推进，所以 Tester.Advance 推进虚拟时钟、真实窗口和
+// ReduceMotion 都用同一通路。
 type clickWave struct {
 	el  ui.Element
 	cfg clickWaveConfig
 
 	mu      sync.Mutex
 	pending bool
-	active  bool
-	since   time.Time
 	color   s.Color
+	rings   []waveRing
 }
 
 func newClickWave(el ui.Element, cfg clickWaveConfig) *clickWave {
@@ -60,9 +73,10 @@ func attachClickWave(el ui.Element, cfg clickWaveConfig) *clickWave {
 	return w
 }
 
-// start 在用户点击后调用（禁用 / loading 由调用方拦截）。连续点击不排队，
-// 后一次从下一帧重新开始，和 antd 每次 click 再插一个 wave-holder 一样
-// 呈现一次新的扩散与淡出，而不是接在旧环的位置突然跳变。
+// start 在用户点击后调用（禁用 / loading 由调用方拦截）。同一帧内的多次
+// 触发由 pending 合并成一条环（与 antd useWave.js:37-42 的 rAF 去抖一致）；
+// 跨帧的每次有效点击在下一帧各自追加成可并存的环，旧环不会被覆盖或重置。
+// 颜色在触发时取当时状态色并固定在该环上。
 func (w *clickWave) start() {
 	if w == nil {
 		return
@@ -102,67 +116,79 @@ func (w *clickWave) paint(p *ui.Painter, r ui.Rect) {
 		return
 	}
 	now := p.Now()
+	reduce := p.ReduceMotion()
 	w.mu.Lock()
 	if w.pending {
 		w.pending = false
-		if p.ReduceMotion() {
-			// antd genNoMotionStyle 下过渡为 none：环形停在 opacity 0 的终态，
-			// 实际不可见，也不能持续请求帧。
-			w.active = false
-		} else {
-			w.since = now
-			w.active = true
+		if !reduce {
+			box := r
+			if w.cfg.rect != nil {
+				box = w.cfg.rect(r)
+			}
+			var radii [4]float32
+			if w.cfg.radii != nil {
+				radii = w.cfg.radii(box)
+			} else {
+				radii = [4]float32{w.cfg.radius, w.cfg.radius, w.cfg.radius, w.cfg.radius}
+			}
+			w.rings = append(w.rings, waveRing{since: now, color: w.color, box: box, radii: radii})
+			if len(w.rings) > waveMaxRings {
+				w.rings = append([]waveRing(nil), w.rings[len(w.rings)-waveMaxRings:]...)
+			}
 		}
 	}
-	active, since, color := w.active, w.since, w.color
-	w.mu.Unlock()
-	if !active || p.ReduceMotion() {
+	if reduce {
+		// antd genNoMotionStyle 下过渡为 none：环形停在 opacity 0 的终态，
+		// 实际不可见，也不能持续请求帧；已存在的环也一并停掉。
+		w.rings = nil
+		w.mu.Unlock()
 		return
-	}
-
-	elapsed := now.Sub(since)
-	if elapsed < 0 {
-		elapsed = 0
 	}
 	spreadTime, fadeTime := waveSpreadDuration, waveFadeDuration
 	ease := internal.EaseOutCirc
 	if w.cfg.quick {
 		spreadTime, fadeTime = waveQuickDuration, waveQuickDuration
-		ease = internal.EaseInOutCSS
+		ease = internal.EaseAntdInOut
 	}
-	if elapsed >= fadeTime {
-		w.mu.Lock()
-		if w.since.Equal(since) {
-			w.active = false
+	// 每环按自己的 since 到期卸载；目标盒与圆角也在建立时快照，绘制时
+	// 不再读可变配置（Steps 的 stableClickWave 在下一次点击会更新 rect）。
+	alive := w.rings[:0]
+	for _, ring := range w.rings {
+		elapsed := now.Sub(ring.since)
+		if elapsed < 0 {
+			elapsed = 0
 		}
-		w.mu.Unlock()
+		if elapsed >= fadeTime {
+			continue
+		}
+		alive = append(alive, ring)
+	}
+	w.rings = alive
+	rings := append([]waveRing(nil), w.rings...)
+	w.mu.Unlock()
+	if len(rings) == 0 {
 		return
 	}
 	p.AnimationFrame()
-
-	box := r
-	if w.cfg.rect != nil {
-		box = w.cfg.rect(r)
+	for _, ring := range rings {
+		elapsed := now.Sub(ring.since)
+		if elapsed < 0 {
+			elapsed = 0
+		}
+		spread := float32(waveSpread) * ease(min(float32(elapsed)/float32(spreadTime), 1))
+		alpha := float32(waveRestOpacity) * (1 - ease(min(float32(elapsed)/float32(fadeTime), 1)))
+		if spread <= 0 || alpha <= 0 {
+			continue
+		}
+		color := waveVisibleColor(ring.color, w.cfg.fallback)
+		if color.A == 0 {
+			continue
+		}
+		// CSS 的 currentcolor 会乘上 opacity；style.Color.Alpha 把两种情况
+		// 统一成一个带 alpha 的颜色交给 ShadowRadii。只画盒外，不覆盖内容。
+		// 多环逐条独立绘制（各自 alpha 源覆盖混合），对应 antd 多个 holder。
+		p.ShadowRadii(ring.box, ring.radii, 0, 0, 0, spread, color.Alpha(alpha))
 	}
-	var radii [4]float32
-	if w.cfg.radii != nil {
-		radii = w.cfg.radii(box)
-	} else {
-		radii = [4]float32{w.cfg.radius, w.cfg.radius, w.cfg.radius, w.cfg.radius}
-	}
-	color = waveVisibleColor(color, w.cfg.fallback)
-	if color.A == 0 {
-		return
-	}
-
-	spread := float32(waveSpread) * ease(min(float32(elapsed)/float32(spreadTime), 1))
-	alpha := float32(waveRestOpacity) * (1 - ease(min(float32(elapsed)/float32(fadeTime), 1)))
-	if spread <= 0 || alpha <= 0 {
-		return
-	}
-	// CSS 的 currentcolor 会乘上 opacity；style.Color.Alpha 把两种情况
-	// 统一成一个带 alpha 的颜色交给 ShadowRadii。只画盒外，不覆盖内容。
-	p.ShadowRadii(box, radii, 0, 0, 0, spread, color.Alpha(alpha))
 }
 
 // waveVisibleColor 复刻 antd _util/wave/util.js 的 getTargetWaveColor：
