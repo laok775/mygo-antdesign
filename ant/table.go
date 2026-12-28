@@ -1,6 +1,7 @@
 package ant
 
 import (
+	"math"
 	"slices"
 	"sort"
 	"strconv"
@@ -76,10 +77,11 @@ type TableFixedKind string
 const (
 	// TableFixedNone 不固定（零值，等价于未传 Fixed）。
 	TableFixedNone TableFixedKind = ""
-	// TableFixedLeft 固定在横向滚动视口的左侧（需要固定列/TableScrollXDIP
-	// 建立内容宽模型时生效；见 Table 的固定列说明）。
+	// TableFixedLeft 固定在横向滚动视口的逻辑起点（LTR 左侧 / RTL 右侧；
+	// 需要固定列/TableScrollXDIP 建立内容宽模型时生效；见 Table 的固定列
+	// 说明）。
 	TableFixedLeft TableFixedKind = "left"
-	// TableFixedRight 固定在横向滚动视口的右侧。
+	// TableFixedRight 固定在横向滚动视口的逻辑终点（LTR 右侧 / RTL 左侧）。
 	TableFixedRight TableFixedKind = "right"
 )
 
@@ -132,15 +134,23 @@ type TableColumn struct {
 	// 始终保留标题与排序 / 筛选图标；使用 TableRender 的单元格不自动裁剪，
 	// 由自定义内容自行处理溢出。未开启时单元格仍按原样换行。
 	Ellipsis bool
-	// Fixed 固定列方向（antd column.fixed）：TableFixedLeft 固定在横向滚动
-	// 视口左侧，TableFixedRight 固定在右侧，TableFixedNone（零值）不固定，
-	// 其余非法字符串按不固定处理。仅非虚拟的普通表格生效：与
+	// Fixed 固定列方向（antd column.fixed，逻辑方向）：TableFixedLeft 固定在
+	// 横向滚动视口的逻辑起点（LTR 物理左侧 / RTL 物理右侧），TableFixedRight
+	// 固定在逻辑终点（LTR 物理右侧 / RTL 物理左侧），TableFixedNone（零值）
+	// 不固定，其余非法字符串按不固定处理。仅非虚拟的普通表格生效：与
 	// TableVirtualHeightDIP（>0）或 TableExpandable 同用时忽略固定与
-	// TableScrollXDIP，回退旧路径（不启用固定/横向滚动、不 panic）；
-	// 构建时为 RightToLeft 方向同样回退旧路径（RTL 固定列留阶段 B，本轮
-	// 不承诺；运行时切换方向不会重建内容宽模型）。
-	// 有任一左固定列时行多选/选择列随左固定；只有右固定列时不改选择列。
-	// 固定单元格使用不透明底色与按滚动位置显隐的自绘边缘阴影。
+	// TableScrollXDIP，回退旧路径（不启用固定/横向滚动、不 panic）。
+	//
+	// 方向：LTR 与 RTL（无论是构建时为 RightToLeft，还是运行时
+	// SetDirection 切换）都完整支持，无需重建。固定格使用逻辑 Sticky inset
+	// （InsetStart/InsetEnd）：起点列贴起点固定区、终点列贴终点固定区，中间
+	// 列横向滚动；RTL 下列视觉顺序反排（首列最靠右），选择列随起点固定并
+	// 位于 RTL 视觉最右。边缘阴影按当前方向每帧映射到物理内侧与渐变方向；
+	// 焦点补偿的可见带在 RTL 下也相应镜像（见 Table 的说明）。
+	//
+	// 行多选：有任一起点固定列（TableFixedLeft）时选择列随起点固定；只有
+	// 终点固定列时不改选择列（随内容滚动）。固定单元格使用不透明底色与按
+	// 滚动位置显隐的自绘边缘阴影。
 	Fixed TableFixedKind
 }
 
@@ -258,10 +268,12 @@ func TableVirtualHeightDIP(dip float32) TableOption {
 	return func(c *tableConfig) { c.virtualH = dip }
 }
 
-// TableScrollXDIP 横向滚动的内容区目标宽度（裸 DIP，主题 DIP 数值；<=0 或
-// NaN 视为未传，回到旧布局）。只作用于非虚拟普通表格：与
-// TableVirtualHeightDIP（>0）或 TableExpandable 同用、或构建时为
-// RightToLeft 方向时忽略本选项（走旧路径，不建横向滚动）。
+// TableScrollXDIP 横向滚动的内容区目标宽度（裸 DIP，主题 DIP 数值；<=0、
+// NaN 或 +Inf 视为未传，回到旧布局）。只作用于非虚拟普通表格：与
+// TableVirtualHeightDIP（>0）或 TableExpandable 同用时忽略本选项（走旧路径，
+// 不建横向滚动）。LTR 与 RTL（构建期或运行时 SetDirection）都生效；RTL 下
+// TrackScroll 的 X 仍是从逻辑起点（物理右侧）算起的量，X 增大时内容向右
+// 移动（逻辑起点侧列从右侧滚出，逻辑终点侧列从左侧进入）。
 //
 // 单独传 TableScrollXDIP（不配 Fixed）也会建立横向内容宽模型：表格内容
 // 至少为 dip 宽，超出视口时横向可滚（容器边缘按滚动位置显示轻阴影），
@@ -274,20 +286,24 @@ func TableVirtualHeightDIP(dip float32) TableOption {
 // 当 dip > 0 且有 0 宽列时，0 宽列平分 max(dip, sumExplicit+zeroCount*默认最小宽) - sumExplicit
 // 的剩余宽（不低于默认最小宽，必要时 contentW 提升为 sumExplicit +
 // zeroCount*默认最小宽）；没有 0 宽列时 contentW = max(dip, sumExplicit)
-// （可保留右侧空白底）。表头与正文每格使用同一确定宽度（不再 Grow）；
+// （可保留逻辑终点侧空白底，LTR 右 / RTL 左）。表头与正文每格使用同一确定
+// 宽度（不再 Grow）；
 // 未传 Fixed/TableScrollXDIP 的旧表保持原 Grow 算法与旧像素。启用行多选时
 // 选择列（宽 t.Space(8)）计入可滚动内容总宽，dip 仍只约束列区域。
 //
-// 左右固定列的总宽由各自列宽累加：左固定（含随左固定的选择列）贴视口左，
-// 右固定贴视口右，中间列滚动。若左右固定总宽接近或超过视口宽，固定格仍按
-// 各自偏移贴边显示、不会 panic，但可能相互覆盖或压住中间列，此挤压情形
+// 起点/终点固定区总宽由各自列宽累加：起点固定（TableFixedLeft，含随起点
+// 固定的选择列）贴视口逻辑起点（LTR 左 / RTL 右），终点固定
+// （TableFixedRight）贴视口逻辑终点（LTR 右 / RTL 左），中间列滚动。若两侧
+// 固定总宽接近或超过视口宽，固定格仍按各自偏移贴边显示、不会 panic，但可能相互覆盖或压住中间列，此挤压情形
 // 不承诺与 antd 完全一致（应避免把超过视口的列全部设为固定）。固定格不
-// 新增 Tab 停靠或读屏节点；Tab 到视口外普通列沿用 MyGo 的 ScrollIntoView
-// 自动横滚；筛选浮层走 overlay 不被横向 scroller 裁切。Empty（含筛选后空
-// 态）渲染在横向 scroller 之外，始终按视口宽居中。
+// 新增 Tab 停靠或读屏节点；固定列模式下焦点进入非固定列先由 MyGo 自动滚入
+// 视口，再由本控件按固定列之间的可见带（RTL 下为
+// [endTotal, 视口宽-startTotal]）补偿横向偏移（见 Table 的焦点说明）；
+// 筛选浮层走 overlay 不被横向 scroller 裁切。Empty（含筛选后空态）渲染在
+// 横向 scroller 之外，始终按视口宽居中。
 func TableScrollXDIP(dip float32) TableOption {
 	return func(c *tableConfig) {
-		if dip > 0 {
+		if dip > 0 && !math.IsInf(float64(dip), 1) {
 			c.scrollX = dip
 		} else {
 			c.scrollX = 0
@@ -378,19 +394,39 @@ func TableExpandable(children func(row int) []int, expanded *ui.Set[int]) TableO
 // 重排发生在排序态变化时：rows 是普通切片，调用方需重新构建 Table 才能更新
 // 数据内容。树形数据用 TableExpandable。
 //
-// 固定列（Round 12 阶段 A，仅非虚拟普通表）：传 TableColumn.Fixed
+// 固定列（Round 13 阶段 B1，仅非虚拟普通表）：传 TableColumn.Fixed
 // （TableFixedLeft / TableFixedRight）或 TableScrollXDIP 时启用横向内容宽
-// 模型与单个横向滚动容器，表头、正文与 TableSummary 共用同一横向偏移；左
-// 固定列贴视口左侧、右固定列贴视口右侧、中间列横向滚动。固定列只听合法
-// left/right（其余字符串按不固定）；仅有右固定列时不改选择列，出现任一
-// 左固定列时选择列（表头全选 + 行复选框，宽 t.Space(8)）随左固定并位于
-// 偏移 0。固定行头/正文格使用不透明主题底色（表头 internal.FillAlter(t)，
-// 正文 Palette.Surface，叠行 hover/选中/已排序列的既有优先级与过渡动画），
-// 边缘阴影由控件自绘、按横向滚动位置仅在可滚方向显示（端点隐藏），不新增
-// Tab 停靠或读屏节点。排序、筛选（浮层不被裁切、确认/清除/回焦）、行多选
-// （全选/半选、点击、Shift/Cmd）、Ellipsis、分页行为保持；TableSummary
-// 随内容滚动不 sticky；Empty（含筛选动态空态）在横向滚动容器之外按视口宽
-// 居中；Tab 到视口外普通列由 MyGo 的 ScrollIntoView 自动横滚进入。显式
+// 模型与单个横向滚动容器，表头、正文与 TableSummary 共用同一横向偏移。
+// 方向是逻辑语义：TableFixedLeft 固定在逻辑起点（LTR 左 / RTL 右），
+// TableFixedRight 固定在逻辑终点（LTR 右 / RTL 左），中间列横向滚动；固定列
+// 只听合法 left/right（其余字符串按不固定）。LTR 与 RTL 构建期都生效，运行时
+// SetDirection 切向也无需重建：固定列用逻辑 Sticky inset（InsetStart /
+// InsetEnd），RTL 下每行（表头/正文/汇总）按 Row 反排（首列视觉最靠右），选择
+// 列随起点固定（表头全选 + 行复选框，宽 t.Space(8)，位于逻辑偏移 0），RTL 下
+// 即视觉最右；仅有终点固定列时不改选择列（随内容滚动）。TrackScroll 的 X 是
+// 逻辑量（从起点算，RTL 起点在物理右侧），切换方向时自动归 0 / 重算 MaxX；
+// 列偏移仍按列序累加（起点含选择列宽、终点从末尾向前），命中、排序、筛选
+// （浮层不被裁切、确认/清除/回焦）、分页、Ellipsis 与选择都跟随当前方向。
+// 固定行头/正文格使用不透明主题底色（表头 internal.FillAlter(t)，正文
+// Palette.Surface，叠行 hover/选中/已排序列的既有优先级与过渡动画），
+// 边缘阴影由控件自绘、按横向滚动位置仅在可滚方向显示（端点隐藏）：起点阴影
+// 于 X>0.5 时从起点固定区内侧铺向滚动内容（LTR 左固定右缘向右 / RTL 右固定
+// 左缘向左），终点阴影于 MaxX-X>0.5 时从终点固定区内侧铺向滚动内容（LTR 右
+// 固定左缘向左 / RTL 左固定右缘向右）；颜色取 internal.SplitColor、宽
+// t.Space(7)，每帧读取当前方向映射物理边与渐变方向，纯绘制，不新增 Tab 停靠
+// 或读屏节点。TableSummary 随内容滚动不 sticky；Empty（含筛选动态空态）在
+// 横向滚动容器之外按视口宽居中。焦点横向补偿：MyGo 的 ScrollIntoView / 焦点 reveal 只按 scroller
+// 视口算 dx、不扣 Sticky 覆盖区，所以 fixedMode 下以下非固定列焦点入口在
+// 获得焦点后（同帧 MyGo 滚入之后）再帧末按该格 Bounds 与可见带
+// （LTR [fixedStartTotal, 视口宽-fixedEndTotal]，RTL
+// [fixedEndTotal, 视口宽-fixedStartTotal]）做一次横向 ScrollTo，预留主题
+// FocusRingWidth/FocusRingOffset 焦点环与少量主题间距；RTL 下 ScrollTo 调用
+// 仍传逻辑 X（maxX-物理目标）。入口包括可排序表头按钮、表头筛选漏斗（含
+// 面板关闭回焦）、无起点固定而仅有终点固定时随内容滚的选择 checkbox、以及
+// TableRender 自绘格内任意可聚焦后代（FocusWithin 响应式触发，按整格补偿）。
+// 不新增 Tab 停靠/读屏节点，不改 Sticky，未传 Fixed/TableScrollXDIP 的旧路径
+// 不注册任何焦点回调；Tab/Shift+Tab 在固定列间来回时焦点格完整落在固定列
+// 之间的可见带内（逻辑起点缘的列名开头与焦点环可见）。显式
 // Width 不变，Width <= 0 的列获得确定内容宽（默认最小 t.Space(30)）而不
 // Grow，表头/正文每格同宽；TableScrollXDIP 可单独使用（内容宽 + 横向滚动，
 // 不依赖 Fixed）。内容宽不超过视口时不出现横向滚动、不显示阴影，表头/行底
@@ -398,13 +434,22 @@ func TableExpandable(children func(row int) []int, expanded *ui.Set[int]) TableO
 // 时旧布局/像素完全不变。
 //
 // 边界：TableVirtualHeightDIP > 0 或 TableExpandable != nil 与 Fixed /
-// TableScrollXDIP 同用时回退旧路径（不启用固定/横向滚动、不 panic）；
-// 构建时为 RightToLeft 方向同样回退旧路径（RTL 镜像留阶段 B，本轮不承诺；
-// 运行时切换方向不会重建固定布局）。左右
-// 固定列总宽接近或超过视口时固定格仍按各自偏移贴边、不 panic，但可能相互
-// 覆盖或压住中间列，不承诺与 antd 的挤压表现一致。固定列阴影与粘性依赖
-// MyGo 的 Sticky + Overflow(ScrollX)，不支持嵌套纵向滚动（虚拟路径）中的
-// 固定列；TableSummary 固定层、树形展开列固定、虚拟行固定均留阶段 B。
+// TableScrollXDIP 同用时回退旧路径（不启用固定/横向滚动、不 panic；RTL 下
+// 同样回退）。起点/终点
+// 固定区总宽接近或超过视口时固定格仍按各自偏移贴边、不 panic，但可能相互
+// 覆盖或压住中间列，不承诺与 antd 的挤压表现一致。焦点补偿的边界：
+// TableRender 只按整格补偿，格宽超过可见带时只对齐逻辑起点缘（LTR 左 /
+// RTL 右），不保证格内靠逻辑终点侧的控件完全可见；格紧贴固定区且横向已到
+// 0 / MaxX 端点时无法再让出间距，焦点环外扩的几像素仍可能被固定格压住；
+// 格宽占满可见带（无余量）时同理，只保证整个格 Bounds 落在带内（列名开头
+// 可见），焦点环外侧可能被压住。格宽小于
+// 可见带且横向仍在可滚范围内时，会连同焦点环完整露出。只在焦点事件/响应式
+// 焦点变化时补偿，不拦截用户手动横向滚动或未进入焦点的内容；TableSummary
+// 由回调自绘、拿不到子元素句柄，其中的可聚焦控件不参与该补偿（只走 MyGo 的
+// 视口 reveal）。
+// 固定列阴影与粘性依赖 MyGo 的 Sticky + Overflow(ScrollX)，不支持嵌套纵向
+// 滚动（虚拟路径）中的固定列；TableSummary 固定层、树形展开列固定、虚拟行
+// 固定均未实现（仍延后）。
 //
 // 样式对齐 antd 6.7.2 的默认表格：8px 圆角外框、#fafafa 表头（深色
 // 主题自动派生）、16px 单元格内边距、1px 行分隔线；启用 TableSelection 时
@@ -468,46 +513,45 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 	if cfg.bordered {
 		frame = internal.BorderSecondary(t)
 	}
-	// 固定列阶段 A（见 Table godoc）：仅非虚拟 plain 表；TableScrollXDIP 或
-	// 任一合法 Fixed 触发内容宽模型。virtual / tree-expand / RTL 回退旧路径。
-	hasFixed, hasLeftFixed := false, false
+	// 固定列阶段 B1（见 Table godoc）：仅非虚拟 plain 表；TableScrollXDIP 或
+	// 任一合法 Fixed 触发内容宽模型。virtual / tree-expand 仍回退旧路径；RTL
+	// （构建期与运行时 Direction 切换）由 MyGo 的逻辑 Sticky / Row 重排 /
+	// TrackScroll 方向语义原生支持，不再禁用 fixedMode。
+	hasFixed, hasStartFixed := false, false
 	for i := range columns {
 		switch columns[i].Fixed {
 		case TableFixedLeft:
-			hasFixed, hasLeftFixed = true, true
+			hasFixed, hasStartFixed = true, true
 		case TableFixedRight:
 			hasFixed = true
 		}
 	}
 	fixedMode := (hasFixed || cfg.scrollX > 0) && cfg.virtualH <= 0 && cfg.expand == nil
-	if fixedMode && c.Direction() == ui.RightToLeft {
-		fixedMode = false
-	}
 	selW := float32(0)
 	if multi {
 		selW = t.Space(8)
 	}
 	var (
 		fixedColW       []float32 // fixedMode 下每列确定宽度
-		fixedLeftOff    []float32 // fixedMode 下左固定列的 Sticky Left；-1 未固定
-		fixedRightOff   []float32 // 同上，Sticky Right
-		fixedLeftTotal  float32   // 左固定区总宽（含随左固定的选择列）
-		fixedRightTotal float32   // 右固定区总宽
+		fixedStartOff   []float32 // fixedMode 下起点固定列的 Sticky InsetStart；-1 未固定
+		fixedEndOff     []float32 // 同上，Sticky InsetEnd
+		fixedStartTotal float32   // 起点固定区总宽（含随起点固定的选择列）
+		fixedEndTotal   float32   // 终点固定区总宽
 		fixedContentW   float32   // 列区内容宽（不含选择列）
 		fixedFlowW      float32   // 内容容器 / 行宽（列区 + 选择列）
-		selFixed        bool      // 选择列随左固定
+		selFixed        bool      // 选择列随起点固定
 		fixedScroll     *ui.ScrollState
-		shadowLeftOn    bool // 左侧边缘阴影（有可向右滚的内容 / 已离开起点）
-		shadowRightOn   bool // 右侧边缘阴影（有可向左滚的内容 / 未到终点）
+		shadowStartOn   bool // 起点阴影（X>0：有被起点固定区盖住的内容）
+		shadowEndOn     bool // 终点阴影（MaxX-X>0：还有内容可向终点方向滚）
 	)
 	if fixedMode {
 		fixedScroll = ui.NewScrollState()
 		fixedColW = make([]float32, len(columns))
-		fixedLeftOff = make([]float32, len(columns))
-		fixedRightOff = make([]float32, len(columns))
+		fixedStartOff = make([]float32, len(columns))
+		fixedEndOff = make([]float32, len(columns))
 		for i := range columns {
-			fixedLeftOff[i] = -1
-			fixedRightOff[i] = -1
+			fixedStartOff[i] = -1
+			fixedEndOff[i] = -1
 		}
 		// 默认单列最小宽（主题单位；标准密度约 120 DIP，随密度缩放）。
 		defaultMin := t.Space(30)
@@ -539,29 +583,84 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 				fixedColW[i] = columns[i].Width
 			}
 		}
-		// 左固定：有任一左固定列时选择列（若启用）占偏移 0，其后按列序累加。
+		// 起点固定（TableFixedLeft）：有任一起点固定列时选择列（若启用）占
+		// 逻辑起点偏移 0，其后按列序累加（LTR 在左、RTL 在右；RTL 的视觉列序
+		// 由 Row 反排，首列仍最靠近起点，所以列序累加对两种方向都成立）。
 		cur := float32(0)
-		if multi && hasLeftFixed {
+		if multi && hasStartFixed {
 			selFixed = true
 			cur = selW
 		}
 		for i := range columns {
 			if columns[i].Fixed == TableFixedLeft {
-				fixedLeftOff[i] = cur
+				fixedStartOff[i] = cur
 				cur += fixedColW[i]
 			}
 		}
-		fixedLeftTotal = cur
-		// 右固定：从最后一列向前累加，Sticky Right 偏移从 0 起。
+		fixedStartTotal = cur
+		// 终点固定（TableFixedRight）：从最后一列向前累加，Sticky InsetEnd
+		// 偏移从 0 起（LTR 在右、RTL 在左）。
 		cur = 0
 		for i := len(columns) - 1; i >= 0; i-- {
 			if columns[i].Fixed == TableFixedRight {
-				fixedRightOff[i] = cur
+				fixedEndOff[i] = cur
 				cur += fixedColW[i]
 			}
 		}
-		fixedRightTotal = cur
+		fixedEndTotal = cur
 		fixedFlowW = fixedContentW + selW
+	}
+	// 固定列焦点横向补偿（仅 fixedMode；AfterFrame 在下方 scroller 建好后挂上）：
+	// MyGo 的焦点 reveal（ScrollIntoView / Tab 自动滚入）只按 scroller 视口算
+	// dx，不扣除 Sticky 固定列的覆盖区，导致中间列焦点落入固定列下面。这里
+	// 在非固定列的可聚焦元素获得焦点时记下它（或所在格），帧末按实际 Bounds
+	// 与可见带（LTR [fixedStartTotal, 视口宽-fixedEndTotal]；RTL
+	// [fixedEndTotal, 视口宽-fixedStartTotal]）再补偿一次横向 ScrollTo。
+	// 不新增 Tab 停靠/读屏节点，不动 Sticky 与旧路径（fixedMode 为 false 时
+	// 所有注册都是空操作）。
+	var fixedScRef, fixedContentRef ui.Element
+	var fixedRevealPending ui.Element
+	revealFocus := func(target ui.Element) {
+		if !fixedMode || !target.Valid() {
+			return
+		}
+		fixedRevealPending = target
+	}
+	// revealOnFocus 挂到已知可聚焦入口（排序表头按钮、表头筛选漏斗、无起点
+	// 固定而只有终点固定时随内容滚的选择 checkbox）；target 是希望整格可见的
+	// 表头格/按钮。除 OnFocus 外另用 FocusWithin 响应式 Effect 订阅当前方向：
+	// 运行时 SetDirection 把焦点格镜像到另一侧后，无需等到下一次 Tab 就按新
+	// 可见带重新补偿，避免已聚焦的普通列被固定列盖住。
+	revealOnFocus := func(el, target ui.Element) {
+		if !fixedMode || !el.Valid() || !target.Valid() {
+			return
+		}
+		el.OnFocus(func(in bool) {
+			if in {
+				revealFocus(target)
+			}
+		})
+		ui.Effect(func() {
+			_ = ui.Current().Direction()
+			if el.FocusWithin() {
+				revealFocus(target)
+			}
+		})
+	}
+	// revealOnFocusWithin 用于任意自绘 TableRender 格：焦点进入格内任意可聚焦
+	// 后代（调用方自己的按钮/链接/输入等）时补偿整格可见。FocusWithin 是响应
+	// 式读取，只在焦点进出该格时重跑，不是每帧轮询；格宽不超过可见带时整格内
+	// 的焦点元素自然完整可见（格比可见带更宽时只对齐逻辑起点缘，见 AfterFrame）。
+	revealOnFocusWithin := func(el ui.Element) {
+		if !fixedMode || !el.Valid() {
+			return
+		}
+		ui.Effect(func() {
+			_ = ui.Current().Direction()
+			if el.FocusWithin() {
+				revealFocus(el)
+			}
+		})
 	}
 
 	// 控件自管状态（构造时创建一次）：排序态、派生排序下标、页码。
@@ -979,7 +1078,7 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 				}
 			}
 			for col := range columns {
-				sticky := fixedMode && (fixedLeftOff[col] >= 0 || fixedRightOff[col] >= 0)
+				sticky := fixedMode && (fixedStartOff[col] >= 0 || fixedEndOff[col] >= 0)
 				cellStyle := []style.Attr{
 					style.Padding(padV, padH),
 					style.Align(style.Center),
@@ -995,10 +1094,10 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 						style.AlignSelf(style.Stretch),
 						style.ZIndex(tableFixedZIndex),
 					)
-					if fixedLeftOff[col] >= 0 {
-						cellStyle = append(cellStyle, style.Position(style.Sticky), style.Left(fixedLeftOff[col]))
+					if fixedStartOff[col] >= 0 {
+						cellStyle = append(cellStyle, style.Position(style.Sticky), style.InsetStart(fixedStartOff[col]))
 					} else {
-						cellStyle = append(cellStyle, style.Position(style.Sticky), style.Right(fixedRightOff[col]))
+						cellStyle = append(cellStyle, style.Position(style.Sticky), style.InsetEnd(fixedEndOff[col]))
 					}
 				}
 				if col == sortedCol {
@@ -1013,8 +1112,18 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 						cellStyle = append(cellStyle, style.Background(internal.FillAlter(t)))
 					}
 				}
-				if cfg.bordered && col > 0 {
-					cellStyle = append(cellStyle, style.BorderWidth(0, 0, 0, 1), style.BorderColor(frame))
+				if cfg.bordered {
+					if fixedMode {
+						// 固定列表格用逻辑终点缘竖线（border-inline-end）：LTR 在
+						// 物理右缘、RTL 在物理左缘，方向由 MyGo 逻辑边解析（运行时
+						// SetDirection 自动换边）；末逻辑列不画，外框由 table 承担。
+						if col < len(columns)-1 {
+							cellStyle = append(cellStyle, style.BorderWidth(style.Pad(0, 1, 0, 0).Logical()), style.BorderColor(frame))
+						}
+					} else if col > 0 {
+						// 旧路径逐字节保持：物理左竖线。
+						cellStyle = append(cellStyle, style.BorderWidth(0, 0, 0, 1), style.BorderColor(frame))
+					}
 				}
 				if fixedMode {
 					// fixedMode 下表头/正文每格同一确定宽度；不再 Grow 分摊。
@@ -1053,6 +1162,11 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 					indent = float32(expandDepth[idx]) * t.Space(6)
 				}
 				if cfg.render != nil {
+					if fixedMode && !sticky {
+						// TableRender 自绘格内任意可聚焦后代：焦点进入时按整格
+						// 做固定区补偿（仅非固定列；固定列本身始终可见）。
+						revealOnFocusWithin(cell)
+					}
 					cell.Children(func() {
 						if indent > 0 {
 							ui.Box().Style(style.Width(indent), style.Height(t.Space(0.5)), style.NoShrink(true)).Children(func() {})
@@ -1085,8 +1199,17 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 	}
 
 	host := ui.Column().Style(style.Width(style.Fill))
+	// 当前方向（逻辑左/右）：构建期取 c.Direction()，随后由 host 子树内的
+	// Effect 响应式读取 ui.Current().Direction() 更新。Effect 在表的子树
+	// 上下文里运行，因此既跟随窗口级 SetDirection，也尊重外层显式 Direction
+	// 的 RTL/LTR；DrawOver / AfterFrame 等没有构建上下文的回调不能直接调用
+	// ui.Current().Direction()（拿不到祖先元素的方向），统一读这个变量。
+	tableRTL := c.Direction() == ui.RightToLeft
 
 	host.Children(func() {
+		ui.Effect(func() {
+			tableRTL = ui.Current().Direction() == ui.RightToLeft
+		})
 		// 外框：antd 表格默认圆角 8（主题 Radius 6 + 2）。带边框模式的外框与
 		// 单元格线用 colorBorderSecondary（antd tableBorderColor）；默认模式
 		// 的 1px colorBorder 外框是本库的有意外框（docs/design/09）。
@@ -1146,7 +1269,8 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 							})
 						}
 						if selFixed {
-							// 选择列随左固定：整格 Sticky 在偏移 0，不透明表头底
+							// 选择列随起点固定（LTR 左 / RTL 右）：整格 Sticky 在
+							// InsetStart(0)，不透明表头底
 							// 铺满整行高；按钮本身（标签 / 读屏 / 命中）仍是原来的
 							// 全选框，不额外新增节点或 Tab 停靠。
 							selCell := ui.Row().Style(
@@ -1156,7 +1280,7 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 								style.Align(style.Center),
 								style.Justify(style.Center),
 								style.Position(style.Sticky),
-								style.Left(0),
+								style.InsetStart(0),
 								style.ZIndex(tableFixedZIndex),
 								style.Background(internal.FillAlter(t)),
 							)
@@ -1182,7 +1306,7 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 							style.NoShrink(true),
 							cellJustify(col.Align),
 						}
-						sticky := fixedMode && (fixedLeftOff[ci] >= 0 || fixedRightOff[ci] >= 0)
+						sticky := fixedMode && (fixedStartOff[ci] >= 0 || fixedEndOff[ci] >= 0)
 						if sticky {
 							// 固定表头格 opaque 底：FillAlter 为底，可排序的已排序 /
 							// hover 底色（FillSecondary / FillContent）仍按原规则
@@ -1192,10 +1316,10 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 								style.AlignSelf(style.Stretch),
 								style.ZIndex(tableFixedZIndex),
 							)
-							if fixedLeftOff[ci] >= 0 {
-								cellStyle = append(cellStyle, style.Position(style.Sticky), style.Left(fixedLeftOff[ci]))
+							if fixedStartOff[ci] >= 0 {
+								cellStyle = append(cellStyle, style.Position(style.Sticky), style.InsetStart(fixedStartOff[ci]))
 							} else {
-								cellStyle = append(cellStyle, style.Position(style.Sticky), style.Right(fixedRightOff[ci]))
+								cellStyle = append(cellStyle, style.Position(style.Sticky), style.InsetEnd(fixedEndOff[ci]))
 							}
 						}
 						if col.Sortable {
@@ -1211,10 +1335,16 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 								ui.Animate(&ui.Transition{Animation: tableSorterColorMotion, Colors: true}),
 							)
 						}
-						if cfg.bordered && ci > 0 {
-							// 表头单元格间的竖线与表体一致（antd bordered 表头格有
-							// border-inline-end；首列的左侧竖线由 header 外框提供）。
-							cellStyle = append(cellStyle, style.BorderWidth(0, 0, 0, 1), style.BorderColor(frame))
+						if cfg.bordered {
+							if fixedMode {
+								// 与表体一致：逻辑终点缘竖线，方向由 MyGo 逻辑边解析；
+								// 末逻辑列由 table 外框承担。旧路径仍用物理左竖线。
+								if ci < len(columns)-1 {
+									cellStyle = append(cellStyle, style.BorderWidth(style.Pad(0, 1, 0, 0).Logical()), style.BorderColor(frame))
+								}
+							} else if ci > 0 {
+								cellStyle = append(cellStyle, style.BorderWidth(0, 0, 0, 1), style.BorderColor(frame))
+							}
 						}
 						if fixedMode {
 							// fixedMode 下表头每格同一确定宽度（不再 Grow 分摊）。
@@ -1234,6 +1364,11 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 							sortHover = ui.NewSignal(false)
 							cell = ui.ButtonBase().Style(cellStyle...).Role(ui.RoleColumnHeader).Label(col.Title).Group()
 							cell.OnHover(func(in bool) { sortHover.Set(in) })
+							if !sticky {
+								// 非固定可排序表头是整格 ButtonBase：获得焦点时补偿
+								// 固定列覆盖（固定列表头本身 sticky，始终可见）。
+								revealOnFocus(cell, cell)
+							}
 						} else {
 							cell = ui.Row().Style(cellStyle...)
 						}
@@ -1256,7 +1391,13 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 							}
 							cell.DrawOver(func(p *ui.Painter, r ui.Rect) {
 								h := internal.Rem(t, 1.6)
-								p.Fill(ui.Rect{X: r.X + r.W - 1, Y: r.Y + (r.H-h)/2, W: 1, H: h}, sepColor(), 0)
+								// th::before 在逻辑终点缘（LTR 单元格右缘 / RTL 左缘）；
+								// 方向每次绘制读取，运行时 SetDirection 后无需重建。
+								x := r.X + r.W - 1
+								if tableRTL {
+									x = r.X
+								}
+								p.Fill(ui.Rect{X: x, Y: r.Y + (r.H-h)/2, W: 1, H: h}, sepColor(), 0)
 							})
 						}
 						cell.Children(func() {
@@ -1296,8 +1437,13 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 									titleBox.Children(func() {
 										titleArea := ui.Row().Style(style.Grow(1), cellJustify(col.Align))
 										titleArea.Children(func() { titleStyle(col.Title).AccessHidden(true) })
-										tableFilterTrigger(t, col, ci, filterOpen[ci],
+										fb := tableFilterTrigger(t, col, ci, filterOpen[ci],
 											func() []string { return appliedFilter(ci) }, commitFilter)
+										if !sticky {
+											// 漏斗获得焦点（含面板关闭回焦）时让整个
+											// 表头格落在固定列之间的可见带内。
+											revealOnFocus(fb, cell)
+										}
 									})
 								} else {
 									titleBox := ui.Row().Style(style.Grow(1), cellJustify(col.Align))
@@ -1343,8 +1489,11 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 								titleBox.Children(func() {
 									titleArea := ui.Row().Style(style.Grow(1), cellJustify(col.Align))
 									titleArea.Children(func() { titleStyle(col.Title) })
-									tableFilterTrigger(t, col, ci, filterOpen[ci],
+									fb := tableFilterTrigger(t, col, ci, filterOpen[ci],
 										func() []string { return appliedFilter(ci) }, commitFilter)
+									if !sticky {
+										revealOnFocus(fb, cell)
+									}
 								})
 							} else {
 								titleStyle(col.Title)
@@ -1546,9 +1695,17 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 										tableCheckboxFace(t, func() bool { return selHas(idx) }, func() bool { return false })
 									})
 									cb.OnClick(func() { selToggle(idx) })
+									if fixedMode && !selFixed {
+										// 无起点固定（只有终点固定或不固定）时选择列
+										// 随内容滚：获得焦点后仍要避开终点固定区；
+										// 起点固定时该列自身 sticky 随起点，不能按
+										// “带内”去滚。
+										revealOnFocus(cb, cb)
+									}
 								}
 								if selFixed {
-									// 选择列随左固定：整格 Sticky 偏移 0，不透明底 +
+									// 选择列随起点固定（LTR 左 / RTL 右）：整格
+									// Sticky InsetStart(0)，不透明底 +
 									// 行 hover / 选中底（优先级与旧行级规则一致）。
 									// 内部仍是原来的行复选框（读屏名带行号、只切本行）。
 									rowEl.Children(func() {
@@ -1559,7 +1716,7 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 											style.Align(style.Center),
 											style.Justify(style.Center),
 											style.Position(style.Sticky),
-											style.Left(0),
+											style.InsetStart(0),
 											style.ZIndex(tableFixedZIndex),
 											style.Background(style.Palette.Surface),
 											style.GroupHover(style.Background(internal.FillAlter(t))),
@@ -1618,25 +1775,46 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 					style.Overflow(style.ScrollX),
 				).TrackScroll(fixedScroll)
 				// 边缘阴影自绘：按 TrackScroll 的 X 仅在可滚方向显示，端点
-				// 隐藏；固定侧从固定区最外沿铺向滚动内容（左固定区之后 / 右
-				// 固定区之前），未固定侧落在视口边沿。颜色取主题 colorSplit
-				// 派生（不写裸色），宽 t.Space(7)（标准约 28 DIP，6–30 范围）。
+				// 隐藏；起点阴影从起点固定区内侧铺向滚动内容（LTR 左固定右缘
+				// 向右；RTL 右固定左缘向左），终点阴影从终点固定区内侧铺向滚动
+				// 内容（LTR 右固定左缘向左；RTL 左固定右缘向右），未固定侧落在
+				// 视口边沿。方向每次绘制读取，运行时 SetDirection 后自然映射到
+				// 物理边与渐变方向。颜色取主题 colorSplit 派生（不写裸色），宽
+				// t.Space(7)（标准约 28 DIP，6–30 范围）。
 				sc.DrawOver(func(p *ui.Painter, r ui.Rect) {
 					shadowW := t.Space(7)
-					if shadowLeftOn {
-						edge := r.X + fixedLeftTotal
-						p.FillGradient(ui.Rect{X: edge, Y: r.Y, W: shadowW, H: r.H}, ui.LinearGradient{
-							From:  internal.SplitColor(t),
-							To:    style.Transparent,
-							Angle: 90,
+					shadowColor := internal.SplitColor(t)
+					rtl := tableRTL
+					if shadowStartOn {
+						var edge float32
+						if rtl {
+							edge = r.X + r.W - fixedStartTotal
+						} else {
+							edge = r.X + fixedStartTotal
+						}
+						x, from, to := edge, shadowColor, style.Transparent
+						if rtl {
+							x = edge - shadowW
+							from, to = style.Transparent, shadowColor
+						}
+						p.FillGradient(ui.Rect{X: x, Y: r.Y, W: shadowW, H: r.H}, ui.LinearGradient{
+							From: from, To: to, Angle: 90,
 						}, 0)
 					}
-					if shadowRightOn {
-						edge := r.X + r.W - fixedRightTotal
-						p.FillGradient(ui.Rect{X: edge - shadowW, Y: r.Y, W: shadowW, H: r.H}, ui.LinearGradient{
-							From:  style.Transparent,
-							To:    internal.SplitColor(t),
-							Angle: 90,
+					if shadowEndOn {
+						var edge float32
+						if rtl {
+							edge = r.X + fixedEndTotal
+						} else {
+							edge = r.X + r.W - fixedEndTotal
+						}
+						x, from, to := edge, shadowColor, style.Transparent
+						if !rtl {
+							x = edge - shadowW
+							from, to = style.Transparent, shadowColor
+						}
+						p.FillGradient(ui.Rect{X: x, Y: r.Y, W: shadowW, H: r.H}, ui.LinearGradient{
+							From: from, To: to, Angle: 90,
 						}, 0)
 					}
 				})
@@ -1656,17 +1834,99 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 						}),
 						style.NoShrink(true),
 					)
+					fixedScRef, fixedContentRef = sc, content
 					content.Children(func() {
 						buildHeader()
 						buildBody()
 					})
 				})
 				ui.Effect(func() {
-					left := fixedScroll.X() > 0.5
-					right := fixedScroll.MaxX()-fixedScroll.X() > 0.5
-					if left != shadowLeftOn || right != shadowRightOn {
-						shadowLeftOn, shadowRightOn = left, right
+					// 订阅当前方向：SetDirection 可能把 TrackScroll.X 重置为 0
+					// 而不单独触发下面的 X 订阅；切向时重新计算阴影开关并重绘。
+					_ = ui.Current().Direction()
+					start := fixedScroll.X() > 0.5
+					end := fixedScroll.MaxX()-fixedScroll.X() > 0.5
+					if start != shadowStartOn || end != shadowEndOn {
+						shadowStartOn, shadowEndOn = start, end
 						sc.Repaint()
+					}
+				})
+				// 焦点补偿（见上方 revealFocus）：AfterFrame 在每帧布局/呈现后
+				// 运行，此时 MyGo 自己的 Tab/ScrollIntoView 已完成，能读到焦点
+				// 元素与 scroller 的最终 Bounds。按可见带重新 ScrollTo；下一帧
+				// TrackScroll 应用新偏移，若随后还有 MyGo 的 revealFocus，它看到
+				// 焦点已在视口内便不再移动，不会互相覆盖。只在有待补偿焦点时
+				// 工作，空闲帧只做一次空值判断，不请求新帧。
+				ui.AfterFrame(func() {
+					el := fixedRevealPending
+					if !el.Valid() {
+						fixedRevealPending = ui.Element{}
+						return
+					}
+					fixedRevealPending = ui.Element{}
+					vp := fixedScRef.Bounds()
+					ct := fixedContentRef.Bounds()
+					if vp.W <= 0 || ct.W <= 0 {
+						// 尚未布局：留到下一帧再试一次。
+						fixedRevealPending = el
+						return
+					}
+					r := el.Bounds()
+					if r.W <= 0 || r.H <= 0 {
+						return
+					}
+					rtl := tableRTL
+					bandL := vp.X + fixedStartTotal
+					bandR := vp.X + vp.W - fixedEndTotal
+					if rtl {
+						// RTL 镜像：起点固定区在物理右侧、终点固定区在物理左侧。
+						bandL = vp.X + fixedEndTotal
+						bandR = vp.X + vp.W - fixedStartTotal
+					}
+					if bandR <= bandL {
+						return
+					}
+					// 留出焦点环（主题 FocusRingWidth/Offset）与少量主题间距；
+					// 可见带放不下时让位，先把整个格 Bounds 放进带内（例如中间
+					// 列宽恰好等于可见带）。
+					ring := t.FocusRingWidth
+					if ring <= 0 {
+						ring = 2
+					}
+					pad := t.FocusRingOffset + ring
+					if pad < 0 {
+						pad = 0
+					}
+					pad += t.Space(1)
+					if slack := (bandR - bandL - r.W) / 2; pad > slack {
+						pad = max(slack, 0)
+					}
+					maxX := max(ct.W-vp.W, 0)
+					// 物理滚动量（从内容左缘算）；RTL 起点在右，ScrollState.X
+					// 是逻辑量（从起点算），两者在下面互相换算。
+					cur := min(max(vp.X-ct.X, 0), maxX)
+					target := cur
+					switch {
+					case r.W >= bandR-bandL:
+						// 格比可见带还宽：先对齐逻辑起点缘（LTR 左 / RTL 右，列名
+						// 开头/焦点环），余下由用户横向滚动；不承诺整格可见。
+						if rtl {
+							target += r.X + r.W - bandR
+						} else {
+							target += r.X - bandL
+						}
+					case r.X-pad < bandL:
+						target += r.X - pad - bandL
+					case r.X+r.W+pad > bandR:
+						target += r.X + r.W + pad - bandR
+					}
+					target = max(0, min(target, maxX))
+					if d := target - cur; d > 0.5 || d < -0.5 {
+						logical := target
+						if rtl {
+							logical = maxX - target
+						}
+						fixedScroll.ScrollTo(logical, 0)
 					}
 				})
 			} else {

@@ -53,6 +53,19 @@ func tfxWithin(t *testing.T, r ui.Rect, w, h float32, what string) {
 	tfWithin(t, r, w, h, what)
 }
 
+// tfxRingSides 检查焦点格左右外沿外扩的一小圈画布上是否有主题焦点环像素
+// （ant 焦点环 FocusRingWidth=3、Offset=1，画在 Bounds 外 1..4 DIP 处；
+// 用蓝色像素判定，避开具体主色数值）。固定列的不透明底盖住时返回 false。
+func tfxRingSides(tt *ui.Tester, r ui.Rect) (left, right bool) {
+	img := tt.Image()
+	band := func(x float32) ui.Rect {
+		return ui.Rect{X: x, Y: r.Y + 2, W: 5, H: r.H - 4}
+	}
+	left = tfBluePixels(img, band(r.X-5)) > 0
+	right = tfBluePixels(img, band(r.X+r.W)) > 0
+	return left, right
+}
+
 // tfxScrollX 在表格中部滚轮横滚，并等帧（阴影开关 Effect 在下一帧重绘）。
 func tfxScrollX(tt *ui.Tester, dx float32) {
 	tt.Scroll(ui.Point{X: 250, Y: 140}, dx, 0)
@@ -217,6 +230,7 @@ func TestTableFixedZeroRegression(t *testing.T) {
 			{"scrollXZero", tfxBasicScene(ant.TableFixedNone, ant.TableScrollXDIP(0))},
 			{"scrollXNegative", tfxBasicScene(ant.TableFixedNone, ant.TableScrollXDIP(-8))},
 			{"scrollXNaN", tfxBasicScene(ant.TableFixedNone, ant.TableScrollXDIP(float32(math.NaN())))},
+			{"scrollXPosInf", tfxBasicScene(ant.TableFixedNone, ant.TableScrollXDIP(float32(math.Inf(1))))},
 			{"nilOption", tfxBasicScene(ant.TableFixedNone, nil)},
 		} {
 			tt := tfNewTester(tc.build, 560, 360)
@@ -821,23 +835,37 @@ func TestTableFixedEmptyViewportCentered(t *testing.T) {
 	})
 }
 
-// TestTableFixedTabRevealAndFocus：固定表头（排序头 / 漏斗）仍可 Tab 聚焦且
-// 可见；Tab 到视口外的普通可排序表头时由 MyGo ScrollIntoView 横滚进入；
-// 焦点落到固定表头时仍贴左、不被裁切。
+// TestTableFixedTabRevealAndFocus：左右固定同时存在时，连续 Tab 到屏外中间
+// 列再 Shift+Tab 返回，逐列断言焦点 cell Bounds 完全落在固定列之间的可见带
+// [fixedLeftRightEdge, 视口右-fixedRightTotal] 内（尤其「地址」）；焦点环不被
+// 固定格裁掉；固定列表头/漏斗焦点仍可见且固定列不动。
+//
+// 复现场景：560×340；左固定 名称 120 + 状态 100（覆盖至约 X=245）；右固定
+// 操作 90；中间 区域 180 / 地址 180 / 电话 180 + 末尾可滚 备注 60（可见带宽
+// 约 200，给焦点环留余量；末尾 备注 让电话不在内容最右端，避免到 MaxX 端点
+// 后右缘无空隙——紧贴右固定列且到端点时焦点环外扩仍会被压住的固有边界）。
+// MyGo 的 reveal 只按 25..535 的 scroller 视口算，未扣固定区；修复后由
+// ant.Table 的固定区补偿把焦点格再次 ScrollTo 到可见带中间。
 func TestTableFixedTabRevealAndFocus(t *testing.T) {
 	cols := []ant.TableColumn{
 		{Title: "名称", Width: 120, Fixed: ant.TableFixedLeft, Sortable: true},
 		{Title: "状态", Width: 100, Fixed: ant.TableFixedLeft, Filters: []ant.TableFilterItem{{Label: "仅启用", Value: "启用"}, {Label: "仅停用", Value: "停用"}}},
 		{Title: "区域", Width: 180, Sortable: true},
-		{Title: "地址", Width: 200, Sortable: true},
+		{Title: "地址", Width: 180, Sortable: true, Filters: []ant.TableFilterItem{{Label: "仅长宁", Value: "长宁路 1 号"}, {Label: "仅天河", Value: "天河路 2 号"}}},
 		{Title: "电话", Width: 180, Sortable: true},
+		{Title: "备注", Width: 60},
 		{Title: "操作", Width: 90, Fixed: ant.TableFixedRight},
 	}
-	rows := [][]string{{"甲", "启用", "华东", "长宁路 1 号", "13800000001", "编辑"}, {"乙", "停用", "华南", "天河路 2 号", "13900000002", "编辑"}}
-	tt := tfNewTester(func() { ant.Table(cols, rows) }, 560, 340)
+	rows := [][]string{{"甲", "启用", "华东", "长宁路 1 号", "13800000001", "备注一", "编辑"}, {"乙", "停用", "华南", "天河路 2 号", "13900000002", "备注二", "编辑"}}
+	var th *ui.Theme
+	tt := tfNewTester(func() {
+		th = ui.Current().Theme()
+		ant.Table(cols, rows)
+	}, 560, 340)
 	defer tt.Close()
 
 	flt := tfFilterLabel("状态")
+	addrFlt := tfFilterLabel("地址")
 	name0 := tfxRect(t, tt, "名称")
 	status0 := tfxRect(t, tt, "状态")
 	op0 := tfxRect(t, tt, "操作")
@@ -845,38 +873,78 @@ func TestTableFixedTabRevealAndFocus(t *testing.T) {
 	if phone0.X+phone0.W <= 536 {
 		t.Fatalf("前提：电话列表头应初始在视口外，phone=%+v", phone0)
 	}
+	// 可见带：左固定区右沿（名称格右沿 + 状态 100）与右固定格左沿（操作列
+	// 文本左沿 - 单元格左内边距）。窗口右内沿 535，操作宽 90 → 右沿 445。
+	bandL := name0.X + name0.W + 100
+	bandR := op0.X - th.Space(4)
+	if !tfxNear(bandR-bandL, 200, 1) {
+		t.Fatalf("前提：固定列之间可见带应约 200 宽，实际 [%v,%v]=%v", bandL, bandR, bandR-bandL)
+	}
+	inBand := func(what string, r ui.Rect) {
+		t.Helper()
+		if r.X < bandL-0.75 || r.X+r.W > bandR+0.75 {
+			t.Errorf("%s 焦点格未完整落在固定列之间的可见带 [%v,%v]: %+v", what, bandL, bandR, r)
+		}
+	}
+	inFixedLeft := func(what string, r ui.Rect) {
+		t.Helper()
+		if r.X < name0.X-0.75 || r.X+r.W > bandL+0.75 {
+			t.Errorf("固定左区焦点 %s 超出左固定区 [%v,%v]: %+v", what, name0.X, bandL, r)
+		}
+	}
+	isNonFixedHeader := func(s string) bool { return s == "区域" || s == "地址" || s == "电话" }
+
 	var seq []string
-	sawName, sawFilter, sawPhone := false, false, false
-	for i := 0; i < 14; i++ {
+	sawName, sawFilter, sawArea, sawAddr, sawAddrFilter, sawPhone := false, false, false, false, false, false
+	for i := 0; i < 20; i++ {
 		tt.Key(0, ui.KeyTab)
 		tt.Frame()
 		tt.Frame()
 		cur := tfFocusedName(tt)
 		seq = append(seq, cur)
-		if cur == "名称" {
+		switch {
+		case cur == "名称":
 			sawName = true
 			r := tfxRect(t, tt, "名称")
 			if !tfxNear(r.X, name0.X, 0.75) {
 				t.Errorf("聚焦固定排序头时 X 移动: %v→%v", name0.X, r.X)
 			}
-		}
-		if cur == flt {
+		case cur == flt:
 			sawFilter = true
-			r := tfxRect(t, tt, flt)
-			if !tfxNear(r.X, status0.X+120-16-22, 2) && r.X < 24 {
-				// 漏斗按钮在固定状态列内：只要求仍在视口内可见。
-				t.Errorf("聚焦固定列漏斗时不在视口内: %+v", r)
+			inFixedLeft("固定列漏斗 "+flt, tfxRect(t, tt, flt))
+		case isNonFixedHeader(cur):
+			r := tfxRect(t, tt, cur)
+			inBand("Tab "+cur, r)
+			tfxWithin(t, r, 560, 340, "Tab 聚焦的 "+cur)
+			switch cur {
+			case "区域":
+				sawArea = true
+			case "地址":
+				sawAddr = true
+				// 地址列宽 180 < 可见带 200：含焦点环两侧完整可见。
+				if l, rr := tfxRingSides(tt, r); !l || !rr {
+					t.Errorf("Tab 到地址时焦点环被固定格裁掉: left=%v right=%v rect=%+v", l, rr, r)
+				}
+			case "电话":
+				sawPhone = true
+				if l, rr := tfxRingSides(tt, r); !l || !rr {
+					t.Errorf("Tab 到电话时焦点环被固定格裁掉: left=%v right=%v rect=%+v", l, rr, r)
+				}
 			}
+		case cur == addrFlt:
+			sawAddrFilter = true
+			inBand("Tab "+addrFlt, tfxRect(t, tt, addrFlt))
+			inBand("Tab 地址漏斗所在表头", tfxRect(t, tt, "地址"))
 		}
 		if cur == "电话" {
-			sawPhone = true
 			break
 		}
 	}
-	if !sawName || !sawFilter || !sawPhone {
-		t.Fatalf("Tab 序列未覆盖固定排序头/固定漏斗/屏外普通列: seq=%v", seq)
+	if !sawName || !sawFilter || !sawArea || !sawAddr || !sawAddrFilter || !sawPhone {
+		t.Fatalf("Tab 序列未覆盖固定排序头/固定漏斗/区域/地址(含漏斗)/屏外电话: seq=%v", seq)
 	}
 	phone1 := tfxRect(t, tt, "电话")
+	inBand("Tab 电话", phone1)
 	if phone1.X < 24 || phone1.X+phone1.W > 536 {
 		t.Errorf("Tab 到屏外列后未横滚进入视口: 电话初始 %+v → 聚焦后 %+v", phone0, phone1)
 	}
@@ -889,29 +957,330 @@ func TestTableFixedTabRevealAndFocus(t *testing.T) {
 		t.Errorf("Tab 横滚揭示普通列时固定列移动: 名称 %v→%v 状态 %v→%v 操作 %v→%v", name0.X, name1.X, status0.X, status1.X, op0.X, op1.X)
 	}
 	tfxWithin(t, phone1, 560, 340, "Tab 聚焦的电话表头")
-	// Shift+Tab 回到固定排序头：焦点可落在固定列，列仍贴左可见。
+
+	// Shift+Tab 逐列返回：地址/电话/区域及地址漏斗每一步都完整落在可见带内。
 	back := false
-	for i := 0; i < 10; i++ {
+	addrBack := false
+	for i := 0; i < 20; i++ {
 		tt.Key(ui.Shift, ui.KeyTab)
 		tt.Frame()
 		tt.Frame()
-		if tt.Focused("名称") {
-			back = true
+		cur := tfFocusedName(tt)
+		seq = append(seq, "<-"+cur)
+		switch {
+		case cur == "名称":
+			if tt.Focused("名称") {
+				back = true
+				r := tfxRect(t, tt, "名称")
+				if !tfxNear(r.X, name0.X, 0.75) {
+					t.Errorf("焦点回到固定排序头后 X 变了: %v→%v", name0.X, r.X)
+				}
+				if r.X < 24 || r.X+r.W > 536 {
+					t.Errorf("聚焦的固定排序头超出视口: %+v", r)
+				}
+			}
+		case cur == flt:
+			inFixedLeft("Shift+Tab 固定列漏斗 "+flt, tfxRect(t, tt, flt))
+		case isNonFixedHeader(cur):
+			r := tfxRect(t, tt, cur)
+			inBand("Shift+Tab "+cur, r)
+			tfxWithin(t, r, 560, 340, "Shift+Tab 聚焦的 "+cur)
+			if cur == "地址" {
+				addrBack = true
+				if l, rr := tfxRingSides(tt, r); !l || !rr {
+					t.Errorf("Shift+Tab 回地址时焦点环被固定格裁掉: left=%v right=%v rect=%+v", l, rr, r)
+				}
+			}
+		case cur == addrFlt:
+			inBand("Shift+Tab "+addrFlt, tfxRect(t, tt, addrFlt))
+			inBand("Shift+Tab 地址漏斗所在表头", tfxRect(t, tt, "地址"))
+		}
+		if back {
 			break
 		}
 	}
 	if !back {
-		t.Fatalf("Shift+Tab 未回到固定排序头: focused=%q", tfFocusedName(tt))
+		t.Fatalf("Shift+Tab 未回到固定排序头: focused=%q seq=%v", tfFocusedName(tt), seq)
 	}
-	name2 := tfxRect(t, tt, "名称")
-	if !tfxNear(name2.X, name0.X, 0.75) {
-		t.Errorf("焦点回到固定排序头后 X 变了: %v→%v", name0.X, name2.X)
+	if !addrBack {
+		t.Fatalf("Shift+Tab 返回未经过地址列: seq=%v", seq)
 	}
-	if name2.X < 24 || name2.X+name2.W > 536 {
-		t.Errorf("聚焦的固定排序头超出视口: %+v", name2)
+	// 全程固定左右列位置不变。
+	name2, status2, op2 := tfxRect(t, tt, "名称"), tfxRect(t, tt, "状态"), tfxRect(t, tt, "操作")
+	if !tfxNear(name2.X, name0.X, 0.75) || !tfxNear(status2.X, status0.X, 0.75) || !tfxNear(op2.X, op0.X, 0.75) {
+		t.Errorf("Shift+Tab 返回后固定列移动: 名称 %v→%v 状态 %v→%v 操作 %v→%v", name0.X, name2.X, status0.X, status2.X, op0.X, op2.X)
 	}
 	if !tt.Focused("名称") {
 		t.Errorf("名称表头应保持焦点；实际 focused=%q", tfFocusedName(tt))
+	}
+}
+
+// TestTableFixedBodyFocusReveal：正文 TableRender 自绘格内任意可聚焦控件
+// （这里为电话列每行的「查看电话N」按钮）经 Tab 获得焦点时，按整格做固定区
+// 补偿：整格 Bounds 落在固定列之间可见带内，焦点按钮与焦点环不被固定列压住。
+// 同时覆盖左右固定与仅右固定（无左固定）两种可见带。
+func TestTableFixedBodyFocusReveal(t *testing.T) {
+	type bodyCase struct {
+		name     string
+		cols     []ant.TableColumn
+		phoneCol int
+		leftFix  bool
+		leftEdge func(name0 ui.Rect) float32
+	}
+	rows := [][]string{{"甲", "启用", "华东", "长宁路 1 号", "13800000001", "备注一", "编辑"}, {"乙", "停用", "华南", "天河路 2 号", "13900000002", "备注二", "编辑"}}
+	cases := []bodyCase{
+		{
+			name: "leftAndRightFixed",
+			cols: []ant.TableColumn{
+				{Title: "名称", Width: 120, Fixed: ant.TableFixedLeft, Sortable: true},
+				{Title: "状态", Width: 100, Fixed: ant.TableFixedLeft},
+				{Title: "区域", Width: 180, Sortable: true},
+				{Title: "地址", Width: 180, Sortable: true},
+				{Title: "电话", Width: 180, Sortable: true},
+				{Title: "备注", Width: 60},
+				{Title: "操作", Width: 90, Fixed: ant.TableFixedRight},
+			},
+			phoneCol: 4,
+			leftFix:  true,
+			leftEdge: func(name0 ui.Rect) float32 { return name0.X + name0.W + 100 },
+		},
+		{
+			name: "onlyRightFixed",
+			cols: []ant.TableColumn{
+				{Title: "名称", Width: 180, Sortable: true},
+				{Title: "区域", Width: 180, Sortable: true},
+				{Title: "地址", Width: 180, Sortable: true},
+				{Title: "电话", Width: 180, Sortable: true},
+				{Title: "备注", Width: 60},
+				{Title: "操作", Width: 90, Fixed: ant.TableFixedRight},
+			},
+			phoneCol: 3,
+			leftEdge: func(name0 ui.Rect) float32 { return name0.X },
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var th *ui.Theme
+			cols := tc.cols
+			tt := tfNewTester(func() {
+				th = ui.Current().Theme()
+				ant.Table(cols, rows, ant.TableRender(func(row, col int) ui.Element {
+					if col == tc.phoneCol {
+						return ant.Button(fmt.Sprintf("查看电话%d", row+1), ant.Size(ant.Small))
+					}
+					return ui.Text(rows[row][col])
+				}))
+			}, 560, 340)
+			defer tt.Close()
+			name0 := tfxRect(t, tt, "名称")
+			op0 := tfxRect(t, tt, "操作")
+			bandL := tc.leftEdge(name0)
+			bandR := op0.X - th.Space(4)
+			if bandR-bandL < 200 {
+				t.Fatalf("前提：可见带 [%v,%v] 宽度不足: %v", bandL, bandR, bandR-bandL)
+			}
+			inBand := func(what string, r ui.Rect) {
+				t.Helper()
+				if r.X < bandL-0.75 || r.X+r.W > bandR+0.75 {
+					t.Errorf("%s 未完整落在固定列之间的可见带 [%v,%v]: %+v", what, bandL, bandR, r)
+				}
+			}
+			// ant.Button 的可见文本是子节点（tt.Find 返回文本尺寸），按钮本体
+			// 的 Bounds 从无障碍按钮节点取（焦点环画在按钮本体外扩处）。
+			buttonRect := func(name string) ui.Rect {
+				t.Helper()
+				for _, a := range tt.AccessAll() {
+					if a.Role == ui.RoleButton && a.Name == name {
+						return a.Bounds
+					}
+				}
+				t.Fatalf("未找到按钮 %q 的无障碍节点", name)
+				return ui.Rect{}
+			}
+			btn0 := buttonRect("查看电话1")
+			if btn0.X+btn0.W <= 536 {
+				t.Fatalf("前提：电话列正文按钮应初始在视口外，btn=%+v", btn0)
+			}
+			var seq []string
+			found := false
+			for i := 0; i < 16; i++ {
+				tt.Key(0, ui.KeyTab)
+				tt.Frame()
+				tt.Frame()
+				cur := tfFocusedName(tt)
+				seq = append(seq, cur)
+				if cur == "查看电话1" {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("Tab 未到达电话列正文按钮 查看电话1: seq=%v", seq)
+			}
+			// 焦点生效后再稳一帧（Effect/AfterFrame → ScrollTo 的下一帧应用）。
+			tt.Frame()
+			tt.Frame()
+			if !tt.Focused("查看电话1") {
+				t.Fatalf("焦点应落在 查看电话1，实际 %q", tfFocusedName(tt))
+			}
+			b1 := buttonRect("查看电话1")
+			inBand("正文按钮 查看电话1", b1)
+			tfxWithin(t, b1, 560, 340, "Tab 聚焦的 查看电话1")
+			if l, rr := tfxRingSides(tt, b1); !l || !rr {
+				t.Errorf("正文按钮 查看电话1 焦点环被固定列/单元格裁掉: left=%v right=%v rect=%+v", l, rr, b1)
+			}
+			// 所在整格（用同列可排序表头 Bounds 代表整列宽）也应完整在带内。
+			phoneHead := tfxRect(t, tt, "电话")
+			inBand("电话列表头（随正文焦点对齐的整格）", phoneHead)
+			if !(b1.X >= phoneHead.X-0.75 && b1.X+b1.W <= phoneHead.X+phoneHead.W+0.75) {
+				t.Errorf("正文按钮不在电话单元格内: btn=%+v cell=%+v", b1, phoneHead)
+			}
+			// 固定列不动。
+			name1, op1 := tfxRect(t, tt, "名称"), tfxRect(t, tt, "操作")
+			if (tc.leftFix && !tfxNear(name1.X, name0.X, 0.75)) || !tfxNear(op1.X, op0.X, 0.75) {
+				t.Errorf("正文焦点补偿时固定列移动: 名称 %v→%v 操作 %v→%v", name0.X, name1.X, op0.X, op1.X)
+			}
+			// 继续 Tab 到下一行按钮：仍在带内、列位置稳定。
+			tt.Key(0, ui.KeyTab)
+			tt.Frame()
+			tt.Frame()
+			if !tt.Focused("查看电话2") {
+				t.Fatalf("下一 Tab 应到 查看电话2，实际 %q", tfFocusedName(tt))
+			}
+			b2 := buttonRect("查看电话2")
+			inBand("正文按钮 查看电话2", b2)
+			if l, rr := tfxRingSides(tt, b2); !l || !rr {
+				t.Errorf("正文按钮 查看电话2 焦点环被裁掉: left=%v right=%v rect=%+v", l, rr, b2)
+			}
+			phoneHead2 := tfxRect(t, tt, "电话")
+			inBand("电话列表头（第二行按钮聚焦）", phoneHead2)
+			if !tfxNear(b2.X, b1.X, 1) || !tfxNear(phoneHead2.X, phoneHead.X, 1) {
+				t.Errorf("同一列两行按钮对齐/滚动位置不稳定: 按钮 %v→%v 表头 %v→%v", b1.X, b2.X, phoneHead.X, phoneHead2.X)
+			}
+			name2, op2 := tfxRect(t, tt, "名称"), tfxRect(t, tt, "操作")
+			if (tc.leftFix && !tfxNear(name2.X, name0.X, 0.75)) || !tfxNear(op2.X, op0.X, 0.75) {
+				t.Errorf("第二行正文焦点时固定列移动: 名称 %v→%v 操作 %v→%v", name0.X, name2.X, op0.X, op2.X)
+			}
+		})
+	}
+}
+
+// TestTableFixedNonFixedFilterFocusReturn：非固定列的筛选漏斗在面板打开期间
+// 横滚到固定列下面后，Esc 关闭面板把焦点还给漏斗：固定区补偿应把该表头格与
+// 漏斗重新带回固定列之间的可见带（验证面板关闭回焦路径也走同一 reveal）。
+func TestTableFixedNonFixedFilterFocusReturn(t *testing.T) {
+	cols := []ant.TableColumn{
+		{Title: "名称", Width: 120, Fixed: ant.TableFixedLeft, Sortable: true},
+		{Title: "状态", Width: 100, Fixed: ant.TableFixedLeft},
+		{Title: "区域", Width: 180, Sortable: true},
+		{Title: "地址", Width: 180, Sortable: true, Filters: []ant.TableFilterItem{{Label: "仅长宁", Value: "长宁路 1 号"}, {Label: "仅天河", Value: "天河路 2 号"}}},
+		{Title: "电话", Width: 180, Sortable: true},
+		{Title: "备注", Width: 60},
+		{Title: "操作", Width: 90, Fixed: ant.TableFixedRight},
+	}
+	rows := [][]string{{"甲", "启用", "华东", "长宁路 1 号", "13800000001", "备注一", "编辑"}, {"乙", "停用", "华南", "天河路 2 号", "13900000002", "备注二", "编辑"}}
+	var th *ui.Theme
+	tt := tfNewTester(func() {
+		th = ui.Current().Theme()
+		ant.Table(cols, rows)
+	}, 560, 340)
+	defer tt.Close()
+	addrFlt := tfFilterLabel("地址")
+	name0, op0 := tfxRect(t, tt, "名称"), tfxRect(t, tt, "操作")
+	bandL := name0.X + name0.W + 100
+	bandR := op0.X - th.Space(4)
+	inBand := func(what string, r ui.Rect) {
+		t.Helper()
+		if r.X < bandL-0.75 || r.X+r.W > bandR+0.75 {
+			t.Errorf("%s 未完整落在固定列之间的可见带 [%v,%v]: %+v", what, bandL, bandR, r)
+		}
+	}
+	// Tab 到非固定列筛选漏斗（地址）。
+	found := false
+	for i := 0; i < 16; i++ {
+		tt.Key(0, ui.KeyTab)
+		tt.Frame()
+		tt.Frame()
+		if tfFocusedName(tt) == addrFlt {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("Tab 未到达非固定列筛选漏斗 %q: focused=%q", addrFlt, tfFocusedName(tt))
+	}
+	// 打开面板，再把表格横滚到地址列位于左固定区下面。
+	tfOpenFilter(t, tt, addrFlt)
+	tt.Scroll(ui.Point{X: 100, Y: 150}, 180, 0)
+	tt.Frame()
+	tt.Frame()
+	// Esc 关闭面板并回焦漏斗；固定区补偿随后把地址格带回可见带。
+	tt.Key(0, ui.KeyEscape)
+	for i := 0; i < 6; i++ {
+		tt.Frame()
+	}
+	if !tt.Focused(addrFlt) {
+		t.Fatalf("Esc 关闭筛选面板后焦点应回到非固定列漏斗 %q，实际 %q", addrFlt, tfFocusedName(tt))
+	}
+	inBand("回焦的非固定列漏斗 "+addrFlt, tfxRect(t, tt, addrFlt))
+	inBand("回焦漏斗所在地址表头", tfxRect(t, tt, "地址"))
+	name1, op1 := tfxRect(t, tt, "名称"), tfxRect(t, tt, "操作")
+	if !tfxNear(name1.X, name0.X, 0.75) || !tfxNear(op1.X, op0.X, 0.75) {
+		t.Errorf("回焦补偿后固定列移动: 名称 %v→%v 操作 %v→%v", name0.X, name1.X, op0.X, op1.X)
+	}
+}
+
+// TestTableFixedFocusRevealClamped：左右固定总宽接近/超过视口时，焦点补偿
+// 必须把目标 ScrollTo 钳在 [0, MaxX] 内、不 panic：可见带仍比中间列窄时对齐
+// 左缘；可见带已不存在（固定区总宽超过视口）时跳过补偿，保持焦点与固定列
+// 可见/不越界（此挤压情形 godoc 已声明不承诺与 antd 完全一致）。
+func TestTableFixedFocusRevealClamped(t *testing.T) {
+	cols := []ant.TableColumn{
+		{Title: "名称", Width: 120, Fixed: ant.TableFixedLeft, Sortable: true},
+		{Title: "状态", Width: 100, Fixed: ant.TableFixedLeft},
+		{Title: "区域", Width: 180, Sortable: true},
+		{Title: "地址", Width: 180, Sortable: true},
+		{Title: "电话", Width: 180, Sortable: true},
+		{Title: "操作", Width: 90, Fixed: ant.TableFixedRight},
+	}
+	rows := [][]string{{"甲", "启用", "华东", "长宁路 1 号", "13800000001", "编辑"}, {"乙", "停用", "华南", "天河路 2 号", "13900000002", "编辑"}}
+	for _, tc := range []struct {
+		name string
+		w, h float32
+	}{
+		{"bandNarrowerThanCell", 420, 300},
+		{"fixedTotalWiderThanViewport", 300, 300},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tt := tfNewTester(func() { ant.Table(cols, rows) }, tc.w, tc.h)
+			defer tt.Close()
+			name0, op0 := tfxRect(t, tt, "名称"), tfxRect(t, tt, "操作")
+			reached := false
+			for i := 0; i < 10; i++ {
+				tt.Key(0, ui.KeyTab)
+				tt.Frame()
+				tt.Frame()
+				cur := tfFocusedName(tt)
+				if cur == "" {
+					break
+				}
+				if cur == "电话" {
+					reached = true
+					break
+				}
+			}
+			if !reached || !tt.Focused("电话") {
+				t.Fatalf("窄/无可见带时仍应能 Tab 到电话并保持焦点: reached=%v focused=%q", reached, tfFocusedName(tt))
+			}
+			// 补偿在越界时被钳制：不 panic；以固定列仍贴边为证（固定列位置不变）。
+			name1, op1 := tfxRect(t, tt, "名称"), tfxRect(t, tt, "操作")
+			if !tfxNear(name1.X, name0.X, 0.75) || !tfxNear(op1.X, op0.X, 0.75) {
+				t.Errorf("窄/无可见带时固定列被补偿滚走: 名称 %v→%v 操作 %v→%v", name0.X, name1.X, op0.X, op1.X)
+			}
+			if !tt.Focused("电话") {
+				t.Errorf("夹取后焦点应仍在电话: %q", tfFocusedName(tt))
+			}
+		})
 	}
 }
 
@@ -1204,9 +1573,10 @@ func tfxStripFixed(cols []ant.TableColumn) []ant.TableColumn {
 	return out
 }
 
-// TestTableFixedFallback：TableVirtualHeightDIP > 0、TableExpandable != nil、
-// RightToLeft 与 Fixed / TableScrollXDIP 同用时回退旧路径：不 panic、不建
-// 横向内容宽模型/固定列；整图与同表不传 Fixed/ScrollX 完全一致。
+// TestTableFixedFallback：TableVirtualHeightDIP > 0、TableExpandable != nil
+// 与 Fixed / TableScrollXDIP 同用时回退旧路径：不 panic、不建横向内容宽模型/
+// 固定列；整图与同表不传 Fixed/ScrollX 完全一致。RightToLeft 不再回退：固定列
+// 在 RTL 下生效（逻辑起点✓ / 终点✓ 贴物理右/左，完整覆盖见 uiux_table_rtl_test.go）。
 func TestTableFixedFallback(t *testing.T) {
 	strip := tfxStripFixed
 	t.Run("virtualIgnoresFixed", func(t *testing.T) {
@@ -1283,15 +1653,18 @@ func TestTableFixedFallback(t *testing.T) {
 		}
 	})
 
-	t.Run("rtlFallsBackToOldPath", func(t *testing.T) {
+	t.Run("rtlNoLongerFallsBack", func(t *testing.T) {
 		cols := []ant.TableColumn{
 			{Title: "名称", Width: 140, Fixed: ant.TableFixedLeft, Sortable: true},
-			{Title: "备注", Width: 200},
+			// 备注 560 使列宽和 = ScrollXDIP 800：终点固定列的自然位置恰在
+			// 内容逻辑终点（RTL 物理左缘），才能验证其贴左边固定，而非停在
+			// 列尾与内容末端之间的空白里（与 LTR 同宽列的粘性条件一致）。
+			{Title: "备注", Width: 560},
 			{Title: "操作", Width: 100, Fixed: ant.TableFixedRight},
 		}
 		rows := [][]string{{"甲", "说明一", "编辑"}, {"乙", "说明二", "编辑"}}
 		// 构建期方向为 RightToLeft（包一层 Direction(RightToLeft) 父级，Table
-		// 读取 c.Direction() 时即 RTL）：应回退旧路径。
+		// 读取 c.Direction() 时即 RTL）：阶段 B1 起启用固定列，不再回退旧路径。
 		rtlTester := func(build func()) *ui.Tester {
 			tt := ui.NewTester(func() {
 				ant.Apply(ant.Light())
@@ -1310,8 +1683,29 @@ func TestTableFixedFallback(t *testing.T) {
 			ant.Table(strip(cols), rows)
 		})
 		defer plain.Close()
-		if tfxHash(withFixed) != tfxHash(plain) {
-			t.Errorf("RightToLeft 下 Fixed/ScrollX 应回退旧路径（整图与未传一致）")
+		// 视觉列序反排：首列（名称/起点固定）最靠右，终列（操作/终点固定）最靠左。
+		name0, remark0, op0 := tfxRect(t, withFixed, "名称"), tfxRect(t, withFixed, "备注"), tfxRect(t, withFixed, "操作")
+		if !(name0.X > remark0.X && remark0.X > op0.X) {
+			t.Errorf("RTL 列序应反排（名称 > 备注 > 操作 的 X）: 名称=%v 备注=%v 操作=%v", name0.X, remark0.X, op0.X)
+		}
+		// 固定模式确实生效：列宽和/ScrollX 800 让内容可横滚；滚动后中间列移动，起点/
+		// 终点固定列保持贴物理右/左；普通无固定表没有横向滚动。
+		// RTL 下滚轮正 delta 朝逻辑起点（已到起点不动），负 delta 才向终点
+		// 方向滚（X 递增）；与 TrackScroll 的逻辑 X 一致。
+		tfxScrollHeader(withFixed, -100)
+		name1, remark1, op1 := tfxRect(t, withFixed, "名称"), tfxRect(t, withFixed, "备注"), tfxRect(t, withFixed, "操作")
+		if !tfxNear(name1.X, name0.X, 0.75) || !tfxNear(op1.X, op0.X, 0.75) {
+			t.Errorf("RTL 横向滚动后固定列移动: 名称 %v→%v 操作 %v→%v", name0.X, name1.X, op0.X, op1.X)
+		}
+		if tfxNear(remark1.X, remark0.X, 0.75) {
+			t.Errorf("RTL 横向滚动后中间列未移动: 备注 %v→%v（固定模式应生效，不再回退）", remark0.X, remark1.X)
+		}
+		tfxScrollHeader(plain, -100)
+		if remarkPlain := tfxRect(t, plain, "备注"); !tfxNear(remarkPlain.X, remark0.X, 0.75) {
+			t.Errorf("未传 Fixed/ScrollX 的 RTL 旧路径不应横滚: 备注 %v→%v", remark0.X, remarkPlain.X)
+		}
+		if tfxHash(withFixed) == tfxHash(plain) {
+			t.Errorf("RightToLeft 下 Fixed/ScrollX 应启用固定模式（不再与旧路径整图一致）")
 		}
 	})
 }
