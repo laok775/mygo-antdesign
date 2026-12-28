@@ -31,6 +31,9 @@ import (
 // （mode=dark、trigger=click），与本地既有描述区 Help 文案是不同语义。
 // LabelContent 只替换 label 位置的视觉节点：Label 仍提供字段名/读屏名与
 // LabelHelp 文案，不改变校验、错误快照、Reset 或提交行为。
+// Dependencies / DependValidate 提供仅在提交/显式校验时同步执行的跨字段
+// 校验：Rules 优先，通过后按 items 顺序读取依赖当前 Value()；不实时校验、
+// 不自动重算，DependValidate 为 nil 时保持旧无依赖路径。
 
 // FormItemConfig 描述一个表单项。
 type FormItemConfig struct {
@@ -75,28 +78,33 @@ type FormItemConfig struct {
 	// 箭头槽位（左内边距 4px），节点自身颜色/尺寸不强制为 19DIP Light。nil
 	// 回落 ArrowIcon / 默认箭头；非 nil 即视为提供箭头，不需要箭头请传 nil。
 	ArrowContent func()
-	// Value 提交或显式校验时读取本项当前值，供 Rules 校验（通常传信号读取
-	// 函数，如 sig.Get）。可组合多个信号（如 func() string { return a.Get() +
-	// b.Get() }），每次提交或显式校验（FormInstance.ValidateFields /
+	// Value 提交或显式校验时读取本项当前值，供 Rules / DependValidate 校验
+	// （通常传信号读取函数，如 sig.Get）。可组合多个信号（如 func() string {
+	// return a.Get() + b.Get() }），每次提交或显式校验（FormInstance.ValidateFields /
 	// ValidateField）都会重新调用，不缓存。Value 为 nil 时按空串 "" 处理：
 	// Required 将其视为空值而失败，未设 Required 时 MinLen/MaxLen 与合法
-	// Pattern 跳过空串（非法 Pattern 仍失败），Validator 仍以空串调用。没有
-	// Rules 的项完全不调用 Value。回调在不持有控制器内部锁时调用，可以同步
-	// 重入 FormInstance 的方法（重入/并发语义见 FormInstance）；递归调用自身
-	// 的终止由应用侧负责。
+	// Pattern 跳过空串（非法 Pattern 仍失败），Validator / DependValidate 仍
+	// 以空串调用。本项既无 Rules 且 DependValidate 为 nil 时自身评估不调用
+	// Value；但若其他项的 Dependencies 指向本项 Label，其评估仍可能读取本项
+	// Value（见 Dependencies）。回调在不持有控制器内部锁时调用，可以同步重入
+	// FormInstance 的方法（重入/并发语义见 FormInstance）；递归调用自身的
+	// 终止由应用侧负责。
 	//
 	// 字段顺序：Value / Rules 仅追加在 FormItemConfig 末尾，以保持既有字段的
 	// 相对顺序与类型不变（Value / Rules 之后的 Errors / Warnings / HasFeedback /
-	// LabelHelp / HelpIcon / LabelContent 同样只在既有字段之后追加）；旧的
-	// 未键名字面量需在末尾补齐这些后加字段的零值才能继续编译（Go 要求未键名
-	// 字面量列出全部字段），后续新增字段同样只能追加在末尾。
+	// LabelHelp / HelpIcon / LabelContent / Dependencies / DependValidate
+	// 同样只在既有字段之后追加）；旧的未键名字面量需在末尾补齐这些后加字段
+	// 的零值才能继续编译（Go 要求未键名字面量列出全部字段），后续新增字段
+	// 同样只能追加在末尾。
 	Value func() string
 	// Rules 同步字符串校验规则（见 FormRule），仅在 Form 提交或
 	// FormInstance.ValidateFields / ValidateField 显式校验时按 items 顺序
-	// 校验，本阶段不做 blur/change 实时校验。nil / 空切片表示本项不参与规则
-	// 校验，走旧表单路径。成功提交或成功的显式校验会清空本项规则错误；含
-	// Rules 的项即使外部 Invalid / InvalidSignal 为真也会参与校验（外部
-	// invalid 只影响显示优先级与子控件无障碍状态，不拦截提交）。
+	// 校验，本阶段不做 blur/change 实时校验。nil / 空切片且 DependValidate
+	// 为 nil 表示本项不参与规则校验，走旧表单路径；DependValidate 非 nil 时
+	// 即使 Rules 为空也参与校验（见 DependValidate）。成功提交或成功的显式
+	// 校验会清空本项规则错误；含 Rules 的项即使外部 Invalid / InvalidSignal
+	// 为真也会参与校验（外部 invalid 只影响显示优先级与子控件无障碍状态，
+	// 不拦截提交）。
 	Rules []FormRule
 	// Errors 反馈错误文案列表（对应 antd-mobile FormItem 的 errors 数组）。
 	// 仅 HasFeedback=true 时在 description 区追加：位于原单条描述之后、
@@ -114,7 +122,7 @@ type FormItemConfig struct {
 	// 对勾/红叉图标，而只是开启 description 下错误/警告文本列表的开关：
 	//   - false（默认）：完全保持旧逻辑——单条描述依次取外部 Invalid（或
 	//     InvalidSignal）为真时的 InvalidText、否则规则错误、否则 Help（规则
-	//     错误仅含 Rules 的项有；外部 Invalid 为真且 InvalidText 为空时仍不
+	//     错误仅参与校验的项有；外部 Invalid 为真且 InvalidText 为空时仍不
 	//     回落 Help），忽略 Errors / Warnings；布局/像素与旧版一致。
 	//   - true：原单条描述逻辑不变（优先级不变、样式不变），随后按 Errors →
 	//     Warnings 顺序逐项追加非空条目（Danger / Warning 色、13px、行高 1.5、
@@ -174,16 +182,63 @@ type FormItemConfig struct {
 	// AccessHidden 子树内，不独立进入读屏树，请不要把嵌套交互控件当作无障碍
 	// 可达的唯一入口，需要独立读屏操作时请把按钮放在 label 外。
 	//
-	// LabelContent 只做渲染层替换：不改变 Rules / FormInstance 校验、错误快照、
-	// ResetFields、成功提交与 Invalid/InvalidSignal/Help/Errors/Warnings 的
-	// 优先级和布局；不涉及 validateTrigger/dependencies/initialValues/normalize
-	// 或非字符串值。闭包在每次 FormItem 构建/动态或主题重建时各调用一次。
+	// LabelContent 只做渲染层替换：不改变 Rules / Dependencies / DependValidate /
+	// FormInstance 校验、错误快照、ResetFields、成功提交与
+	// Invalid/InvalidSignal/Help/Errors/Warnings 的优先级和布局；不涉及
+	// validateTrigger/initialValues/normalize 或非字符串值。闭包在每次 FormItem
+	// 构建/动态或主题重建时各调用一次。
 	LabelContent func() ui.Element
+	// Dependencies 依赖字段的 Label 列表（同步提交模型的跨字段依赖子集），
+	// 仅在 DependValidate 非 nil 时生效；DependValidate 为 nil 时完全忽略本
+	// 字段（不分配错误信号、不额外调用 Value）。每个 key 是另一个项（或本项
+	// 自身）的 FormItemConfig.Label（精确匹配）；评估本项时按 items 顺序扫描：
+	// 同一 Label 有多个项时只取 items 中第一个匹配项；未命中任何项的 key、
+	// 或命中项 Value 为 nil 时，deps 中该 key 的值为 ""。Dependencies 中重复
+	// 的 key 只读取/提交一次；所有 key 都出现在 DependValidate 收到的独立新
+	// map 中（包括缺失值 ""）。
+	//
+	// 读取时机（同步提交/显式校验）：先读本项 Value 一次并按 Rules 评估；Rules
+	// 有失败时立即返回该文案，不读取依赖值、不调用 DependValidate；Rules 通过
+	// 后才按 items 顺序读取每个尚未收集的依赖 key 对应首项的当前 Value() 一次
+	// （依赖项自身有无 Rules/DependValidate 不影响读取，也不递归校验它）。
+	// 因此无 Dependencies 的旧字段 Value 调用次数不变；有 Dependencies 且
+	// DependValidate 非 nil 的项会在 Rules 通过后额外读取依赖项的 Value()；
+	// 自身依赖会再读一次本项 Value()（本项自身一次 + 依赖扫描一次）。若某次
+	// Value 回调在校验中使绑定失效/Form 卸载，评估立即中止，不写失效绑定。
+	Dependencies []string
+	// DependValidate 跨字段同步校验（对应 antd-mobile / rc-field-form 的
+	// dependencies 校验函数在本地同步字符串模型的投影）。非 nil 即视为
+	// 「含规则项」：即使 Rules 为空也参与所有规则路径——hasRules、规则错误
+	// 信号（ruleErrs）、FormFooter 自动提交校验、FormInstance.ValidateFields /
+	// ValidateField / Submit、OnFinishFailed / OnValidateFailed、
+	// GetFieldError / GetFieldsError 错误快照与界面错误显示；nil 时完全保持
+	// 旧行为，不分配错误信号、不额外调用 Value。
+	//
+	// 调用顺序与返回值：Rules 先评估（第一条失败即唯一文案）；Rules 通过且本
+	// 字段非 nil 时调用 DependValidate(value, deps)。value 是本项本次读取的
+	// 当前值（Value nil 时为 ""，与 Rules 使用同一个值，不重新读取）；deps 按
+	// Dependencies 规则收集（每项 key 都存在，缺失/Value nil 为 ""；是本次调用
+	// 的独立 map，可自由修改，不影响其它项或后续评估；Dependencies 为空时也
+	// 传入非 nil 空 map）。返回非空字符串即失败，原样作为本项唯一错误文案
+	// （不再套 Locale/Message）；返回 "" 通过。Rules 失败时不会调用
+	// DependValidate；DependValidate 失败也不会继续合并 Rules 的错误。评估
+	// 所有项时不因前面的失败短路其余项。
+	//
+	// 触发时机与边界：仅在提交（FormFooter / Submit）或显式校验（ValidateFields /
+	// ValidateField）时同步执行；不做 onChange/onBlur/validateTrigger 实时校验，
+	// 依赖值变化不会自动重校验（下一次提交/校验才读取新值）。ValidateField
+	// 单字段校验同样读取其 Dependencies 当前值。DependValidate 在锁外调用，
+	// 可同步重入 FormInstance 方法（重入/并发/序号语义同 FormInstance，递归
+	// 终止由应用侧负责）；每次调用用户回调（Value、Rules Validator、
+	// DependValidate）前后都检查绑定 still，绑定失效/重绑即停止，不再调用
+	// 剩余依赖 Value 或 DependValidate，也不写失效绑定/调用其回调。
+	DependValidate func(value string, deps map[string]string) string
 }
 
 // FormRule 一条同步字符串校验规则。Form 提交时按表单 items 顺序、每项按
-// Rules 切片顺序评估，某项取第一条失败规则的文案作为唯一错误；所有含 Rules
-// 的项都会被评估（不因前一项失败而短路）。
+// Rules 切片顺序评估，某项取第一条失败规则的文案作为唯一错误；所有参与
+// 校验的项（Rules 非空或 DependValidate 非 nil）都会被评估（不因前一项失败
+// 而短路），DependValidate 仅在 Rules 通过后调用。
 //
 // 单条规则内部按以下顺序检查，遇第一个失败即返回：
 //  1. Required：仅当 value == "" 时失败。不会自动 trim，纯空白字符串视为
@@ -208,12 +263,13 @@ type FormItemConfig struct {
 // Submit / GetFieldError / GetFieldsError / ResetFields / ValidateField）。
 // 反馈/帮助第一包（FormItemConfig.Errors / Warnings / HasFeedback /
 // LabelHelp / HelpIcon）与 label 视觉节点（LabelContent，仅替换可见内容，
-// Label 仍为读屏名/字段键）都只是渲染层加法，不参与校验。异步校验、字段依赖
-// （dependencies）、初始值（initialValues）、blur/change 实时校验
-// （validateTrigger）、validateFirst、normalize、非字符串类型、帮助节点内容，
-// 以及 setFieldValue / setFieldsValue 等应用侧值写入接口均未实现。Required
-// 只负责校验，label 前的必填星号仍由 FormItemConfig.Required 控制，不会从
-// Rules 自动推导。
+// Label 仍为读屏名/字段键）都只是渲染层加法，不参与校验。跨字段同步依赖
+// 校验由 FormItemConfig.Dependencies / DependValidate 提供（只在提交/显式
+// 校验时读取当前 Value()，非实时）；异步校验、初始值（initialValues）、
+// blur/change 实时校验（validateTrigger）、validateFirst、normalize、非字符串
+// 类型、帮助节点内容，以及 setFieldValue / setFieldsValue 等应用侧值写入
+// 接口均未实现。Required 只负责校验，label 前的必填星号仍由
+// FormItemConfig.Required 控制，不会从 Rules 自动推导。
 type FormRule struct {
 	// Required 必填：仅 value == "" 失败（不 trim，纯空格算非空）。
 	Required bool
@@ -277,18 +333,20 @@ func FormFooterSubmit(build func(submit func())) FormOption {
 
 // FormOnSubmit 提交回调：由 FormFooterSubmit 显式传入的 submit 触发；旧式
 // FormFooter 中无自身 OnClick 的提交按钮也会自动绑定（见 FormFooter）；
-// FormInstance.Submit 走同一条提交路径。含 Rules 的表单仅在全部规则通过时
-// 调用一次；无 Rules 的旧表单仍直接调用，不受外部 Invalid / InvalidSignal
+// FormInstance.Submit 走同一条提交路径。有参与校验项（Rules 非空或
+// DependValidate 非 nil）的表单仅在全部规则通过时调用一次；既无 Rules 且
+// DependValidate 为 nil 的旧表单仍直接调用，不受外部 Invalid / InvalidSignal
 // 影响。FormInstance.ValidateFields / ValidateField 只校验、不清错也不调用
 // 本回调。
 func FormOnSubmit(fn func()) FormOption { return func(c *formConfig) { c.onSubmit = fn } }
 
 // FormOnFinishFailed 规则校验失败回调：每次提交（按钮或 FormInstance.Submit）
-// 时存在项含 Rules 且校验失败，调用一次（同一提交只调用一次），同时不调用
-// FormOnSubmit。调用时所有含 Rules 的项已完成评估并写回规则错误，界面经信号
-// 刷新显示错误。仅在没有任何含 Rules 的项时永不调用（旧无规则表单行为不变）；
-// 外部 Invalid / InvalidSignal 不拦截提交，也不会触发本回调。
-// FormInstance.ValidateFields / ValidateField 的显式校验不调用本回调。
+// 时存在参与校验项（Rules 非空或 DependValidate 非 nil）且校验失败，调用一次
+// （同一提交只调用一次），同时不调用 FormOnSubmit。调用时所有参与校验项已
+// 完成评估并写回规则错误，界面经信号刷新显示错误。仅在没有任何参与校验项时
+// 永不调用（旧无规则表单行为不变）；外部 Invalid / InvalidSignal 不拦截提交，
+// 也不会触发本回调。FormInstance.ValidateFields / ValidateField 的显式校验
+// 不调用本回调。
 func FormOnFinishFailed(fn func()) FormOption {
 	return func(c *formConfig) { c.onFinishFailed = fn }
 }
@@ -296,7 +354,7 @@ func FormOnFinishFailed(fn func()) FormOption {
 // FormOnValidateFailed 可选的校验失败明细回调：参数按 items 顺序列出本次
 // 提交每个失败项的首条错误文案（通过项不出现）。与 FormOnFinishFailed 在
 // 同一次失败提交中各调用一次，先调用本回调再调用 FormOnFinishFailed。
-// 无 Rules 的表单不调用。回调收到的切片为本次提交的独立副本。
+// 无参与校验项的表单不调用。回调收到的切片为本次提交的独立副本。
 // FormInstance.ValidateFields / ValidateField 的显式校验不调用本回调。
 func FormOnValidateFailed(fn func(errors []string)) FormOption {
 	return func(c *formConfig) { c.onValidateFailed = fn }
@@ -313,8 +371,10 @@ func FormVertical(b bool) FormOption { return func(c *formConfig) { c.vertical =
 //
 // 值仍由应用侧持有：每项当前值由 FormItemConfig.Value 闭包读取，本控制器不
 // 提供 setFieldValue / setFieldsValue / getFieldsValue / initialValues 等
-// 应用侧值写入或读取接口，也不做异步校验、dependencies、blur/change 实时
-// 校验、normalize 或非字符串类型。
+// 应用侧值写入或读取接口，也不做异步校验、blur/change 实时校验、normalize
+// 或非字符串类型。跨字段同步依赖校验由 FormItemConfig.Dependencies /
+// DependValidate 提供：只在提交/显式校验时读取依赖项当前 Value()（DependValidate
+// 非 nil 即视为含规则项），不做实时校验或依赖变化自动重算。
 //
 // 零值 FormInstance 可直接使用（NewFormInstance 只是返回 &FormInstance{} 的
 // 便捷构造）；内含互斥锁，开始使用后不要复制。
@@ -406,7 +466,7 @@ func FormController(inst *FormInstance) FormOption {
 type formInstanceBinding struct {
 	items            []FormItemConfig
 	ruleErrs         []*ui.Signal[string]
-	hasRules         bool
+	hasRules         bool // 是否存在参与校验的项（Rules 非空或 DependValidate 非 nil）
 	onSubmit         func()
 	onFinishFailed   func()
 	onValidateFailed func(errors []string)
@@ -598,10 +658,80 @@ func (b *formInstanceBinding) commitOne(owner *FormInstance, seq uint64, index i
 	})
 }
 
-// evaluate 在锁外按 items 顺序计算所有含 Rules 项的错误（不短路）：无 Rules
-// 的项跳过且不调用 Value；规则错误取首条失败规则文案。msgs 长度恒为 items
-// 数，失败项对应的下标非空、通过项与无 Rules 项为 ""；failed 只含失败项的首条
-// 文案，按 items 顺序排列。still 非 nil 时每次调用用户 Value / Validator 前后
+// formItemValidationErrorStop 评估单个表单项并返回其唯一错误文案（"" 表示
+// 通过）。优先级：先读本项 Value 一次并按 Rules 评估；Rules 失败立即返回其
+// 首条文案，不读取依赖值且不调用 DependValidate；Rules 通过后若
+// DependValidate 为 nil 则通过，否则按 items 顺序收集 Dependencies 中尚未
+// 收集的 key 对应首个匹配项的当前 Value()（缺失 Label / Value nil → ""），
+// 再以独立 deps map 调用 DependValidate(value, deps)。value 与本项 Rules 使用
+// 同一次读取结果。still 非 nil 时在每次用户回调（Value、Validator、
+// DependValidate）前后检查绑定是否仍有效；失效返回 ok=false，不再调用剩余
+// 回调。自身依赖不会递归，只按依赖扫描再读一次本项 Value。
+func formItemValidationErrorStop(item *FormItemConfig, items []FormItemConfig, still func() bool) (string, bool) {
+	if still != nil && !still() {
+		return "", false
+	}
+	value := ""
+	if item.Value != nil {
+		value = item.Value()
+	}
+	if still != nil && !still() {
+		return "", false
+	}
+	msg, ruleOK := formRulesErrorStop(item.Rules, value, still)
+	if !ruleOK || (still != nil && !still()) {
+		return "", false
+	}
+	if msg != "" {
+		return msg, true
+	}
+	if item.DependValidate == nil {
+		return "", true
+	}
+	deps := make(map[string]string, len(item.Dependencies))
+	if len(item.Dependencies) > 0 {
+		wanted := make(map[string]struct{}, len(item.Dependencies))
+		for _, key := range item.Dependencies {
+			deps[key] = ""
+			wanted[key] = struct{}{}
+		}
+		// 按 items 顺序扫描：每个依赖 key 只收集首个 Label 匹配项；找不到的
+		// key 保持 ""。
+		for j := range items {
+			key := items[j].Label
+			if _, ok := wanted[key]; !ok {
+				continue
+			}
+			delete(wanted, key)
+			if still != nil && !still() {
+				return "", false
+			}
+			depValue := ""
+			if items[j].Value != nil {
+				depValue = items[j].Value()
+			}
+			if still != nil && !still() {
+				return "", false
+			}
+			deps[key] = depValue
+		}
+	}
+	if still != nil && !still() {
+		return "", false
+	}
+	errText := item.DependValidate(value, deps)
+	if still != nil && !still() {
+		return "", false
+	}
+	return errText, true
+}
+
+// evaluate 在锁外按 items 顺序计算所有参与规则校验项的错误（不短路）：项含
+// Rules 非空或 DependValidate 非 nil 时参与；两者皆无的项跳过且与旧版一样不
+// 调用自身 Value（但可能被其它项的 Dependencies 读取）。每项先 Rules 后
+// DependValidate，规则错误取首条失败文案；msgs 长度恒为 items 数，失败项对应
+// 下标非空、通过项与无校验项为 ""；failed 只含失败项首条文案，按 items 顺序
+// 排列。still 非 nil 时每次调用用户 Value / Validator / DependValidate 前后
 // 检查绑定是否仍有效；失效立即返回 ok=false，不再调用剩余用户回调。
 func (b *formInstanceBinding) evaluate(still func() bool) (msgs, failed []string, ok bool) {
 	msgs = make([]string, len(b.items))
@@ -609,18 +739,8 @@ func (b *formInstanceBinding) evaluate(still func() bool) (msgs, failed []string
 		if b.ruleErrs[i] == nil {
 			continue
 		}
-		if still != nil && !still() {
-			return nil, nil, false
-		}
-		value := ""
-		if b.items[i].Value != nil {
-			value = b.items[i].Value()
-		}
-		if still != nil && !still() {
-			return nil, nil, false
-		}
-		msg, ruleOK := formRulesErrorStop(b.items[i].Rules, value, still)
-		if !ruleOK || (still != nil && !still()) {
+		msg, okItem := formItemValidationErrorStop(&b.items[i], b.items, still)
+		if !okItem {
 			return nil, nil, false
 		}
 		msgs[i] = msg
@@ -631,8 +751,9 @@ func (b *formInstanceBinding) evaluate(still func() bool) (msgs, failed []string
 	return msgs, failed, true
 }
 
-// submit 是表单提交按钮与 FormInstance.Submit 共用的完整提交路径：无 Rules
-// 沿旧路径直接调用 FormOnSubmit；有 Rules 时先校验全部项，失败先调用
+// submit 是表单提交按钮与 FormInstance.Submit 共用的完整提交路径：无参与
+// 校验项（Rules 为空且 DependValidate nil）沿旧路径直接调用 FormOnSubmit；
+// 有参与项时先校验全部项（Rules 优先，通过后 DependValidate），失败先调用
 // FormOnValidateFailed（若设）再调用 FormOnFinishFailed（若设）各一次且不调
 // FormOnSubmit，通过时清规则错误并调用 FormOnSubmit 一次。owner == nil 是
 // Form 自身 footer 路径，owner 非 nil 是控制器 Submit 路径（见 usable）。
@@ -673,12 +794,14 @@ func (b *formInstanceBinding) submit(owner *FormInstance) {
 	}
 }
 
-// ValidateFields 按 items 顺序校验所有含 Rules 的项并写回规则错误：写回内部
-// 规则错误信号，界面据此刷新错误文案与子控件 Invalid / Description；无 Rules
-// 的项不调用 Value。返回按 items 顺序排列的失败项首条错误文案；nil 表示通过
-// （没有任何含 Rules 项的旧表单也返回 nil，且不调用 Value）。本方法不调用
-// FormOnSubmit / FormOnFinishFailed / FormOnValidateFailed；需要统一失败回调
-// 请用 Submit。未绑定时返回 nil。
+// ValidateFields 按 items 顺序校验所有参与校验的项（Rules 非空或
+// DependValidate 非 nil）并写回规则错误：写回内部规则错误信号，界面据此刷新
+// 错误文案与子控件 Invalid / Description；每项先 Rules 后 DependValidate，
+// 依赖项当前 Value() 按 Dependencies 读取。两者皆无的项不调用自身 Value（但仍
+// 可能被其它项的 Dependencies 读取）。返回按 items 顺序排列的失败项首条错误
+// 文案；nil 表示通过（没有任何参与校验项的旧表单也返回 nil，且不调用自身
+// Value）。本方法不调用 FormOnSubmit / FormOnFinishFailed /
+// FormOnValidateFailed；需要统一失败回调请用 Submit。未绑定时返回 nil。
 func (inst *FormInstance) ValidateFields() []string {
 	b := inst.currentBinding()
 	if b == nil || b.closed.Load() || !b.hasRules {
@@ -702,10 +825,11 @@ func (inst *FormInstance) ValidateFields() []string {
 	return failed
 }
 
-// Submit 走与点击表单提交按钮相同的完整提交路径：无 Rules 表单直接调用
-// FormOnSubmit（不校验、不调失败回调、不调用 Value）；有 Rules 时校验全部项
-// 并按结果清错或写错，失败先调用 FormOnValidateFailed（若设）再调用
-// FormOnFinishFailed（若设）各一次且不调用 FormOnSubmit，全部通过调用
+// Submit 走与点击表单提交按钮相同的完整提交路径：无参与校验项（Rules 为空且
+// DependValidate nil）的表单直接调用 FormOnSubmit（不校验、不调失败回调、
+// 不调用自身 Value）；有参与项时校验全部项（Rules 优先，通过后
+// DependValidate）并按结果清错或写错，失败先调用 FormOnValidateFailed（若设）
+// 再调用 FormOnFinishFailed（若设）各一次且不调用 FormOnSubmit，全部通过调用
 // FormOnSubmit 一次。未绑定或 nil 实例为安全空操作。
 func (inst *FormInstance) Submit() {
 	b := inst.currentBinding()
@@ -733,7 +857,7 @@ func (inst *FormInstance) GetFieldError(index int) string {
 }
 
 // GetFieldsError 按 items 顺序返回每一项当前规则错误（长度 = items 数，无错
-// 为 ""；含无 Rules 项）。与 ValidateFields 的区别：ValidateFields 返回本次
+// 或未参与校验的项为 ""）。与 ValidateFields 的区别：ValidateFields 返回本次
 // 校验仅失败项的文案（通过项不出现），本方法返回已保存的全部项错误快照。
 // 返回独立副本，修改它不影响控制器状态。未绑定或 nil 实例返回 nil。
 func (inst *FormInstance) GetFieldsError() []string {
@@ -761,9 +885,10 @@ func (inst *FormInstance) ResetFields() {
 }
 
 // ValidateField 是本地扩展的单字段显式校验：只校验第 index 项（items 顺序，
-// 0 起）并在其含 Rules 时写回该项规则错误，不影响其它项的错误；返回该项首条
-// 失败文案，通过、无 Rules、越界或未绑定均返回 ""。不调用 FormOnSubmit /
-// FormOnFinishFailed / FormOnValidateFailed。
+// 0 起）并在其参与校验（Rules 非空或 DependValidate 非 nil）时写回该项规则
+// 错误，不影响其它项的错误；该项 Dependencies 指向的依赖当前值会一并读取，
+// 但不校验依赖项自身。返回该项首条失败文案，通过、无校验项、越界或未绑定
+// 均返回 ""。不调用 FormOnSubmit / FormOnFinishFailed / FormOnValidateFailed。
 func (inst *FormInstance) ValidateField(index int) string {
 	b := inst.currentBinding()
 	if b == nil || b.closed.Load() {
@@ -777,15 +902,8 @@ func (inst *FormInstance) ValidateField(index int) string {
 	if !still() {
 		return ""
 	}
-	value := ""
-	if b.items[index].Value != nil {
-		value = b.items[index].Value()
-	}
-	if !still() {
-		return ""
-	}
-	msg, ok := formRulesErrorStop(b.items[index].Rules, value, still)
-	if !ok || !still() {
+	msg, ok := formItemValidationErrorStop(&b.items[index], b.items, still)
+	if !ok {
 		return ""
 	}
 	if _, live := b.commitOne(inst, seq, index, msg); !live {
@@ -884,13 +1002,16 @@ func formRulesErrorStop(rules []FormRule, value string, still func() bool) (stri
 //	    {Label: "姓名", Required: true, Child: func() { antmobile.Input(name) }},
 //	}, antmobile.FormFooter(func() { antmobile.Button("提交", ...) }))
 //
-// 含 Rules 的表单项在提交（FormFooter 自动绑定按钮 / FormFooterSubmit 的
-// submit / 绑定了 FormController 时的 FormInstance.Submit）时同步校验：按
-// items 顺序评估所有含 Rules 的项（不短路），每项取第一条失败规则文案；
-// 失败时写回该项内部错误信号、调用 FormOnFinishFailed（以及可选的
-// FormOnValidateFailed）一次，不调用 FormOnSubmit；全部通过时清空规则错误
-// 并调用 FormOnSubmit 一次。无 Rules 的表单完全保留旧行为（直接提交，不调用
-// 失败回调）；外部 Invalid / InvalidSignal 只影响显示文案优先级与子控件
+// 参与校验的表单项（Rules 非空或 DependValidate 非 nil）在提交（FormFooter
+// 自动绑定按钮 / FormFooterSubmit 的 submit / 绑定了 FormController 时的
+// FormInstance.Submit）时同步校验：按 items 顺序评估所有参与项（不短路），
+// 每项先 Rules 后 DependValidate 取唯一失败文案；DependValidate 按
+// Dependencies 读取被依赖项当前 Value() 并以独立 map 传入（见
+// FormItemConfig.DependValidate）。失败时写回该项内部错误信号、调用
+// FormOnFinishFailed（以及可选的 FormOnValidateFailed）一次，不调用
+// FormOnSubmit；全部通过时清空规则错误并调用 FormOnSubmit 一次。既无 Rules
+// 且 DependValidate 为 nil 的表单完全保留旧行为（直接提交，不调用失败回调）；
+// 外部 Invalid / InvalidSignal 只影响显示文案优先级与子控件
 // Invalid/Description，不拦截提交，也不会被规则校验写入。
 //
 // 传入 FormController(inst) 时本次构建绑定为 inst 的当前目标：
@@ -913,12 +1034,12 @@ func Form(items []FormItemConfig, opts ...FormOption) ui.Element {
 	}
 	font15 := tok.FontSize7
 
-	// 仅给含 Rules 的项创建内部规则错误信号；无 Rules 的旧路径不创建额外
-	// 信号，渲染与提交均与旧实现一致。
+	// 仅给参与校验的项（Rules 非空或 DependValidate 非 nil）创建内部规则错误
+	// 信号；两者皆无的旧路径不创建额外信号，渲染与提交均与旧实现一致。
 	ruleErrs := make([]*ui.Signal[string], len(items))
 	hasRules := false
 	for i := range items {
-		if len(items[i].Rules) > 0 {
+		if len(items[i].Rules) > 0 || items[i].DependValidate != nil {
 			ruleErrs[i] = ui.NewSignal("")
 			hasRules = true
 		}
@@ -986,8 +1107,9 @@ func Form(items []FormItemConfig, opts ...FormOption) ui.Element {
 				// 提交回调（Button 优先读取该作用域；多个按钮互不影响，键盘
 				// 激活也走 Button 的 OnClick，不再用 footer 级指针监听——那会
 				// 把重置按钮和空白区点击也算成提交）。
-				// 只有 onSubmit 的旧路径条件不变；含 Rules 时即使没有
-				// onSubmit（仅设置了失败回调）也要能经由按钮触发校验。
+				// 只有 onSubmit 的旧路径条件不变；有参与校验项（Rules 或
+				// DependValidate）时即使没有 onSubmit（仅设置了失败回调）也要
+				// 能经由按钮触发校验。
 				if cfg.onSubmit != nil || hasRules {
 					pushFormSubmitScope(c, submit)
 					defer popFormSubmitScope(c)
@@ -1562,8 +1684,8 @@ func formItemHelpButton(item *FormItemConfig, fontSize float32, tok *MobileToken
 // InvalidSignal 共存时外部优先（InvalidText），否则规则错误，否则 Help；
 // 无规则项只有外部 Invalid / InvalidSignal 与 Help。外部 invalid 为真但
 // InvalidText 为空时仍返回空串，不回落 Help（保持旧行为）。ruleErr 为 nil
-// 表示本项不含 Rules。此函数只读信号；调用方负责把它放进 Dynamic 等响应式
-// 上下文里。
+// 表示本项不参与校验（Rules 为空且 DependValidate 为 nil）。此函数只读信号；
+// 调用方负责把它放进 Dynamic 等响应式上下文里。
 func formItemSingleText(item *FormItemConfig, ruleErr *ui.Signal[string]) string {
 	if ruleErr != nil {
 		external := item.Invalid
@@ -1698,7 +1820,8 @@ func formItemArrow(item *FormItemConfig, tok *MobileToken) {
 }
 
 // formItem 渲染一行表单项（label 列 + 控件列，或垂直布局的 label + 控件）。
-// ruleErr 仅在该项含 Rules 时非 nil，是本项的内部规则错误信号。
+// ruleErr 仅在该项参与校验（Rules 非空或 DependValidate 非 nil）时非 nil，
+// 是本项的内部规则错误信号。
 func formItem(item *FormItemConfig, tok *MobileToken, vertical bool, withTopBorder bool, ruleErr *ui.Signal[string]) {
 	c := ui.Current()
 	font17, font13, font15 := tok.FontSize9, tok.FontSizeMain, tok.FontSize7
