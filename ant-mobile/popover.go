@@ -43,6 +43,7 @@ type popoverConfig struct {
 	arrow     bool
 	dark      bool
 	onClose   func()
+	onVisible func(visible bool)
 	// 以下字段由 PopoverMenu 使用；普通 Popover 的 content 分支不读取它们。
 	isMenu      bool
 	menuActions []PopoverMenuItem
@@ -68,6 +69,16 @@ func PopoverDark(b bool) PopoverOption { return func(c *popoverConfig) { c.dark 
 
 // PopoverOnClose 关闭回调（点击外部 / Esc）。
 func PopoverOnClose(fn func()) PopoverOption { return func(c *popoverConfig) { c.onClose = fn } }
+
+// PopoverOnVisibleChange 气泡可见性变化回调（对应 antd-mobile Popover
+// onVisibleChange；本地只收 bool，无事件/info）。观察受控 open 信号，仅布尔值
+// 真正变化后调用一次：初始构建不调；锚点切换、外部 open.Set、点击外部/Esc
+// 都触发，true/false 均回调且同值不重复。Effect 在后续布局帧评估：点击外部
+// 或 Esc 时先同步 PopoverOnClose，再回调 false；外部 Set 不触发 OnClose。
+// nil 不挂观察；不改 open/打开关闭/PopoverMenu 或其它 Option。
+func PopoverOnVisibleChange(fn func(visible bool)) PopoverOption {
+	return func(c *popoverConfig) { c.onVisible = fn }
+}
 
 // Popover 在锚元素旁显示受控气泡面板（open 由信号绑定）：
 //
@@ -172,6 +183,17 @@ func Popover(anchor ui.Element, open *ui.Signal[bool], opts ...PopoverOption) ui
 			}
 		})
 	})
+	if cfg.onVisible != nil {
+		last := open.Peek()
+		ui.Effect(func() {
+			visible := open.Get()
+			if visible == last {
+				return
+			}
+			last = visible
+			cfg.onVisible(visible)
+		})
+	}
 	return anchor
 }
 

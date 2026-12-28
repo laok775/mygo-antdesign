@@ -6437,3 +6437,33 @@
 - 只观察有效索引（clamp 后）变化：初始构建不调；同值 Set 不调；越界 Set 按 0/count-1 调；原始 page 信号仍保持越界值，本地既有 pageText（overlay.go:180-182）仍用 page.Get()+1 未钳制，因此越界时回调的索引与显示页码可能不一致（本轮未修页码越界，也未测越界期间的其他交互）；count<=0 或 nil 不挂 Effect；count=1、负 count 未测。
 - 实现不依赖 open：查看层关闭时外部 page.Set 仍会触发观察（Effect 常驻，未专测关闭态 Set）；page.Set 后同步回调在下一帧 Effect 评估，快速连续多次 Set 是否合并/漏中间索引未测；回调内再次改 page（重入/链式）、抛错、回调中改 open 未测。多个 ImageViewerOnIndexChange 后传覆盖、清空/恢复、动态 Option/重建/共享 page 多 viewer 未测。
 - 手势只测 Light390×400、初始 page0、从330滑到60与反向的两次触摸翻页（PageView 半宽规则），未测慢拖/高速抛掷/取消/边界回弹/loop、多指、缩放后翻页、双击缩放与索引组合、真实鼠标/触屏；未测 RTL（方向翻转）与 ReduceMotion/DPR、Dark/Compact/HighContrast/自定义主题、真实窗口/读屏/键盘 Esc/焦点、动画中间帧、视觉/像素差异（Option 不改样式；nil 仅功能验证，未整图对照）。原有 closed 回调、打开/关闭手势、缩放与页码已有测试/全仓回归覆盖，但本轮未逐个重测全部手势。无新截图/golden；旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView其它项、其它未移植API等）保留，整体 goal active。
+
+## 262. Round 254：ant-mobile Popover 补齐 onVisibleChange（新 Option PopoverOnVisibleChange(func(visible bool))；对应上游 Popover onVisibleChange；观察受控 open 的布尔跃迁，初始/同值不调；锚点切换/外部 Set/点击外部或 Esc 都触发；Effect 在后续布局帧评估，点击外部/Esc 先同步 OnClose 再回调 false；外部 Set 不触发 OnClose；nil 不挂观察；不改开关/PopoverMenu）（2026-12-28，goal round 254）
+
+### 262.1 对照、真实发现
+
+- antd-mobile 5.43.0 `popover/popover.d.ts` 的 PopoverProps 有 `defaultVisible?: boolean`、`visible?: boolean`、`onVisibleChange?: (visible: boolean) => void`（scanner 行10；当前包声明）；`popover/popover.js:28-31` 用 `usePropsValue({value: props.visible, defaultValue: props.defaultVisible, onChange: props.onVisibleChange})`，`setVisible` 会触发 `onVisibleChange`；`:41-43` ref show/hide 调 setVisible true/false，`:127` 锚点点击 setVisible(v=>!v)，`:140-144` click-away setVisible(false)——这些内部可见性切换都经 onChange；受控 props 的外部变更本身不走该回调。本地 Popover 为受控 open 信号（锚点按钮由应用切换 open，自身只处理点击外部/Esc 的 closePop），此前只有 PopoverOnClose 且不覆盖锚点切换/外部 Set；旧审计未单独登记 onVisibleChange 边界。
+- 本地 open 是所有可见性路径共同信号：锚点/外部 Set 直接写它，点击外部/Esc 的 closePop 也写它。因此可用 Effect 观察其布尔跃迁，统一覆盖这些路径（并涵盖受控外部 Set，映射为本地信号变化）。
+
+### 262.2 实现
+
+- `ant-mobile/popover.go:40-52` popoverConfig 增 `onVisible func(visible bool)`（:46），保留 onClose。`:73-81` 新 `PopoverOnVisibleChange(fn func(visible bool)) PopoverOption`：对应 Popover onVisibleChange，本地只收 bool，无事件/info/ref/触发源；nil 不挂观察。
+- `:186-196` 仅 cfg.onVisible 非 nil 时：`last := open.Peek()` 记构建时值；`ui.Effect` 读取 `visible := open.Get()`，若 `visible == last` return，否则先 `last = visible` 再调用 `cfg.onVisible(visible)`。Effect 只依赖 open.Get，因此初始构建首跑不调、同值 Set 不调、true→false 与 false→true 均只调一次；锚点、外部 open.Set、点击外部/Esc 的 closePop 都经同一布尔跃迁。未改 open.Set 路径/closePop/PopoverOnClose/PopoverMenu/气泡内容/位置/箭头/深色样式；nil 无 Effect、默认开合与整图不变。
+- 外部点击/Esc 的 closePop 同步执行 open.Set(false)→OnClose；Effect 在后续布局帧评估，所以本地的实际顺序为同步 PopoverOnClose 再回调 `visible=false`。外部 open.Set 不经过 closePop，不会额外调用 PopoverOnClose。PopoverMenu 共用 PopoverOption/Popover 构建，因此同样可传本 Option（未单独测菜单回调）。
+- 示例 `samples/mobile/demos_more.go:787` 原 PopoverOnClose 选项后追加 `PopoverOnVisibleChange(nil)`（无回调/无视觉变化，覆盖导出）。
+
+### 262.3 实测与验证
+
+- 新正式测试 `ant-mobile/uiux_popover_visible_change_test.go:11 TestUIUXMobilePopoverOnVisibleChange`：Light390×300、Column、锚点 Button「更多」OnClick toggle open、Popover content「气泡内容」、PopoverBottom；PopoverOnClose 记 closed/追加 close 到 events，PopoverOnVisibleChange append seen bool 并追加 visible:true/false；另有初始 open=true 的 Esc Tester 和 nil Tester。
+- 初始 open=false/Framex2：seen 空、closed=0、无「气泡内容」。Click 更多→open=true、seen=[true]、events=[visible:true]、HasText气泡内容。Click 更多→open=false、seen=[true,false]、closed仍0（锚点关闭不走 OnClose）、events=[visible:true,visible:false]。第三次 Click 更多→open=true、seen=[true,false,true]。
+- Click 外部区域→open=false、closed=1、seen=[true,false,true,false]、events=[visible:true,visible:false,visible:true,close,visible:false]（确认 OnClose 先、visible:false 后）。随后外部 `open.Set(true)`+Frame×2 → seen 追加 true、closed 仍1；外部 `open.Set(false)` → 追加 false、closed 仍1；同值 false Set 不追加。
+- 初始 open=true Tester Framex2：got2 空、closed2=0、HasText初始气泡。`tt.Key(0, ui.KeyEscape)`+Frame×2 → open=false、closed2=1、got2=[false]；外部 `open2.Set(true)`→got2=[false,true]。
+- nil Tester：plain 与 PopoverOnVisibleChange(nil) 初始整图像素 bytes.Equal；Click 更多→nilOpen=true 且 HasText气泡内容；Click 外部区域→nilOpen=false 且气泡内容消失（不阻断默认开合、无 panic）。
+- 新测单独 PASS `0.02s`（包 `1.002s`）；Popover 回归中新测 `0.01s`、包 `20.417s` 全过；samples/mobile `2.565s`、完整 ant-mobile `18.670s` 全过；gofmt、`git diff --check`、vet、internal check、golangci-lint 0 issues；apidiff 完整日志 132 行仅 Compatible changes（本轮新增 `PopoverOnVisibleChange: added`，另含前轮未入基线项）、无 Incompatible；docsite `7.953s` PASS；golden 桌面1556/移动16 不变、无 r254 探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant25.757s、ant-mobile44.435s、samples54.974s、samples/mobile6.154s、docs/tutorial60.423s、habit-mobile10.852s、gallery16.419s、gallery-mobile2.961s、tools/docsite20.847s，其它包均ok）；第二次最终全仓全绿（ant26.140s、ant-mobile47.864s、samples52.118s、samples/mobile7.125s、docs/tutorial56.793s、habit-mobile10.474s、gallery9.543s、gallery-mobile5.668s、tools/docsite19.816s，其它包均ok）。
+
+### 262.4 边界
+
+- 只新增 `PopoverOnVisibleChange(func(visible bool))` 一个 Option；无事件对象/可见性变化 info/触发来源字符串/DOM 焦点等；未新增上游 defaultVisible/uncontrolled、visible 受控 prop 语义（本地仍以 open 信号受控）、destroyOnHide、trigger、ref.show/hide/visible、getContainer、stopPropagation 等 props；无 Promise/异步等待。Option 通过既有 PopoverOption 共用给 PopoverMenu，但本轮仅测普通 Popover，未单独测菜单可见性回调（既有 PopoverMenu 测试在全仓回归中）。
+- 观察受控 open 信号：初始值不调；同值 Set 不调；所有布尔跃迁都调，包括外部 Set 与锚点 toggle。Effect 在后续布局帧评估，非同步：外部 Set 后需 Frame 才见回调；多次 Set 在一帧内可能只看到最终值/漏中间跃迁（未专测）；回调内再次 Set open 的重入/链式/抛错未测；多个 Option 后传覆盖/显式 nil 后恢复、动态 Option/重建/多个 Popover 共享 open 未测。Effect 常驻，不依赖 open 当前值或菜单；未测 open nil 契约以外的异常。
+- 点击外部/Esc 时 closePop 同步 open.Set(false)→PopoverOnClose 再下帧 onVisibleChange(false)（本测试用事件序列验证）；锚点切换/外部 Set 不调用 PopoverOnClose（已验证锚点与外部 Set）；点击气泡内容/内部按钮不关闭的旧行为、PopoverMenu 选择动作/外部关闭的顺序未在本轮重测。未测与 PopoverOnClose、PopoverMenuOnAction、Esc、点击外部同时组合的所有顺序；未测快速连点、动画中间帧、focus/键盘继续交互、读屏。
+- 未测 Dark/Compact/HighContrast/自定义主题、RTL/ReduceMotion/DPR、真实窗口/触摸/键盘、不同 placement/箭头/深色/内容/空内容、窄宽/溢出、多 Popover 重叠、打开时滚动/其它遮挡、移动端键盘与焦点。测试仅 Light390×300、open初始false（普通）与true（Esc）、placement Bottom、箭头默认、锚点「更多」/外部区域、nil 初始整图对照；无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView其它项、其它未移植API等）保留，整体 goal active。

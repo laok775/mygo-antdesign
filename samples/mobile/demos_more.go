@@ -784,6 +784,7 @@ func PopoverDemo() {
 		}),
 			antmobile.PopoverPlacementOf(antmobile.PopoverBottomStart),
 			antmobile.PopoverOnClose(func() { closed.Set("气泡已关闭") }),
+			antmobile.PopoverOnVisibleChange(nil),
 		)
 		ui.Text(func() string {
 			if open.Get() {
