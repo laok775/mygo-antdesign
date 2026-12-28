@@ -83,6 +83,9 @@ type uploadConfig struct {
 	removeIconSVG   string
 	previewIconSVG  string
 	downloadIconSVG string
+	// 自定义列表行 / 图片卡片文件格包装（antd itemRender 的本地包装式切片）：
+	// nil 不启用；fn 收到已构建的 origin、当前文件与 files 只读快照。
+	itemRender func(origin ui.Element, file UploadFile, files []UploadFile) ui.Element
 }
 
 // UploadPictureCard 图片卡片样式（antd listType="picture-card"）：
@@ -126,8 +129,9 @@ func UploadHint(s string) UploadOption { return func(c *uploadConfig) { c.hint =
 // 上游 showUploadList 还支持对象形式（showRemoveIcon / showPreviewIcon /
 // showDownloadIcon 等逐项配置）；本地不提供对象形式，逐项布尔显隐用
 // UploadShowRemoveIcon / UploadShowPreviewIcon / UploadShowDownloadIcon，自定义
-// 操作图标用 UploadRemoveIcon / UploadPreviewIcon / UploadDownloadIcon；extra /
-// itemRender 等对象字段仍不支持。最后一次调用本选项生效。
+// 操作图标用 UploadRemoveIcon / UploadPreviewIcon / UploadDownloadIcon；列表行 /
+// 卡片文件格的包装用独立的 UploadItemRender（不做替换式 itemRender）；extra
+// 等对象字段仍不支持。最后一次调用本选项生效。
 func UploadShowUploadList(b bool) UploadOption {
 	return func(c *uploadConfig) { c.showUploadList = &b }
 }
@@ -325,6 +329,46 @@ func UploadPreviewIcon(svg string) UploadOption {
 // 隐藏列表等不显示下载的状态不会因本选项改变画面或行为。
 func UploadDownloadIcon(svg string) UploadOption {
 	return func(c *uploadConfig) { c.downloadIconSVG = svg }
+}
+
+// UploadItemRender 自定义上传列表行 / 图片卡片文件格的包装（antd itemRender
+// 的本地包装式最小切片：不提供 actions 对象，也不替换 origin 的内置内容）。
+//
+// fn 在文件首次进入当前列表、该行 / 卡片刚构建时调用一次：origin 是控件已
+// 构建好的整行 / 整卡片节点（列表行含文件图标、名称、进度 / 错误文案与预览 /
+// 下载 / 移除按钮；图片卡片文件格含缩略格、操作行与焦点 / 悬停行为），file
+// 是该文件当时的 UploadFile 值，files 是当时整个列表的独立切片快照（修改该
+// 切片或其元素不会影响控件状态，也不会随之后的更新变化）。fn 应返回一个包装
+// 容器；控件会把 origin 追加到返回节点的末尾（调用方只需构建包装容器与标记
+// 等额外节点，不要在 fn 内自行把 origin ReparentTo 到别处，以免顺序被再次
+// 改变）。控件还会在返回节点外包一层不添加视觉样式的库容器，仅承担与原行 /
+// 卡片同款 300ms 退场动画，避免包装层丢失 ForStore 退场（该外层不设 Enter，
+// 入场仍由 origin 自己播放，不叠加淡入 / 折叠）。返回零值 ui.Element 时回落
+// 原样 origin（不建包装、不建退场外层）；fn 为 nil / 未调用本选项时整条路径与
+// 旧版逐字节一致，不做额外构建。
+//
+// 包装只发生一次：文件 Status / Percent / Error 变化时，origin 内既有的
+// ForStore 行身份、焦点、300ms 入场 / 退场动画与 Percent 动画继续原地更新，
+// 控件不会重新调用 fn，也不会重建包装层或重播入场。因此 fn 收到的 file / files
+// 是首次构建时的快照；需要随状态变化的内容请保留 origin 内建部分，或在包装层
+// 自行监听信号。删除文件后该行（含包装标记 / 额外节点）随原退场动画淡出；之后
+// 新出现的文件（或列表键变化）会再次调用 fn，并收到当时最新的 files（不含已
+// 删除项）。
+//
+// 包装只作用于实际显示的文件列表 / 图片卡片文件格：UploadShowUploadList(false)
+// 时不构建行、不调用 fn，也不为包装做额外工作；UploadDisabled、UploadDone /
+// UploadUploading / UploadError、UploadShowRemoveIcon 与预览 / 下载 / 移除
+// 选项的全部既有状态与优先级不变。origin 内的按钮仍可聚焦、Tab、Enter / Space
+// 激活、悬停显形并触发原回调；包装容器及额外节点的样式、交互与无障碍语义由
+// 调用方负责，请不要在包装层重复提供 origin 已有的动作。
+//
+// 与上游差异：上游 itemRender 为 React 节点并附 actions 对象（download /
+// preview / remove 回调）与完整 fileList；本地只做包装式，不提供 actions 对象，
+// 不支持替换式 itemRender，fn 只在行构建时调用一次而非每次渲染，files 是只读
+// 值切片快照。UploadShowUploadList 对象形式、extra、customRequest 仍不支持。
+// 最后一次调用本选项生效；传 nil 等同不启用。
+func UploadItemRender(fn func(origin ui.Element, file UploadFile, files []UploadFile) ui.Element) UploadOption {
+	return func(c *uploadConfig) { c.itemRender = fn }
 }
 
 // Upload 上传控件（antd Upload）。files 为文件列表信号（antd fileList），由
@@ -601,7 +645,9 @@ func Upload(files *ui.Signal[[]UploadFile], opts ...UploadOption) ui.Element {
 							return cell
 						}
 						if !hasNewActions {
-							buildCell()
+							cell := buildCell()
+							uploadItemRenderElement(cfg, cell, store, files,
+								ui.Transition{Animation: ui.Animation{Duration: 300 * time.Millisecond, Ease: internal.EaseInOutCirc}, Opacity: true, Size: true})
 							return
 						}
 						// 新操作模式：wrapper 承担悬停状态与进出场动画；卡片本体和
@@ -684,6 +730,8 @@ func Upload(files *ui.Signal[[]UploadFile], opts ...UploadOption) ui.Element {
 								})
 							})
 						})
+						uploadItemRenderElement(cfg, card, store, files,
+							ui.Transition{Animation: ui.Animation{Duration: 300 * time.Millisecond, Ease: internal.EaseInOutCirc}, Opacity: true, Size: true})
 					})
 				}
 				// antd picture-card 上传格：1px 虚线描边 + colorFillAlter 底、主色上传图标。
@@ -994,6 +1042,8 @@ func Upload(files *ui.Signal[[]UploadFile], opts ...UploadOption) ui.Element {
 						}
 					})
 				})
+				uploadItemRenderElement(cfg, row, store, files,
+					ui.Transition{Animation: uploadHoverColorMotion, Opacity: true, Size: true})
 			})
 		}
 	})
@@ -1080,6 +1130,41 @@ func uploadActionIconSVG(custom, fallback string) string {
 		}
 	}
 	return fallback
+}
+
+// uploadItemRenderElement 在列表行 / 图片卡片文件格构建完成后应用包装式
+// UploadItemRender：未启用时零开销直接返回 origin；file / files 每次调用都
+// 取当前值并复制独立切片；fn 返回零值时回落 origin；否则把 origin 整体移到
+// 返回容器的末尾（ReparentTo 保留节点、状态、焦点与动画绑定；若移动失败则
+// 移除无效包装并回落 origin）。
+//
+// ForStore 的退场只作用于行的顶层节点：用户包装容器若没有 Exit，会在移除时
+// 立即消失并带走 origin，丢失原行 300ms 退场。因此控件在用户包装层外包一个
+// 仅承担退场动画的库容器（exit 为原行 / 卡片同款 Transition，Exit 同款
+// Collapse+Opacity），不设置 Enter，入场动画仍由 origin 自身播放，避免双重
+// 淡入 / 折叠。默认未传 itemRender 时完全不建外层，旧路径节点与像素不变。
+func uploadItemRenderElement(cfg *uploadConfig, origin ui.Element, store *ui.Store[UploadFile], files *ui.Signal[[]UploadFile], exit ui.Transition) ui.Element {
+	if cfg.itemRender == nil {
+		return origin
+	}
+	snapshot := append([]UploadFile(nil), files.Peek()...)
+	wrapped := cfg.itemRender(origin, store.Peek(), snapshot)
+	if !wrapped.Valid() || wrapped.ID() == origin.ID() {
+		return origin
+	}
+	outer := ui.Box().Style(
+		ui.Animate(&exit),
+		s.Exit(s.Collapse(true), s.Opacity(0)),
+	)
+	if !wrapped.ReparentTo(outer) {
+		outer.Remove()
+		return origin
+	}
+	if !origin.Valid() || !origin.ReparentTo(wrapped) {
+		outer.Remove()
+		return origin
+	}
+	return outer
 }
 
 // uploadIconAction 构造列表行 / 图片卡片里的图标操作按钮（预览、下载、
