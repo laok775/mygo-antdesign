@@ -6227,7 +6227,7 @@
 - 只新增 FooterContent/FooterChip/FooterChips/FooterOnChipClick，不改 FooterLabel（仍是本地无障碍名、不渲染上游 Divider）、FooterLinks（仍 []string、无 href/rel/LinkItem 结构）、FooterOnLink（仍只 index）等旧 API；content/chip 文本只收 string 不带 ReactNode/自定义节点，Chip 用 Link bool 表达 plain|link，不支持其它 type 或逐项样式/回调/disabled。onChipClick 仅传索引，不传 item/事件对象；仅 Link 项挂点击并按索引调用，普通项无 handler（Tester.Click 仍可对文字派发但无回调）；内容/胶囊不做右键/键盘自定义 handler，Link 用 ButtonBase 提供可见语义但本轮只指针 Click 验证，未测键盘 Enter/Space/焦点环。
 - 样式用主题 token tok.Light/FillContent/Weak/Wathet/Primary 与 FontSize(4)=12，沿用本地链接行的 FontSizeMain(13) 作为 content 字号（未独立对照真实浏览器继承行高）；未支持 --background-color 等 CSS 变量覆盖/自定义主题。未测空/纯空白 content（仅空串与正常文本）、长文本换行/窄屏溢出、chips 不换行超宽/重复文案/空 Text、Link 但回调 nil、OnChipClick 与 OnLink 同时触发的其它顺序、动态 Option/重建、多个 Footer、Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、真实窗口/读屏/触摸/键盘、动画中间帧。测试仅 Light390×180、FooterLinks{"官网"}、content 两文本、chips 普通/链接两枚、固定像素采样/顺序/回调隔离。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
 
-## 254. Round 246：ant-mobile Dialog 补齐 header（新 Option DialogHeader(string)；非空时在标题上方渲染居中浅色-主题文本头部，14px/左右12/下8，空串不渲染；不改 title/content/按钮/无障碍名/回调，image 仍未支持）（2026-12-28，goal round 246）
+## 254. Round 246：ant-mobile Dialog 补齐 header（新 Option DialogHeader(string)；非空时在标题上方渲染居中浅色-主题文本头部，14px/左右12/下8，空串不渲染；不改 title/content/按钮/无障碍名/回调，image 在 Round246 仍未支持，Round247 §255 已补 DialogImage）（2026-12-28，goal round 246）
 
 ### 254.1 对照、真实发现
 
@@ -6249,4 +6249,29 @@
 
 ### 254.4 边界
 
-- 只新增 `DialogHeader(text string)` 一个 Option，无 `DialogImage`/image/header ReactNode/Rich text；上游 `image` 仍未支持（本轮不改变 body 始终 PaddingTop20）；未新增 actions/onAction/closeOnAction/header Style/ClassName/自定义 ARIA 等其它 Dialog props。header 只作文本显示，不参与 RoleDialog 无障碍名（仍 title）、不改变 Description/正文/Locale/按钮/焦点/关闭路径。空串忽略（仅测空串）；未测纯空白/多行/超长头部换行、空 title+header、无 content/无 title/仅 header、DialogAlert/DialogConfirm 带 header、DialogBody+header、header 含特殊 Unicode/emoji、动态 Option/重建实例、多个 Dialog/嵌套层、Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、真实窗口/读屏/触摸/键盘、动画中间帧。测试仅 Light390×500、title「弹窗标题」、content「正文说明」、header「头部提示」/「另一头部」、OkText继续/CancelText返回、一次确认与一次取消。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、Dialog image/actions、其它未移植API等）保留，整体 goal active。
+- 只新增 `DialogHeader(text string)` 一个 Option，无 `DialogImage`/image/header ReactNode/Rich text；上游 `image` 仍未支持（本轮不改变 body 始终 PaddingTop20）；未新增 actions/onAction/closeOnAction/header Style/ClassName/自定义 ARIA 等其它 Dialog props。（注：Round247 §255 已新增 `DialogImage(func() ui.Element)` builder 映射与 with-image 顶 padding 处理；此处“无 DialogImage/image”仅指 Round246 当轮。）header 只作文本显示，不参与 RoleDialog 无障碍名（仍 title）、不改变 Description/正文/Locale/按钮/焦点/关闭路径。空串忽略（仅测空串）；未测纯空白/多行/超长头部换行、空 title+header、无 content/无 title/仅 header、DialogAlert/DialogConfirm 带 header、DialogBody+header、header 含特殊 Unicode/emoji、动态 Option/重建实例、多个 Dialog/嵌套层、Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、真实窗口/读屏/触摸/键盘、动画中间帧。测试仅 Light390×500、title「弹窗标题」、content「正文说明」、header「头部提示」/「另一头部」、OkText继续/CancelText返回、一次确认与一次取消。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、Dialog actions、其它未移植API等）保留，整体 goal active。
+
+## 255. Round 247：ant-mobile Dialog 补齐 image（新 Option DialogImage(func() ui.Element) builder 映射；有效元素置于 header/title 前、强制 Width Fill/底12，此时 body 顶 padding 0，否则保持20；零值/无效回落未传；不新增 actions）（2026-12-28，goal round 247）
+
+### 255.1 对照、真实发现
+
+- antd-mobile 5.43.0 `dialog/dialog.d.ts:6` 有 `image?: string`；`dialog/dialog.js:17-22` 在 Fragment 最前 `!!props.image && <div class="image-container"><Image src={props.image} width="100%" alt="dialog header image"/></div>`（渲染在 header/title 之前），`:60` bodyClassName 在有 image 时加 with-image。`dialog.css:22-23` `.adm-dialog-body:not(.adm-dialog-with-image){ padding-top:20px }`，`:25-28` `.adm-dialog-image-container { margin-bottom:12px; max-height:40vh }`（后段另见 overflow-y:auto）。本地 Round246 §254 只新增 DialogHeader，旧边界明确 image 未支持；本轮按本地机制映射 `ui.Element` builder。
+
+### 255.2 实现
+
+- `ant-mobile/dialog.go:22-35` dialogConfig 增 `image func() ui.Element`（:24）；`:43-52` 新 `DialogImage(build func() ui.Element) DialogOption`。采用 builder 而非已挂载 ui.Element/URL string：Dialog 内容位于 Popup 的 For 生命周期边界内，实测跨边界 `ReparentTo` 无法把外部元素移入；builder 在 body 子构建期直接生成元素，无需迁移。nil builder 或返回零值/无效元素回落未传形态。
+- `:137-139` Popup 内容闭包以 `hasImage := false` 开头，body 先只设 AlignSelf Stretch（不再无条件 PaddingTop20）；`:151-162` body.Children 开头（header :163 / title 之前）：`if cfg.image != nil { if img := cfg.image(); img.Valid() { hasImage = true; img.Style(Width Fill, AlignSelf Stretch, MarginBottom dip12, Shrink0) } }`，全部在 body 的子上下文内直接构建；`:224-226` body.Children 完成后 `if !hasImage { body.Style(s.PaddingTop(dip20)) }`。因此有效 image → 顶部贴 body、无20顶 padding（with-image）+底部12px；nil/零值 → 不渲染、保留顶 padding20。未改 header/title/content/body/footer/焦点/Esc/回调/无障碍名或其它 Dialog 行为。
+- 示例 `samples/mobile/demos.go:244` 原行尾（DialogHeader 之后）追加 `DialogImage(func() ui.Element { return ui.Element{} })`（无效 builder 回落未传、无新增行/画面变化，覆盖导出）。
+
+### 255.3 实测与验证
+
+- 新正式测试 `ant-mobile/uiux_dialog_image_test.go:11 TestUIUXMobileDialogImage`：Light390×500、open=true、Dialog(open,"弹窗标题", Content"正文说明", Header"头部提示", OkText继续, CancelText返回, OnConfirm计数)，helper 按 mode 不传/DialogImage(builder 返回零值)/有效 image。
+- 默认（不传 image）与 `DialogImage(func() ui.Element { return ui.Element{} })` 整图像素逐字节相等。有效 builder 返回 `ui.Box().Style(Width dip64, Height dip60, Background #ff0000).Role(RoleImage).Label("头部图")`：整图与默认不同；AccessByRole(RoleImage,"头部图") 与 AccessByRole(RoleDialog,"弹窗标题") 均可找到。
+- image Bounds：Y 与 body.Y 差 ≤0.1（with-image 顶 padding 0、贴顶）；W 与 body.W 差 ≤0.1（虽传入宽64，被强制 Width Fill）；H 与60差 ≤0.1。Find 头部提示/正文说明 均存在；header.Y-(image.Y+image.H) ≈12（±1.0）；header.Y<content.Y。图片中心像素 (255,0,0)（调用方红色内容确实在对话框内）。Click("继续") 后 open=false/confirmed=1。测试只覆盖该红块/这些选项。
+- 新测单独 PASS `0.06s`（包 `1.279s`）；Dialog/Modal 组合回归中 `0.02s`、包 `0.602s`；samples/mobile `1.961s`、完整 ant-mobile `18.052s` 全过；gofmt、`git diff --check`、vet、internal check、golangci-lint 0 issues；apidiff 完整日志 122 行仅 Compatible changes（本轮 `DialogImage: added`，另含前轮未入基线项）、无 Incompatible；docsite `11.304s` PASS；golden1556/16不变、无 r247 探针。
+- 第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant44.456s、ant-mobile97.892s、samples115.217s、samples/mobile6.942s、docs/tutorial147.994s、habit-mobile40.537s、gallery11.900s、gallery-mobile3.709s、tools/docsite67.952s，其它包均ok）；第二次最终全仓全绿（ant42.213s、ant-mobile76.106s、samples78.630s、samples/mobile7.153s、docs/tutorial191.731s、habit-mobile36.333s、gallery22.714s、gallery-mobile3.048s、tools/docsite36.248s，其它包均ok）。
+
+### 255.4 边界
+
+- 只新增 `DialogImage(func() ui.Element)` 一个 builder Option；无 `image string` URL 便捷重载或 ReactNode/JSX；已挂载 ui.Element 不可跨 Popup For 生命周期 Reparent（因此不是 EmptyImage 的 element 直传签名）。builder 在 body 子构建期调用（不是应用组装视图时），无效返回时以未传处理；库只强制图片 Width Fill、AlignSelf Stretch、底12、Shrink0，**不自动设高度/填充/role/alt/无障碍名**（由 builder 返回元素配置）；未实现 max-height:40vh / overflow-y:auto 滚动；未内置网络图片占位/加载/失败回退（可直接在 builder 内用 antmobile.Image 自行配置，但本轮未测 URL 异步）。无其它 Dialog actions/onAction/closeOnAction/header ReactNode 等；不改 header/title/content/footer/回调/焦点/读屏。
+- 未测 builder 多次调用/重建、动态有效→无效切换、无效但返回部分已挂节点、nil builder 显式传、空 title/header+image、无 content/仅 image、DialogAlert/DialogConfirm/命令式宿主带 image、DialogBody+image、多个 image、图片高度超过 40vh/长图滚动/窄屏溢出、真实 antmobile.Image 的 URL/inline SVG/占位淡入、alt/读屏语义、点击图片、Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、真实窗口/键盘/触摸、动画中间帧、多 Dialog 嵌套。测试仅 Light390×500 open=true、title弹窗标题/content正文说明/header头部提示、一个 builder 返回 64×60 红块 RoleImage Label头部图、一次确认。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、Dialog actions、其它未移植API等）保留，整体 goal active。

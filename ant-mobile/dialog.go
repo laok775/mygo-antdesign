@@ -21,6 +21,7 @@ type DialogOption func(*dialogConfig)
 
 type dialogConfig struct {
 	header      string
+	image       func() ui.Element
 	content     string
 	okText      string
 	cancel      string
@@ -38,6 +39,17 @@ type dialogConfig struct {
 // FontSize6=14px、左右 12px 内边距、下 8px 外边距，对齐 dialog.css header）；
 // 空串不渲染节点，不改 title/content/按钮/无障碍名/回调或其它 Dialog 形态。
 func DialogHeader(text string) DialogOption { return func(c *dialogConfig) { c.header = text } }
+
+// DialogImage 头部图片（对应 antd-mobile Dialog image；本地接受 builder 而非
+// URL string 或已挂载 ui.Element：Dialog 位于 Popup 的 For 生命周期边界内，
+// ReparentTo 不能把外部元素移入）。builder 在对话框 body 的子构建期调用，
+// 返回有效元素时置于 header/title 前并强制 Width Fill、底部 12px（对齐
+// dialog.css image-container），此时 body 不再加 20px 顶 padding（with-image）；
+// nil builder 或返回零值/无效元素回落未传形态（保留顶 padding、不渲染图片）。
+// 图片高度/内容/占位/填充由调用方配置；不改 title/content/footer/回调或无障碍名。
+func DialogImage(build func() ui.Element) DialogOption {
+	return func(c *dialogConfig) { c.image = build }
+}
 
 // DialogContent 正文文案。
 func DialogContent(text string) DialogOption { return func(c *dialogConfig) { c.content = text } }
@@ -123,10 +135,8 @@ func Dialog(open *ui.Signal[bool], title string, opts ...DialogOption) ui.Elemen
 	}
 
 	return Popup(open, func() {
-		body := ui.Column().Style(
-			s.AlignSelf(s.Stretch),
-			s.PaddingTop(dip20),
-		).Role(ui.RoleDialog).AutoFocus()
+		hasImage := false
+		body := ui.Column().Style(s.AlignSelf(s.Stretch)).Role(ui.RoleDialog).AutoFocus()
 		if title != "" {
 			body.Label(title)
 		}
@@ -139,6 +149,17 @@ func Dialog(open *ui.Signal[bool], title string, opts ...DialogOption) ui.Elemen
 			dismiss(true, nil)
 		})
 		body.Children(func() {
+			if cfg.image != nil {
+				if img := cfg.image(); img.Valid() {
+					hasImage = true
+					img.Style(
+						s.Width(s.Fill),
+						s.AlignSelf(s.Stretch),
+						s.MarginBottom(dip12),
+						s.Shrink(0),
+					)
+				}
+			}
 			if cfg.header != "" {
 				ui.Text(cfg.header).Style(
 					s.TextColor(tok.Text),
@@ -200,6 +221,9 @@ func Dialog(open *ui.Signal[bool], title string, opts ...DialogOption) ui.Elemen
 				})
 			})
 		})
+		if !hasImage {
+			body.Style(s.PaddingTop(dip20))
+		}
 	}, PopupPositionOf(PopupCenter), PopupCloseOnMaskClick(cfg.closeOnMask), PopupOnClose(func() {
 		// 遮罩关闭与 Esc / 取消一样属于“用户取消”：既有接口只给了
 		// OnCancel，若这里不调它，点遮罩的应用清理会被跳过。
