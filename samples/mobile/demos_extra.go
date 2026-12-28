@@ -1199,7 +1199,7 @@ func SwipeActionDemo() {
 						rows.Set(next)
 						last.Set("已删除：" + title)
 					}},
-				))
+				), antmobile.SwipeActionCloseOnAction(true), antmobile.SwipeActionOnActionsReveal(nil))
 			}
 		})
 	})

@@ -278,6 +278,8 @@ type swipeActionConfig struct {
 	left                []SwipeActionAction
 	onClose             func()
 	closeOnTouchOutside bool
+	closeOnAction       bool
+	onActionsReveal     func(left bool)
 }
 
 // SwipeActionRight 左侧滑露出的按钮组（antd-mobile rightActions 语义）。
@@ -290,7 +292,8 @@ func SwipeActionLeft(actions ...SwipeActionAction) SwipeActionOption {
 	return func(c *swipeActionConfig) { c.left = actions }
 }
 
-// SwipeActionOnClose 动作点击后收起回调。
+// SwipeActionOnClose 收起回调（关闭 CloseOnAction 时动作点击不收起也不触发；
+// 点内容/点行外仍触发）。
 func SwipeActionOnClose(fn func()) SwipeActionOption {
 	return func(c *swipeActionConfig) { c.onClose = fn }
 }
@@ -301,13 +304,29 @@ func SwipeActionCloseOnTouchOutside(b bool) SwipeActionOption {
 	return func(c *swipeActionConfig) { c.closeOnTouchOutside = b }
 }
 
+// SwipeActionCloseOnAction 点击动作按钮后是否自动收起（对应 antd-mobile
+// closeOnAction，默认 true）。false 时动作按钮仍触发 OnTap，但保持展开、不
+// 调用 SwipeActionOnClose；点内容/行外/点内容遮罩的既有收起路径不受影响。
+func SwipeActionCloseOnAction(b bool) SwipeActionOption {
+	return func(c *swipeActionConfig) { c.closeOnAction = b }
+}
+
+// SwipeActionOnActionsReveal 拖拽松手吸附到动作位置时的回调（对应 antd-mobile
+// onActionsReveal；本地只传方向 bool，不带事件对象）。left=true 表示左侧动作
+// （SwipeActionLeft，向右滑露出），false 表示右侧动作（SwipeActionRight，向左
+// 滑露出）；再次吸附到同一侧也会回调；未越过阈值收拢、取消手势或 OnClose
+// 不会回调，不改吸附/动画/OnClose 行为。
+func SwipeActionOnActionsReveal(fn func(left bool)) SwipeActionOption {
+	return func(c *swipeActionConfig) { c.onActionsReveal = fn }
+}
+
 // SwipeAction 滑动操作行（复用 mobile.SwipeRow：手指横滑露出按钮、松手
 // 回弹吸附；点击内容区收起）：
 //
 //	antmobile.SwipeAction(func() { antmobile.List([]antmobile.ListItem{{Title: "左滑我"}}) },
 //	    antmobile.SwipeActionRight(antmobile.SwipeActionAction{Text: "删除", OnTap: func() {}}))
 func SwipeAction(content func(), opts ...SwipeActionOption) ui.Element {
-	cfg := swipeActionConfig{closeOnTouchOutside: true}
+	cfg := swipeActionConfig{closeOnTouchOutside: true, closeOnAction: true}
 	for _, o := range opts {
 		if o != nil {
 			o(&cfg)
@@ -393,6 +412,9 @@ func SwipeAction(content func(), opts ...SwipeActionOption) ui.Element {
 			target := nearest(x, []float32{-rightW, 0, leftW})
 			anim.Set(target)
 			settled.Set(target != 0)
+			if target != 0 && cfg.onActionsReveal != nil {
+				cfg.onActionsReveal(target > 0)
+			}
 		}
 	}
 
@@ -453,9 +475,11 @@ func SwipeAction(content func(), opts ...SwipeActionOption) ui.Element {
 								s.SingleLine(true),
 							)
 						})
-						if a.OnTap != nil || cfg.onClose != nil {
+						if a.OnTap != nil || (cfg.closeOnAction && cfg.onClose != nil) {
 							btn.OnClick(func() {
-								closeSwipe()
+								if cfg.closeOnAction {
+									closeSwipe()
+								}
 								if a.OnTap != nil {
 									a.OnTap()
 								}
