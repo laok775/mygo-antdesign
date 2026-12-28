@@ -101,6 +101,10 @@ func tfFocusedName(tt *ui.Tester) string {
 	return ""
 }
 
+func tfNextPageLabel() string {
+	return tfLocaleVal(func(l ant.Locale) string { return l.PaginationNext })
+}
+
 func tfWithin(t *testing.T, r ui.Rect, w, h float32, what string) {
 	t.Helper()
 	if r.X < 0 || r.Y < 0 || r.X+r.W > w || r.Y+r.H > h {
@@ -641,6 +645,219 @@ func TestTableFilterKeyboardNavigation(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RolePopup, tfPopupTitle()); ok || !tt.Focused(label) {
 		t.Error("Escape 应关闭面板并回焦漏斗")
 	}
+}
+
+// TestTableFilterClosingKeepsExternalFocus：R10-01 回归。筛选面板因点击排序表头、
+// 分页按钮、另一列漏斗而关闭，或焦点已 Tab 离开面板时，不得把焦点抢回漏斗；
+// 只有焦点回到 0（外部空白）或仍在漏斗/面板链路时才补回漏斗。面板内选项点击、
+// Esc/确定旧回焦路径保持不变。
+func TestTableFilterClosingKeepsExternalFocus(t *testing.T) {
+	rows := [][]string{
+		{"研发", "北京", "张三"}, {"产品", "上海", "李四"}, {"测试", "北京", "王五"},
+		{"研发", "上海", "赵六"}, {"产品", "北京", "钱七"}, {"测试", "上海", "孙八"},
+	}
+	cols := []ant.TableColumn{
+		{
+			Title: "部门", ID: "dept", Sortable: true, Width: 160,
+			Filters: []ant.TableFilterItem{{Label: "研发", Value: "研发"}, {Label: "产品", Value: "产品"}, {Label: "测试", Value: "测试"}},
+		},
+		{
+			Title: "城市", ID: "city", Width: 140,
+			Filters: []ant.TableFilterItem{{Label: "北京", Value: "北京"}, {Label: "上海", Value: "上海"}},
+		},
+		{Title: "姓名", Width: 120},
+	}
+	deptLabel := tfFilterLabel("部门")
+	cityLabel := tfFilterLabel("城市")
+	newTable := func(t *testing.T) (*ui.Tester, *ui.Signal[int]) {
+		t.Helper()
+		page := ui.NewSignal(1)
+		tt := tfNewTester(func() {
+			ant.Table(cols, rows, ant.TablePageSize(2), ant.TableCurrent(page))
+		}, 680, 420)
+		t.Cleanup(tt.Close)
+		return tt, page
+	}
+	popupClosed := func(t *testing.T, tt *ui.Tester, when string) {
+		t.Helper()
+		if _, ok := tt.AccessByRole(ui.RolePopup, tfPopupTitle()); ok {
+			t.Errorf("%s：筛选面板应已关闭", when)
+		}
+	}
+
+	t.Run("sorterHeaderKeepsFocusAndSorts", func(t *testing.T) {
+		tt, _ := newTable(t)
+		tfOpenFilter(t, tt, deptLabel)
+		tfClick(t, tt, "部门")
+		tt.Frame()
+		tt.Advance(300 * time.Millisecond)
+		tt.Frame()
+		popupClosed(t, tt, "点击排序表头后")
+		sorter := tfMustAccess(t, tt, ui.RoleColumnHeader, "部门")
+		if sorter.Sort != ui.SortAscending {
+			t.Errorf("点击排序表头后 aria-sort=%v，期望升序", sorter.Sort)
+		}
+		if tfFocusedName(tt) != "部门" || !tt.Focused("部门") {
+			t.Errorf("点击排序表头后焦点应留在排序表头，实际 %q", tfFocusedName(tt))
+		}
+		// 焦点没有被抢回漏斗：Space 应继续操作排序表头（切降序），而不是重开筛选。
+		tt.Key(0, ui.KeySpace)
+		tt.Frame()
+		popupClosed(t, tt, "排序表头持有焦点按 Space 后")
+		if got := tfMustAccess(t, tt, ui.RoleColumnHeader, "部门").Sort; got != ui.SortDescending {
+			t.Errorf("排序表头上 Space 应切换为降序，实际 aria-sort=%v", got)
+		}
+		if tfFocusedName(tt) != "部门" {
+			t.Errorf("键盘再次排序后焦点应仍在排序表头，实际 %q", tfFocusedName(tt))
+		}
+	})
+
+	t.Run("pagerNextKeepsFocusAndPages", func(t *testing.T) {
+		tt, page := newTable(t)
+		next := tfNextPageLabel()
+		tfOpenFilter(t, tt, deptLabel)
+		tfClick(t, tt, next)
+		tt.Frame()
+		tt.Advance(300 * time.Millisecond)
+		tt.Frame()
+		popupClosed(t, tt, "点击分页下一页后")
+		if page.Peek() != 2 {
+			t.Errorf("点击下一页后 current=%d，期望 2", page.Peek())
+		}
+		tfHasRow(t, tt, []string{"王五", "赵六"}, true)
+		tfHasRow(t, tt, []string{"张三", "李四"}, false)
+		if tfFocusedName(tt) != next || !tt.Focused(next) {
+			t.Errorf("点击分页下一页后焦点应留在下一页按钮，实际 %q", tfFocusedName(tt))
+		}
+		// 面板关闭后的后续帧也不能再把焦点抢回漏斗。
+		tt.Frame()
+		tt.Advance(300 * time.Millisecond)
+		tt.Frame()
+		if tfFocusedName(tt) != next || !tt.Focused(next) {
+			t.Errorf("分页刷新后焦点应仍在下一页按钮，实际 %q", tfFocusedName(tt))
+		}
+	})
+
+	t.Run("pagerPageNumberKeepsFocus", func(t *testing.T) {
+		tt, page := newTable(t)
+		tfOpenFilter(t, tt, deptLabel)
+		tfClick(t, tt, "2")
+		tt.Frame()
+		tt.Advance(300 * time.Millisecond)
+		tt.Frame()
+		popupClosed(t, tt, "点击页码后")
+		if page.Peek() != 2 {
+			t.Errorf("点击页码 2 后 current=%d，期望 2", page.Peek())
+		}
+		if tfFocusedName(tt) != "2" || !tt.Focused("2") {
+			t.Errorf("点击页码后焦点应留在分页按钮 2，实际 %q", tfFocusedName(tt))
+		}
+	})
+
+	t.Run("outsideBlankRefocusesTrigger", func(t *testing.T) {
+		tt, _ := newTable(t)
+		tfOpenFilter(t, tt, deptLabel)
+		tt.ClickAt(ui.Point{X: 8, Y: 8})
+		tt.Frame()
+		tt.Advance(300 * time.Millisecond)
+		tt.Frame()
+		popupClosed(t, tt, "点击外部空白后")
+		if tfFocusedName(tt) != deptLabel || !tt.Focused(deptLabel) {
+			t.Errorf("点击外部空白关闭后焦点应回到漏斗，实际 %q", tfFocusedName(tt))
+		}
+	})
+
+	t.Run("otherFilterPanelKeepsItsOwnFocus", func(t *testing.T) {
+		tt, _ := newTable(t)
+		tfOpenFilter(t, tt, deptLabel)
+		tfClick(t, tt, cityLabel)
+		tt.Frame()
+		tt.Advance(300 * time.Millisecond)
+		tt.Frame()
+		if _, ok := tt.AccessByRole(ui.RolePopup, tfPopupTitle()); !ok {
+			t.Error("点击另一列漏斗后第二列筛选面板应打开")
+		}
+		if tfFocusedName(tt) != "北京" || !tt.Focused("北京") {
+			t.Errorf("点击另一列漏斗后焦点应在第二面板首项，实际 %q", tfFocusedName(tt))
+		}
+		if tt.Focused(deptLabel) {
+			t.Error("第一列漏斗不应抢走第二面板首项焦点")
+		}
+		// 再关闭第二面板（空白）：回焦的是第二列漏斗，而不是第一列。
+		tt.ClickAt(ui.Point{X: 8, Y: 8})
+		tt.Frame()
+		tt.Advance(300 * time.Millisecond)
+		tt.Frame()
+		popupClosed(t, tt, "点击外部空白关闭第二面板后")
+		if tfFocusedName(tt) != cityLabel || !tt.Focused(cityLabel) {
+			t.Errorf("第二面板空白关闭后应回焦第二列漏斗，实际 %q", tfFocusedName(tt))
+		}
+	})
+
+	t.Run("panelOptionClickStaysInPanel", func(t *testing.T) {
+		tt, _ := newTable(t)
+		tfOpenFilter(t, tt, deptLabel)
+		tfClick(t, tt, "研发")
+		tt.Frame()
+		if _, ok := tt.AccessByRole(ui.RolePopup, tfPopupTitle()); !ok {
+			t.Error("点击面板内选项不应关闭面板")
+		}
+		if !tfMustAccess(t, tt, ui.RoleCheckBox, "研发").Checked {
+			t.Error("点击面板内选项应切换勾选")
+		}
+		if tfFocusedName(tt) != "研发" || !tt.Focused("研发") {
+			t.Errorf("点击面板内选项后焦点应在该选项，实际 %q", tfFocusedName(tt))
+		}
+	})
+
+	t.Run("tabOutThenEscapeKeepsExternalFocus", func(t *testing.T) {
+		tt, _ := newTable(t)
+		tfOpenFilter(t, tt, deptLabel)
+		reached := false
+		for i := 0; i < 8; i++ {
+			tt.Key(0, ui.KeyTab)
+			tt.Frame()
+			if tfFocusedName(tt) == cityLabel {
+				reached = true
+				break
+			}
+		}
+		if !reached {
+			t.Fatalf("Tab 未离开面板到第二列漏斗，实际焦点 %q", tfFocusedName(tt))
+		}
+		if _, ok := tt.AccessByRole(ui.RolePopup, tfPopupTitle()); !ok {
+			t.Fatal("焦点 Tab 离开面板时面板应保持打开")
+		}
+		tt.Key(0, ui.KeyEscape)
+		tt.Frame()
+		tt.Advance(300 * time.Millisecond)
+		tt.Frame()
+		popupClosed(t, tt, "焦点在面板外按 Esc 后")
+		if tfFocusedName(tt) != cityLabel || !tt.Focused(cityLabel) {
+			t.Errorf("焦点在面板外时 Esc 关闭不应把焦点抢回第一列漏斗，实际 %q", tfFocusedName(tt))
+		}
+	})
+
+	t.Run("escapeAndConfirmStillReturnToTrigger", func(t *testing.T) {
+		tt, _ := newTable(t)
+		// Esc 关闭：回焦漏斗。
+		tfOpenFilter(t, tt, deptLabel)
+		tt.Key(0, ui.KeyEscape)
+		tt.Frame()
+		tt.Advance(300 * time.Millisecond)
+		tt.Frame()
+		popupClosed(t, tt, "Esc 关闭后")
+		if tfFocusedName(tt) != deptLabel || !tt.Focused(deptLabel) {
+			t.Errorf("Esc 关闭后焦点应回到漏斗，实际 %q", tfFocusedName(tt))
+		}
+		// 点击确定关闭：回焦漏斗。
+		tfOpenFilter(t, tt, deptLabel)
+		tfClickConfirm(t, tt)
+		popupClosed(t, tt, "点击确定关闭后")
+		if tfFocusedName(tt) != deptLabel || !tt.Focused(deptLabel) {
+			t.Errorf("确定关闭后焦点应回到漏斗，实际 %q", tfFocusedName(tt))
+		}
+	})
 }
 
 // TestTableFilterMultiSelectORColumnsAND：同列多值 OR、多列 AND、回调按 Filters

@@ -1626,20 +1626,37 @@ func tableFilterTrigger(t *ui.Theme, col TableColumn, colIdx int, open *ui.Signa
 		tableFilterPanel(t, col, colIdx, open, applied, commit, panel)
 	}, ui.Placement{Side: ui.SideBottom, Align: style.End, Offset: t.Space(1)})
 	// PopoverBase 在关闭时已把焦点还给打开时的焦点（漏斗），但点击面板外的
-	// 空白处会在同一次按下里继续把焦点清成 0。下一帧若焦点没有被别的可编辑 /
-	// 可选文本接管，就补回漏斗，保证「点击外部关闭并回焦按钮」。用 Post 而不是
-	// 同步 Focus：同一次指针按下尚未结束时不能抢回被点击控件的焦点。
+	// 空白处会在同一次按下里继续把焦点清成 0。帧末仅在焦点没有被合法接管时
+	// 补回漏斗，保证「点击外部空白关闭并回焦按钮」，同时不抢走用户刚点的
+	// 排序表头 / 分页按钮 / 面板外其他控件焦点。MyGo 没有公开「当前焦点节点」
+	// 的读取接口，这里用公开的焦点判定保守排除：
+	//   - btn.Focused()：焦点仍在漏斗；
+	//   - ctx.Root().FocusWithin()：焦点在窗口内容里的某个存活元素（排序表头、
+	//     分页按钮、其它普通可聚焦控件都算，不依赖文本 / overlay 类型反推）；
+	//   - FocusTakesText / FocusSelectsText / FocusInOverlay：文本控件与浮层
+	//     （本面板尚在关闭过渡或另一列面板已打开时，焦点在其首项）。
+	// 只有以上皆否（焦点确实为 0）才补回漏斗。放到 AfterFrame 而不是 Post：
+	// 翻页时 MyGo Dynamic 会在帧内重建页码并在 beforeLayout 恢复焦点，Post 早
+	// 于布局会把这段暂时为 0 的焦点误判成「被清空」并抢在前面；帧末布局与
+	// Dynamic 回焦都已结束，此时再判定才看得到焦点是否真正无主。
 	ctx := ui.Current()
+	root := ctx.Root()
+	refocus := false
+	ui.AfterFrame(func() {
+		if !refocus {
+			return
+		}
+		refocus = false
+		if open.Peek() || btn.Focused() || ctx.FocusTakesText() || ctx.FocusSelectsText() || ctx.FocusInOverlay() || root.FocusWithin() {
+			return
+		}
+		btn.Focus()
+	})
 	ui.Watch(open.Get, func(on, prev bool) {
 		if on || !prev {
 			return
 		}
-		ctx.Post(func() {
-			if open.Peek() || btn.Focused() || ctx.FocusTakesText() || ctx.FocusSelectsText() || ctx.FocusInOverlay() {
-				return
-			}
-			btn.Focus()
-		})
+		refocus = true
 	})
 	return btn
 }
