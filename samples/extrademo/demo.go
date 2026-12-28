@@ -509,7 +509,19 @@ func TreeSelectDemo() {
 			}
 		})
 		ant.TreeSelectChecked(depts, nodes, ant.Placeholder("勾选部门（可多选）"),
-			ant.TreeSelectCheckStrictly(false), ant.AllowClear())
+			ant.TreeSelectCheckStrictly(false), ant.AllowClear(),
+			// 勾选摘要只显示父级（研发部），树外观透传开关：连接线、整块节点、
+			// 默认展开全部并替换展开/折叠箭头。
+			ant.TreeSelectShowCheckedStrategy(ant.TreeSelectShowParent),
+			ant.TreeSelectTreeLine(), ant.TreeSelectTreeBlockNode(),
+			ant.TreeSelectTreeDefaultExpandAll(),
+			ant.TreeSelectTreeSwitcherIcon(func(expanded bool) ui.Element {
+				if expanded {
+					return ant.Icon(ant.Down, ant.IconSizeDIP(12))
+				}
+				return ant.Icon(ant.Right, ant.IconSizeDIP(12))
+			}),
+		)
 	})
 }
 

@@ -474,6 +474,7 @@ func OverlayDemo() {
 			ant.PopconfirmShowCancel(true), ant.PopconfirmShowIcon(true), ant.PopconfirmIcon(""),
 			ant.PopconfirmOkType(ant.VariantSolid), ant.PopconfirmDisabled(false),
 			ant.PopconfirmOkButtonProps(), ant.PopconfirmCancelButtonProps(), ant.PopconfirmOpen(nil),
+			ant.PopconfirmDisabledSignal(nil),
 			ant.PopconfirmOnConfirm(func() { removed.Set(true) }),
 			ant.PopconfirmOnTriggerClick(func() { c.Announce("已点击删除按钮") }),
 			ant.PopconfirmTitle("删除确认"), ant.PopconfirmDanger())

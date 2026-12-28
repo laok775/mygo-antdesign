@@ -951,6 +951,7 @@ func ImageUploaderDemo() {
 			antmobile.ImageUploaderOnPreview(nil), antmobile.ImageUploaderOnRetry(nil),
 			antmobile.ImageUploaderOnCountExceed(nil), antmobile.ImageUploaderDisableUpload(false),
 			antmobile.ImageUploaderBeforeAdd(nil), antmobile.ImageUploaderOnDelete(nil),
+			antmobile.ImageUploaderShowFailed(true),
 			antmobile.ImageUploaderRenderItem(nil), antmobile.ImageUploaderUploadContent(nil),
 		)
 		ui.Text(func() string {
