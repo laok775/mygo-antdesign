@@ -199,22 +199,25 @@ func clampF(v, lo, hi float32) float32 {
 type PopconfirmOption func(*popconfirmConfig)
 
 type popconfirmConfig struct {
-	message        string
-	onConfirm      func()
-	onCancel       func()
-	onOpenChange   func(open bool)
-	onTrigger      func()
-	onTriggerClick bool
-	danger         bool
-	hover          bool
-	title          string
-	okText         string
-	cancelText     string
-	showCancel     bool
-	showIcon       bool
-	icon           string
-	disabled       bool
-	okType         ButtonVariantKind
+	message           string
+	onConfirm         func()
+	onCancel          func()
+	onOpenChange      func(open bool)
+	onTrigger         func()
+	onTriggerClick    bool
+	danger            bool
+	hover             bool
+	title             string
+	okText            string
+	cancelText        string
+	showCancel        bool
+	showIcon          bool
+	icon              string
+	disabled          bool
+	okType            ButtonVariantKind
+	open              *ui.Signal[bool]
+	okButtonProps     []ControlOption
+	cancelButtonProps []ControlOption
 }
 
 // PopconfirmOnConfirm 确认回调（antd onConfirm）。
@@ -234,15 +237,18 @@ func PopconfirmOnCancel(fn func()) PopconfirmOption {
 	return func(c *popconfirmConfig) { c.onCancel = fn }
 }
 
-// PopconfirmOnOpenChange 气泡开合变化回调（antd onOpenChange）：仅在内部布尔开合状态
-// 真正发生变化时调用一次，参数是变化后的状态。内部初始 open=false，因此初始化不调用；
-// 对同一状态重复置位不会重复调用。
+// PopconfirmOnOpenChange 气泡开合变化回调（antd onOpenChange）：仅在布尔开合状态
+// 真正发生变化时调用一次，参数是变化后的状态。未传 PopconfirmOpen 时使用内部
+// open（初始 false）；传入 PopconfirmOpen 时跟随该受控信号，挂载初值（包括 true）
+// 都不调用；对同一状态重复置位不会重复调用。
 //
 // 触发路径：
 //   - 打开：指针释放/点击触发器、Enter/Space、PopconfirmOnTriggerClick，以及
 //     PopconfirmHover 的 100ms 悬停进入，打开后各触发一次 OnOpenChange(true)。
 //   - 关闭：取消按钮、确认按钮、Esc、点击外部，以及 PopconfirmHover 的离开延迟自动
 //     关闭，在内部 open 变为 false 后各触发一次 OnOpenChange(false)。
+//   - 使用 PopconfirmOpen 时，外部对该信号的 Set(true)/Set(false) 也是真实跃迁，
+//     每次各触发一次；内部交互写回同一信号时同样只回调一次。
 //   - 确认按钮顺序：PopconfirmOnConfirm → 内部 open.Set(false) → OnOpenChange(false)；
 //     取消按钮顺序：内部 open.Set(false) → OnOpenChange(false) → PopconfirmOnCancel。
 //
@@ -336,6 +342,63 @@ func PopconfirmOkType(v ButtonVariantKind) PopconfirmOption {
 	return func(c *popconfirmConfig) { c.okType = v }
 }
 
+// PopconfirmOkButtonProps 把一组按钮选项叠加到 Popconfirm 内部的确认按钮上
+// （antd okButtonProps）。每个 ControlOption 只作用于这一个确认按钮，不作用于
+// 取消按钮、触发器或页面其它 Button；按钮仍由内部 Button 绘制，视觉、几何、角色、
+// ARIA、焦点与点击区域都沿用内部 Button。
+//
+// 支持的选项就是 Button 支持的 ControlOption：Disabled(bool)、Loading(bool)、
+// ButtonLoadingSignal(*ui.Signal[bool])、Size(SizeKind)、AriaLabel(string)、
+// OnClick(func())，以及 Primary/Dashed/ButtonText/ButtonLink、ButtonVariant、
+// ButtonColor、Danger、Ghost、Block、ButtonShape、ButtonIcon、ButtonIconPlacement、
+// ButtonAutoInsertSpace 等纯按钮属性；Button 不读取的共享选项（Placeholder、
+// AllowClear、Invalid、OnChange 等）照旧被忽略。Size 覆盖 Popconfirm 默认的 Small，
+// 因此按钮尺寸与面板高度按内部 Button 变化。
+//
+// 叠加顺序与上游 popconfirm/PurePanel.js 一致：内部默认选项（Small，以及
+// PopconfirmOkType/PopconfirmDanger 派生的变体与危险色）先应用，再应用本选项，
+// 最后绑定内部确认动作；用户传 Size/ButtonVariant/Primary 等可覆盖内部默认样式，
+// PopconfirmDanger 的危险色仍按 Button 的 danger 语义保留。多次调用本选项时列表
+// 按传入顺序追加（同字段后写胜出）；Popconfirm 各 Option 的传入顺序不影响合成
+// 结果，nil 选项跳过。不传、传空列表或只传 nil 时确认按钮与旧实现逐字节一致。
+//
+// Disabled(true) / Loading(true) / ButtonLoadingSignal 为 true（静态 Loading 与信号
+// 同传时以信号为准，同 Button）时，按钮的指针点击、Enter、Space 都被内部 Button 的
+// 禁用/加载守卫拦截：不调用 PopconfirmOnConfirm，不写 open，不触发
+// PopconfirmOnOpenChange(false)，本选项的 OnClick 也不执行；气泡保持打开，Esc、
+// 外部点击等其它关闭路径照旧。Loading 仍可聚焦（同 Button），Disabled 不可聚焦。
+//
+// OnClick 与上游一样受支持并合并：按钮可用时先执行内部确认逻辑（PopconfirmOnConfirm
+// → 关闭 → PopconfirmOnOpenChange(false)），再调用这里传入的 OnClick（对齐上游
+// ActionButton 的 actionFn → close → buttonOnClick 顺序）；未传 OnClick 时内部逻辑
+// 不变。disabled/loading 时整个点击（含 props OnClick）都不执行。
+func PopconfirmOkButtonProps(opts ...ControlOption) PopconfirmOption {
+	return func(c *popconfirmConfig) { c.okButtonProps = append(c.okButtonProps, opts...) }
+}
+
+// PopconfirmCancelButtonProps 把一组按钮选项叠加到 Popconfirm 内部的取消按钮上
+// （antd cancelButtonProps）。每个 ControlOption 只作用于这一个取消按钮；按钮仍由
+// 内部 Button 绘制，视觉、几何、角色、ARIA、焦点与点击区域沿用 Button。支持范围
+// 同 PopconfirmOkButtonProps：Disabled、Loading、ButtonLoadingSignal、Size、
+// AriaLabel、OnClick 及其它 Button 读取的纯按钮属性（取消按钮内部默认 Size(Small)，
+// 本选项可覆盖；Button 不读取的共享选项忽略）。
+//
+// 顺序与上游 popconfirm/PurePanel.js:63-67 一致：内部默认 Size(Small) 先应用，再
+// 应用本选项，最后绑定内部取消动作（上游取消 onClick 固定为 onInternalCancel，
+// 会先关闭并调用 PopconfirmOnCancel，再调用 cancelButtonProps.onClick）。多次调用
+// 按顺序追加，Popconfirm 选项顺序无关，nil 跳过；不传或空列表时取消按钮逐字节不变。
+//
+// Disabled(true) / Loading(true) / ButtonLoadingSignal 为 true 时，指针点击、Enter、
+// Space 被内部 Button 守卫拦截：不调用 PopconfirmOnCancel，不写 open，不触发
+// PopconfirmOnOpenChange(false)，props OnClick 也不执行；气泡保持打开，Esc、外部
+// 点击等其它关闭路径照旧。ShowCancel(false) 时不渲染取消按钮，本选项被忽略。
+//
+// OnClick 与上游一样受支持并合并：可用时先关闭并触发 PopconfirmOnOpenChange(false)、
+// PopconfirmOnCancel，再调用 props OnClick；未传时既有行为不变。
+func PopconfirmCancelButtonProps(opts ...ControlOption) PopconfirmOption {
+	return func(c *popconfirmConfig) { c.cancelButtonProps = append(c.cancelButtonProps, opts...) }
+}
+
 // PopconfirmDisabled 禁用确认气泡的开合（antd Popconfirm disabled，默认 false）。
 // 传入 true 后，指针点击、Enter/Space、PopconfirmOnTriggerClick、PopconfirmHover
 // 的悬停进入与内部 toggleOpen 等所有打开入口都不会打开气泡（也不启动悬停
@@ -352,12 +415,19 @@ func PopconfirmOkType(v ButtonVariantKind) PopconfirmOption {
 // 只是不切换气泡开合。ShowCancel/ShowIcon/Icon/OkType/Danger 等外观选项不受影响，
 // 但禁用时面板没有打开入口，因此确认/取消按钮、Esc 与外部点击都没有可交互面板。
 //
+// 与 PopconfirmOpen 组用时对齐上游「disabled 只拦内部 onInternalOpenChange，不拦
+// 受控 open 的展示」：受控初值 true 或外部 Set(true) 仍会显示气泡；触发器点击/
+// Enter/Space/PopconfirmOnTriggerClick/hover 进入不改变信号也不回调（hover 不建
+// 定时器）；受控实例上的 Esc/外部点击也被拦截、气泡保持打开；确认/取消按钮与外部
+// Set(false) 仍写信号并关闭（各触发一次 OnOpenChange(false)）。禁用 + 受控的关闭
+// 不经过内部 toggleOpen，因此不违反「禁用时内部入口不打开」。
+//
 // 本选项是构建期静态值（v2 只构建一次视图）：同一已挂载实例不能在打开后原地
-// 变为 disabled，本地也不提供受控 open。若应用用 ui.Show/ui.Dynamic 在已打开后
-// 条件重建为 PopconfirmDisabled(true) 的新实例，旧实例随子树卸载、其已打开气泡
-// 随之关闭并清理悬停 timer，新实例从 open=false 起步且任何入口都不打开；不支持
-// 「保持已打开气泡」或「对同一实例动态切换 disabled」。PopconfirmDisabled(false)
-// 或未设置时一切旧行为逐像素不变。只对 Popconfirm 生效；nil 跳过。
+// 变为 disabled，也不提供动态 disabled 信号。若应用用 ui.Show/ui.Dynamic 在已打开
+// 后条件重建为 PopconfirmDisabled(true) 的新实例，旧实例随子树卸载、其已打开气泡
+// 随之关闭并清理悬停 timer，新实例从 open=false（或受控信号当前值）起步；不支持
+// 「对同一实例动态切换 disabled」。PopconfirmDisabled(false) 或未设置时一切旧行为
+// 逐像素不变。只对 Popconfirm 生效；nil 跳过。
 func PopconfirmDisabled(b bool) PopconfirmOption {
 	return func(c *popconfirmConfig) { c.disabled = b }
 }
@@ -386,6 +456,38 @@ func PopconfirmHover() PopconfirmOption {
 	return func(c *popconfirmConfig) { c.hover = true }
 }
 
+// PopconfirmOpen 用调用方持有的信号接管气泡开合（antd 受控 open）。传入的信号
+// 就是真实开合源：初值 true 时组件构建后直接显示气泡（锚点几何与默认一致，不
+// 依赖先点击）；外部 open.Set(true/false) 同步打开/关闭（关闭时清理悬停定时器/
+// 所有权并由 PopoverBase 归还焦点）；指针点击、Enter/Space、PopconfirmOnTriggerClick、
+// PopconfirmHover 的悬停进入/离开、确认/取消、Esc 与外部点击都会写回同一个信号。
+// 每次信号的真实布尔跃迁只触发一次 PopconfirmOnOpenChange（重复写等值不唤醒、
+// 不重复回调；挂载时的初值不当作变化，包括初值 true 不触发 OnOpenChange(true)）。
+// 传入 nil 等价于不传：使用旧的内部 open（初值 false，由控件自管），旧行为、
+// 画面与回调时序逐字节不变。
+//
+// 与上游受控 open 的差异：antd 由父组件改 open prop 不会调用 onOpenChange（它只
+// 报告内部 onOpenChange）；本地信号同时是状态与事件源，挂载后的外部 Set 也是一次
+// 真实跃迁，会触发一次 OnOpenChange，回调内可再写该信号（注意重入）。卸载不重置
+// 外部信号、也不伪造 OnOpenChange(false)：若以同一仍为 true 的信号重建 Popconfirm，
+// 新实例会依初值 true 直接显示；需要关闭请在卸载前 Set(false)。
+//
+// 与 PopconfirmDisabled(true) 组合时对齐上游「disabled 只拦内部 onInternalOpenChange」：
+// 受控初值 true 或外部 Set(true) 仍会显示气泡；点击/Enter/Space/PopconfirmOnTriggerClick/
+// hover 进入不改变信号、不回调（hover 不建定时器）；受控实例上的 Esc/外部点击也被
+// 拦截并保持打开；确认/取消（写到信号 false）与外部 Set(false) 仍关闭并触发一次
+// OnOpenChange(false)。
+//
+// 与 PopconfirmHover 组合时：悬停 100ms 打开/离开 100ms 关闭都写同一信号并触发
+// 一次 OnOpenChange；外部 Set(true) 打开的（hoverOwned=false）不会被离开自动关闭；
+// 悬停进入延迟内外部 Set(true) 会取消待打开的 enter 定时器；外部 Set(false) 关闭
+// 会取消 pending close 并清所有权。重复 Set(false)（值未变化）不会唤醒信号，所以
+// 不会撤销已排队的 enter 定时器（MyGo Signal 等值写入不唤醒的既有语义）。
+// 动态切换 PopconfirmDisabled 仍不支持，见 PopconfirmDisabled。
+func PopconfirmOpen(open *ui.Signal[bool]) PopconfirmOption {
+	return func(c *popconfirmConfig) { c.open = open }
+}
+
 // Popconfirm 气泡确认（antd Popconfirm）：点击触发器弹出确认气泡，
 // 确认后执行 PopconfirmOnConfirm。message 为必填正文（antd description），
 // 位置参数顺序与 Tooltip(text, anchor) 一致；确认按钮默认主色，
@@ -404,12 +506,16 @@ func PopconfirmHover() PopconfirmOption {
 //	    return ant.Button("删除")
 //	}, ant.PopconfirmOnConfirm(app.remove))
 //
-// 气泡的开关由内部 *ui.Signal[bool] 持有：点击触发器开合，点击外部或按 Esc
-// 由 MyGo 1.0 的 PopoverBase 关闭。
+// 气泡的开关默认为内部 *ui.Signal[bool]（初值 false）：点击触发器开合，点击外部
+// 或按 Esc 由 MyGo 1.0 的 PopoverBase 关闭。传入 PopconfirmOpen(sig) 时改由该
+// 受控信号持有并写回，见 PopconfirmOpen；传入 nil 与不传等价。
 //
 // 可选外观/行为：PopconfirmShowCancel(false) 隐藏取消按钮，PopconfirmShowIcon(false)
 // / PopconfirmIcon(svg) 隐藏或替换消息图标，PopconfirmOkType(kind) 切换确认按钮
 // 类型（默认仍为 primary；PopconfirmDanger 仍是既有的红色确认主按钮），
+// PopconfirmOkButtonProps/PopconfirmCancelButtonProps 为对应按钮叠加 Button 选项
+// （如 Disabled/Loading/ButtonLoadingSignal/Size/AriaLabel/OnClick），
+// PopconfirmOpen(sig) 接管受控开合，
 // PopconfirmDisabled(true) 只禁用确认气泡开合（触发器不加 MyGo 禁用、不置灰、
 // 仍可聚焦/点击，自身 OnClick 与 PopconfirmOnTriggerClick 的回调照常执行，见
 // PopconfirmDisabled）。它们都是加法式选项：不传时默认画面、几何与回调完全
@@ -445,7 +551,10 @@ func Popconfirm(message string, trigger func() ui.Element,
 	t := ui.Untrack(c.Theme)
 
 	host := ui.Row()
-	open := ui.NewSignal(false)
+	open := cfg.open
+	if open == nil {
+		open = ui.NewSignal(false)
+	}
 	var anchor, trig ui.Element
 	host.Children(func() {
 		anchor = ui.Row()
@@ -512,7 +621,28 @@ func Popconfirm(message string, trigger func() ui.Element,
 		})
 	}
 
-	ui.PopoverBase(anchor, open, func(panel ui.Element) {
+	// view 是交给 PopoverBase 的展示信号。普通路径与受控/内部 open 是同一个
+	// 信号（外部 Set 与内部交互直接互相可见）。PopconfirmDisabled(true) 只拦
+	// 内部 onInternalOpenChange：上游不拦受控 open 的展示，也不让 Esc/外部点击/
+	// 触发器点击改变受控值；而 PopoverBase 的 dismiss 会直接写它的开合信号，
+	// 因此禁用 + 受控时用独立镜像承接展示，阻止 dismiss 的 false 传播（先于
+	// showLayer 的 Watch 注册：镜像 Watch 把展示态恢复为 true，使 MyGo 的
+	// refusable held 语义保留原浮层，不重建丢焦点）；确认/取消仍写受控信号。
+	view := open
+	if cfg.open != nil && cfg.disabled {
+		view = ui.NewSignal(open.Peek())
+		ui.Watch(open.Get, func(on, prev bool) {
+			if on != prev || view.Peek() != on {
+				view.Set(on)
+			}
+		})
+		ui.Watch(view.Get, func(on, _ bool) {
+			if !on && cfg.disabled && open.Peek() {
+				view.Set(true)
+			}
+		})
+	}
+	ui.PopoverBase(anchor, view, func(panel ui.Element) {
 		if hover != nil {
 			panel.OnHover(hover.panel)
 		}
@@ -560,7 +690,8 @@ func Popconfirm(message string, trigger func() ui.Element,
 			row := ui.Row().Style(style.Gap(t.Space(2)), style.Justify(style.End))
 			row.Children(func() {
 				if cfg.showCancel {
-					Button(cfg.cancelText, Size(Small), OnClick(func() {
+					cancelBase := []ControlOption{Size(Small)}
+					cancelAction := func() {
 						open.Set(false)
 						if cfg.onCancel != nil {
 							// 上游 popconfirm/index.js:60-68 先 settingOpen(false)（同步
@@ -569,7 +700,8 @@ func Popconfirm(message string, trigger func() ui.Element,
 							ui.Flush()
 							cfg.onCancel()
 						}
-					}))
+					}
+					Button(cfg.cancelText, popconfirmButtonOptions(cancelBase, cfg.cancelButtonProps, cancelAction)...)
 				}
 				// antd okType 默认 primary；danger 由 PopconfirmDanger 显式开启。
 				okClick := func() {
@@ -578,23 +710,51 @@ func Popconfirm(message string, trigger func() ui.Element,
 					}
 					open.Set(false)
 				}
-				okOpts := popconfirmOkOptions(cfg.okType, cfg.danger)
-				okOpts = append(okOpts, Size(Small), OnClick(okClick))
-				Button(cfg.okText, okOpts...)
+				okBase := popconfirmOkOptions(cfg.okType, cfg.danger)
+				okBase = append(okBase, Size(Small))
+				Button(cfg.okText, popconfirmButtonOptions(okBase, cfg.okButtonProps, okClick)...)
 			})
 		})
 	})
 	if cfg.onOpenChange != nil {
 		// 在 PopoverBase 之后注册：开合变化时先让 hoverLifecycle 清理定时器与所有权、
-		// 让浮层更新，再通知应用；初始化 false→false 不触发；Signal 只在值变化时唤醒。
+		// 让浮层更新，再通知应用；挂载初值（含受控 true）不触发；Signal 只在值变化
+		// 时唤醒；受控信号的外部 Set 与内部写回同样只通知一次。
 		onOpenChange := cfg.onOpenChange
+		first := true
 		ui.Watch(open.Get, func(on, prev bool) {
+			if first {
+				first = false
+				return
+			}
 			if on != prev {
 				onOpenChange(on)
 			}
 		})
 	}
 	return host
+}
+
+// popconfirmButtonOptions 合成内部确认/取消按钮的最终选项：内部默认（base）→ 用户
+// 的 Button props（可覆盖默认样式）→ 唯一的组合 OnClick。OnClick 先执行内部动作，
+// 若用户也传了 OnClick，则先 ui.Flush() 让关闭写入的 Watch（OnOpenChange(false)、
+// 浮层关闭、焦点归还）运行，再调用用户回调，对齐上游 ActionButton/onInternalCancel
+// 的「内部完成后再调 props.onClick」顺序。整个组合回调仍包在 Button 的
+// disabled/loading 守卫内，因此静态或动态 loading/disabled 时两者都不执行。
+func popconfirmButtonOptions(base, props []ControlOption, action func()) []ControlOption {
+	probe := &controlConfig{}
+	applyOptions(probe, props)
+	opts := make([]ControlOption, 0, len(base)+len(props)+1)
+	opts = append(opts, base...)
+	opts = append(opts, props...)
+	opts = append(opts, OnClick(func() {
+		action()
+		if probe.onClick != nil {
+			ui.Flush()
+			probe.onClick()
+		}
+	}))
+	return opts
 }
 
 // popconfirmOkOptions 把 PopconfirmOkType 的按钮变体映射到 Button 选项，
