@@ -189,7 +189,19 @@ func Dialog(open *ui.Signal[bool], title string, opts ...DialogOption) ui.Elemen
 
 	return Popup(open, func() {
 		hasImage := false
-		body := ui.Column().Style(s.AlignSelf(s.Stretch)).Role(ui.RoleDialog).AutoFocus()
+		body := ui.Column().Style(
+			s.AlignSelf(s.Stretch),
+			// dialog.css:8-20 .adm-dialog-body 限高 70vh（相对窗口，而不是内容）：
+			// 长正文时标题/按钮不收缩，正文区滚动，操作行始终留在窗口内。
+			s.MaxHeight(func() float32 {
+				h := c.Size().Get().Height
+				if h <= 0 {
+					return 600
+				}
+				return h * 0.7
+			}),
+			s.Overflow(s.Clip),
+		).Role(ui.RoleDialog).AutoFocus()
 		if title != "" {
 			body.Label(title)
 		}
@@ -203,14 +215,32 @@ func Dialog(open *ui.Signal[bool], title string, opts ...DialogOption) ui.Elemen
 		})
 		body.Children(func() {
 			if cfg.image != nil {
-				if img := cfg.image(); img.Valid() {
-					hasImage = true
-					img.Style(
-						s.Width(s.Fill),
-						s.AlignSelf(s.Stretch),
-						s.MarginBottom(dip12),
-						s.Shrink(0),
-					)
+				// dialog.css:25-28,79-81 image-container 限高 40vh 且可纵向滚动；
+				// 短图几何与原先一致（wrapper 仅在内容超高时滚动）。
+				imgScroll := ui.ScrollView().Style(
+					s.AlignSelf(s.Stretch),
+					s.Shrink(0),
+					s.MarginBottom(dip12),
+					s.MaxHeight(func() float32 {
+						h := c.Size().Get().Height
+						if h <= 0 {
+							return 240
+						}
+						return h * 0.4
+					}),
+				)
+				imgScroll.Children(func() {
+					if img := cfg.image(); img.Valid() {
+						hasImage = true
+						img.Style(
+							s.Width(s.Fill),
+							s.AlignSelf(s.Stretch),
+							s.Shrink(0),
+						)
+					}
+				})
+				if !hasImage {
+					imgScroll.Remove()
 				}
 			}
 			if cfg.header != "" {
@@ -221,6 +251,7 @@ func Dialog(open *ui.Signal[bool], title string, opts ...DialogOption) ui.Elemen
 					s.MarginBottom(dip8),
 					s.AlignSelf(s.Stretch),
 					s.TextAlign(s.Center),
+					s.Shrink(0),
 				)
 			}
 			if title != "" {
@@ -233,14 +264,24 @@ func Dialog(open *ui.Signal[bool], title string, opts ...DialogOption) ui.Elemen
 					s.MarginBottom(dip8),
 					s.AlignSelf(s.Stretch),
 					s.TextAlign(s.Center),
+					s.Shrink(0),
 				)
 			}
 			empty := cfg.content == "" && cfg.body == nil
-			content := ui.Column().Style(s.AlignSelf(s.Stretch))
 			if empty {
-				content.Style(s.Height(dip12))
+				ui.Column().Style(s.AlignSelf(s.Stretch), s.Height(dip12))
 			} else {
-				content.Style(s.Padding(0, dip12, dip20, dip12))
+				// dialog.css:41-45 .adm-dialog-content 是正文滚动区（flex:auto）：
+				// Grow/Shrink/MinHeight(0) 让它在 body 70vh 内吃完剩余高度并滚动，
+				// 标题/按钮区 shrink 0 固定可见。DialogBody 自定义内容同此路径。
+				content := ui.Column().Style(
+					s.AlignSelf(s.Stretch),
+					s.Grow(1),
+					s.Shrink(1),
+					s.MinHeight(0),
+					s.Overflow(s.Scroll),
+					s.Padding(0, dip12, dip20, dip12),
+				)
 				content.Children(func() {
 					if cfg.content != "" {
 						row := ui.Row().Style(s.AlignSelf(s.Stretch), s.Justify(s.Center))
@@ -258,7 +299,7 @@ func Dialog(open *ui.Signal[bool], title string, opts ...DialogOption) ui.Elemen
 				})
 			}
 			if len(cfg.actions) > 0 {
-				footer := ui.Column().Style(s.AlignSelf(s.Stretch))
+				footer := ui.Column().Style(s.AlignSelf(s.Stretch), s.Shrink(0))
 				footer.Children(func() {
 					for _, row := range cfg.actions {
 						rowEl := ui.Row().Style(
@@ -290,6 +331,7 @@ func Dialog(open *ui.Signal[bool], title string, opts ...DialogOption) ui.Elemen
 					s.Align(s.Stretch),
 					s.BorderWidth(0.5, 0, 0, 0),
 					s.BorderColor(tok.Border),
+					s.Shrink(0),
 				)
 				footer.Children(func() {
 					if !cfg.hideCancel {

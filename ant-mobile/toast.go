@@ -183,6 +183,17 @@ func installToastViewport() {
 		bg := overlayBlack(0.7)
 		fg := pureWhite
 		hasIcon := kind == ToastSuccess || kind == ToastFail || kind == ToastLoading
+		// 卡片 70% 限高（上游 max-height:70%）。有内容溢出时才成为滚动容器并
+		// 接管输入；短提示保持穿透，避免居中的「已上移主题」等轻提示吞掉页面
+		// 滚轮（habit-mobile 回归）。
+		toastMaxHeight := func() float32 {
+			h := sizeReader.Get().Height
+			if h <= 0 {
+				return 420
+			}
+			return h * 0.7
+		}
+		overflow := ui.NewSignal(false)
 
 		root := msg.Root
 		cardAttrs := []s.Attr{
@@ -190,8 +201,11 @@ func installToastViewport() {
 			s.Background(bg),
 			s.Radius(dip8),
 			s.MaxWidth(dip204),
+			// toast.css:15-17 .adm-toast-main { max-height:70%; overflow:auto }：
+			// 70% 相对窗口高度（不是固定 DIP），长文案卡片不越出窗口且可滚动；
+			// 卡片自身作为滚动容器，padding / 圆角 / 居中结构保持原样。
+			s.MaxHeight(toastMaxHeight),
 			s.Shrink(0),
-			s.Overflow(s.Clip),
 		}
 		animAttrs := []s.Attr{
 			// antd-mobile 5.43.0 toast.js 经 Mask 的 react-spring opacity
@@ -241,12 +255,13 @@ func installToastViewport() {
 					SpinLoading(LoadingColor(fg), LoadingSizeDIP(48))
 				})
 			}
+			// toast.css:26 .adm-toast-main { text-align: initial }：块（卡片）
+			// 居中，块内多行文本行内左对齐；单行时与居中逐像素等价。
 			if msg.Title != "" {
 				ui.Text(msg.Title).Style(
 					s.TextColor(fg),
 					s.FontSize(tok.FontSize7),
 					s.LineHeight(1.5),
-					s.TextAlign(s.Center),
 				)
 			}
 			if msg.Description != "" {
@@ -254,17 +269,30 @@ func installToastViewport() {
 					s.TextColor(fg),
 					s.FontSize(tok.FontSize7),
 					s.LineHeight(1.5),
-					s.TextAlign(s.Center),
 				)
 			}
 		}
 		if maskClickable {
-			root.Style(append(cardAttrs, animAttrs...)...)
+			attrs := append([]s.Attr{}, cardAttrs...)
+			attrs = append(attrs, s.Dynamic(func() s.Attr {
+				if overflow.Get() {
+					return s.Overflow(s.Scroll)
+				}
+				return s.Attr{}
+			}))
+			attrs = append(attrs, animAttrs...)
+			root.Style(attrs...)
 			// antd-mobile Toast 默认 maskClickable=true：遮罩 pointer-events:none，
-			// 整张提示不拦截背后点击（仍保留 RoleStatus 给读屏朗读）。IgnoreInput
-			// 让卡片及其文字一起透传指针；只为视觉的 Toast 不承载可交互按钮。
-			root.IgnoreInput(true)
+			// 提示不拦截背后点击（仍保留 RoleStatus 给读屏朗读）。不能对卡片
+			// 始终用 IgnoreInput(true)，否则短提示也会截获页面滚轮/点击；
+			// 只有实测高度达到 70% 上限（内容溢出）时才切换为可滚动并接管输入。
+			// 这与上游短卡片可穿透的既有本地取舍一致，同时保住长文案滚动。
+			root.IgnoreInput(func() bool { return !overflow.Get() })
 			root.Children(content)
+			ui.Watch(func() bool {
+				rh := root.Size().Get().Height
+				return rh > 0 && rh >= toastMaxHeight()-0.5
+			}, func(v, _ bool) { overflow.Set(v) })
 			return
 		}
 		// maskClickable=false：上游 Mask 为全屏透明 pointer-events:auto 拦截层
@@ -284,7 +312,7 @@ func installToastViewport() {
 		}, animAttrs...)...)
 		root.Children(func() {
 			card := ui.Column().Role(ui.RoleStatus).Label(msg.Title)
-			card.Style(cardAttrs...)
+			card.Style(append(cardAttrs, s.Overflow(s.Scroll))...)
 			card.Children(content)
 		})
 	})

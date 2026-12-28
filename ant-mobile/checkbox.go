@@ -37,12 +37,10 @@ func checkIconBox(tok *MobileToken, state func() (checked, indeterminate bool), 
 			return s.Of(s.BorderColor(tok.Light), s.Background(tok.FillContent))
 		}
 		if ind {
-			// antd 规则：indeterminate 覆盖背景/图标色，但不覆盖 checked 的边框色。
-			border := tok.Light
-			if checked {
-				border = tok.Primary
-			}
-			return s.Of(s.BorderColor(border), s.Background(tok.Background))
+			// antd-mobile checkbox.js:74 只在 checked && !indeterminate 时加
+			// adm-checkbox-checked（主色边框）；半选态外框保持默认 Light
+			// （checkbox.css:14-18），覆盖背景/图标色但不改描边。
+			return s.Of(s.BorderColor(tok.Light), s.Background(tok.Background))
 		}
 		if checked {
 			return s.Of(s.BorderColor(tok.Primary), s.Background(tok.Primary))
