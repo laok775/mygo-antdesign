@@ -24,9 +24,22 @@ var (
 	antdDarkBorder = s.Hex("#424242") // colorBorder（暗）
 	antdDarkBg     = s.Hex("#000000") // colorBgLayout（暗）
 	antdDarkPanel  = s.Hex("#141414") // colorBgContainer（暗）
-	white          = s.RGB(255, 255, 255)
-	black          = s.RGB(0, 0, 0)
+	// colorBgSpotlight（Tooltip 气泡底）：亮色是 85% 黑（叠白≈#262626），
+	// 暗色不是翻转成浅色，而是黑色提亮 26% 的 #424242。
+	antdDarkSpotlight = s.Hex("#424242")
+	white             = s.RGB(255, 255, 255)
+	black             = s.RGB(0, 0, 0)
 )
+
+// spotlightBg 返回 antd colorBgSpotlight 的当前主题值。Tooltip / Slider 值
+// 气泡 / Toast 里的反色面都走它，而不是随明暗简单翻转（antd 暗色仍是暗底）。
+// 放进 preset.go 以保持颜色真源集中；不对应 AntToken 的新公开字段。
+func spotlightBg(t *AntToken) s.Color {
+	if t != nil && t.isDark {
+		return antdDarkSpotlight
+	}
+	return black.Alpha(0.85)
+}
 
 // Light 返回 Ant Design 亮色主题（标准密度）。
 func Light(opts ...ThemeOption) *AntToken {

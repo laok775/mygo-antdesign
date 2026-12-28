@@ -28,8 +28,13 @@ func (t *AntToken) toTheme() *ui.Theme {
 	th.Success = t.Success
 	th.Text = t.Text
 	th.TextMuted = t.TextSecondary
-	// TextInverse 是 Tooltip/Toast 上的文字；零值保持 MyGo 默认
-	// （Inverse = Text、InverseText = Background）。
+	// Tooltip / Slider 值气泡 / Toast 的反色浮层：底色取 antd colorBgSpotlight
+	// （亮色 85% 黑、暗色 #424242，不是随主题翻转成浅灰）；文字取
+	// colorTextLightSolid 恒白，可由 WithTextInverse 覆盖。此前只写
+	// InverseText、不写 Inverse，暗色主题会落到 MyGo 回退的 Text（85% 白），
+	// 出现亮底深字的反色方向错误（Round257 桌面视觉审查 P1）。
+	th.Inverse = spotlightBg(t)
+	th.InverseText = white
 	if t.TextInverse != (s.Color{}) {
 		th.InverseText = t.TextInverse
 	}

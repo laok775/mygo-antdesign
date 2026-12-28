@@ -34,9 +34,9 @@ type AntToken struct {
 	// Text 主文本（antd colorText）；TextSecondary 次要文本。
 	Text          s.Color
 	TextSecondary s.Color
-	// TextInverse 反色文本（Tooltip/Toast 上的文字）。零值表示跟随
-	// MyGo 默认（Inverse = Text、InverseText = Background），antd 的
-	// 反色行为与之一致，预设通常不设。
+	// TextInverse 反色文本（Tooltip/Slider 值气泡/Toast 上的文字）。零值
+	// 表示跟随 antd colorTextLightSolid（恒白）；底色由 colorBgSpotlight
+	// 决定（亮色 85% 黑、暗色 #424242），不是随明暗翻转。
 	TextInverse s.Color
 
 	// BgContainer 组件容器背景（antd colorBgContainer，即按钮、输入框的底色）。

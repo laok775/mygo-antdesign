@@ -73,6 +73,10 @@ func Tooltip(text string, anchor func(), opts ...TooltipOption) ui.Element {
 			style.Padding(t.Space(1.5), t.Space(2)),
 			style.Radius(t.Radius),
 			style.Background(bg),
+			// antd tooltip/style/index.js:32-43：min-width 28（radius*2+arrow16）、
+			// min-height 32（controlHeight）、行高 22（1.5715×14），单行实际 34px。
+			style.MinWidth(t.Space(7)),
+			style.MinHeight(t.Space(8)),
 			// antd Tooltip：zoom-big-fast 100ms scale(0.8)→1 + 淡入；入场
 			// EaseOutCirc、退场 EaseInOutCirc（style/motion/zoom.js）。
 			ui.Animate(&ui.Transition{Animation: internal.MotionZoomFastIn(), ExitEase: internal.EaseInOutCirc, Pose: true, Opacity: true}),
@@ -91,7 +95,7 @@ func Tooltip(text string, anchor func(), opts ...TooltipOption) ui.Element {
 			drawPanelArrow(p, tip, anchorEl, r, bg, style.Transparent)
 		})
 		tip.Children(func() {
-			ui.Text(text).Style(style.TextColor(fg), style.FontSize(t.FontSize))
+			ui.Text(text).Style(style.TextColor(fg), style.FontSize(t.FontSize), style.LineHeight(1.5715))
 		})
 	})
 	return host

@@ -208,14 +208,26 @@ func TestHighContrastPreset(t *testing.T) {
 }
 
 func TestTextInverseBridge(t *testing.T) {
-	tk := Light(WithTextInverse(s.RGB(255, 255, 255)))
+	custom := s.RGB(1, 2, 3)
+	tk := Light(WithTextInverse(custom))
 	th := tk.toTheme()
-	if th.InverseText != s.RGB(255, 255, 255) {
+	if th.InverseText != custom {
 		t.Errorf("InverseText = %v, want 白色", th.InverseText)
 	}
-	// 零值保持 MyGo 默认反色行为。
+	// 零值 TextInverse 跟随 antd colorTextLightSolid（恒白）；底色是
+	// colorBgSpotlight，不是随主题翻转：Light=85% 黑，Dark=#424242。
 	def := Light().toTheme()
-	if def.InverseText != ui.LightTheme().InverseText {
-		t.Errorf("零值 TextInverse 不应改写 InverseText：%v", def.InverseText)
+	if def.InverseText != s.RGB(255, 255, 255) {
+		t.Errorf("Light 零值 TextInverse 应落到 colorTextLightSolid 白色：%v", def.InverseText)
+	}
+	if def.Inverse != black.Alpha(0.85) {
+		t.Errorf("Light Inverse = %v，want colorBgSpotlight 85%% 黑", def.Inverse)
+	}
+	dark := Dark().toTheme()
+	if dark.Inverse != antdDarkSpotlight || dark.Inverse != s.Hex("#424242") {
+		t.Errorf("Dark Inverse = %v，want colorBgSpotlight #424242（不是亮色 Text）", dark.Inverse)
+	}
+	if dark.InverseText != s.RGB(255, 255, 255) {
+		t.Errorf("Dark 零值 TextInverse 应为白色：%v", dark.InverseText)
 	}
 }
