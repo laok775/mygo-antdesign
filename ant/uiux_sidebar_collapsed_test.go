@@ -1101,11 +1101,13 @@ func TestUIUXSidebarInlineCollapsedTooltipKeyboardFocus(t *testing.T) {
 	sbcFrames(tt, 2)
 	tt.Key(0, ui.KeyTab)
 	tt.Frame()
-	if !tt.Focused("收件箱") {
-		t.Skip("当前 Tester 的 Tab 首停点未落在 Sidebar 首项，跳过键盘 Tooltip 断言")
+	// Round 9 起 Sidebar 使用菜单式 roving focus：Tab 入口落在当前选中项
+	// 「已发送」（而不是固定落在首项），方向键再移动焦点/Tooltip。
+	if !tt.Focused("已发送") {
+		t.Fatalf("Tab 首停点应为当前选中项「已发送」，实际焦点不在该项")
 	}
-	item := sbcItemRect(t, tt, "收件箱")
-	tip, ok := tt.AccessByRole(ui.RoleTooltip, "收件箱")
+	item := sbcItemRect(t, tt, "已发送")
+	tip, ok := tt.AccessByRole(ui.RoleTooltip, "已发送")
 	if !ok {
 		t.Fatalf("折叠态键盘聚焦应显示标签 Tooltip；texts=%v", tt.Texts())
 	}
@@ -1120,15 +1122,15 @@ func TestUIUXSidebarInlineCollapsedTooltipKeyboardFocus(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyDown)
 	tt.Frame()
-	if !tt.Focused("已发送") {
-		t.Fatal("Down 后焦点应在「已发送」")
+	if !tt.Focused("纯文字") {
+		t.Fatal("Down 后焦点应在「纯文字」")
 	}
-	if _, ok := tt.AccessByRole(ui.RoleTooltip, "已发送"); !ok {
-		t.Error("焦点移到「已发送」后 Tooltip 内容应更新为已发送")
+	if _, ok := tt.AccessByRole(ui.RoleTooltip, "纯文字"); !ok {
+		t.Error("焦点移到「纯文字」后 Tooltip 内容应更新为纯文字")
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if _, ok := tt.AccessByRole(ui.RoleTooltip, "已发送"); ok {
+	if _, ok := tt.AccessByRole(ui.RoleTooltip, "纯文字"); ok {
 		t.Error("Esc 后键盘 Tooltip 应关闭")
 	}
 }

@@ -2,6 +2,7 @@ package ant
 
 import (
 	"math"
+	"slices"
 	"sync"
 
 	s "github.com/egoist/mygo/style"
@@ -118,6 +119,14 @@ func sidebarSelPop() {
 // 子树继承。直接用 ui.Themed 换主题（不经 ant.Sub）会切断这份主题作用域：
 // 同步子项仍由内部栈兜底，但之后延迟重建的条目会读不到侧栏上下文。需要
 // 局部主题时请用 ant.Sub。
+//
+// 键盘：整组 RoleMenu 只占一个 Tab 停靠点，其余可见菜单项（SidebarItem 与
+// 可折叠分区标题）仍可由方向键/读屏浏览。初始停靠项优先 selected 对应的
+// 可见条目，否则首个可见可聚焦项；↑/↓ 在可见项间循环、Home/End 到首尾，
+// 只移焦点不改选中；←/→ 只在可折叠标题上收起/展开（不移焦点、不改选中），
+// Enter/Space 仍经 ButtonBase 点击路径激活一次。程序写 selected 时只把下一次
+// Tab 入口更新到选中项（不可见则首个可见项），不会调用 Focus 把焦点从当前
+// 项移走；指针悬停同样只更新停靠点而不聚焦、不改选中。
 func Sidebar(selected *ui.Signal[string], fn func(), opts ...SidebarOption) ui.Element {
 	c := ui.Current()
 	cfg := &sidebarConfig{width: sidebarDefaultWidth, collapsedWidth: sidebarDefaultCollapsedWidth}
@@ -155,10 +164,11 @@ func Sidebar(selected *ui.Signal[string], fn func(), opts ...SidebarOption) ui.E
 			}
 		})
 	}
+	nav := newSidebarNavState(selected)
 	sidebarSelPush(selected)
 	defer sidebarSelPop()
 	sidebarDepthPushState(sidebarBuildState{
-		collapsed: collapsed, collapsedWidth: collapsedWidth, collapse: collapse,
+		collapsed: collapsed, collapsedWidth: collapsedWidth, collapse: collapse, nav: nav,
 	})
 	defer sidebarDepthPop()
 	// 侧栏选中信号与嵌套深度随局部主题作用域传下去：ui.Show / ui.Dynamic
@@ -166,7 +176,7 @@ func Sidebar(selected *ui.Signal[string], fn func(), opts ...SidebarOption) ui.E
 	scope := childScopeTheme(t, func(sc *buildScope) {
 		sc.side = &sidebarScope{
 			selected: selected, collapsed: collapsed,
-			collapsedWidth: collapsedWidth, collapse: collapse,
+			collapsedWidth: collapsedWidth, collapse: collapse, nav: nav,
 		}
 	})
 	col := scopeThemed(scope).Style(
@@ -177,7 +187,7 @@ func Sidebar(selected *ui.Signal[string], fn func(), opts ...SidebarOption) ui.E
 		s.BorderWidth(0, 1, 0, 0),
 		s.BorderColor(internal.SplitColor(t)),
 		s.Background(s.Transparent),
-	).Role(ui.RoleMenu).FocusGroup(ui.Vertical)
+	).Role(ui.RoleMenu).Orientation(ui.Vertical).FocusGroup(ui.Vertical)
 	if collapsed != nil {
 		col.Style(
 			// 根宽随折叠进度在既有展开宽度与折叠宽度之间过渡。
@@ -191,6 +201,16 @@ func Sidebar(selected *ui.Signal[string], fn func(), opts ...SidebarOption) ui.E
 		)
 	}
 	col.Children(fn)
+	// 初始 active 优先 selected 对应的可见条目，否则首个可见可聚焦项。
+	nav.selectionChanged()
+	if collapsed != nil {
+		ui.Watch(collapsed.Get, func(_, _ bool) { nav.reconcile() })
+	}
+	ui.Watch(selected.Get, func(next, prev string) {
+		if next != prev {
+			nav.selectionChanged()
+		}
+	})
 	return col
 }
 
@@ -210,6 +230,8 @@ type sidebarScope struct {
 	collapsed      *ui.Signal[bool]
 	collapsedWidth float32
 	collapse       *ui.Animated
+	nav            *sidebarNavState
+	shown          func() bool
 }
 
 // sidebarBuildState 是构建期栈（同步子树）记录的侧栏上下文：缩进 + 折叠状态。
@@ -218,6 +240,8 @@ type sidebarBuildState struct {
 	collapsed      *ui.Signal[bool]
 	collapsedWidth float32
 	collapse       *ui.Animated
+	nav            *sidebarNavState
+	shown          func() bool
 }
 
 // sidebarDepth 栈：SidebarSection 构建期间记录缩进状态，条目据此缩进。它是同步构建期间的
@@ -251,6 +275,194 @@ func sidebarDepthCurrentState() sidebarBuildState {
 // sidebarDepthCurrent 保留原有 int 形态（nest 层数），供既有测试与调用方使用。
 func sidebarDepthCurrent() int {
 	return sidebarDepthCurrentState().indent.nest
+}
+
+// sidebarNavEntry 是一个参与菜单式 roving focus 的条目：SidebarItem，或
+// 可折叠 SidebarSection 的标题按钮。shown 与 MyGo FocusGroup 看到的一致
+// （隐藏/收起的子项不参与）；itemID 为 SidebarItem 的选中 id，标题为空。
+type sidebarNavEntry struct {
+	el     ui.Element
+	itemID string
+	shown  func() bool
+}
+
+func (e *sidebarNavEntry) visible() bool {
+	if e == nil || !e.el.Valid() {
+		return false
+	}
+	return e.shown == nil || e.shown()
+}
+
+// sidebarNavState 是单个 Sidebar 的 roving tabindex 状态：active 是唯一
+// TabStop(true) 的条目。每个 Sidebar 持有自己的实例，经主题继承的
+// buildScope 传下去（延迟重建的条目仍登记回同一侧栏），不跨实例共享。
+type sidebarNavState struct {
+	selected *ui.Signal[string]
+	entries  []*sidebarNavEntry
+	active   *sidebarNavEntry
+	// preferSelected 为真时，一旦 selected 对应的可见条目出现，就把它作为
+	// active（不抢焦点）。用户聚焦/悬停条目会取消这个待定偏好。
+	preferSelected bool
+}
+
+func newSidebarNavState(selected *ui.Signal[string]) *sidebarNavState {
+	return &sidebarNavState{selected: selected, preferSelected: true}
+}
+
+// add 登记条目并暂设 TabStop(false)；随后 reconcile 选出唯一 active。
+func (n *sidebarNavState) add(el ui.Element, itemID string, shown func() bool) *sidebarNavEntry {
+	if el.Valid() {
+		el.TabStop(false)
+	}
+	ent := &sidebarNavEntry{el: el, itemID: itemID, shown: shown}
+	n.entries = append(n.entries, ent)
+	n.reconcile()
+	return ent
+}
+
+// remove 注销被移除/重建的条目；若它正是 active，则按优先顺序另选停靠点。
+func (n *sidebarNavState) remove(ent *sidebarNavEntry) {
+	if ent == nil {
+		return
+	}
+	i := slices.Index(n.entries, ent)
+	if i < 0 {
+		return
+	}
+	n.entries = slices.Delete(n.entries, i, i+1)
+	if n.active == ent {
+		n.active = nil
+	}
+	n.reconcile()
+}
+
+// visibleEntries 返回当前可聚焦的可见条目。通常按构建（DOM）顺序；布局完成
+// 后若全部有几何，则按纵向视觉顺序（处理 ui.Dynamic 在中间槽位重建的情形）。
+func (n *sidebarNavState) visibleEntries() []*sidebarNavEntry {
+	visible := make([]*sidebarNavEntry, 0, len(n.entries))
+	boxes := make(map[*sidebarNavEntry]ui.Rect, len(n.entries))
+	boxed := true
+	for _, ent := range n.entries {
+		if !ent.visible() {
+			continue
+		}
+		visible = append(visible, ent)
+		r := ent.el.Bounds()
+		boxes[ent] = r
+		if r.W <= 0 || r.H <= 0 {
+			boxed = false
+		}
+	}
+	if boxed && len(visible) > 1 {
+		slices.SortStableFunc(visible, func(a, b *sidebarNavEntry) int {
+			ra, rb := boxes[a], boxes[b]
+			switch {
+			case ra.Y < rb.Y:
+				return -1
+			case ra.Y > rb.Y:
+				return 1
+			case ra.X < rb.X:
+				return -1
+			case ra.X > rb.X:
+				return 1
+			}
+			return 0
+		})
+	}
+	return visible
+}
+
+func (n *sidebarNavState) selectedEntry(visible []*sidebarNavEntry) *sidebarNavEntry {
+	if n.selected == nil {
+		return nil
+	}
+	want := n.selected.Peek()
+	for _, ent := range visible {
+		if ent.itemID == want {
+			return ent
+		}
+	}
+	return nil
+}
+
+// setActive 把唯一 TabStop 移到 next（nil 表示整组无可 Tab 目标）。它只改
+// 焦点停靠点，不调用 Focus；当前焦点（若在别的条目上）保持不动。
+func (n *sidebarNavState) setActive(next *sidebarNavEntry) {
+	if n.active == next {
+		return
+	}
+	if old := n.active; old != nil && old.el.Valid() {
+		old.el.TabStop(false)
+	}
+	n.active = next
+	if next != nil && next.el.Valid() {
+		next.el.TabStop(true)
+	}
+}
+
+// reconcile 让 active 始终是可见条目；优先保留仍可见的 active，其次回退到
+// selected 对应条目，再次取首个可见可聚焦项；没有可见项时整组不占 Tab。
+func (n *sidebarNavState) reconcile() {
+	visible := n.visibleEntries()
+	if n.preferSelected {
+		if ent := n.selectedEntry(visible); ent != nil {
+			n.preferSelected = false
+			n.setActive(ent)
+			return
+		}
+	}
+	if n.active != nil && slices.Contains(visible, n.active) {
+		return
+	}
+	if ent := n.selectedEntry(visible); ent != nil {
+		n.preferSelected = false
+		n.setActive(ent)
+		return
+	}
+	n.preferSelected = true
+	if len(visible) > 0 {
+		n.setActive(visible[0])
+	} else {
+		n.setActive(nil)
+	}
+}
+
+// selectionChanged 在 selected 信号变化（或初始构建完成）时调用：让下一次
+// Tab 入口落在可见选中项，否则首项；不调用 Focus。若 selected 暂不可见，
+// 保留待定偏好，等它出现（且用户尚未另行聚焦/悬停）再接管停靠点。
+func (n *sidebarNavState) selectionChanged() {
+	visible := n.visibleEntries()
+	n.preferSelected = true
+	if ent := n.selectedEntry(visible); ent != nil {
+		n.preferSelected = false
+		n.setActive(ent)
+		return
+	}
+	if len(visible) > 0 {
+		n.setActive(visible[0])
+	} else {
+		n.setActive(nil)
+	}
+}
+
+// focused 在条目取得键盘焦点（点击、Tab、辅助技术、FocusGroup 方向键）时
+// 更新 active；用户意图优先，取消 selected 的待定偏好。不改变选中信号。
+func (n *sidebarNavState) focused(ent *sidebarNavEntry) {
+	if ent == nil || !ent.visible() {
+		return
+	}
+	n.preferSelected = false
+	n.setActive(ent)
+}
+
+// hovered 对齐 rc-menu 的 activeKey：指针悬停只更新 active/停靠点，不聚焦、
+// 不改变选中，也不触发点击。移出后保留最后悬停项（roving 必须始终有停靠点）。
+func (n *sidebarNavState) hovered(ent *sidebarNavEntry) {
+	if ent == nil || !ent.visible() {
+		return
+	}
+	n.preferSelected = false
+	n.setActive(ent)
 }
 
 // SidebarItemOption 定制 SidebarItem。
@@ -302,11 +514,16 @@ func sidebarItem(id, label string, svg *ui.SVG) ui.Element {
 	sel := sidebarSelPtr()
 	st := sidebarDepthCurrentState()
 	indent := st.indent
+	nav, shown := st.nav, st.shown
 	if sc := buildScopeOf(t); sc != nil && sc.side != nil {
 		// 优先读随主题继承的侧栏上下文（延迟重建的条目也成立）。
 		sel = sc.side.selected
 		indent = sc.side.indent
 		st.collapsed, st.collapsedWidth, st.collapse = sc.side.collapsed, sc.side.collapsedWidth, sc.side.collapse
+		if sc.side.nav != nil {
+			nav = sc.side.nav
+		}
+		shown = sc.side.shown
 	}
 	padStart, padEnd := t.Space(4), t.Space(4)
 	switch {
@@ -407,6 +624,21 @@ func sidebarItem(id, label string, svg *ui.SVG) ui.Element {
 			sel.Set(id)
 		}
 	})
+	if nav != nil {
+		var ent *sidebarNavEntry
+		el.OnFocus(func(on bool) {
+			if on {
+				nav.focused(ent)
+			}
+		})
+		el.OnHover(func(in bool) {
+			if in {
+				nav.hovered(ent)
+			}
+		})
+		ent = nav.add(el, id, shown)
+		ui.OnCleanup(func() { nav.remove(ent) })
+	}
 	return el
 }
 
@@ -512,6 +744,7 @@ func SidebarSection(title string, fn func(), opts ...SidebarSectionOption) ui.El
 	st := sidebarDepthCurrentState()
 	baseIndent, baseSel := st.indent, sidebarSelPtr()
 	baseCollapsed, baseUnits, baseProgress := st.collapsed, st.collapsedWidth, st.collapse
+	baseNav, baseShown := st.nav, st.shown
 	// 可折叠分区是 antd SubMenu：子项每层 +24px（40/64/…）；不可折叠分区是
 	// antd ItemGroup：子项固定 28px 起、右 16。两者不能共用同一 depth。
 	childIndent := sidebarIndent{group: true}
@@ -522,6 +755,7 @@ func SidebarSection(title string, fn func(), opts ...SidebarSectionOption) ui.El
 		if sc.side != nil {
 			baseIndent, baseSel = sc.side.indent, sc.side.selected
 			baseCollapsed, baseUnits, baseProgress = sc.side.collapsed, sc.side.collapsedWidth, sc.side.collapse
+			baseNav, baseShown = sc.side.nav, sc.side.shown
 			if cfg.open != nil || cfg.collapsible {
 				childIndent = sidebarIndent{nest: baseIndent.nest + 1}
 			}
@@ -529,12 +763,14 @@ func SidebarSection(title string, fn func(), opts ...SidebarSectionOption) ui.El
 		sc.side = &sidebarScope{
 			selected: baseSel, indent: childIndent,
 			collapsed: baseCollapsed, collapsedWidth: baseUnits, collapse: baseProgress,
+			nav: baseNav, shown: baseShown,
 		}
 	})
 	collapsed := baseCollapsed
 	childState := sidebarBuildState{
 		indent: childIndent, collapsed: baseCollapsed,
 		collapsedWidth: baseUnits, collapse: baseProgress,
+		nav: baseNav, shown: baseShown,
 	}
 	col := scopeThemed(scope).Style(s.Width(s.Fill), s.Background(s.Transparent)).Role(ui.RoleGroup)
 	col.Children(func() {
@@ -603,6 +839,46 @@ func SidebarSection(title string, fn func(), opts ...SidebarSectionOption) ui.El
 		head.OnClick(func() {
 			open.Set(!open.Peek())
 		})
+		// rc-menu 1.6.2 的 inline 模式只把 Up/Down 映射为兄弟项、Home/End
+		// 到首尾，Enter 切换 SubMenu，Left/Right 不处理。这里按 WAI-ARIA
+		// 菜单惯例给可折叠标题补上 Left/Right 开合：只改展开状态，不移动
+		// 焦点、不改 selected，也不调用 OnClick（不会多触发一次激活）。
+		head.OnKey(func(k ui.KeyEvent) bool {
+			if k.Mods != 0 {
+				return false
+			}
+			switch k.Key {
+			case ui.KeyLeft:
+				if open.Peek() {
+					open.Set(false)
+					return true
+				}
+			case ui.KeyRight:
+				if !open.Peek() {
+					open.Set(true)
+					return true
+				}
+			}
+			return false
+		})
+		headShown := func() bool {
+			return (baseShown == nil || baseShown()) && (collapsed == nil || !collapsed.Get())
+		}
+		if baseNav != nil {
+			var ent *sidebarNavEntry
+			head.OnFocus(func(on bool) {
+				if on {
+					baseNav.focused(ent)
+				}
+			})
+			head.OnHover(func(in bool) {
+				if in {
+					baseNav.hovered(ent)
+				}
+			})
+			ent = baseNav.add(head, "", headShown)
+			ui.OnCleanup(func() { baseNav.remove(ent) })
+		}
 		// 子项在构建期一次性建好（嵌套分区的缩进依赖构建期深度栈），收起后
 		// 保留挂载以维持子项状态。antd inline SubMenu 的展开区由
 		// motion-collapse 同时过渡 height 与 opacity（200ms motionEaseInOut），
@@ -611,15 +887,27 @@ func SidebarSection(title string, fn func(), opts ...SidebarSectionOption) ui.El
 		// 不受外层裁切影响的内层自然高度。收起过渡结束或 ReduceMotion 时再
 		// 把外层 Hidden，使其退出文本/无障碍树且不接收输入。
 		// 延迟重建的子树另由本 Section 派生的局部主题作用域携带深度。
+		bodyShown := ui.NewSignal(open.Peek())
+		collapsedNow := func() bool { return collapsed != nil && collapsed.Get() }
+		// 子项是否可见与 MyGo 的 FocusGroup 一致：折叠态强制显示，其余按
+		// bodyShown（展开动画落地后的 Hidden 状态）判断。
+		bodyVisible := func() bool {
+			return (baseShown == nil || baseShown()) && (collapsedNow() || bodyShown.Get())
+		}
+		if scope.side != nil {
+			scope.side.shown = bodyVisible
+		}
+		childState.shown = bodyVisible
 		sidebarDepthPushState(childState)
 		defer sidebarDepthPop()
-		bodyShown := ui.NewSignal(open.Peek())
+		if baseNav != nil {
+			ui.Watch(bodyShown.Get, func(_, _ bool) { baseNav.reconcile() })
+		}
 		// ready 之前的首帧让内容按 Auto 自然排版：受控初始展开的分区应与
 		// antd 首屏一样直接全高，而不是从0过渡到测量值。Post 一帧后首次
 		// 测得的值直接 Jump（不播过渡），后续用户开合才由 Set 动画。
 		ready := ui.NewSignal(false)
 		motion := internal.MotionMid()
-		collapsedNow := func() bool { return collapsed != nil && collapsed.Get() }
 		var hideTimer func()
 		var inner ui.Element
 		height := ui.NewAnimated(0, motion)
