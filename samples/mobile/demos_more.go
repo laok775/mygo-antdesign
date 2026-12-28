@@ -85,6 +85,10 @@ func InputBasicDemo() {
 			}
 			return "聚焦输入框后点击清除按钮"
 		}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+		antmobile.Input(ui.NewSignal(""), antmobile.InputPlaceholder("name@example.com"),
+			antmobile.InputKeyboard(ui.KeyboardEmail), antmobile.InputReturnKey(ui.ReturnNext),
+			antmobile.InputCapitalize(ui.CapitalizeNone), antmobile.InputAutocorrect(false),
+			antmobile.InputAutofill(ui.AutofillEmail), antmobile.InputOnPaste(nil))
 	})
 }
 
@@ -98,7 +102,8 @@ func SearchBarDemo() {
 		antmobile.SearchBarSearchIcon(""), antmobile.SearchBarClearOnCancel(true),
 		antmobile.SearchBarOnClear(nil), antmobile.SearchBarMaxLength(0),
 		antmobile.SearchBarOnFocus(nil), antmobile.SearchBarOnBlur(nil),
-		antmobile.SearchBarAutoFocus(false), antmobile.SearchBarOnSearch(nil), antmobile.SearchBarShowSearchIcon(true))
+		antmobile.SearchBarAutoFocus(false), antmobile.SearchBarOnSearch(nil), antmobile.SearchBarShowSearchIcon(true),
+		antmobile.SearchBarReturnKey(ui.ReturnSearch))
 }
 
 // /sample
@@ -239,10 +244,18 @@ func displayDemo() sample.WidgetDemo {
 // ListDemo 列表行形态。
 func ListDemo() {
 	clicked := ui.NewSignal("尚未点击")
+	notify := ui.NewSignal(true)
 	ui.Column().Style(s.Gap(8)).Children(func() {
 		antmobile.List([]antmobile.ListItem{
 			{Title: "订单详情", Extra: "查看", Arrow: true, ArrowIcon: "", OnClick: func() { clicked.Set("点击了：订单详情") }},
 			{Title: "收货地址", Extra: "修改", Arrow: true, OnClick: func() { clicked.Set("点击了：收货地址") }},
+			{Title: "消息通知", HideArrow: true, ExtraContent: func() {
+				antmobile.Switch(notify, antmobile.SwitchAriaLabel("消息通知开关"))
+			}},
+			{Title: "本周推荐", HideArrow: true, OnClick: func() { clicked.Set("点击了：本周推荐") },
+				Children: func() {
+					ui.Text("自定义 Children 区块").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+				}},
 			{Title: "客服中心", Disabled: true},
 		}, antmobile.ListHeader("我的"))
 		ui.Text(func() string { return clicked.Get() }).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
@@ -534,7 +547,8 @@ func SwitchCheck() {
 	checked := ui.NewSignal(false)
 	cur := ui.NewSignal(0)
 	ui.Column().Style(s.Gap(12)).Children(func() {
-		antmobile.Switch(checked, antmobile.SwitchOnChangeValue(nil))
+		antmobile.Switch(checked, antmobile.SwitchOnChangeValue(nil),
+			antmobile.SwitchBeforeChange(nil), antmobile.SwitchOnChangeAsync(nil))
 		antmobile.Checkbox(ui.NewSignal(false), "选项甲", antmobile.CheckboxIcon(nil), antmobile.CheckboxOnClick(nil))
 		antmobile.RadioGroup(cur, []string{"甲", "乙", "丙"}, antmobile.RadioBlock(true), antmobile.RadioIcon(nil), antmobile.RadioOnClick(nil))
 	})
@@ -560,7 +574,8 @@ func CheckSelector() {
 func PickerViewDemo() {
 	top := ui.NewSignal(0)
 	ui.Column().Style(s.Gap(16)).Children(func() {
-		antmobile.PickerView(ui.NewSignal(0), []string{"周一", "周二", "周三"}, antmobile.PickerAriaLabel("日期"))
+		antmobile.PickerView(ui.NewSignal(0), []string{"周一", "周二", "周三"}, antmobile.PickerAriaLabel("日期"),
+			antmobile.PickerOnChange(nil))
 		antmobile.CascadePickerView(top, []antmobile.CascaderOptionData{
 			{Label: "浙江", Children: []antmobile.CascaderOptionData{{Label: "杭州"}, {Label: "宁波"}}},
 			{Label: "江苏", Children: []antmobile.CascaderOptionData{{Label: "南京"}}},
@@ -889,6 +904,8 @@ func PickerDemo() {
 		antmobile.Popup(open, func() {
 			antmobile.Picker(idx, options,
 				antmobile.PickerTitle("配送时间"),
+				antmobile.PickerConfirmText("确定"), antmobile.PickerCancelText("取消"),
+				antmobile.PickerOnConfirm(nil), antmobile.PickerOnCancel(nil), antmobile.PickerOnChange(nil),
 				antmobile.PickerOnClose(func() { open.Set(false) }))
 		}, antmobile.PopupPositionOf(antmobile.PopupBottom))
 	})

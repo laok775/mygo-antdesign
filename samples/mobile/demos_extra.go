@@ -551,6 +551,8 @@ func JumboTabsDemo() {
 	},
 		antmobile.JumboTabsDisabled([]bool{false, false, true}),
 		antmobile.JumboTabsOnChange(func(index int) {}),
+		antmobile.JumboTabsForceRender(nil), antmobile.JumboTabsDestroyOnClose(nil),
+		antmobile.JumboTabsTitleContent(nil),
 		antmobile.JumboTabsContent(func(index int) {
 			ui.Column().Style(s.Gap(6)).Children(func() {
 				ui.Text("当前方案："+names[index]).Style(s.FontSize(15), s.FontWeight(600), s.TextColor(s.Palette.Text))
@@ -573,6 +575,7 @@ func TabsDemo() {
 			antmobile.TabsDisabled([]bool{false, false, true, false}),
 			antmobile.TabsStretch(true),
 			antmobile.TabsOnChange(func(index int) {}),
+			antmobile.TabsTitleContent(nil),
 			antmobile.TabsContent(func(index int) {
 				switch index {
 				case 1:

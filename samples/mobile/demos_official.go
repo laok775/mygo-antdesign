@@ -263,7 +263,8 @@ func CapsuleTabsOfficial() {
 	ui.Column().Style(s.Gap(12), s.AlignSelf(s.Stretch)).Children(func() {
 		antmobile.CapsuleTabs(cur, sections,
 			antmobile.CapsuleTabsOnChange(func(index int) { changed.Set(changed.Peek() + 1) }),
-			antmobile.CapsuleTabsForceRender(nil), antmobile.CapsuleTabsDestroyOnClose(nil))
+			antmobile.CapsuleTabsForceRender(nil), antmobile.CapsuleTabsDestroyOnClose(nil),
+			antmobile.CapsuleTabsTitleContent(nil))
 		ui.Dynamic(func() {
 			i := cur.Get()
 			ui.Column().Style(s.Gap(4), s.AlignSelf(s.Stretch)).Children(func() {
@@ -397,6 +398,9 @@ func TextAreaOfficial() {
 			antmobile.TextAreaReadOnly(false),
 			antmobile.TextAreaMaxLength(50),
 			antmobile.TextAreaShowCount(true),
+			antmobile.TextAreaKeyboard(ui.KeyboardDefault), antmobile.TextAreaReturnKey(ui.ReturnDefault),
+			antmobile.TextAreaCapitalize(ui.CapitalizeDefault), antmobile.TextAreaAutocorrect(false),
+			antmobile.TextAreaAutofill(ui.AutofillNone), antmobile.TextAreaOnPaste(nil),
 			antmobile.TextAreaAriaLabel("反馈内容"), antmobile.TextAreaAutoFocus(false), antmobile.TextAreaOnFocus(nil), antmobile.TextAreaOnBlur(nil), antmobile.TextAreaOnEnterPress(nil),
 		)
 		ui.Text(func() string {

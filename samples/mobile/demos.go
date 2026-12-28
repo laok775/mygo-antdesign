@@ -309,6 +309,8 @@ func DatePickerDemo() {
 		ui.Text(func() string { return "当前日期：" + day.Get().Format("2006-01-02") }).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 		antmobile.Popup(open, func() {
 			antmobile.DatePicker(day, antmobile.DatePickerTitle("选择日期"),
+				antmobile.DatePickerConfirmText("确定"), antmobile.DatePickerCancelText("取消"),
+				antmobile.DatePickerOnConfirm(nil), antmobile.DatePickerOnCancel(nil), antmobile.DatePickerOnChange(nil),
 				antmobile.DatePickerOnClose(func() { open.Set(false) }))
 		}, antmobile.PopupPositionOf(antmobile.PopupBottom))
 		ui.Text("加载状态：DatePickerLoading(true)").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
