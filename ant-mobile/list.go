@@ -18,13 +18,32 @@ import (
 // ListItem 描述一个列表行（antd-mobile List.Item 的数据形态）。
 //
 // 标题 / 描述 / 右侧 extra / 箭头都支持字符串回退与自定义闭包槽位：
-// Children（标题下、描述上的自定义块）、DescriptionContent、ExtraContent、
-// ArrowContent。闭包非 nil 时优先于对应字符串字段；nil 闭包与空字符串不渲染。
+// TitleContent（主标题节点）、Children（标题下、描述上的自定义块）、
+// DescriptionContent、ExtraContent、ArrowContent。闭包非 nil 时优先于对应
+// 字符串字段并忽略之；nil 闭包回退对应字符串（空字符串不渲染）。Title 字符串
+// 仍是可点击行的 Label/读屏名。
 // 行是否可点由 OnClick 或显式 Clickable 决定（等价于上游 clickable =
 // Clickable ?? !!OnClick），可点行默认显示右箭头，HideArrow 可显式隐藏箭头。
 type ListItem struct {
 	// Title 行主标题（主文字，17px；对应 antd-mobile List.Item 的 title）。
+	// TitleContent 非 nil 时本字段不参与可见渲染，但仍作为可点击行的
+	// Label/读屏名（非空时）。
 	Title string
+	// TitleContent 自定义可见标题节点（对应 antd-mobile List.Item title 的
+	// ReactNode 形态）：可放图标、文字、Badge、Button/Switch 等任意节点（多
+	// 节点请自行用 Row/Column 组合）。非 nil 时优先于 Title 字符串并替换旧
+	// ui.Text(Title) 槽：仍在 main 列最上方原位置、沿用 main 的 12px 上下
+	// 内边距与整行布局；槽位继承标题的 17px 字号、1.5 行高与主文字色，节点
+	// 自身的显式样式优先；不套 SingleLine，长内容自然换行（排列/折行方式由
+	// 节点自身布局决定）。nil 回退旧 Title 字符串（原有 17px / 1.5 / 单行
+	// 截断逐像素不变）；非 nil 闭包即使不绘制节点仍占用该槽位并忽略 Title
+	// 字符串（与 DescriptionContent / ExtraContent 一致），空槽请传 nil。
+	// Title 字符串仍是可点击行的 Label/读屏名（非空时）；Title 为空时不设
+	// 显式 Label，按 List 现有规则由 MyGo 从行内文本内容派生可访问名。
+	// TitleContent 非 nil 即视为富内容：可点行改用 RoleLink（与上游 clickable
+	// 的 <a> 一致，槽内 Button/Switch 等仍在读屏树与 Tab 顺序中），禁用行整槽
+	// 随 main 列 40% 淡化并拦截内部交互。
+	TitleContent func()
 	// Description 次行描述（弱色 13px）。DescriptionContent 非 nil 时忽略本字段。
 	Description string
 	// Extra 右侧附加文字（弱色 15px）。ExtraContent 非 nil 时忽略本字段。
@@ -170,16 +189,17 @@ func List(items []ListItem, opts ...ListOption) ui.Element {
 //
 // 可点语义：clickable = Clickable || OnClick != nil；showArrow = !HideArrow &&
 // (Arrow || ArrowIcon != "" || ArrowContent != nil || clickable)。旧字段组合
-// 仍用 RoleButton，保持既有读屏/键盘行为；使用新富内容槽位（Children /
-// DescriptionContent / ExtraContent / ArrowContent）的可点行改用 RoleLink
-// （与上游 clickable 渲染 <a> 一致），因为 MyGo 按 ARIA 把 RoleButton 的子树
-// 视为 presentational，会把 ExtraContent 内的 Switch/Button 从读屏树里抹掉，
-// 而它们实际仍可 Tab 聚焦；RoleLink 的子树保持可访问，Enter/Space 仍由本行
-// OnKey 统一处理。
+// 仍用 RoleButton，保持既有读屏/键盘行为；使用新富内容槽位（TitleContent /
+// Children / DescriptionContent / ExtraContent / ArrowContent）的可点行改用
+// RoleLink（与上游 clickable 渲染 <a> 一致），因为 MyGo 按 ARIA 把 RoleButton
+// 的子树视为 presentational，会把槽内的 Switch/Button 从读屏树里抹掉，而它们
+// 实际仍可 Tab 聚焦；RoleLink 的子树保持可访问，Enter/Space 仍由本行 OnKey
+// 统一处理。
 func listItem(item *ListItem, tok *MobileToken, withTopBorder bool) {
 	clickable := item.Clickable || item.OnClick != nil
-	richContent := item.Children != nil || item.DescriptionContent != nil ||
-		item.ExtraContent != nil || item.ArrowContent != nil
+	richContent := item.TitleContent != nil || item.Children != nil ||
+		item.DescriptionContent != nil || item.ExtraContent != nil ||
+		item.ArrowContent != nil
 	showArrow := !item.HideArrow &&
 		(item.Arrow || item.ArrowIcon != "" || item.ArrowContent != nil || clickable)
 	row := ui.Box().Style(
@@ -212,7 +232,16 @@ func listItem(item *ListItem, tok *MobileToken, withTopBorder bool) {
 				main.Style(s.Opacity(0.4))
 			}
 			main.Children(func() {
-				if item.Title != "" {
+				if item.TitleContent != nil {
+					// 自定义标题槽：用包裹层继承旧标题的 17px / 1.5 / 主文字色；
+					// 节点显式样式优先，且不套 SingleLine，让长内容在列内自然换行。
+					titleSlot := ui.Box().Style(
+						s.TextColor(tok.Text),
+						s.FontSize(tok.FontSize9),
+						s.LineHeight(1.5),
+					)
+					titleSlot.Children(item.TitleContent)
+				} else if item.Title != "" {
 					ui.Text(item.Title).Style(
 						s.TextColor(tok.Text),
 						s.FontSize(tok.FontSize9),
@@ -316,6 +345,12 @@ func listItem(item *ListItem, tok *MobileToken, withTopBorder bool) {
 			}
 			row.OnClick(activate)
 			row.OnKey(func(k ui.KeyEvent) bool {
+				// 只处理行自身持有焦点时的 Enter/Space；焦点在槽内 Button /
+				// Switch 等子控件上时放行给它们自己的键盘激活/默认按键逻辑，
+				// 否则这里的 OnKey 会沿焦点链先截获内部控件的按键并误触行。
+				if !row.Focused() {
+					return false
+				}
 				switch k.Key {
 				case ui.KeyEnter, ui.KeySpace:
 					activate()
