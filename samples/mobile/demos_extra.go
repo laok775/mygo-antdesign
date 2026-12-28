@@ -375,7 +375,7 @@ func SpaceBasic() {
 			antmobile.Tag("gap=1", antmobile.TagColor(antmobile.ColorWarning))
 			antmobile.Tag("间距 4px", antmobile.TagColor(antmobile.ColorWarning))
 			antmobile.Tag("再一个", antmobile.TagColor(antmobile.ColorWarning))
-		}, antmobile.SpaceGap(1))
+		}, antmobile.SpaceGap(1), antmobile.SpaceWrap(false))
 		ui.Box().Style(
 			s.Background(s.Palette.Surface), s.Radius(8),
 			s.Padding(12, 12), s.AlignSelf(s.Stretch),

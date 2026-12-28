@@ -16,6 +16,7 @@ type spaceConfig struct {
 	vertical  bool
 	gapMul    float32 // Token 倍数；0 = 默认 2（antd-mobile --gap 8px）
 	block     bool
+	wrap      bool
 	justify   s.Alignment
 	align     s.Alignment
 	onClick   func()
@@ -30,6 +31,12 @@ func SpaceGap(mul float32) SpaceOption { return func(c *spaceConfig) { c.gapMul 
 
 // SpaceBlock 撑满父容器主轴。
 func SpaceBlock(b bool) SpaceOption { return func(c *spaceConfig) { c.block = b } }
+
+// SpaceWrap 水平 Space 在可用宽度不足时是否换行（对应 antd-mobile wrap，默认
+// false）。true 时按行折返，行间与列间都取当前 SpaceGap 的间距；纵向 Space
+// 不受影响（同上游 CSS 只作用于 horizontal+wrap）。需要受限宽度时配合
+// SpaceBlock(true) 或放进有宽度的容器；默认 false 保持旧单行布局。
+func SpaceWrap(b bool) SpaceOption { return func(c *spaceConfig) { c.wrap = b } }
 
 // SpaceJustify 主轴对齐。
 func SpaceJustify(j s.Alignment) SpaceOption { return func(c *spaceConfig) { c.justify = j } }
@@ -92,6 +99,9 @@ func Space(content func(), opts ...SpaceOption) ui.Element {
 		attrs = append(attrs, s.AlignSelf(s.Stretch))
 	} else {
 		attrs = append(attrs, s.AlignSelf(s.Start))
+	}
+	if cfg.wrap {
+		attrs = append(attrs, s.Wrap(true))
 	}
 	el := ui.Row().Style(attrs...)
 	el.Children(content)

@@ -5994,3 +5994,26 @@
 ### 244.4 边界
 
 - 只新增整组 `CheckListReadOnly(bool)` 无事件对象；readOnly 不写/不重置信号、不改 OnChange/集合、Check 图标、文字/背景/边框/淡化、行高/布局、禁用淡化；只读行不挂指针/键盘切换和 Pressed，且不 Focusable（对齐上游 clickable:false 的 div）；读屏通过 Checked+ReadOnly 暴露状态（上游 CheckList 项本身无 native checkbox role，此处沿用本地已有 RoleCheckBox 可访问模型）。未新增 item 级 readOnly、activeIcon、extra、defaultValue/value（本地信号绑定同名语义）、mode；未改 disabled 的逐项语义和行按压色/回调。未测 Pressed/Hover/Focus 中间帧（只验证静态图与操作结果）、Dark/Compact/HighContrast/自定义主题、RTL/RM/DPR、长文案/窄宽、0/负 count、空 items、动态 items/动态切换 readOnly、混合 disabled/readOnly 多行、Form/Dialog/Overlay、真实指针触摸、键盘 Tab 顺序/读屏、ReduceMotion、动画/重建/多实例；测试仅 Light390×200。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 245. Round 237：ant-mobile Space 补齐 wrap（新 Option SpaceWrap(bool)，默认 false；仅横向 Space 在受限宽度折行，复用 SpaceGap 间距；纵向/默认/视觉不变；无事件对象）（2026-12-28，goal round 237）
+
+### 245.1 对照、真实发现
+
+- antd-mobile 5.43.0 `space/space.d.ts:8` SpaceProps 有 `wrap?: boolean`；`space/space.js:16-22` 在 `props.wrap` 时加 `adm-space-wrap`，仍按 `direction` 加 horizontal/vertical 类；`space/space.css:28-34` 仅 `.adm-space-horizontal.adm-space-wrap` 设 `flex-wrap:wrap; margin-bottom:calc(var(--gap-vertical)*-1)` 和 item `padding-bottom:var(--gap-vertical)`，即水平 Space 才换行，换行后的行间距取垂直 gap、列间距取水平 gap；`:19-27` 默认不换行。本地 Space 只暴露 SpaceVertical/Gap/Block/Justify/Align/OnClick/AriaLabel，Row 用 `s.Gap(tok.Space(gapMul))`（横纵同值），无 Wrap 入口；其匹配上游 wrap 属缺失的可见布局能力。
+- MyGo style 有 `s.Wrap(true)` 可设置 flex-wrap；本地 Row 默认不换行，`SpaceBlock(true)` 让横向 Row `AlignSelf(Stretch)` 填满父宽。于是把 `cfg.wrap` 映射为横向分支的 `s.Wrap(true)`，并复用 Row 的 `s.Gap(gap)` 作为列/行间距。上游 wrap 的负 margin 用于抵消最后一行额外 padding-bottom，本地 `gap` 只在行间生效且不产生尾随底部，因此无需负 margin。
+
+### 245.2 实现
+
+- `ant-mobile/layout.go:15-24` spaceConfig 增 `wrap bool`；`:35-39` 新增 `SpaceWrap(b bool) SpaceOption`（默认 false）。`:69-112` Space 的横向分支在既有 `s.Gap(tok.Space(cfg.gapMul))`、`SpaceJustify`/`SpaceAlign`/`SpaceBlock` 之后，`:103-105` 仅当 `cfg.wrap` 为真时追加 `s.Wrap(true)`；纵向分支（`:76-96`）不应用 wrap。其它 layout/onClick/AriaLabel/Row/Column 构造与间距不变。
+- 示例 `samples/mobile/demos_extra.go:378` 在既有 SpaceGap(1) 示例原行尾追加 `antmobile.SpaceWrap(false)`（与默认等价、无新增行/视觉变化，覆盖导出）。未新增 Space 的 direction 枚举等其它旧边界，不改 Grid/AutoCenter/其它控件。
+
+### 245.3 实测与验证
+
+- 新增 `ant-mobile/uiux_space_wrap_test.go:12 TestUIUXMobileSpaceWrap` Light300×180：一个宽190外层 Box 内 SpaceBlock(true)+SpaceGap(2)，3 个80×24色块各带 Text 项甲/项乙/项丙。默认 vs `SpaceWrap(false)` 整图 `bytes.Equal`；默认三块 X=0/88/176、Y同=0（同排，不换）；`SpaceWrap(true)` 整图与默认不同，甲/乙同第一行，丙 X=0、Y=32（24高+8gap），乙甲 X 差=88（80宽+8gap），验证左右列间距与换行行间距。
+- 同测试纵向（SpaceVertical(true)+SpaceGap(1.5)）在宽190高180 Box 内，`SpaceWrap(false)` vs `SpaceWrap(true)` 整图 `bytes.Equal`，证明纵向忽略 wrap 及默认布局不变。
+- 新测单独 PASS `0.03s`（包1.073s），组合回归中 `0.01s`、目标相关回归 PASS `0.338s`；samples/mobile PASS `2.066s`、完整 ant-mobile PASS `14.482s`；gofmt、diff-check、vet、internal check、lint0 全过；apidiff 完整日志102行仅 Compatible 新增 SpaceWrap（另含前轮未入基线项）、无 Incompatible；docs 覆盖 `4.501s`；golden1556/16不变、无r237探针。第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant20.845s、ant-mobile36.257s、samples41.900s、samples/mobile5.380s、docs/tutorial50.544s、habit-mobile12.206s、gallery9.415s、gallery-mobile4.100s、tools/docsite15.565s，其它包均ok）；第二次原轮全仓因环境级挂起超时（ant-mobile/samples/docs/tutorial 的 Go 子进程卡 syscall，无断言失败）；顺序重跑三包全绿（ant-mobile36.939s、samples38.544s、docs/tutorial33.552s），随后重试完整全仓全绿（ant19.316s、ant-mobile34.141s、samples43.353s、samples/mobile5.741s、docs/tutorial78.031s、habit-mobile24.186s、gallery8.369s、gallery-mobile3.736s、tools/docsite29.156s，其它包均ok）。
+
+### 245.4 边界
+
+- 只新增 `SpaceWrap(bool)` 无事件对象；仅横向 Space 加 flex-wrap，行/列间距仍为现有 SpaceGap token 的同一倍率（无独立 horizontal/vertical gap 选项），`SpaceVertical(true)` 与 `SpaceWrap(true)` 组合不生效（与上游 CSS selector 相同）；默认/显式 false 完全不改旧布局/方向/Justify/Align/Block/OnClick/AriaLabel。需要可用宽度：本轮只验证 `SpaceBlock(true)`+有界父宽（190）场景；未验证 Block(false) 在窄容器、无父宽、恰好边界/不同DPI/缩放下的换行。
+- 未测 `SpaceJustify` 在每行上的分配、`SpaceAlign` 多行基线、`SpaceGap` 多值/0/负数、横纵独立 gap 变量、垂直 wrap、Tag/Button 等可变宽子项、文字换行、长内容超宽、RTL、Dark/Compact/HighContrast/自定义主题/RM/DPR、动态 items/Option、Form/Dialog/Overlay/真实指针触摸/键盘读屏/ReduceMotion/动画中间帧/重建多实例；测试仅 Light300×180、三固定80×24色块与纵向文本。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
