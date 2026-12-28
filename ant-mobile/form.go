@@ -38,6 +38,31 @@ type FormItemConfig struct {
 	Help string
 	// Child 控件区内容闭包（Input / Picker 行等）。
 	Child func()
+	// Extra 右侧附加文案（对应 antd-mobile FormItem 的 extra 字符串形态：
+	// 弱色 15px、行高 1.5、左内边距 12px、最大宽度为右槽区域的 70%、单行
+	// 截断）。ExtraContent 非 nil 时忽略本字段。
+	Extra string
+	// ExtraContent 右侧任意节点（Badge / Switch / Button / 图标等，对应
+	// antd-mobile FormItem 的 extra ReactNode 形态）。非 nil 时优先于 Extra
+	// 并忽略之；沿用 List.Item extra 槽位：不伸缩、左内边距 12px、弱色
+	// 15px、行高 1.5、最大宽度为右槽区域的 70%，内容水平排列并垂直居中；
+	// 不套用字符串的 SingleLine 截断，由内容自行控制。nil 回落 Extra；非 nil
+	// 即使不绘制节点也占用槽位，空槽请传 nil。
+	ExtraContent func()
+	// Arrow 是否显示右箭头（对应 antd-mobile FormItem 的 arrow）。单独置
+	// true 仍只显示箭头，不会因此让整行可点击或获得按钮语义；箭头固定位于
+	// Extra 之后的最右侧。
+	Arrow bool
+	// ArrowIcon 自定义右箭头（SVG 源码常量，对应 antd-mobile arrowIcon 的
+	// 图形形态）。非空即显示并替换默认 IconRightOutline（19DIP Light 色、
+	// 左内边距 4px）；空串或无效源码沿用 Arrow 的显隐规则并回落默认箭头。
+	// ArrowContent 非 nil 时忽略本字段。
+	ArrowIcon string
+	// ArrowContent 自定义右箭头节点（对应 antd-mobile arrow / arrowIcon 的
+	// ReactNode 形态）。非 nil 即显示并优先于 ArrowIcon 与默认箭头；仍占原
+	// 箭头槽位（左内边距 4px），节点自身颜色/尺寸不强制为 19DIP Light。nil
+	// 回落 ArrowIcon / 默认箭头；非 nil 即视为提供箭头，不需要箭头请传 nil。
+	ArrowContent func()
 }
 
 // FormOption 定制表单容器。
@@ -540,6 +565,55 @@ func formItemLabel(text string, required bool, fontSize float32, tok *MobileToke
 	return box
 }
 
+// formItemExtra 渲染 FormItem 右侧 extra 槽位（ExtraContent 优先于 Extra）。
+// 与 List.Item 的 extra 槽位共用规格：不伸缩、左内边距 12px、弱色 15px、
+// 行高 1.5、最大宽度为右槽区域的 70%。字符串形态单行截断；自定义节点形态
+// 不强制截断，由节点自行控制。
+func formItemExtra(item *FormItemConfig, tok *MobileToken) {
+	if item.ExtraContent != nil {
+		extra := ui.Row().Style(
+			s.Shrink(0),
+			s.PaddingStart(dip12),
+			s.MaxWidth(s.Percent(70)),
+			s.TextColor(tok.Weak),
+			s.FontSize(tok.FontSize7),
+			s.LineHeight(1.5),
+			s.Align(s.Center),
+		)
+		extra.Children(item.ExtraContent)
+		return
+	}
+	if item.Extra != "" {
+		ui.Text(item.Extra).Style(
+			s.TextColor(tok.Weak),
+			s.FontSize(tok.FontSize7),
+			s.LineHeight(1.5),
+			s.Shrink(0),
+			s.PaddingStart(dip12),
+			s.MaxWidth(s.Percent(70)),
+			s.SingleLine(true),
+		)
+	}
+}
+
+// formItemArrow 渲染 FormItem 最右侧箭头槽位（ArrowContent 优先于 ArrowIcon
+// 与默认 IconRightOutline）。默认箭头 19DIP Light 色、左内边距 4px，与
+// List.Item 的 arrow 槽位一致。
+func formItemArrow(item *FormItemConfig, tok *MobileToken) {
+	arrow := ui.Row().Style(s.Shrink(0), s.PaddingStart(dip4), s.Align(s.Center))
+	arrow.Children(func() {
+		if item.ArrowContent != nil {
+			item.ArrowContent()
+			return
+		}
+		arrowIcon := item.ArrowIcon
+		if _, ok := parseSVG(arrowIcon); !ok {
+			arrowIcon = IconRightOutline
+		}
+		Icon(arrowIcon, IconColor(tok.Light), IconSizeDIP(19))
+	})
+}
+
 // formItem 渲染一行表单项（label 列 + 控件列，或垂直布局的 label + 控件）。
 func formItem(item *FormItemConfig, tok *MobileToken, vertical bool, withTopBorder bool) {
 	c := ui.Current()
@@ -573,73 +647,101 @@ func formItem(item *FormItemConfig, tok *MobileToken, vertical bool, withTopBord
 					labelEl = formItemLabel(item.Label, item.Required, font17, tok)
 				})
 			}
-			main := ui.Column().Style(
-				s.Grow(1), s.Shrink(1),
-				s.Padding(dip12, 0),
-				s.MinWidth(0),
-			)
-			main.Children(func() {
-				if vertical {
-					if item.Label != "" {
-						label := formItemLabel(item.Label, item.Required, font15, tok)
-						label.Style(s.MarginBottom(dip4))
-						labelEl = label
+			buildMain := func() ui.Element {
+				main := ui.Column().Style(
+					s.Grow(1), s.Shrink(1),
+					s.Padding(dip12, 0),
+					s.MinWidth(0),
+				)
+				main.Children(func() {
+					if vertical {
+						if item.Label != "" {
+							label := formItemLabel(item.Label, item.Required, font15, tok)
+							label.Style(s.MarginBottom(dip4))
+							labelEl = label
+						}
 					}
-				}
-				if item.Child != nil {
-					// child 区 display:flex，普通位置子项 flex:auto。
-					scope := formItemScope{label: item.Label, labelElement: labelEl}
+					if item.Child != nil {
+						// child 区 display:flex，普通位置子项 flex:auto。
+						scope := formItemScope{label: item.Label, labelElement: labelEl}
+						if item.InvalidSignal != nil {
+							sig := item.InvalidSignal
+							scope.invalid = func() bool { return sig.Get() }
+							scope.description = func() string {
+								if sig.Get() {
+									return item.InvalidText
+								}
+								return item.Help
+							}
+						} else {
+							invalid := item.Invalid
+							scope.invalid = func() bool { return invalid }
+							scope.description = func() string {
+								if invalid {
+									return item.InvalidText
+								}
+								return item.Help
+							}
+						}
+						// Themed 是一个 column；保留原 childWrap 的横向 flex 布局。
+						childWrap := formItemScopeThemed(c, scope).Style(
+							s.Width(s.Fill),
+							s.AlignSelf(s.Stretch),
+							s.Align(s.Center),
+							s.Direction(s.Horizontal),
+							s.Background(s.Transparent),
+						)
+						childWrap.Children(item.Child)
+					}
+					renderMessage := func(invalid bool) {
+						// 错误文案优先于帮助文案。
+						text := item.Help
+						helpColor := tok.Weak
+						if invalid {
+							text = item.InvalidText
+							helpColor = tok.Danger
+						}
+						if text != "" {
+							ui.Text(text).Style(
+								s.TextColor(helpColor),
+								s.FontSize(font13),
+								s.LineHeight(1.5),
+								s.MarginTop(dip4),
+							)
+						}
+					}
 					if item.InvalidSignal != nil {
 						sig := item.InvalidSignal
-						scope.invalid = func() bool { return sig.Get() }
-						scope.description = func() string {
-							if sig.Get() {
-								return item.InvalidText
-							}
-							return item.Help
-						}
+						ui.Dynamic(func() { renderMessage(sig.Get()) })
 					} else {
-						invalid := item.Invalid
-						scope.invalid = func() bool { return invalid }
-						scope.description = func() string {
-							if invalid {
-								return item.InvalidText
-							}
-							return item.Help
-						}
+						renderMessage(item.Invalid)
 					}
-					// Themed 是一个 column；保留原 childWrap 的横向 flex 布局。
-					childWrap := formItemScopeThemed(c, scope).Style(
-						s.Width(s.Fill),
-						s.AlignSelf(s.Stretch),
-						s.Align(s.Center),
-						s.Direction(s.Horizontal),
-						s.Background(s.Transparent),
-					)
-					childWrap.Children(item.Child)
+				})
+				return main
+			}
+			hasExtra := item.ExtraContent != nil || item.Extra != ""
+			showArrow := item.Arrow || item.ArrowIcon != "" || item.ArrowContent != nil
+			if !hasExtra && !showArrow {
+				// 零值新字段保持旧路径：不新增包裹层，布局/像素与旧版完全一致。
+				buildMain()
+				return
+			}
+			// 右槽区只占 label 之后的空间；extra 的 70% 上限以该区域为基准，
+			// main 保持 MinWidth 0 并至少获得剩余空间，窄宽不溢出。
+			right := ui.Row().Style(
+				s.Grow(1),
+				s.Shrink(1),
+				s.MinWidth(0),
+				s.Align(s.Center),
+			)
+			right.Children(func() {
+				main := buildMain()
+				main.Style(s.AlignSelf(s.Stretch))
+				if hasExtra {
+					formItemExtra(item, tok)
 				}
-				renderMessage := func(invalid bool) {
-					// 错误文案优先于帮助文案。
-					text := item.Help
-					helpColor := tok.Weak
-					if invalid {
-						text = item.InvalidText
-						helpColor = tok.Danger
-					}
-					if text != "" {
-						ui.Text(text).Style(
-							s.TextColor(helpColor),
-							s.FontSize(font13),
-							s.LineHeight(1.5),
-							s.MarginTop(dip4),
-						)
-					}
-				}
-				if item.InvalidSignal != nil {
-					sig := item.InvalidSignal
-					ui.Dynamic(func() { renderMessage(sig.Get()) })
-				} else {
-					renderMessage(item.Invalid)
+				if showArrow {
+					formItemArrow(item, tok)
 				}
 			})
 		})
