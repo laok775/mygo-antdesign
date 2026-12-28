@@ -184,9 +184,11 @@ type popupLifecycle struct {
 	showPending  bool // open 已 false→true，尚待入场停稳后调用 afterShow
 	closePending bool // open 已 true→false 且内容已显示，尚待退场收尾后调用 afterClose
 	closeCancel  func()
-	quiet        int  // 入场无动效路径的连续静止帧数
-	exitQuiet    int  // 退场无动效路径的连续静止帧数
-	disposed     bool // Popup 组件卸载/owner 销毁后不再投递任何生命周期回调
+	quiet        int         // 入场路径在目标帧观察到静止的次数（1=已安排单次 After(0) 复核）
+	exitQuiet    int         // 退场路径在目标帧观察到静止的次数（1=已安排单次 After(0) 复核）
+	quietCancel  func()      // 单次静止复核 timer 的取消函数
+	movingNow    func() bool // 内容/遮罩的 Transitioning 是否仍在动（阶段分支建立后可用）
+	disposed     bool        // Popup 组件卸载/owner 销毁后不再投递任何生命周期回调
 }
 
 // Popup 受控弹出层（开合由信号绑定）：
@@ -228,10 +230,17 @@ func Popup(open *ui.Signal[bool], content func(), opts ...PopupOption) ui.Elemen
 	alive := ui.NewSignal(initial)
 	visited := ui.NewSignal(initial)
 	life := &popupLifecycle{shownRound: initial}
+	cancelQuiet := func() {
+		if life.quietCancel != nil {
+			life.quietCancel()
+			life.quietCancel = nil
+		}
+	}
 	ui.OnCleanup(func() {
 		life.disposed = true
 		life.showPending = false
 		life.closePending = false
+		cancelQuiet()
 		if life.closeCancel != nil {
 			life.closeCancel()
 			life.closeCancel = nil
@@ -251,6 +260,9 @@ func Popup(open *ui.Signal[bool], content func(), opts ...PopupOption) ui.Elemen
 	})
 
 	hideNow := func() {
+		cancelQuiet()
+		life.quiet = 0
+		life.exitQuiet = 0
 		phase.Set(popupHidden)
 		if ticket.Valid() {
 			ticket.Focus()
@@ -296,10 +308,17 @@ func Popup(open *ui.Signal[bool], content func(), opts ...PopupOption) ui.Elemen
 			return
 		}
 		if on {
+			// 无动效退场目标帧已静止、正在等单次复核时重开：此时 Enter 与
+			// Exiting 的出场样式同为屏外，切换回 Enter 可能没有任何可绘制
+			// 变化，MyGo 会在帧首提前返回而不调用 AfterFrame，Enter→Shown
+			// 就永远推进不了。直接回 Shown，让目标态变化触发绘制并走复核。
+			exitingAtRest := phase.Peek() == popupExiting && life.exitQuiet > 0 &&
+				(life.movingNow == nil || !life.movingNow())
 			if life.closeCancel != nil {
 				life.closeCancel()
 				life.closeCancel = nil
 			}
+			cancelQuiet()
 			life.closePending = false
 			life.showPending = cfg.afterShow != nil
 			life.quiet = 0
@@ -313,13 +332,20 @@ func Popup(open *ui.Signal[bool], content func(), opts ...PopupOption) ui.Elemen
 				alive.Set(true)
 				phase.Set(popupEnter)
 			case popupExiting:
-				// 退场途中重开：内容层与焦点归还层都还在，弹簧从当前位置回弹。
-				phase.Set(popupEnter)
+				if exitingAtRest {
+					phase.Set(popupShown)
+				} else {
+					// 退场途中重开：内容层与焦点归还层都还在，弹簧从当前位置回弹。
+					phase.Set(popupEnter)
+				}
 			case popupEnter, popupShown:
 				// 已显示/正在进入，沿用同一轮。
 			}
 			return
 		}
+		cancelQuiet()
+		life.quiet = 0
+		life.exitQuiet = 0
 		life.showPending = false
 		switch phase.Peek() {
 		case popupHidden:
@@ -478,19 +504,34 @@ func Popup(open *ui.Signal[bool], content func(), opts ...PopupOption) ui.Elemen
 				}
 				return false
 			}
+			life.movingNow = moving
 			callAfterShow := func() {
 				if life.disposed || !open.Peek() || !life.showPending {
 					return
 				}
+				cancelQuiet()
+				life.quiet = 0
 				life.showPending = false
 				if cfg.afterShow != nil {
 					cfg.afterShow()
 				}
 			}
 			ui.Watch(moving, func(on, _ bool) {
-				if on || life.disposed {
+				if life.disposed {
 					return
 				}
+				if on {
+					// 动画确实启动：此前目标帧看到的静止可能只是本帧的
+					// Transitioning 检查尚未刷新（AfterFrame 钩子顺序），
+					// 取消单次复核，照旧由本 Watch 的 false 分支收尾。
+					cancelQuiet()
+					life.quiet = 0
+					life.exitQuiet = 0
+					return
+				}
+				cancelQuiet()
+				life.quiet = 0
+				life.exitQuiet = 0
 				if open.Peek() {
 					if phase.Peek() == popupShown && life.showPending {
 						callAfterShow()
@@ -501,6 +542,66 @@ func Popup(open *ui.Signal[bool], content func(), opts ...PopupOption) ui.Elemen
 					finish()
 				}
 			})
+			// 无动效路径（ReduceMotion / 局部 DisableAnimations）不会触发
+			// Transitioning 的 true→false，AfterFrame 之后也不会再自动有帧。
+			// 因此目标帧一旦看到 moving()==false，只安排一次 After(0) 复核：
+			// 它在该帧的 Transitioning 检查刷新后运行，不依赖新的布局/重绘，
+			// 也不轮询；若动画其实已启动则由 moving Watch 接管并取消它。
+			var checkSettled func()
+			scheduleQuietCheck := func() {
+				if life.quietCancel != nil {
+					return
+				}
+				life.quietCancel = c.After(0, func() {
+					life.quietCancel = nil
+					if life.disposed {
+						return
+					}
+					checkSettled()
+				})
+			}
+			checkSettled = func() {
+				if life.disposed {
+					return
+				}
+				if open.Peek() && phase.Peek() == popupShown && life.showPending {
+					if moving() {
+						life.quiet = 0
+						cancelQuiet()
+						return
+					}
+					// 第一眼静止安排在下一处理拍复核；再次静止即视为停稳
+					// （有动效时该帧内 Watch 会先取消复核并按原时序收尾）。
+					if life.quiet >= 1 {
+						life.quiet = 0
+						cancelQuiet()
+						callAfterShow()
+						return
+					}
+					life.quiet = 1
+					scheduleQuietCheck()
+					return
+				}
+				if !open.Peek() && phase.Peek() == popupExiting {
+					if moving() {
+						life.exitQuiet = 0
+						cancelQuiet()
+						return
+					}
+					if life.exitQuiet >= 1 {
+						life.exitQuiet = 0
+						cancelQuiet()
+						finish()
+						return
+					}
+					life.exitQuiet = 1
+					scheduleQuietCheck()
+					return
+				}
+				cancelQuiet()
+				life.quiet = 0
+				life.exitQuiet = 0
+			}
 			ui.AfterFrame(func() {
 				if life.disposed {
 					return
@@ -514,31 +615,15 @@ func Popup(open *ui.Signal[bool], content func(), opts ...PopupOption) ui.Elemen
 						life.shownRound = true
 						life.quiet = 0
 						life.exitQuiet = 0
+						cancelQuiet()
 					}
 				case popupShown:
 					if open.Peek() && life.showPending {
-						if moving() {
-							life.quiet = 0
-							return
-						}
-						// 无动效路径（瞬时/减动效）：连续两帧静止视为已停稳。
-						life.quiet++
-						if life.quiet >= 2 {
-							life.quiet = 0
-							callAfterShow()
-						}
+						checkSettled()
 					}
 				case popupExiting:
 					if !open.Peek() {
-						if moving() {
-							life.exitQuiet = 0
-							return
-						}
-						life.exitQuiet++
-						if life.exitQuiet >= 2 {
-							life.exitQuiet = 0
-							finish()
-						}
+						checkSettled()
 					}
 				}
 			})
