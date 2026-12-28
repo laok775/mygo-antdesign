@@ -243,7 +243,7 @@ func DialogDemo() {
 		antmobile.Dialog(open, "提示",
 			antmobile.DialogContent("确认提交当前内容吗？"), antmobile.DialogHeader(""), antmobile.DialogImage(func() ui.Element { return ui.Element{} }),
 			antmobile.DialogOnConfirm(func() { result.Set("已确认") }),
-			antmobile.DialogOnCancel(func() { result.Set("已取消") }))
+			antmobile.DialogOnCancel(func() { result.Set("已取消") }), antmobile.DialogActions([]antmobile.DialogAction(nil)), antmobile.DialogOnAction(nil), antmobile.DialogCloseOnAction(false))
 		ui.Text(func() string { return "结果：" + result.Get() }).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 	})
 }

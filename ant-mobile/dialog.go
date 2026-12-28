@@ -19,6 +19,20 @@ import (
 // DialogOption 定制对话框。
 type DialogOption func(*dialogConfig)
 
+// DialogAction 对话框的一条自定义动作（对应 antd-mobile Dialog Action）。
+// Key 对应上游 string|number 的 key，本地只收 string，仅随动作值传给回调，
+// 不要求唯一、不用于按钮读屏名；Text 对应 ReactNode，本地只收 string。
+// Disabled 禁用动作，阻断点击；Danger 用主题 Danger 色；Bold 加粗；
+// OnClick 无参数无事件对象，可为 nil。
+type DialogAction struct {
+	Key      string
+	Text     string
+	Disabled bool
+	Danger   bool
+	Bold     bool
+	OnClick  func()
+}
+
 type dialogConfig struct {
 	header      string
 	image       func() ui.Element
@@ -28,6 +42,9 @@ type dialogConfig struct {
 	onOk        func()
 	onCancel    func()
 	closeOnMask bool
+	actions     [][]DialogAction
+	onAction    func(action DialogAction, index int)
+	closeAction bool
 	hideCancel  bool                  // DialogAlert：仅确认按钮
 	body        func(body ui.Element) // 自定义内容区（受控形态）
 	onClose     func()                // 用户关闭（确认 / 取消 / Esc / 遮罩）
@@ -72,6 +89,42 @@ func DialogCloseOnMaskClick(b bool) DialogOption { return func(c *dialogConfig) 
 // DialogOnClose 用户关闭对话框时回调：确认、取消、Esc、点遮罩均触发
 // （应用自己把 open 置 false 不触发）。
 func DialogOnClose(fn func()) DialogOption { return func(c *dialogConfig) { c.onClose = fn } }
+
+// DialogActions 自定义动作区（对应 antd-mobile Dialog actions）；每个切片
+// 一行、该行按钮等分宽，行间/行上为 0.5px 主题边框。传入有效行后替代既有
+// 默认取消/确认 footer：不渲染 OkText/CancelText，也不调用 OnConfirm/
+// OnCancel；随后可用 DialogOnAction / DialogCloseOnAction 配置回调/关闭。
+// 每个动作文本/样式/OnClick 见 DialogAction；文本为空仍渲染空按钮，disabled
+// 动作整体 40% 不透明且不挂点击。无行/空行被忽略，若没有任何有效行则保持
+// 旧默认 footer；再次调用覆盖前值（对每行内容做浅拷贝），nil 等价于清空。
+func DialogActions(rows ...[]DialogAction) DialogOption {
+	return func(c *dialogConfig) {
+		var out [][]DialogAction
+		for _, row := range rows {
+			if len(row) == 0 {
+				continue
+			}
+			out = append(out, append([]DialogAction(nil), row...))
+		}
+		c.actions = out
+	}
+}
+
+// DialogOnAction 自定义动作被点击后的全局回调（对应 antd-mobile Dialog
+// onAction）。参数为被点击动作的值副本与该动作在自己行内的索引（每行从0
+// 开始，不是跨行总序号）；disabled 动作不触发；先调用该动作 OnClick，再调用
+// 本回调；无 Promise/异步等待，本地回调无事件对象。
+func DialogOnAction(fn func(action DialogAction, index int)) DialogOption {
+	return func(c *dialogConfig) { c.onAction = fn }
+}
+
+// DialogCloseOnAction 点击自定义动作后是否自动关闭（antd-mobile 默认 false）。
+// true 时先调用动作 OnClick 与 DialogOnAction，再走关闭路径（open=false、
+// afterClose、DialogOnClose）；不调用 DialogOnConfirm/DialogOnCancel；false
+// 时保持打开。disabled 动作不触发回调也不关闭；不影响旧 confirm/cancel footer。
+func DialogCloseOnAction(b bool) DialogOption {
+	return func(c *dialogConfig) { c.closeAction = b }
+}
 
 // dialogAfterClose 窗口级宿主的内部回收钩子（对话框关闭后收回条目）。
 func dialogAfterClose(fn func()) DialogOption { return func(c *dialogConfig) { c.afterClose = fn } }
@@ -204,22 +257,51 @@ func Dialog(open *ui.Signal[bool], title string, opts ...DialogOption) ui.Elemen
 					}
 				})
 			}
-			footer := ui.Row().Style(
-				s.AlignSelf(s.Stretch),
-				s.Align(s.Stretch),
-				s.BorderWidth(0.5, 0, 0, 0),
-				s.BorderColor(tok.Border),
-			)
-			footer.Children(func() {
-				if !cfg.hideCancel {
-					dialogBtn(footerLabel(cfg.cancel, loc().Cancel), tok, font18, false, true, func() {
-						dismiss(true, nil)
-					})
-				}
-				dialogBtn(footerLabel(cfg.okText, loc().Ok), tok, font18, true, !cfg.hideCancel, func() {
-					dismiss(false, cfg.onOk)
+			if len(cfg.actions) > 0 {
+				footer := ui.Column().Style(s.AlignSelf(s.Stretch))
+				footer.Children(func() {
+					for _, row := range cfg.actions {
+						rowEl := ui.Row().Style(
+							s.AlignSelf(s.Stretch),
+							s.Align(s.Stretch),
+							s.BorderWidth(0.5, 0, 0, 0),
+							s.BorderColor(tok.Border),
+						)
+						rowEl.Children(func() {
+							for i, action := range row {
+								dialogActionBtn(action, tok, font18, i == len(row)-1, func() {
+									if action.OnClick != nil {
+										action.OnClick()
+									}
+									if cfg.onAction != nil {
+										cfg.onAction(action, i)
+									}
+									if cfg.closeAction {
+										dismiss(false, nil)
+									}
+								})
+							}
+						})
+					}
 				})
-			})
+			} else {
+				footer := ui.Row().Style(
+					s.AlignSelf(s.Stretch),
+					s.Align(s.Stretch),
+					s.BorderWidth(0.5, 0, 0, 0),
+					s.BorderColor(tok.Border),
+				)
+				footer.Children(func() {
+					if !cfg.hideCancel {
+						dialogBtn(footerLabel(cfg.cancel, loc().Cancel), tok, font18, false, true, func() {
+							dismiss(true, nil)
+						})
+					}
+					dialogBtn(footerLabel(cfg.okText, loc().Ok), tok, font18, true, !cfg.hideCancel, func() {
+						dismiss(false, cfg.onOk)
+					})
+				})
+			}
 		})
 		if !hasImage {
 			body.Style(s.PaddingTop(dip20))
@@ -268,6 +350,49 @@ func dialogBtn(label string, tok *MobileToken, font float32, bold, divider bool,
 		}
 	})
 	btn.OnClick(fn)
+	return btn
+}
+
+// dialogActionBtn 渲染一条自定义动作：等分宽、10px 内边距、18px/25px 行高，
+// 非末项 0.5px 右分隔；danger 用 Danger 色，bold 700；disabled 整体 40%。
+func dialogActionBtn(action DialogAction, tok *MobileToken, font float32, last bool, fn func()) ui.Element {
+	textColor := tok.Primary
+	if action.Danger {
+		textColor = tok.Danger
+	}
+	attrs := []s.Attr{
+		s.Grow(1),
+		s.Shrink(1),
+		s.Basis(0),
+		s.Padding(dip10),
+		s.Radius(0),
+		s.Background(tok.Background),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+		s.Pressed(s.Background(darken(tok.Background, 0.08))),
+	}
+	if !last {
+		attrs = append(attrs, s.BorderWidth(0, 0.5, 0, 0), s.BorderColor(tok.Border))
+	}
+	if action.Disabled {
+		attrs = append(attrs, s.Opacity(0.4))
+	}
+	btn := ui.ButtonBase().Style(attrs...)
+	btn.Disabled(action.Disabled).DimDisabled(false)
+	btn.Children(func() {
+		txt := ui.Text(action.Text).Style(
+			s.TextColor(textColor),
+			s.FontSize(font),
+			s.LineHeight(25.0/18.0),
+			s.SingleLine(true),
+		)
+		if action.Bold {
+			txt.Style(s.FontWeight(700))
+		}
+	})
+	if !action.Disabled && fn != nil {
+		btn.OnClick(fn)
+	}
 	return btn
 }
 
