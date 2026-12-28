@@ -445,11 +445,12 @@ func Collapse(items []CollapseItem, opts ...CollapseOption) ui.Element {
 					})
 					ui.Show(mounted, func() {
 						visible := ui.NewSignal(true)
-						ui.Watch(isOpen, func(now, prev bool) {
-							if now {
-								visible.Set(true)
-							}
-						})
+						// opened 记录内容是否已在展开态下实际呈现过至少一帧：首次
+						// 构建与收起停稳隐藏后为 false。若同一 tick 内先展开又收起
+						// （两次 Set 之间没有帧，Transitioning 来不及启动），直接
+						// 隐藏，避免 visible 永远停在 true；已经呈现过的正常收起仍
+						// 由下面的 Transitioning Watch 等退场动画结束后再隐藏。
+						opened := false
 						body := ui.Column().Style(bodyBase...).Style(
 							motion,
 							s.Collapse(func() bool { return !isOpen() }),
@@ -469,9 +470,24 @@ func Collapse(items []CollapseItem, opts ...CollapseOption) ui.Element {
 						// 由 Hidden(false) + Collapse(false) 从 0 高度继续展开动画。
 						// Transitioning 在帧后更新，退场停稳后置 visible=false。
 						trans := body.Transitioning()
+						ui.AfterFrame(func() {
+							if isOpen() {
+								opened = true
+							}
+						})
+						ui.Watch(isOpen, func(now, prev bool) {
+							if now {
+								visible.Set(true)
+								return
+							}
+							if !opened && !trans.Get() {
+								visible.Set(false)
+							}
+						})
 						ui.Watch(trans.Get, func(moving bool, _ bool) {
 							if !moving && !openPeek(key) {
 								visible.Set(false)
+								opened = false
 							}
 						})
 					})
