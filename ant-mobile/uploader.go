@@ -1,6 +1,8 @@
 package antmobile
 
 import (
+	"fmt"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -9,8 +11,9 @@ import (
 //
 // Experimental — 对齐 antd-mobile v5.43.0 实验性接口，后续可能随上游调整。
 // 选图能力经接口抽象（桌面回退文件对话框；移动端接 plugins/imagepicker，
-// 由应用注入 UploadSource），测试用注入桩。上传状态（上传中 / 失败重试）
-// 由应用信号驱动。
+// 由应用注入 UploadSource），测试用注入桩。上传状态（上传中 / 失败）由应用
+// 信号驱动；预览（OnPreview）与失败重试（OnRetry）仅回调，查看器打开与实际
+// 重传 / 更新 items 由应用完成。
 
 // ImageUploadItem 一个已选图片项。
 type ImageUploadItem struct {
@@ -37,6 +40,8 @@ type uploaderConfig struct {
 	source     ImageUploadSource
 	onRemove   func(item ImageUploadItem)
 	onChange   func(items []ImageUploadItem)
+	onPreview  func(index int, item ImageUploadItem)
+	onRetry    func(index int, item ImageUploadItem)
 	imageFit   ImageFitKind
 	deletable  bool
 	showUpload bool
@@ -68,6 +73,23 @@ func ImageUploaderOnChange(fn func(items []ImageUploadItem)) ImageUploaderOption
 	return func(c *uploaderConfig) { c.onChange = fn }
 }
 
+// ImageUploaderOnPreview 点击非上传中的图片格时回调（index 为当前 items 切片的
+// 0 基索引，item 为当前 item 副本）。仅回调，不内置图片查看器：应用可在其中
+// 打开 ImageViewer，不传时图片格保持旧外观/结构，不增加 Tab 停靠点或按钮角色。
+// 回调不触发 OnRemove / OnChange，也不直接修改 items；上传中（Uploading）遮罩
+// 优先，不显示、不触发预览。
+func ImageUploaderOnPreview(fn func(index int, item ImageUploadItem)) ImageUploaderOption {
+	return func(c *uploaderConfig) { c.onPreview = fn }
+}
+
+// ImageUploaderOnRetry 失败格的重试回调（index 为当前 items 切片的 0 基索引，
+// item 为当前 item 副本）。仅 Failed 且非 Uploading 的格显示居中重试按钮；
+// 回调只通知应用发起重传并更新 items，不直接改信号，也不触发 OnPreview /
+// OnRemove / OnChange。未传、非失败或上传中时不显示重试按钮，保持旧外观。
+func ImageUploaderOnRetry(fn func(index int, item ImageUploadItem)) ImageUploaderOption {
+	return func(c *uploaderConfig) { c.onRetry = fn }
+}
+
 // ImageUploaderImageFit 覆盖缩略图填充方式（antd-mobile imageFit，对应
 // ImageFitKind；默认 ImageFitCover）。空串回落 Cover；不改上传/移除/计数。
 func ImageUploaderImageFit(k ImageFitKind) ImageUploaderOption {
@@ -95,6 +117,18 @@ func ImageUploaderDeleteIcon(svg string) ImageUploaderOption {
 
 // uploaderCell 图片格边长（组件基准；antd-mobile 约 80px）。
 const uploaderCell = float32(80)
+
+// uploaderRetrySize 失败格重试图标按钮的直径（居中于 80×80 格）；32×32 与
+// 右上 14×14 删除角标不相交（中心圆 x/y 24..56，删除角标 x66..80、y0..14）。
+const (
+	uploaderRetrySize  = float32(32)
+	uploaderRetryInset = (uploaderCell - uploaderRetrySize) / 2
+)
+
+// uploaderActionLabel 用当前 Locale 的朗读名格式包裹 1 基序号；空字段回退默认。
+func uploaderActionLabel(cur, def string, index int) string {
+	return fmt.Sprintf(locOr(cur, def), index+1)
+}
 
 // ImageUploader 受控图片上传格（集合由切片信号绑定；切片用
 // ui.NewSignalFunc 创建——结构切片 == 不可比较，equal 传 nil 每次 Set
@@ -140,7 +174,7 @@ func ImageUploader(items *ui.Signal[[]ImageUploadItem], opts ...ImageUploaderOpt
 						i := r*cfg.columns + cc
 						if i < len(list) {
 							item := list[i]
-							uploaderCellBox(item, cfg, tok)
+							uploaderCellBox(i, item, cfg, tok)
 						} else if cfg.showUpload && i == len(list) && len(list) < cfg.maxCount {
 							add := ui.ButtonBase().Style(
 								s.Width(uploaderCell), s.Height(uploaderCell),
@@ -180,8 +214,8 @@ func ImageUploader(items *ui.Signal[[]ImageUploadItem], opts ...ImageUploaderOpt
 	return root
 }
 
-// uploaderCellBox 渲染一个已选图片格（预览 + 移除角标 + 状态遮罩）。
-func uploaderCellBox(item ImageUploadItem, cfg uploaderConfig, tok *MobileToken) ui.Element {
+// uploaderCellBox 渲染一个已选图片格（预览/重试交互层 + 移除角标 + 状态遮罩）。
+func uploaderCellBox(index int, item ImageUploadItem, cfg uploaderConfig, tok *MobileToken) ui.Element {
 	el := ui.Box().Style(
 		s.Width(uploaderCell), s.Height(uploaderCell),
 		s.Radius(tok.RadiusS),
@@ -198,6 +232,45 @@ func uploaderCellBox(item ImageUploadItem, cfg uploaderConfig, tok *MobileToken)
 		Image(item.URL, ImageFit(cfg.imageFit)).Style(
 			s.Width(uploaderCell), s.Height(uploaderCell),
 		)
+		// 预览/重试层与删除角标是平级 ButtonBase，不嵌套在会吞并子节点语义的
+		// 按钮里（MyGo 将按钮、复选等内部的子节点当作 presentational）。上传中
+		// 遮罩优先：不生成预览/重试入口；其余情况下后声明的重试、删除角标位于
+		// 预览透明层之上，命中各自区域时只触发自身。
+		if cfg.onPreview != nil && !item.Uploading {
+			preview := ui.ButtonBase().Style(
+				s.Position(s.Absolute), s.Left(0), s.Top(0),
+				s.Width(uploaderCell), s.Height(uploaderCell),
+				s.Background(s.Transparent),
+				s.Radius(tok.RadiusS),
+			)
+			preview.Label(uploaderActionLabel(
+				loc().ImageUploaderPreviewFormat, DefaultLocale().ImageUploaderPreviewFormat, index,
+			))
+			preview.OnClick(func() {
+				cfg.onPreview(index, item)
+			})
+		}
+		if cfg.onRetry != nil && item.Failed && !item.Uploading {
+			// 失败重试：居中 32×32 圆形遮罩（黑 70% 与删除角标同基准）+ 18 DIP
+			// 白色 redo 图标；不改变失败格旧红边，也不遮挡右上删除角标。
+			retry := ui.ButtonBase().Style(
+				s.Position(s.Absolute),
+				s.Left(uploaderRetryInset), s.Top(uploaderRetryInset),
+				s.Width(uploaderRetrySize), s.Height(uploaderRetrySize),
+				s.Radius(uploaderRetrySize/2),
+				s.Background(overlayBlack(0.7)),
+				s.Align(s.Center), s.Justify(s.Center),
+			)
+			retry.Label(uploaderActionLabel(
+				loc().ImageUploaderRetryFormat, DefaultLocale().ImageUploaderRetryFormat, index,
+			))
+			retry.Children(func() {
+				Icon(IconRedoOutline, IconColor(tok.TextLightSolid), IconSizeDIP(18))
+			})
+			retry.OnClick(func() {
+				cfg.onRetry(index, item)
+			})
+		}
 		if cfg.deletable {
 			// 移除角标：右上 14×14 黑 70% 底、左下 12px 圆角。
 			rm := ui.ButtonBase().Style(
