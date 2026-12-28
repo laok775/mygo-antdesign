@@ -34,16 +34,17 @@ type controlConfig struct {
 	allowClear bool
 
 	// —— 按钮专用（antd Button）——
-	variant  ButtonVariantKind
-	color    ButtonColorKind
-	danger   bool
-	block    bool
-	ghost    bool
-	shape    ButtonShapeKind
-	icon     string // antd 图标常量（如 Search）；空为无图标
-	iconPos  ButtonIconPlacementKind
-	insertSp bool // 两个汉字之间插入空格（antd autoInsertSpace，默认开）
-	onClick  func()
+	variant       ButtonVariantKind
+	color         ButtonColorKind
+	danger        bool
+	block         bool
+	ghost         bool
+	shape         ButtonShapeKind
+	icon          string // antd 图标常量（如 Search）；空为无图标
+	iconPos       ButtonIconPlacementKind
+	insertSp      bool // 两个汉字之间插入空格（antd autoInsertSpace，默认开）
+	onClick       func()
+	loadingSignal *ui.Signal[bool] // 运行时 loading 绑定（ButtonLoadingSignal）；非 nil 时覆盖 loading
 
 	// —— 选择类专用 ——
 	invalid  bool

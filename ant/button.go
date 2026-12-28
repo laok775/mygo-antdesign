@@ -104,6 +104,18 @@ func Size(s SizeKind) ControlOption { return func(c *controlConfig) { c.size = s
 // 显示加载指示；Switch 在滑块内显示旋转指示。其余收 ControlOption 的控件暂不支持。
 func Loading(b bool) ControlOption { return func(c *controlConfig) { c.loading = b } }
 
+// ButtonLoadingSignal 运行时绑定按钮的 loading 状态（antd Button 的 loading
+// 可随请求动态切换）。信号为 true 时按钮显示 LoadingOutlined、拦截点击、仍
+// 可聚焦；为 false 时恢复。默认加载图标按 antd DefaultLoadingIcon 与
+// button/style 的 CSSMotion 在 300ms（motionEaseInOut）内展开/收起：宽度、
+// 不透明度、缩放与图标间距随进度变化；整颗按钮的不透明度在 200ms 内过渡到
+// 既有的 0.65。传入本选项后以信号为准，忽略 Loading(bool) 的静态值；信号为
+// nil 等同未传，保持 Loading(bool) 的旧静态路径。仅 Button 读取；ReduceMotion
+// 下直接到位且不旋转。
+func ButtonLoadingSignal(sig *ui.Signal[bool]) ControlOption {
+	return func(c *controlConfig) { c.loadingSignal = sig }
+}
+
 // Disabled 禁用（antd disabled）。按钮为 antd 禁用配色（浅灰底、25% 文字、
 // 灰描边），其余控件各自按 antd 的禁用态绘制。
 func Disabled(b bool) ControlOption { return func(c *controlConfig) { c.disabled = b } }
@@ -176,18 +188,117 @@ func Button(label string, opts ...ControlOption) ui.Element {
 		pal = buttonDisabled(t, variant)
 	}
 	guard := cfg.disabled || cfg.loading
+	// 动态 loading 以 ButtonLoadingSignal 为准（覆盖静态 Loading(bool)）；
+	// 未传信号时读取静态值，旧路径与旧外观保持不变。
+	dynamic := cfg.loadingSignal != nil
+	loadingNow := func() bool { return cfg.loading }
+	initialLoading := cfg.loading
+	if dynamic {
+		sig := cfg.loadingSignal
+		loadingNow = func() bool { return sig.Get() }
+		initialLoading = sig.Peek()
+	}
+	guardNow := func() bool { return cfg.disabled || loadingNow() }
+	// 图标尺寸 = 按钮内容字号（antd .anticon 1em）；图标与文字间距 antd
+	// iconGap = marginXS = 8。字体/间距也供加载槽的动画宽度使用。
+	font := internal.ControlFont(t, cfg.size)
+	iconGap := t.Space(2)
+	reduceMotion := ui.Untrack(c.Preferences).ReduceMotion
 	var loadingSpin *ui.Animated
-	if cfg.loading && !ui.Untrack(c.Preferences).ReduceMotion {
-		// antd DefaultLoadingIcon 内的 LoadingOutlined 走 .anticon-spin：
-		// loadingCircle 1s infinite linear（0→360°）。ReduceMotion 时不建
-		// 循环动画，仍保留静态图标（TimelinePending 的既有取舍）。
-		loadingSpin = ui.Loop(time.Second, ui.Linear)
+	if !reduceMotion {
+		if dynamic {
+			// 动态 loading 的旋转在信号 true 时 Play、false 时 Stop（见下方
+			// Watch），静止不请求帧；ReduceMotion 时不建，保留静态图标。
+			loadingSpin = ui.NewAnimated(0, ui.Animation{})
+		} else if cfg.loading {
+			// antd DefaultLoadingIcon 内的 LoadingOutlined 走 .anticon-spin：
+			// loadingCircle 1s infinite linear（0→360°）。ReduceMotion 时不建
+			// 循环动画，仍保留静态图标（TimelinePending 的既有取舍）。
+			loadingSpin = ui.Loop(time.Second, ui.Linear)
+		}
+	}
+	// antd DefaultLoadingIcon（非 existIcon）的 CSSMotion：300ms 内 width /
+	// opacity / scale 由 0→1，图标与文字之间的 iconGap 同步由 0→8。槽宽度 =
+	// p*(font+gap)，外层按钮不再另加 Gap，收起时不会残留 8px 空位。
+	var loadProgress, slotShift *ui.Animated
+	if dynamic && cfg.icon == "" {
+		p0 := float32(0)
+		// slotShift 让固定 1em 宽的字形盒在 p*font 的可见槽内居中：start
+		// 向左移 -(1-p)font/2，end 从槽左侧移到 p*iconGap+p*font/2 处。
+		// 槽本身只设置宽度并左对齐，避免父 Row 对超宽子项的 justify 回退。
+		s0 := float32(-font / 2)
+		if initialLoading {
+			s0 = 0
+			if cfg.iconPos == IconPlacementEnd {
+				s0 = iconGap
+			}
+		}
+		if initialLoading {
+			p0 = 1
+		}
+		loadProgress = ui.NewAnimated(p0, ui.Animation{Duration: 300 * time.Millisecond, Ease: internal.EaseAntdInOut})
+		slotShift = ui.NewAnimated(s0, ui.Animation{Duration: 300 * time.Millisecond, Ease: internal.EaseAntdInOut})
+	}
+	// antd Button 根节点 transition 含 opacity 200ms motionEaseInOut。这里用
+	// Animated + LiveOpacity 而不是 Transition.Opacity：ui.Animated 在
+	// ReduceMotion 下自动立即到位（不请求帧），且不依赖构建期是否已开启
+	// ReduceMotion（Tester/桌面在运行时切换偏好也成立）。
+	var fade *ui.Animated
+	if dynamic {
+		f0 := float32(1)
+		if initialLoading {
+			f0 = 0.65
+		}
+		fade = ui.NewAnimated(f0, ui.Animation{Duration: 200 * time.Millisecond, Ease: internal.EaseAntdInOut})
+	}
+	if dynamic {
+		sig := cfg.loadingSignal
+		spinFrames := []ui.Keyframe{{Value: 0}, {At: time.Second, Value: 1, Ease: ui.Linear}}
+		ui.Watch(sig.Get, func(on, _ bool) {
+			if loadProgress != nil {
+				if on {
+					loadProgress.Set(1)
+				} else {
+					loadProgress.Set(0)
+				}
+			}
+			if slotShift != nil {
+				target := float32(-font / 2)
+				if on {
+					target = 0
+					if cfg.iconPos == IconPlacementEnd {
+						target = iconGap
+					}
+				}
+				slotShift.Set(target)
+			}
+			if fade != nil {
+				if on {
+					fade.Set(0.65)
+				} else {
+					fade.Set(1)
+				}
+			}
+			if loadingSpin != nil {
+				if on {
+					// 取消后重新展开时从 0° 起转，保持 1s 线性循环相位。
+					loadingSpin.Jump(0)
+					loadingSpin.Play(spinFrames, ui.KeyframeOptions{Repeat: ui.RepeatForever})
+				} else {
+					loadingSpin.Stop()
+				}
+			}
+		})
 	}
 	iconOnly := cfg.icon != "" && label == ""
+	// 动态 loading + 默认加载图标时由加载槽自己容纳 iconGap，按钮根不再另加
+	// Gap，避免收起时残留空位。
+	rootGap := iconGap
+	if dynamic && cfg.icon == "" {
+		rootGap = 0
+	}
 
-	// 图标尺寸 = 按钮内容字号（antd .anticon 1em）；圆形 / 仅图标的按钮是
-	// 控件高度见方的正方形，内边距归零。
-	font := internal.ControlFont(t, cfg.size)
+	// 圆形 / 仅图标的按钮是控件高度见方的正方形，内边距归零。
 	h := internal.ControlHeight(t, cfg.size)
 	padX := internal.ButtonPaddingX(t, cfg.size)
 	radius := internal.ControlRadius(t, cfg.size)
@@ -206,8 +317,7 @@ func Button(label string, opts ...ControlOption) ui.Element {
 		style.Radius(radius),
 		// antd 6 Button：color/background/border/box-shadow 200ms easeInOut 过渡。
 		ui.Animate(&ui.Transition{Animation: internal.MotionMid(), Colors: true, Shadow: true}),
-		// 图标与文字的间距，antd iconGap = marginXS = 8。
-		style.Gap(t.Space(2)),
+		style.Gap(rootGap),
 		style.Align(style.Center),
 		style.Justify(style.Center),
 		style.Background(pal.Bg),
@@ -240,6 +350,11 @@ func Button(label string, opts ...ControlOption) ui.Element {
 		// antd .ant-btn-icon-only：宽度 = 控件高度（正方形），内边距归零。
 		attrs = append(attrs, style.Width(h), style.Height(h), style.Padding(0))
 	}
+	if dynamic && cfg.icon == "" && label == "" {
+		// 无文案、无自定义图标时，antd loading 一开启即为 .ant-btn-icon-only：
+		// 宽度 = 控件高度、内边距归零；收起后回到普通空按钮的内边距。
+		attrs = append(attrs, style.When(loadingNow, style.Width(h), style.Padding(0)))
+	}
 	switch cfg.shape {
 	case ShapeCircle:
 		// 圆形：minWidth = 控件高度、无内边距、border-radius 50%。
@@ -249,7 +364,15 @@ func Button(label string, opts ...ControlOption) ui.Element {
 		attrs = append(attrs, style.Radius(h/2))
 		ringRadius = h / 2
 	}
-	if !guard {
+	if dynamic && !cfg.disabled {
+		// 动态 loading 的按钮始终保留 Hover / Pressed 状态（antd 的 loading
+		// 类只覆写 opacity 与 cursor，不屏蔽 hover）；点击是否触发仍由 guardNow
+		// 与 Wave 守卫按当前 loading 拦截。
+		attrs = append(attrs,
+			style.Hover(style.Background(pal.BgHover), style.BorderColor(pal.BorderHover), style.TextColor(pal.FgHover)),
+			style.Pressed(style.Background(pal.BgPressed), style.BorderColor(pal.BorderPressed), style.TextColor(pal.FgPressed)),
+		)
+	} else if !dynamic && !guard {
 		// 交互态交给 MyGo 的样式状态（不再每帧轮询）：底色、描边与文字三态
 		// 接线——variant.go 已计算 FgHover / FgPressed，默认描边悬停变主色
 		// 文字、彩色 text/link 悬停文字变 hover 阶，与 antd 一致。
@@ -258,7 +381,11 @@ func Button(label string, opts ...ControlOption) ui.Element {
 			style.Pressed(style.Background(pal.BgPressed), style.BorderColor(pal.BorderPressed), style.TextColor(pal.FgPressed)),
 		)
 	}
-	if cfg.loading {
+	if dynamic {
+		// 动态 loading：整颗按钮 0.65 不透明度由 Animated 在 200ms 内补间
+		// （antd opacityLoading + 200ms motionEaseInOut）；ReduceMotion 立即到位。
+		attrs = append(attrs, ui.LiveOpacity(fade))
+	} else if cfg.loading {
 		// loading：整颗按钮 65% 不透明度（antd opacityLoading），点击由下方
 		// guard 拦截；配色由 DimDisabled(false) 保持原样。注意 antd 的 loading
 		// 不等于 disabled：按钮仍可聚焦（antd Button.js 只把 Disabled 传给
@@ -270,7 +397,8 @@ func Button(label string, opts ...ControlOption) ui.Element {
 	el = joinRadius(el, radius)
 	var wave *clickWave
 	var hover *ui.Signal[bool]
-	if !guard && !isUnBorderedVariant(variant) {
+	waveOn := !isUnBorderedVariant(variant) && (dynamic && !cfg.disabled || !dynamic && !guard)
+	if waveOn {
 		// antd 6.7.2 Button.js 只在非 text/link 变体上挂 Wave，且 disabled
 		// 由浏览器阻止 click、loading 明确传 disabled: innerLoading。
 		join := joinPos(compactJoin.Load())
@@ -300,29 +428,84 @@ func Button(label string, opts ...ControlOption) ui.Element {
 		})
 		el.OnHover(func(in bool) { hover.Set(in) })
 	}
-	el.Children(func() {
-		icon := func() {
-			if cfg.loading {
-				// antd DefaultLoadingIcon：LoadingOutlined（不是 Spin 的四点
-				// Looper），1em 随按钮内容字号，颜色继承当前按钮文字色。
-				glyph := Icon(IconLoading, IconSizeDIP(font))
-				if loadingSpin != nil {
-					glyph.Style(style.Rotate(func() float32 { return loadingSpin.Get() * 360 }))
+	if dynamic {
+		el.Children(func() {
+			loadingIcon := func() {
+				if cfg.icon != "" {
+					// antd DefaultLoadingIcon 的 existIcon 分支：图标槽宽度固定
+					// 为 1em，直接在自定义图标与 LoadingOutlined 间切换，不走
+					// width CSSMotion，只有根 opacity 随 200ms 过渡。
+					ui.Show(loadingNow, func() {
+						glyph := Icon(IconLoading, IconSizeDIP(font))
+						if loadingSpin != nil {
+							glyph.Style(style.Rotate(func() float32 { return loadingSpin.Get() * 360 }))
+						}
+					}, func() {
+						// 不显式给色：图标继承按钮底座（含 Hover / Pressed）文字色。
+						Icon(cfg.icon, IconSizeDIP(font))
+					})
+					return
 				}
-				_ = glyph
-			} else if cfg.icon != "" {
-				// 不显式给色：图标继承按钮底座（含 Hover / Pressed 状态）的文字色。
-				Icon(cfg.icon, IconSizeDIP(font))
+				// 默认加载图标：槽宽 = p*(font+gap)，固定 1em 宽的字形盒经
+				// LivePose 平移+缩放后恰好落在 [0,p*font]（start）或
+				// [p*gap,p*(font+gap)]（end）；槽本身始终左对齐，避免超宽子项
+				// 触发 justify 回退。p=0 时槽宽 0、字形 opacity/scale 0。
+				slotGap := iconGap
+				if label == "" {
+					slotGap = 0 // icon-only：加载图标后没有文字，不需要 iconGap
+				}
+				slot := ui.Row().Style(
+					style.Width(func() float32 { return loadProgress.Get() * (font + slotGap) }),
+					style.Height(font),
+					style.Justify(style.Start),
+					style.Align(style.Center),
+					style.NoShrink(true),
+				)
+				slot.Children(func() {
+					glyph := Icon(IconLoading, IconSizeDIP(font))
+					glyph.Style(
+						style.NoShrink(true),
+						ui.LiveOpacity(loadProgress),
+						ui.LivePose(ui.AnimatedPose{Scale: loadProgress, X: slotShift}),
+					)
+					if loadingSpin != nil {
+						glyph.Style(style.Rotate(func() float32 { return loadingSpin.Get() * 360 }))
+					}
+				})
 			}
-		}
-		if cfg.iconPos == IconPlacementEnd {
-			buttonLabel(label, font, cfg)
-			icon()
-		} else {
-			icon()
-			buttonLabel(label, font, cfg)
-		}
-	})
+			if cfg.iconPos == IconPlacementEnd {
+				buttonLabel(label, font, cfg, loadingNow)
+				loadingIcon()
+			} else {
+				loadingIcon()
+				buttonLabel(label, font, cfg, loadingNow)
+			}
+		})
+	} else {
+		el.Children(func() {
+			icon := func() {
+				if cfg.loading {
+					// antd DefaultLoadingIcon：LoadingOutlined（不是 Spin 的四点
+					// Looper），1em 随按钮内容字号，颜色继承当前按钮文字色。
+					glyph := Icon(IconLoading, IconSizeDIP(font))
+					if loadingSpin != nil {
+						glyph.Style(style.Rotate(func() float32 { return loadingSpin.Get() * 360 }))
+					}
+					_ = glyph
+				} else if cfg.icon != "" {
+					// 不显式给色：图标继承按钮底座（含 Hover / Pressed 状态）的文字色。
+					Icon(cfg.icon, IconSizeDIP(font))
+				}
+			}
+			if cfg.iconPos == IconPlacementEnd {
+				buttonLabel(label, font, cfg, nil)
+				icon()
+			} else {
+				icon()
+				buttonLabel(label, font, cfg, nil)
+			}
+		})
+	}
 
 	// 禁用态由 antd 配色自行绘制：关闭 MyGo 的半透明置灰（DimDisabled），
 	// 只保留「不响应点击、不取焦点」。loading 只拦截点击（上方 guard 与
@@ -336,7 +519,7 @@ func Button(label string, opts ...ControlOption) ui.Element {
 
 	if cfg.onClick != nil || wave != nil {
 		el.OnClick(func() {
-			if guard {
+			if guardNow() {
 				return
 			}
 			if wave != nil {
@@ -353,13 +536,19 @@ func Button(label string, opts ...ControlOption) ui.Element {
 // buttonLabel 渲染按钮文字：autoInsertSpace 为开、无图标、非文字 / 链接变体且
 // 文案恰为两个汉字时，在两字之间留 0.34em——与 antd 相同用 letter-spacing 实现
 // （尾部多出的一档用负外边距抵消），文本节点保持完整，便于查找与无障碍朗读。
-func buttonLabel(label string, font float32, cfg *controlConfig) {
+// loadingNow 非 nil 时用于动态 loading：antd 在 innerLoading 时去掉
+// two-chinese-chars 的 0.34em 字距，loading 结束后恢复；nil 走旧的静态判断。
+func buttonLabel(label string, font float32, cfg *controlConfig, loadingNow func() bool) {
 	if label == "" {
 		return
 	}
 	txt := ui.Text(label).Style(style.FontSize(font), style.SingleLine(true))
-	if cfg.insertSp && cfg.icon == "" && !cfg.loading && !isUnBorderedVariant(string(cfg.variant)) && rxTwoCNChar.MatchString(label) {
+	if cfg.insertSp && cfg.icon == "" && !isUnBorderedVariant(string(cfg.variant)) && rxTwoCNChar.MatchString(label) {
 		sp := font * 0.34
-		txt.Style(style.LetterSpacing(sp), style.MarginEnd(-sp))
+		if loadingNow != nil {
+			txt.Style(style.When(func() bool { return !loadingNow() }, style.LetterSpacing(sp), style.MarginEnd(-sp)))
+		} else if !cfg.loading {
+			txt.Style(style.LetterSpacing(sp), style.MarginEnd(-sp))
+		}
 	}
 }

@@ -73,7 +73,7 @@ func Demo() samples.WidgetDemo {
 			},
 			{
 				Title:       "加载中状态",
-				Description: "添加 Loading 即为加载状态；后两个按钮演示点击后进入加载、3 秒后自动恢复。",
+				Description: "添加 Loading 即为静态加载态；后两个按钮用 ButtonLoadingSignal 跟随信号，运行时平滑展开/收起并 3 秒后自动恢复。",
 				Code:        samples.Extract(demoSrc, "loading"),
 				View:        Loading,
 			},
@@ -286,17 +286,15 @@ func Loading() {
 			ant.Button("", ant.Primary(), ant.ButtonIcon(ant.Download), ant.Loading(true))
 		})
 		ui.Row().Style(s.Gap(ui.Untrack(c.Theme).Space(2))).Children(func() {
-			// Loading 是创建时的静态选项：用 ui.Dynamic 跟随信号重建这两枚按钮。
-			ui.Dynamic(func() {
-				busy := loading.Get()
-				ant.Button("点击加载", ant.Primary(), ant.ButtonIcon(ant.Download), ant.Loading(busy),
-					ant.OnClick(func() {
-						loading.Set(true)
-						ui.Current().After(3*time.Second, func() { loading.Set(false) })
-					}))
-				ant.Button("图标在后", ant.Primary(), ant.ButtonIcon(ant.Download), ant.Loading(busy),
-					ant.ButtonIconPlacement(ant.IconPlacementEnd))
-			})
+			// ButtonLoadingSignal 让按钮原地随信号进入/退出 loading，不重建按钮；
+			// 图标宽度/透明度/缩放与按钮整颗透明度走 300ms/200ms 过渡。
+			ant.Button("点击加载", ant.Primary(), ant.ButtonIcon(ant.Download), ant.ButtonLoadingSignal(loading),
+				ant.OnClick(func() {
+					loading.Set(true)
+					ui.Current().After(3*time.Second, func() { loading.Set(false) })
+				}))
+			ant.Button("图标在后", ant.Primary(), ant.ButtonIcon(ant.Download), ant.ButtonLoadingSignal(loading),
+				ant.ButtonIconPlacement(ant.IconPlacementEnd))
 		})
 	})
 }
