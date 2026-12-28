@@ -6479,7 +6479,7 @@
 
 - `ant-mobile/float.go:464-468` dropdownConfig 增 `onVisible func(visible bool)`（:467），保留 options/onSelect。`:480-488` 新 `DropdownOnVisibleChange(fn func(visible bool)) DropdownOption`：本地只收 bool，无 info{key}/事件对象；nil 不挂观察。
 - `:568-578` 仅 cfg.onVisible 非 nil 时：`last := open.Peek()` 记构建时值；`ui.Effect` 读取 `visible := open.Get()`，若同值 return，否则先 `last = visible` 再调用 `cfg.onVisible(visible)`。初始首跑/同值 Set 不调，true↔false 每次只调一次；锚点切换、外部 open.Set、遮罩点击、选项选中关闭都经同一 open 布尔变化触发。未改 open.Set/遮罩/面板/选项渲染/选择/动画/CSS；nil 无 Effect、默认开合/整图不变。
-- 选项点击路径原为 `open.Set(false)` 后同步 `cfg.onSelect(idx)`（`float.go:545-550`）；Effect 在后续布局帧评估，因此本地的实际顺序为同步 DropdownOnSelect → 下帧 visible:false（本测试事件序列验证）。遮罩点击路径 `MaskOnClick(func(){open.Set(false)})`（`float.go:512-514`）仅改 open，不调用 OnSelect；外部 Set 亦不调 OnSelect。Popover 的 OnClose 不适用于 Dropdown 此路径。
+- 选项点击路径原为 `open.Set(false)` 后同步 `cfg.onSelect(idx)`（`float.go:556-560`）；Effect 在后续布局帧评估，因此本地的实际顺序为同步 DropdownOnSelect → 下帧 visible:false（本测试事件序列验证）。遮罩点击路径 `MaskOnClick(func(){open.Set(false)})`（`float.go:525`）仅改 open，不调用 OnSelect；外部 Set 亦不调 OnSelect。Popover 的 OnClose 不适用于 Dropdown 此路径。
 - 示例 `samples/mobile/demos_extra.go:1302` 原 DropdownOnSelect 闭包结束行尾追加 `DropdownOnVisibleChange(nil)`（同一调用，无新增默认行为/视觉变化）。
 
 ### 263.3 实测与验证
