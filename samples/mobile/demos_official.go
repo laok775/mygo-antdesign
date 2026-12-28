@@ -392,6 +392,8 @@ func TextAreaOfficial() {
 		antmobile.TextArea(text,
 			antmobile.TextAreaPlaceholder("请输入反馈内容（最多 50 字）"),
 			antmobile.TextAreaRows(4),
+			antmobile.TextAreaAutoSize(4, 4),
+			antmobile.TextAreaReadOnly(false),
 			antmobile.TextAreaMaxLength(50),
 			antmobile.TextAreaShowCount(true),
 			antmobile.TextAreaAriaLabel("反馈内容"), antmobile.TextAreaAutoFocus(false), antmobile.TextAreaOnFocus(nil), antmobile.TextAreaOnBlur(nil), antmobile.TextAreaOnEnterPress(nil),

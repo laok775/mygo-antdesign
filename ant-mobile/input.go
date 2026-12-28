@@ -276,6 +276,10 @@ type textAreaConfig struct {
 	onBlur      func()
 	onEnter     func()
 	rows        int
+	autoSize    bool
+	minRows     int
+	maxRows     int
+	readOnly    bool
 	maxLen      int
 	showCount   bool
 	label       string
@@ -316,8 +320,33 @@ func TextAreaAutoFocus(b bool) TextAreaOption {
 	return func(c *textAreaConfig) { c.autoFocus = b }
 }
 
-// TextAreaRows 最小行数（默认 2，与 antd-mobile 一致）。
+// TextAreaRows 固定行数（默认 2，与 antd-mobile TextArea rows 一致）：内容
+// 超出时在输入区内部滚动，不把页面布局撑高。n <= 0 时回落默认 2 行；与
+// TextAreaAutoSize 同时传入时由自动增高接管。
 func TextAreaRows(n int) TextAreaOption { return func(c *textAreaConfig) { c.rows = n } }
+
+// textAreaAutoMaxRows 是 TextAreaAutoSize 未指定上限时的内部安全上界；
+// MyGo Lines 以 max<=0 表示关闭自动增高，只能用足够大的正数表达“不限行”。
+const textAreaAutoMaxRows = 10000
+
+// TextAreaAutoSize 开启随内容自动增高（antd-mobile TextArea autoSize），
+// 高度限制在 minRows..maxRows 行之间；minRows <= 0 时取 TextAreaRows（默认
+// 2），maxRows <= 0 时不限行高（受窗口/父布局高度约束），maxRows < minRows
+// 时按 minRows 处理。达到上限后内容在输入区内部滚动。
+func TextAreaAutoSize(minRows, maxRows int) TextAreaOption {
+	return func(c *textAreaConfig) {
+		c.autoSize = true
+		c.minRows = minRows
+		c.maxRows = maxRows
+	}
+}
+
+// TextAreaReadOnly 只读（antd-mobile TextArea readOnly）：仍可聚焦、选择、
+// 复制与滚动，但不能修改文本；不改变文字颜色/禁用淡化，也不影响 Disabled、
+// 字数统计、回调或校验语义。b=false 明确恢复可编辑。
+func TextAreaReadOnly(b bool) TextAreaOption {
+	return func(c *textAreaConfig) { c.readOnly = b }
+}
 
 // TextAreaMaxLength 最大长度。
 func TextAreaMaxLength(n int) TextAreaOption { return func(c *textAreaConfig) { c.maxLen = n } }
@@ -343,6 +372,9 @@ func TextArea(value *ui.Signal[string], opts ...TextAreaOption) ui.Element {
 		if o != nil {
 			o(&cfg)
 		}
+	}
+	if cfg.rows <= 0 {
+		cfg.rows = 2
 	}
 	c := ui.Current()
 	tok := tokenOf(c)
@@ -373,8 +405,29 @@ func TextArea(value *ui.Signal[string], opts ...TextAreaOption) ui.Element {
 			})
 		}
 		field.Placeholder(cfg.placeholder)
-		if cfg.rows > 0 {
-			field.Lines(cfg.rows, 0)
+		if cfg.autoSize {
+			lo := cfg.minRows
+			if lo <= 0 {
+				lo = cfg.rows
+			}
+			if lo <= 0 {
+				lo = 2
+			}
+			hi := cfg.maxRows
+			if hi <= 0 {
+				hi = textAreaAutoMaxRows
+			}
+			if hi < lo {
+				hi = lo
+			}
+			field.Lines(lo, hi)
+		} else if cfg.rows > 0 {
+			// MyGo 的 Lines(min, max) 在 max<=0 时把上下界一并清空并回落为
+			// “至少 3 段”的无界高度；固定行数必须同时给 min/max，才真正生效。
+			field.Lines(cfg.rows, cfg.rows)
+		}
+		if cfg.readOnly {
+			field.ReadOnly(true)
 		}
 		if cfg.maxLen > 0 {
 			field.MaxLength(cfg.maxLen)
