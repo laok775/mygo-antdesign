@@ -511,7 +511,8 @@ func PickerDemo() {
 	start := ui.NewSignal(time.Date(2026, 11, 27, 14, 30, 0, 0, time.Local))
 	col.Children(func() {
 		ant.DateInput(date, ant.AriaLabel("日期"))
-		ant.TimeInput(start, ant.AriaLabel("开始时间"))
+		ant.TimeInput(start, ant.AriaLabel("开始时间"),
+			ant.TimeInputSteps(1, 1, 1), ant.TimeInputShowSecond(), ant.TimeInputShowNow())
 	})
 }
 
@@ -1264,6 +1265,7 @@ func FormUploadDemo() {
 					ant.UploadPictureCard(),
 					ant.UploadAcceptHint("图片"),
 					ant.UploadHint("支持 PNG / JPG"),
+					ant.UploadBeforeUpload(nil), ant.UploadOnRemove(nil), ant.UploadShowUploadList(true),
 				)
 			}, ant.FormItemHelp("最多 3 张，单张不超过 5 MB"))
 		})

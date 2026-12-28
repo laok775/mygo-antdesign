@@ -943,6 +943,7 @@ func ImageUploaderDemo() {
 			antmobile.ImageUploaderDeletable(true),
 			antmobile.ImageUploaderShowUpload(true),
 			antmobile.ImageUploaderDeleteIcon(""),
+			antmobile.ImageUploaderOnPreview(nil), antmobile.ImageUploaderOnRetry(nil),
 		)
 		ui.Text(func() string {
 			return "已选 " + strconv.Itoa(len(items.Get())) + " / 4 张：点加号追加，点右上角移除"

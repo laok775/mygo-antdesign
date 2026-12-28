@@ -292,7 +292,11 @@ func AlertDemo() {
 	col := ui.Column().Style(s.Width(s.Fill), s.Gap(ui.Untrack(c.Theme).Space(2)))
 	col.Children(func() {
 		ant.Alert("信息提示", ant.AlertType(ant.StatusInfo),
-			ant.AlertDescription("这是一条补充说明文字。"))
+			ant.AlertDescription("这是一条补充说明文字。"),
+			ant.AlertAction(nil), ant.AlertIcon(""), ant.AlertIconContent(nil),
+			ant.AlertCloseIcon(""), ant.AlertCloseIconContent(nil),
+			ant.AlertVariant(ant.AlertVariantOutlined),
+			ant.AlertOnClick(nil), ant.AlertAfterClose(nil))
 		ant.Alert("保存成功", ant.AlertType(ant.StatusSuccess))
 		ant.Alert("磁盘空间不足", ant.AlertType(ant.StatusWarning))
 		ant.Alert("网络连接失败", ant.AlertType(ant.StatusError))
@@ -469,6 +473,7 @@ func OverlayDemo() {
 			ant.PopconfirmHover(), ant.PopconfirmOnCancel(nil), ant.PopconfirmOnOpenChange(nil),
 			ant.PopconfirmShowCancel(true), ant.PopconfirmShowIcon(true), ant.PopconfirmIcon(""),
 			ant.PopconfirmOkType(ant.VariantSolid), ant.PopconfirmDisabled(false),
+			ant.PopconfirmOkButtonProps(), ant.PopconfirmCancelButtonProps(), ant.PopconfirmOpen(nil),
 			ant.PopconfirmOnConfirm(func() { removed.Set(true) }),
 			ant.PopconfirmOnTriggerClick(func() { c.Announce("已点击删除按钮") }),
 			ant.PopconfirmTitle("删除确认"), ant.PopconfirmDanger())

@@ -519,6 +519,8 @@ func SliderOfficial() {
 			antmobile.SliderAriaLabel("音量"),
 			antmobile.SliderFillColor(antmobile.Light().Primary),
 			antmobile.SliderTicks(false), antmobile.SliderOnAfterChange(nil),
+			antmobile.SliderMarks(nil), antmobile.SliderPopover(false),
+			antmobile.SliderResidentPopover(false), antmobile.SliderPopoverFormat(nil),
 		)
 		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
 			antmobile.Button("静音", antmobile.ButtonSize(antmobile.SizeSmall), antmobile.ButtonFill(antmobile.FillOutline),
