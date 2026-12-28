@@ -132,7 +132,7 @@ var controlInteractions = map[string][]string{
 	"选择控件/可清除下拉":  {"combo:0", "wait:300"},
 	"选择控件/泛型下拉":   {"combo:0", "wait:300"},
 	"缺口控件/级联选择":   {"click:请选择地区", "wait:300"},
-	"缺口控件/树形下拉选择": {"click:选择部门", "wait:300"},
+	"缺口控件/树形下拉选择": {"click:搜索选择", "wait:300"},
 	"输入框/日期与时间":   {"click:日期", "wait:300"},
 	"输入框/日期尺寸":    {"popup:0", "wait:300"},
 	"输入框/表单内日期":   {"popup:0", "wait:300"},

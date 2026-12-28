@@ -502,7 +502,13 @@ func TreeSelectDemo() {
 		{Label: "产品部", Key: "pm"},
 	}
 	col.Children(func() {
-		ant.TreeSelect(org, nodes, ant.Placeholder("选择部门"))
+		// ShowSearch：触发器可直接键入过滤（默认按 Label 子串、大小写不敏感），
+		// Enter 只提交当前高亮命中；TreeNodeFilterProp 可切 "key"，
+		// FilterTreeNode 可传自定义谓词（nil 回落 prop 规则）。
+		ant.TreeSelect(org, nodes, ant.Placeholder("搜索或选择部门"),
+			ant.TreeSelectShowSearch(),
+			ant.TreeSelectTreeNodeFilterProp("label"),
+			ant.TreeSelectFilterTreeNode(nil))
 		ui.Dynamic(func() {
 			if v := org.Get(); v != "" {
 				ant.Tag("已选择："+v, ant.TagSuccess())
@@ -538,6 +544,13 @@ func UploadDemo() {
 			ant.UploadAcceptHint("PNG / JPG / PDF"),
 			ant.UploadExtensions([]string{"png", "jpg", "pdf"}),
 			ant.UploadMaxCount(3),
+			// UploadItemRender 包装已构建的列表行：在 origin 前加自定义标记，
+			// origin 内的预览/下载/移除与键盘/动画保持不变。
+			ant.UploadItemRender(func(origin ui.Element, file ant.UploadFile, files []ant.UploadFile) ui.Element {
+				return ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+					ant.Tag("自定义行", ant.TagPrimary())
+				})
+			}),
 			ant.UploadOnChange(func(files []ant.UploadFile) { count.Set(len(files)) }))
 		ui.Dynamic(func() {
 			if count.Get() > 0 {

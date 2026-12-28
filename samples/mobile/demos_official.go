@@ -549,6 +549,7 @@ func SliderOfficial() {
 func StepperOfficial() {
 	qty := ui.NewSignal(2.0)
 	empty := ui.NewSignal(false)
+	price := ui.NewSignal("0.30")
 	ui.Column().Style(s.Gap(10), s.AlignSelf(s.Stretch), s.Align(s.Start)).Children(func() {
 		ui.Text(func() string {
 			if empty.Get() {
@@ -572,6 +573,14 @@ func StepperOfficial() {
 			}
 			return "范围 1–5 件，点击减少 / 增加按钮调整"
 		}).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+		ui.Text("精确单价（StepperString：0.10 步进，2 位小数）").Style(s.FontSize(14), s.FontWeight(600), s.TextColor(s.Palette.Text))
+		antmobile.StepperString(price,
+			antmobile.StepperStringRange("0.00", "9.99"), antmobile.StepperStringStep("0.10"),
+			antmobile.StepperStringDigits(2), antmobile.StepperStringFormatter(nil), antmobile.StepperStringParser(nil),
+			antmobile.StepperStringAllowEmpty(nil), antmobile.StepperStringDisabled(false), antmobile.StepperStringInputReadOnly(false),
+			antmobile.StepperStringOnFocus(nil), antmobile.StepperStringOnBlur(nil), antmobile.StepperStringOnChange(func() {}),
+			antmobile.StepperStringAriaLabel("精确单价"))
+		ui.Text(func() string { return "精确步进：" + price.Get() }).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 	})
 }
 

@@ -289,8 +289,8 @@ func Demo() samples.WidgetDemo {
 				Page:        "Form",
 			},
 			{
-				Title:       "校验规则",
-				Description: "FormItemRules 组合必填、长度与正则规则，实时给出错误；确认密码经 FormItemDepends 与密码字段联动校验。",
+				Title:       "失焦校验",
+				Description: "FormValidateTriggerOnBlur 在字段失焦后才校验（聚焦输入期间不报错）；确认密码在失焦时经 FormItemDepends 与密码字段联动校验。",
 				Code:        samples.Extract(demoSrc, "formrules2"),
 				View:        FormRulesDemo2,
 				Page:        "Form",
@@ -1122,7 +1122,8 @@ func FormRulesDemo2() {
 						}
 						return ""
 					}))
-		}, ant.FormLayout(ant.FormLayoutHorizontal), ant.FormLabelWidth(22))
+		}, ant.FormLayout(ant.FormLayoutHorizontal), ant.FormLabelWidth(22),
+			ant.FormValidateTriggerOnBlur())
 	})
 }
 
