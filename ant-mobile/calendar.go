@@ -46,6 +46,8 @@ type calendarConfig struct {
 	maxDate    time.Time
 	allowClear bool
 
+	shouldDisableDate func(day time.Time) bool
+
 	weekStart     time.Weekday
 	cellHeightDIP float32
 	renderLabel   func(day time.Time) ui.Element
@@ -79,6 +81,47 @@ func CalendarMinDate(d time.Time) CalendarOption {
 // CalendarMaxDate 可选最大日期（含当天；零值不限制）。
 func CalendarMaxDate(d time.Time) CalendarOption {
 	return func(c *calendarConfig) { c.maxDate = d }
+}
+
+// CalendarShouldDisableDate 按业务规则禁用任意日期（Calendar / CalendarRange /
+// CalendarPicker / CalendarPickerRange / CalendarPickerView /
+// CalendarPickerViewRange 共用；DatePicker / DatePickerView 不使用本选项，
+// 仍走 DatePickerFilter）。fn 返回 true 表示该日期禁用；nil 等价不传，多次
+// 传入时最后一次生效。
+//
+// 调用契约：谓词只对月视图实际渲染的日期格调用——Calendar / CalendarRange 的
+// 6×7=42 格（含相邻月日期格），CalendarPickerView / CalendarPickerViewRange
+// 的可见月份内每日格（列表视图不渲染相邻月占位日）。参数按天归零为 00:00:00
+// （无纳秒），Location 沿用该网格的时区（通常来自 day / start / CalendarMonth
+// / minDate / CalendarToday，未指定时为 time.Local）。翻月、翻年、Dynamic
+// 重建、键盘跳转与 Picker 确认有效性校验都会再次调用；fn 应为纯函数、无副作用。
+//
+// 判定与 min/max 取交集：CalendarMinDate / CalendarMaxDate 越界的日期仍禁用，
+// 谓词仍会收到这些日期格（上游传入 shouldDisableDate 时不再判断 min/max；本地
+// 有意取交集）。禁用格：日期数字用主题 Light（对齐上游 .adm-calendar-cell-disabled
+// / --adm-color-light，#ccc 亮色 / #4d4d4d 暗色），暴露 Disabled 语义且不可聚焦，
+// 不响应点击 / Enter / Space，不写信号也不触发 OnChoose / OnRange；无可用
+// hover/pressed 态（日期格本身只有选中底，不存在可用态高亮）。
+// 键盘：禁用格不可聚焦且不进入 Tab 顺序；方向键与 Home / End 跳过禁用日
+// （方向键沿方向最多探查 42 步，找不到可用日时焦点不动，不会卡死）。
+//
+// 单日 / Range：选中值不会因谓词或外部 Set 变为禁用而自动清除——仍显示
+// Selected + Disabled；选中底（主色底、端点半圆角、PickerView 区间中间 10%
+// 主色底）保留，日期数字按上游 disabled.selected 改用 Light。Range 只禁止
+// 端点落在禁用日，允许区间跨过中间禁用日（中间日仍显示选中底色 + 弱化数字）。
+// CalendarAllowClear（再次点击可选已选日清空）与今日指示、RenderLabel 保留；
+// 被禁用且已选的日期格不可点击，故不能靠点击该禁用格清空（可改选其他可选日
+// 或外部清空）。今日若被禁用，日期数字同样用 Light（今日标记文字在
+// CalendarPickerView 中保留但用 Light）。
+//
+// CalendarPicker（配置了本谓词时）：禁用格不进入草稿；确认时若当前草稿的任一
+// 端点为禁用日（谓词或 min/max 交集），确认按钮禁用（40% 不透明度、Disabled），
+// 不写回、不回调、不关闭，改选可选日期后恢复可用。上游 CalendarPicker 确认始终
+// 可点并原样回传草稿；本地选择更严格地拒绝提交无效草稿。未配置本谓词时确认
+// 保持旧行为（始终可点）。CalendarPickerView 无确认按钮，外部禁用值同样保留为
+// Selected + Disabled，不自动写回或清除。
+func CalendarShouldDisableDate(fn func(day time.Time) bool) CalendarOption {
+	return func(c *calendarConfig) { c.shouldDisableDate = fn }
 }
 
 // CalendarAllowClear 再次点击已选日期是否清空（默认开，与 antd-mobile 一致）。
@@ -182,8 +225,11 @@ type calendarSelector struct {
 
 func (sc *calendarSelector) single() bool { return sc.end == nil }
 
-// click 处理点击某天（d 已按天归零）。
-func (sc *calendarSelector) click(d time.Time) {
+// click 处理点击某天（d 已按天归零；disabledDay 为渲染时求得的禁用结果）。
+func (sc *calendarSelector) click(d time.Time, disabledDay bool) {
+	if disabledDay {
+		return
+	}
 	if sc.single() {
 		cur := dateOnlyOf(sc.start.Peek())
 		if sc.cfg.allowClear && !cur.IsZero() && sameCalendarDay(cur, d) {
@@ -239,6 +285,81 @@ func monthDisabled(d, minD, maxD time.Time) bool {
 		return true
 	}
 	if !maxD.IsZero() && calendarDayAfter(d, maxD) {
+		return true
+	}
+	return false
+}
+
+// calendarKeySkipSteps 是键盘跳过禁用日时沿方向最多尝试的步数（覆盖 6 周
+// 月视图；整段全禁用时不至于无界循环）。
+const calendarKeySkipSteps = 42
+
+// calendarDayDisabled 统一禁用判定：谓词（若有）与 min/max 取交集。谓词对每个
+// 渲染日期格都会被调用（即使已超出 min/max）；传入日期统一按天归零并保留
+// Location。未被谓词禁用时走原 monthDisabled，默认零变化。
+func calendarDayDisabled(d, minD, maxD time.Time, cfg *calendarConfig) bool {
+	day := dateOnlyOf(d)
+	if cfg.shouldDisableDate != nil && cfg.shouldDisableDate(day) {
+		return true
+	}
+	return monthDisabled(day, minD, maxD)
+}
+
+// calendarKeyTarget 从 from 按 delta 天步进，返回可聚焦目标。未配置谓词时
+// 保持旧行为：目标越界 / 不可用即不移动。配置谓词时跳过禁用日（含 min/max
+// 与可选 allow 范围判定），最多 calendarKeySkipSteps 步；找不到则不移动。
+func calendarKeyTarget(from time.Time, delta int, minD, maxD time.Time, cfg *calendarConfig, allow func(time.Time) bool) (time.Time, bool) {
+	target := from.AddDate(0, 0, delta)
+	if cfg.shouldDisableDate == nil {
+		if monthDisabled(target, minD, maxD) || (allow != nil && !allow(target)) {
+			return time.Time{}, false
+		}
+		return target, true
+	}
+	for i := 0; i < calendarKeySkipSteps; i++ {
+		if !calendarDayDisabled(target, minD, maxD, cfg) && (allow == nil || allow(target)) {
+			return target, true
+		}
+		target = target.AddDate(0, 0, delta)
+	}
+	return time.Time{}, false
+}
+
+// calendarEdgeTarget 返回 Home / End 目标。未配置谓词时保持旧行为（直接取
+// 月首 / 月末，越界或 allow 不允许即不移动）；配置谓词时从月首 / 月末向内
+// 查找当月首个可用日期，全月禁用则不移动。
+func calendarEdgeTarget(year int, month time.Month, loc *time.Location, end bool, minD, maxD time.Time, cfg *calendarConfig, allow func(time.Time) bool) (time.Time, bool) {
+	first := time.Date(year, month, 1, 0, 0, 0, 0, loc)
+	last := time.Date(year, month+1, 0, 0, 0, 0, 0, loc)
+	if cfg.shouldDisableDate == nil {
+		target := first
+		if end {
+			target = last
+		}
+		if monthDisabled(target, minD, maxD) || (allow != nil && !allow(target)) {
+			return time.Time{}, false
+		}
+		return target, true
+	}
+	for i := 0; i < last.Day(); i++ {
+		target := first.AddDate(0, 0, i)
+		if end {
+			target = last.AddDate(0, 0, -i)
+		}
+		if !calendarDayDisabled(target, minD, maxD, cfg) && (allow == nil || allow(target)) {
+			return target, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// calendarPickInvalid 报告 Picker 草稿是否含禁用端点（单日看 start，区间看
+// start / end；零值视为未选，不算禁用）。用于确认按钮的禁用状态。
+func calendarPickInvalid(startD, endD time.Time, single bool, minD, maxD time.Time, cfg *calendarConfig) bool {
+	if !startD.IsZero() && calendarDayDisabled(startD, minD, maxD, cfg) {
+		return true
+	}
+	if !single && !endD.IsZero() && calendarDayDisabled(endD, minD, maxD, cfg) {
 		return true
 	}
 	return false
@@ -486,7 +607,7 @@ func legacyCalendar(day, end *ui.Signal[time.Time], cfg calendarConfig) ui.Eleme
 						for col := 0; col < 7; col++ {
 							d := gridStart.AddDate(0, 0, w*7+col)
 							inMonth := d.Month() == month && d.Year() == year
-							disabledDay := monthDisabled(d, minD, maxD)
+							disabledDay := calendarDayDisabled(d, minD, maxD, &cfg)
 							isBegin := inMonth && !start.IsZero() && sameCalendarDay(d, start)
 							isEnd := inMonth && !endD.IsZero() && sameCalendarDay(d, endD)
 							isSelect := false
@@ -506,14 +627,20 @@ func legacyCalendar(day, end *ui.Signal[time.Time], cfg calendarConfig) ui.Eleme
 							if !inMonth || disabledDay {
 								textColor = tok.Light
 							}
-							if inMonth && sameCalendarDay(d, today) && !isSelect {
+							if inMonth && sameCalendarDay(d, today) && !isSelect && !disabledDay {
 								textColor = tok.Primary
 							}
 							// antd-mobile calendar.css：区间内所有选中日都是实底主色 +
 							// 白字；仅 begin 左圆角、end 右圆角，中间日不加圆角
 							// （浅主色 10% 是 CalendarPickerView 的样式，不用于 Calendar）。
 							if isSelect {
-								textColor = tok.TextLightSolid
+								if disabledDay {
+									// 上游 .cell-disabled.cell-selected：选中底保留主色，
+									// 日期数字改用 Light（disabled 规则在 selected 之后）。
+									textColor = tok.Light
+								} else {
+									textColor = tok.TextLightSolid
+								}
 								cell.Style(s.Background(tok.Primary))
 								if isBegin && !isEnd {
 									cell.Style(s.Radius(dip4, 0, 0, dip4))
@@ -563,7 +690,7 @@ func legacyCalendar(day, end *ui.Signal[time.Time], cfg calendarConfig) ui.Eleme
 									if !inM {
 										setMonth(dd)
 									}
-									sel.click(dd)
+									sel.click(dd, disabledDay)
 								})
 								cell.OnKey(func(k ui.KeyEvent) bool {
 									if k.Mods != 0 {
@@ -578,7 +705,7 @@ func legacyCalendar(day, end *ui.Signal[time.Time], cfg calendarConfig) ui.Eleme
 											pendingTarget = dd
 											setMonth(dd)
 										}
-										sel.click(dd)
+										sel.click(dd, disabledDay)
 										return true
 									case ui.KeyLeft, ui.KeyRight, ui.KeyUp, ui.KeyDown:
 										delta := 0
@@ -592,8 +719,8 @@ func legacyCalendar(day, end *ui.Signal[time.Time], cfg calendarConfig) ui.Eleme
 										case ui.KeyDown:
 											delta = 7
 										}
-										target := dd.AddDate(0, 0, delta)
-										if monthDisabled(target, minD, maxD) {
+										target, ok := calendarKeyTarget(dd, delta, minD, maxD, &cfg, nil)
+										if !ok {
 											return true
 										}
 										if target.Year() != year || target.Month() != month {
@@ -604,11 +731,8 @@ func legacyCalendar(day, end *ui.Signal[time.Time], cfg calendarConfig) ui.Eleme
 										}
 										return true
 									case ui.KeyHome, ui.KeyEnd:
-										target := time.Date(year, month, 1, 0, 0, 0, 0, cur.Location())
-										if k.Key == ui.KeyEnd {
-											target = time.Date(year, month+1, 0, 0, 0, 0, 0, cur.Location())
-										}
-										if monthDisabled(target, minD, maxD) {
+										target, ok := calendarEdgeTarget(year, month, cur.Location(), k.Key == ui.KeyEnd, minD, maxD, &cfg, nil)
+										if !ok {
 											return true
 										}
 										if el, ok := cellsByDate[target]; ok {
@@ -785,6 +909,12 @@ func pickerCalendarView(start, end *ui.Signal[time.Time], cfg calendarConfig) ui
 				if minM.After(maxM) {
 					minM = maxM
 				}
+				// 键盘跳过的额外边界：目标所属月份必须在当前可见月份范围内
+				// （CalendarPickerView 不会渲染范围外的月份）。
+				monthOK := func(t time.Time) bool {
+					tm := monthStartOf(t)
+					return !tm.Before(minM) && !tm.After(maxM)
+				}
 				monthFmt := l.CalendarMonthFormat
 				if monthFmt == "" {
 					monthFmt = DefaultLocale().CalendarMonthFormat
@@ -832,7 +962,7 @@ func pickerCalendarView(start, end *ui.Signal[time.Time], cfg calendarConfig) ui
 											continue
 										}
 										d := time.Date(year, month, idx+1, 0, 0, 0, 0, cursor.Location())
-										disabledDay := monthDisabled(d, minD, maxD)
+										disabledDay := calendarDayDisabled(d, minD, maxD, &cfg)
 										isBegin := !sVal.IsZero() && sameCalendarDay(d, sVal)
 										isEnd := !eVal.IsZero() && sameCalendarDay(d, eVal)
 										isSelect := false
@@ -932,7 +1062,7 @@ func pickerCalendarView(start, end *ui.Signal[time.Time], cfg calendarConfig) ui
 										} else {
 											cell.Focusable()
 											cell.OnClick(func() {
-												sel.click(dd)
+												sel.click(dd, disabledDay)
 											})
 											cell.OnKey(func(k ui.KeyEvent) bool {
 												if k.Mods != 0 {
@@ -940,7 +1070,7 @@ func pickerCalendarView(start, end *ui.Signal[time.Time], cfg calendarConfig) ui
 												}
 												switch k.Key {
 												case ui.KeyEnter, ui.KeySpace:
-													sel.click(dd)
+													sel.click(dd, disabledDay)
 													return true
 												case ui.KeyLeft, ui.KeyRight, ui.KeyUp, ui.KeyDown:
 													delta := 0
@@ -954,12 +1084,8 @@ func pickerCalendarView(start, end *ui.Signal[time.Time], cfg calendarConfig) ui
 													case ui.KeyDown:
 														delta = 7
 													}
-													target := dd.AddDate(0, 0, delta)
-													if monthDisabled(target, minD, maxD) {
-														return true
-													}
-													tm := monthStartOf(target)
-													if tm.Before(minM) || tm.After(maxM) {
+													target, ok := calendarKeyTarget(dd, delta, minD, maxD, &cfg, monthOK)
+													if !ok {
 														return true
 													}
 													if el, ok := pickerCells[target]; ok {
@@ -967,11 +1093,8 @@ func pickerCalendarView(start, end *ui.Signal[time.Time], cfg calendarConfig) ui
 													}
 													return true
 												case ui.KeyHome, ui.KeyEnd:
-													target := time.Date(year, month, 1, 0, 0, 0, 0, cursor.Location())
-													if k.Key == ui.KeyEnd {
-														target = time.Date(year, month+1, 0, 0, 0, 0, 0, cursor.Location())
-													}
-													if monthDisabled(target, minD, maxD) {
+													target, ok := calendarEdgeTarget(year, month, cursor.Location(), k.Key == ui.KeyEnd, minD, maxD, &cfg, monthOK)
+													if !ok {
 														return true
 													}
 													if el, ok := pickerCells[target]; ok {
@@ -1005,6 +1128,7 @@ func calendarPickerSheet(open *ui.Signal[bool], start, end *ui.Signal[time.Time]
 	if tok == nil {
 		tok = fallbackToken
 	}
+	minD, maxD := dateOnlyOf(cfg.minDate), dateOnlyOf(cfg.maxDate)
 	sizeH := c.Size().Peek().Height
 	if sizeH <= 0 {
 		sizeH = 640
@@ -1059,31 +1183,62 @@ func calendarPickerSheet(open *ui.Signal[bool], start, end *ui.Signal[time.Time]
 			s.AlignSelf(s.Stretch),
 			s.Padding(0, dip20, dip16, dip20),
 		)
+		commitDraft := func() {
+			cs := dateOnlyOf(draftStart.Peek())
+			var ce time.Time
+			if draftEnd != nil {
+				ce = dateOnlyOf(draftEnd.Peek())
+			}
+			// 点击时重新读取草稿并复验，避免同帧写入后的过期快照；未配置谓词
+			// 时保持旧行为（确认始终提交草稿，不做禁用校验）。
+			if cfg.shouldDisableDate != nil && calendarPickInvalid(cs, ce, draftEnd == nil, minD, maxD, &cfg) {
+				return
+			}
+			if !cs.Equal(dateOnlyOf(start.Peek())) {
+				start.Set(cs)
+			}
+			if draftEnd == nil {
+				if cfg.onChoose != nil {
+					cfg.onChoose(cs)
+				}
+			} else {
+				if !ce.Equal(dateOnlyOf(end.Peek())) {
+					end.Set(ce)
+				}
+				if cfg.onRange != nil {
+					cfg.onRange(cs, ce)
+				}
+			}
+			open.Set(false)
+		}
 		footer.Children(func() {
-			Button(loc().CalendarConfirm,
-				ButtonColor(ColorPrimary),
-				ButtonBlock(),
-				ButtonOnClick(func() {
-					chosenStart := dateOnlyOf(draftStart.Peek())
-					if !chosenStart.Equal(dateOnlyOf(start.Peek())) {
-						start.Set(chosenStart)
-					}
-					if draftEnd == nil {
-						if cfg.onChoose != nil {
-							cfg.onChoose(chosenStart)
-						}
-					} else {
-						chosenEnd := dateOnlyOf(draftEnd.Peek())
-						if !chosenEnd.Equal(dateOnlyOf(end.Peek())) {
-							end.Set(chosenEnd)
-						}
-						if cfg.onRange != nil {
-							cfg.onRange(chosenStart, chosenEnd)
-						}
-					}
-					open.Set(false)
-				}),
-			)
+			// 未配置谓词：保持旧的直接确认按钮（零像素 / 交互差异）。
+			if cfg.shouldDisableDate == nil {
+				Button(loc().CalendarConfirm,
+					ButtonColor(ColorPrimary),
+					ButtonBlock(),
+					ButtonOnClick(commitDraft),
+				)
+				return
+			}
+			// 草稿端点落入禁用日（外部值、min/max 越界或谓词判定）时确认按钮
+			// 禁用：不写回、不回调、不关闭；用户改选可选日期后由 Dynamic 恢复。
+			// 上游 CalendarPicker 的确认始终可点并原样回传草稿；本地按更严格
+			// 的“拒绝提交无效草稿”处理（见 CalendarShouldDisableDate godoc）。
+			ui.Dynamic(func() {
+				chosenStart := dateOnlyOf(draftStart.Get())
+				var chosenEnd time.Time
+				if draftEnd != nil {
+					chosenEnd = dateOnlyOf(draftEnd.Get())
+				}
+				invalid := calendarPickInvalid(chosenStart, chosenEnd, draftEnd == nil, minD, maxD, &cfg)
+				Button(loc().CalendarConfirm,
+					ButtonColor(ColorPrimary),
+					ButtonBlock(),
+					ButtonDisabled(invalid),
+					ButtonOnClick(commitDraft),
+				)
+			})
 		})
 	})
 	return sheet
@@ -1106,6 +1261,9 @@ func withCalendarViewOptions(cfg calendarConfig) []CalendarOption {
 	}
 	if !cfg.maxDate.IsZero() {
 		out = append(out, CalendarMaxDate(cfg.maxDate))
+	}
+	if cfg.shouldDisableDate != nil {
+		out = append(out, CalendarShouldDisableDate(cfg.shouldDisableDate))
 	}
 	return out
 }
