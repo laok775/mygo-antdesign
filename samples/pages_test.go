@@ -97,9 +97,9 @@ func TestPagesSampleCounts(t *testing.T) {
 	if counts["TextArea"] != 7 {
 		t.Errorf("TextArea 片段数 = %d, want 7", counts["TextArea"])
 	}
-	// Table：基础表格 + 自定义排序（比较器）等 16 个片段。
-	if counts["Table"] != 16 {
-		t.Errorf("Table 片段数 = %d, want 16", counts["Table"])
+	// Table：基础表格 + 自定义排序（比较器）+ 固定列横向滚动等 17 个片段。
+	if counts["Table"] != 17 {
+		t.Errorf("Table 片段数 = %d, want 17", counts["Table"])
 	}
 	// 双片段控件页（Meter：电平条 + 仪表量程）。
 	for _, name := range []string{"Meter"} {

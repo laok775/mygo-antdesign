@@ -349,6 +349,13 @@ func Demo() samples.WidgetDemo {
 				Code:        samples.Extract(demoSrc, "treeselectsize"),
 				View:        TreeSelectSizeDemo,
 			},
+			{
+				Title:       "固定列与横向滚动",
+				Description: "TableColumn.Fixed 左右固定列配合 TableScrollXDIP：中间列横向滚动，固定列保留底色与边缘阴影。",
+				Code:        samples.Extract(demoSrc, "tablefixedcols"),
+				View:        TableFixedColumnsDemo,
+				Page:        "Table",
+			},
 		},
 	}
 }
@@ -1049,6 +1056,33 @@ func UploadPictureDemo() {
 			ant.UploadAcceptHint("图片"),
 			ant.UploadExtensions([]string{".png", ".jpg"}),
 		)
+	})
+}
+
+// /sample
+
+// sample:tablefixedcols
+func TableFixedColumnsDemo() {
+	cols := []ant.TableColumn{
+		{Title: "工单号", Width: 104, Fixed: ant.TableFixedLeft},
+		{Title: "标题", Width: 152, Fixed: ant.TableFixedLeft},
+		{Title: "负责人", Width: 92},
+		{Title: "进度", Width: 84},
+		{Title: "优先级", Width: 86},
+		{Title: "更新时间", Width: 134},
+		{Title: "状态", Width: 96, Fixed: ant.TableFixedRight},
+	}
+	rows := [][]string{
+		{"SO-2401", "产线设备巡检", "张敏", "80%", "高", "2026-12-28 09:30", "处理中"},
+		{"SO-2402", "入库单复核", "李雷", "100%", "中", "2026-12-28 10:12", "已完成"},
+		{"SO-2403", "库存盘点差异", "韩梅", "45%", "高", "2026-12-28 11:05", "处理中"},
+		{"SO-2404", "供应商对账", "王芳", "60%", "低", "2026-12-28 13:40", "待审核"},
+		{"SO-2405", "设备保养排期", "赵强", "20%", "中", "2026-12-28 15:20", "处理中"},
+	}
+	col := ui.Column().Style(s.Width(s.Fill))
+	col.Children(func() {
+		// 左两列与右一列固定；中间四列在横向轨道中滚动，边缘阴影提示可滚方向。
+		ant.Table(cols, rows, ant.TableScrollXDIP(680))
 	})
 }
 

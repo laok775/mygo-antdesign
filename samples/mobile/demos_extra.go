@@ -787,6 +787,7 @@ func CalendarPickerDemo() {
 		}).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 		antmobile.CalendarPicker(open, day,
 			antmobile.CalendarTitle("选择日期"),
+			antmobile.CalendarTitleContent(nil), antmobile.CalendarHideTitle(false),
 			antmobile.CalendarRenderTop(nil), antmobile.CalendarRenderBottom(nil),
 			antmobile.CalendarConfirmText(""),
 			antmobile.CalendarOnChoose(func(d time.Time) {}))
@@ -808,6 +809,7 @@ func CalendarPickerViewDemo() {
 		}).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 		antmobile.CalendarPickerView(day,
 			antmobile.CalendarTitle("选择日期"),
+			antmobile.CalendarTitleContent(nil), antmobile.CalendarHideTitle(false),
 			antmobile.CalendarRenderTop(nil), antmobile.CalendarRenderBottom(nil),
 			antmobile.CalendarOnChoose(func(d time.Time) {}))
 	})

@@ -513,7 +513,7 @@ func PickerDemo() {
 		ant.DateInput(date, ant.AriaLabel("日期"))
 		ant.TimeInput(start, ant.AriaLabel("开始时间"),
 			ant.TimeInputSteps(1, 1, 1), ant.TimeInputShowSecond(), ant.TimeInputShowNow(),
-			ant.TimeInputNeedConfirm(),
+			ant.TimeInputNeedConfirm(), ant.TimeInputHideDisabledOptions(), ant.TimeInputUse12Hours(),
 			ant.TimeInputDisabledHours(func() []int { return []int{0, 1, 2, 3, 4, 5, 6} }),
 			ant.TimeInputDisabledMinutes(func(hour int) []int {
 				if hour == 14 {
@@ -1281,6 +1281,8 @@ func FormUploadDemo() {
 					ant.UploadAcceptHint("图片"),
 					ant.UploadHint("支持 PNG / JPG"),
 					ant.UploadBeforeUpload(nil), ant.UploadOnRemove(nil), ant.UploadShowUploadList(true),
+					ant.UploadShowRemoveIcon(true),
+					ant.UploadRemoveIcon(""), ant.UploadPreviewIcon(""), ant.UploadDownloadIcon(""),
 				)
 			}, ant.FormItemHelp("最多 3 张，单张不超过 5 MB"))
 		})
