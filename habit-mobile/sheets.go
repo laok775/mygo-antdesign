@@ -212,6 +212,8 @@ func (a *HabitApp) checkinSheet(tok *antmobile.MobileToken) {
 	},
 		antmobile.PopupPositionOf(antmobile.PopupBottom),
 		antmobile.PopupCloseOnMaskClick(true),
+		// 面板标题与编辑态在构建时读取普通字段，沿用每次打开重建的旧语义。
+		antmobile.PopupDestroyOnClose(true),
 	)
 }
 
@@ -354,6 +356,7 @@ func (a *HabitApp) reminderSheet(tok *antmobile.MobileToken) {
 	},
 		antmobile.PopupPositionOf(antmobile.PopupBottom),
 		antmobile.PopupCloseOnMaskClick(true),
+		antmobile.PopupDestroyOnClose(true),
 	)
 }
 
@@ -490,5 +493,7 @@ func (a *HabitApp) themeSheet(tok *antmobile.MobileToken) {
 	},
 		antmobile.PopupPositionOf(antmobile.PopupBottom),
 		antmobile.PopupCloseOnMaskClick(true),
+		// 主题面板依赖每次打开重新读取编辑态与初始值，显式关闭内容保活。
+		antmobile.PopupDestroyOnClose(true),
 	)
 }
