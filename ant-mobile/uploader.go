@@ -35,22 +35,51 @@ type ImageUploadSource func(pick func(url string))
 type ImageUploaderOption func(*uploaderConfig)
 
 type uploaderConfig struct {
-	maxCount   int
-	columns    int
-	source     ImageUploadSource
-	onRemove   func(item ImageUploadItem)
-	onChange   func(items []ImageUploadItem)
-	onPreview  func(index int, item ImageUploadItem)
-	onRetry    func(index int, item ImageUploadItem)
-	imageFit   ImageFitKind
-	deletable  bool
-	showUpload bool
-	deleteIcon string
+	maxCount      int
+	columns       int
+	source        ImageUploadSource
+	onRemove      func(item ImageUploadItem)
+	onChange      func(items []ImageUploadItem)
+	onPreview     func(index int, item ImageUploadItem)
+	onRetry       func(index int, item ImageUploadItem)
+	imageFit      ImageFitKind
+	deletable     bool
+	showUpload    bool
+	deleteIcon    string
+	onCountExceed func(exceed int)
+	disableUpload bool
+	beforeAdd     func(item ImageUploadItem) bool
+	onDelete      func(item ImageUploadItem) bool
+	renderItem    func(index int, item ImageUploadItem) ui.Element
+	uploadContent func() ui.Element
 }
 
-// ImageUploaderMaxCount 最大张数（默认 9）。
+// ImageUploaderMaxCount 最大张数（默认 9；与 antd-mobile 默认 0 = 不限不同，
+// 保留本地历史默认以免默认画面变化）。
+//
+// n <= 0 表示不限：ShowUpload 为 true 时始终显示添加格，source 结果可追加任意
+// 张，OnCountExceed 不会触发；负数与 0 同义。n > 0 时最多保留 n 张：已满后
+// 不再渲染添加格，已打开的选图源迟到的结果被丢弃并按其超出张数调用
+// OnCountExceed。
 func ImageUploaderMaxCount(n int) ImageUploaderOption {
 	return func(c *uploaderConfig) { c.maxCount = n }
+}
+
+// ImageUploaderOnCountExceed 选图结果将超过 maxCount 时的回调（对应
+// antd-mobile onCountExceed；本地 source 每次只回一个 URL，无批量 File）。
+//
+// 每次 source 回调给出一个 URL 时，组件按到达时刻的 items.Peek() 快照判定：
+// 若 maxCount > 0 且 len(current)+1 > maxCount，则丢弃该结果并同步调用一次
+// fn(exceed)，exceed = len(current)+1-maxCount（至少 1）。列表恰好已满时迟到
+// 一张为 1；若 items 已被外部加到超过上限，则报告这次添加会造成的全部超出
+// 张数。多个迟到的 source 结果按到达顺序各自判定、各回调一次。回调不修改
+// items，不调用 OnChange / OnRemove / OnDelete。
+//
+// 以下情况不触发：未超出上限；maxCount <= 0（不限）；BeforeAdd 返回 false；
+// DisableUpload(true)（直接丢弃迟到结果）。未传或 nil 时保持旧行为（静默
+// 丢弃）。回调在 UI 线程同步运行；是否提示由应用回调自行决定。
+func ImageUploaderOnCountExceed(fn func(exceed int)) ImageUploaderOption {
+	return func(c *uploaderConfig) { c.onCountExceed = fn }
 }
 
 // ImageUploaderColumns 每行张数（默认 3）。
@@ -63,12 +92,40 @@ func ImageUploaderSource(src ImageUploadSource) ImageUploaderOption {
 	return func(c *uploaderConfig) { c.source = src }
 }
 
-// ImageUploaderOnRemove 移除回调。
+// ImageUploaderOnRemove 移除通知回调（item 为被点击条目的值副本）。
+//
+// 保持旧的本地模型：组件不替应用摘除 items，也不自动调用 OnChange。传了
+// ImageUploaderOnDelete 时先同步调用 OnDelete，返回 false 则本次不调用
+// OnRemove；否则调用本回调，应用可在此更新 items（并可自行调用 OnChange）。
+// 顺序固定为 OnDelete → OnRemove；删除角标未渲染（Deletable(false)）、
+// 预览 / 重试 / 上传遮罩命中等其它路径不调用本回调。
 func ImageUploaderOnRemove(fn func(item ImageUploadItem)) ImageUploaderOption {
 	return func(c *uploaderConfig) { c.onRemove = fn }
 }
 
-// ImageUploaderOnChange 集合变化回调。
+// ImageUploaderOnDelete 删除角标激活前的同步否决回调（对应 antd-mobile
+// onDelete 的 boolean 语义；本地无 Promise）。
+//
+// 删除角标被点击或 Enter / Space 激活后、调用 OnRemove 之前先调用
+// fn(item)，item 为当前条目的值副本。返回 false 表示取消本次删除：不修改
+// items、不调用 OnRemove / OnChange；返回 true 或未传（nil）时沿用旧路径：
+// 仅调用 OnRemove 通知（若已传）。
+//
+// 本地删除模型是应用驱动：组件不替应用摘除 items，也不主动调用 OnChange；
+// 应用在 OnRemove 中自行 items.Set（并可自行调用 OnChange）。固定顺序为
+// OnDelete → OnRemove。预览 / 重试 / 上传遮罩等其它命中路径不调用本回调；
+// Deletable(false) 不渲染角标，因而也不会调用；DisableUpload(true) 只禁添加
+// 格，不改变已选图片的删除角标与 OnDelete。
+func ImageUploaderOnDelete(fn func(item ImageUploadItem) bool) ImageUploaderOption {
+	return func(c *uploaderConfig) { c.onDelete = fn }
+}
+
+// ImageUploaderOnChange 集合变化回调（items 为本次写入信号的新切片）。
+//
+// 仅在新选图结果通过 BeforeAdd / maxCount 检查并加入 items 后调用一次；
+// 被 BeforeAdd 拒绝、超出 maxCount（OnCountExceed）或被 OnDelete 否决的
+// 操作都不调用。删除路径保持旧模型不调用（应用在 OnRemove 中更新 items 后
+// 自行通知）。未传或 nil 时无动作。
 func ImageUploaderOnChange(fn func(items []ImageUploadItem)) ImageUploaderOption {
 	return func(c *uploaderConfig) { c.onChange = fn }
 }
@@ -104,8 +161,46 @@ func ImageUploaderDeletable(b bool) ImageUploaderOption {
 
 // ImageUploaderShowUpload 是否显示添加图片格（antd-mobile showUpload，默认 true）。
 // false 时即使未满 maxCount 也不渲染添加格/读屏按钮；已选图/移除/上传状态不变。
+// 与 DisableUpload(true) 的区别：false 完全不渲染添加格，true 保留添加格但
+// 置为不可用。
 func ImageUploaderShowUpload(b bool) ImageUploaderOption {
 	return func(c *uploaderConfig) { c.showUpload = b }
+}
+
+// ImageUploaderDisableUpload 是否禁用添加图片格（默认 false；对应 antd-mobile
+// disableUpload，本地语义为添加格仍可见但不可用）。
+//
+// true 时添加格仍留在网格中并暴露 RoleButton / 朗读名，但以 MyGo Disabled
+// 状态渲染：不可聚焦（Tab 跳过）、不接受点击、读屏读作 Disabled、按主题禁用
+// 透明度淡化，也不会调用 ImageUploadSource。已选图片的预览 / 重试 / 删除
+// 角标及其回调、键盘激活、上传中遮罩全部不受影响。与 ShowUpload(false)
+// 组合时添加格不渲染；与 MaxCount(0) 组合时添加格仍被禁用。显式 false 与
+// 未传逐字节一致。
+func ImageUploaderDisableUpload(b bool) ImageUploaderOption {
+	return func(c *uploaderConfig) { c.disableUpload = b }
+}
+
+// ImageUploaderBeforeAdd 在选图结果加入 items 之前同步过滤（本地语义的
+// beforeUpload；本地 source 只回 URL，无 File / 异步转换，故不冒充上游名）。
+//
+// source 回调给出 url 后，组件构造候选 ImageUploadItem{ID: url, URL: url}
+// （Uploading / Failed 为 false）并调用 fn(item)。返回 false 则丢弃：不加入
+// items、不调用 OnChange / OnRemove、不占 maxCount 名额，也不触发
+// OnCountExceed；返回 true 后组件重新读取当前 items.Peek() 快照，再检查
+// maxCount（超限时丢弃并按超出张数调用 OnCountExceed），通过才追加并调用
+// OnChange。fn 为 nil 等价于直接放行（旧行为）。
+//
+// 固定顺序（每个 source 结果）：DisableUpload 检查 → 构造候选 item →
+// BeforeAdd → 上限检查 / OnCountExceed → 写入 items → OnChange。BeforeAdd
+// 在上限检查之前（对应上游 beforeUpload 先于 maxCount 截断）：满额时被
+// BeforeAdd 拒绝不会误报超限。
+//
+// 回调在 UI 线程同步运行，传入候选 item 的值副本；在其中读取 items.Peek()
+// 得到加入前的当前集合，也可在其中 items.Set 修改集合——组件在回调返回后
+// 重新 Peek，不会用旧快照覆盖更新。本选项不是“上传前拦截”：选图 / 上传
+// 副作用已在应用侧发生，它只过滤结果。
+func ImageUploaderBeforeAdd(fn func(item ImageUploadItem) bool) ImageUploaderOption {
+	return func(c *uploaderConfig) { c.beforeAdd = fn }
 }
 
 // ImageUploaderDeleteIcon 自定义移除角标图标（SVG 源码常量；对应 antd-mobile
@@ -113,6 +208,31 @@ func ImageUploaderShowUpload(b bool) ImageUploaderOption {
 // 仍用 TextLightSolid 色与8 DIP尺寸，放在既有14×14角标里。
 func ImageUploaderDeleteIcon(svg string) ImageUploaderOption {
 	return func(c *uploaderConfig) { c.deleteIcon = svg }
+}
+
+// ImageUploaderRenderItem 自定义已选图片格的内容（本地适配上游 renderItem /
+// children 的图片内容；不传时使用默认 Image 缩略图）。
+//
+// fn(index, item) 随网格重建调用：index 为当前 items 切片的 0 基索引，item
+// 为当前条目的值副本；items 信号变化（增删 / 重排 / 状态变化）后会重新调用
+// 并重建。返回的 ui.Element 取代最内层默认 Image，被施加与原缩略图相同的
+// 80×80 宽高并放在 80×80 圆角裁剪格内。cell 的失败红边、
+// 右上删除角标、预览 / 重试 / 上传中遮罩及其焦点、键盘与读屏语义全部保留；
+// 这些交互层在自定义内容之上、优先命中——请把自定义节点当纯展示内容，
+// 不要依赖它自行截获删除 / 预览 / 重试点击。返回零值 ui.Element（或 fn 为
+// nil）回退默认 Image；未传时整图与旧行为逐字节一致。
+func ImageUploaderRenderItem(fn func(index int, item ImageUploadItem) ui.Element) ImageUploaderOption {
+	return func(c *uploaderConfig) { c.renderItem = fn }
+}
+
+// ImageUploaderUploadContent 自定义添加图片格的视觉内容（本地适配上游
+// children；默认是 IconAddOutline 32 DIP 图标）。fn 返回的元素放在添加
+// ButtonBase 内替代默认图标；返回零值 ui.Element 或 fn 为 nil 时回退默认
+// 图标。外层按钮的 Role、朗读名（ImageUploaderAdd）、80×80 命中区、点击
+// 触发 ImageUploadSource 与禁用态（DisableUpload）仍由组件负责；自定义
+// 内容应作为纯展示节点，不要在其中放嵌套交互控件。随网格（items）重建。
+func ImageUploaderUploadContent(fn func() ui.Element) ImageUploaderOption {
+	return func(c *uploaderConfig) { c.uploadContent = fn }
 }
 
 // uploaderCell 图片格边长（组件基准；antd-mobile 约 80px）。
@@ -164,7 +284,9 @@ func ImageUploader(items *ui.Signal[[]ImageUploadItem], opts ...ImageUploaderOpt
 		ui.Dynamic(func() {
 			list := items.Get()
 			slots := len(list)
-			if cfg.showUpload && len(list) < cfg.maxCount {
+			// maxCount <= 0 表示不限（上游 0 = 不限；本地负数同义），始终保留
+			// 添加格；maxCount > 0 时满额后不再渲染添加格。
+			if cfg.showUpload && (cfg.maxCount <= 0 || len(list) < cfg.maxCount) {
 				slots++
 			}
 			for r := 0; r*cfg.columns < slots; r++ {
@@ -175,36 +297,8 @@ func ImageUploader(items *ui.Signal[[]ImageUploadItem], opts ...ImageUploaderOpt
 						if i < len(list) {
 							item := list[i]
 							uploaderCellBox(i, item, cfg, tok)
-						} else if cfg.showUpload && i == len(list) && len(list) < cfg.maxCount {
-							add := ui.ButtonBase().Style(
-								s.Width(uploaderCell), s.Height(uploaderCell),
-								s.Background(tok.Box),
-								s.Radius(tok.RadiusS),
-								s.Align(s.Center),
-								s.Justify(s.Center),
-								s.Shrink(0),
-							)
-							add.Label(locOr(loc().ImageUploaderAdd, DefaultLocale().ImageUploaderAdd))
-							add.Children(func() {
-								Icon(IconAddOutline, IconColor(tok.Weak), IconSizeDIP(32))
-							})
-							add.OnClick(func() {
-								if cfg.source != nil {
-									cfg.source(func(url string) {
-										current := items.Peek()
-										// 选图可能异步返回；点击添加后列表又达到上限时，
-										// 迟到的结果不能再追加越过 maxCount。
-										if cfg.maxCount <= 0 || len(current) >= cfg.maxCount {
-											return
-										}
-										next := append(append([]ImageUploadItem{}, current...), ImageUploadItem{ID: url, URL: url})
-										items.Set(next)
-										if cfg.onChange != nil {
-											cfg.onChange(next)
-										}
-									})
-								}
-							})
+						} else if cfg.showUpload && i == len(list) && (cfg.maxCount <= 0 || len(list) < cfg.maxCount) {
+							uploaderAddCell(items, cfg, tok)
 						}
 					}
 				})
@@ -212,6 +306,71 @@ func ImageUploader(items *ui.Signal[[]ImageUploadItem], opts ...ImageUploaderOpt
 		})
 	})
 	return root
+}
+
+// uploaderAddCell 渲染添加图片格（80×80 ButtonBase）。DisableUpload(true) 时
+// 仍渲染但以 Disabled 置灰：不可聚焦 / 点击 / 调用 Source；UploadContent
+// 只替换图标内容，外层按钮语义不变。点击后 source 的迟到 URL 按到达时刻的
+// 当前 items 快照判定，顺序固定为：DisableUpload → BeforeAdd → maxCount
+// 上限（OnCountExceed）→ 写入 items → OnChange。
+func uploaderAddCell(items *ui.Signal[[]ImageUploadItem], cfg uploaderConfig, tok *MobileToken) ui.Element {
+	add := ui.ButtonBase().Style(
+		s.Width(uploaderCell), s.Height(uploaderCell),
+		s.Background(tok.Box),
+		s.Radius(tok.RadiusS),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+		s.Shrink(0),
+	)
+	add.Label(locOr(loc().ImageUploaderAdd, DefaultLocale().ImageUploaderAdd))
+	if cfg.disableUpload {
+		// MyGo Disabled：移除焦点 / 输入，读屏 Disabled，按主题禁用透明度
+		// 淡化；不再绑定 OnClick。
+		add.Disabled(true)
+	}
+	add.Children(func() {
+		if cfg.uploadContent != nil {
+			if built := cfg.uploadContent(); built.Valid() {
+				return
+			}
+		}
+		Icon(IconAddOutline, IconColor(tok.Weak), IconSizeDIP(32))
+	})
+	if !cfg.disableUpload {
+		add.OnClick(func() {
+			if cfg.source == nil {
+				return
+			}
+			cfg.source(func(url string) {
+				// 选图可能异步返回：按到达时刻的当前集合判定。DisableUpload
+				// 持续禁用时静默丢弃（不回调）；BeforeAdd 在上限检查之前。
+				if cfg.disableUpload {
+					return
+				}
+				candidate := ImageUploadItem{ID: url, URL: url}
+				if cfg.beforeAdd != nil && !cfg.beforeAdd(candidate) {
+					return
+				}
+				current := items.Peek()
+				if cfg.maxCount > 0 {
+					if exceed := len(current) + 1 - cfg.maxCount; exceed > 0 {
+						// 超限：丢弃且不改 items / 不调 OnChange；exceed 为这次
+						// 添加将超出上限的张数（恰满时加一张 = 1）。
+						if cfg.onCountExceed != nil {
+							cfg.onCountExceed(exceed)
+						}
+						return
+					}
+				}
+				next := append(append([]ImageUploadItem{}, current...), candidate)
+				items.Set(next)
+				if cfg.onChange != nil {
+					cfg.onChange(next)
+				}
+			})
+		})
+	}
+	return add
 }
 
 // uploaderCellBox 渲染一个已选图片格（预览/重试交互层 + 移除角标 + 状态遮罩）。
@@ -229,9 +388,21 @@ func uploaderCellBox(index int, item ImageUploadItem, cfg uploaderConfig, tok *M
 		el.Style(s.BorderWidth(1), s.BorderColor(uploaderFailBorder))
 	}
 	el.Children(func() {
-		Image(item.URL, ImageFit(cfg.imageFit)).Style(
-			s.Width(uploaderCell), s.Height(uploaderCell),
-		)
+		// 最内层图片内容：RenderItem 返回有效元素时替换默认缩略图（施加同
+		// 等 80×80 尺寸），零值 / nil 回退默认 Image；下面的交互与遮罩层
+		// 始终保留并绘制在其上。
+		rendered := false
+		if cfg.renderItem != nil {
+			if custom := cfg.renderItem(index, item); custom.Valid() {
+				custom.Style(s.Width(uploaderCell), s.Height(uploaderCell))
+				rendered = true
+			}
+		}
+		if !rendered {
+			Image(item.URL, ImageFit(cfg.imageFit)).Style(
+				s.Width(uploaderCell), s.Height(uploaderCell),
+			)
+		}
 		// 预览/重试层与删除角标是平级 ButtonBase，不嵌套在会吞并子节点语义的
 		// 按钮里（MyGo 将按钮、复选等内部的子节点当作 presentational）。上传中
 		// 遮罩优先：不生成预览/重试入口；其余情况下后声明的重试、删除角标位于
@@ -290,6 +461,12 @@ func uploaderCellBox(index int, item ImageUploadItem, cfg uploaderConfig, tok *M
 				Icon(deleteIcon, IconColor(tok.TextLightSolid), IconSizeDIP(8))
 			})
 			rm.OnClick(func() {
+				// OnDelete 是删除前同步否决：false 直接返回（不改 items、不调
+				// OnRemove / OnChange）；true 或未传则走旧路径，仅通知 OnRemove。
+				// 组件不替应用摘除 items（应用在 OnRemove 中更新信号）。
+				if cfg.onDelete != nil && !cfg.onDelete(item) {
+					return
+				}
 				if cfg.onRemove != nil {
 					cfg.onRemove(item)
 				}
