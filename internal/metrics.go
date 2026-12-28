@@ -21,14 +21,39 @@ const (
 	SizeLarge
 )
 
-// PanelShadow 浮层阴影参数（y 偏移 6 / 模糊 16 / 不透明度 8%）。
+// PanelShadow 单层浮层阴影颜色（y 偏移 6 / 模糊 16 / 不透明度 8%）。
 // 暗色主题返回全透明：MyGo 的阴影按矩形绘制、不跟随圆角，暗色下会在
 // 圆角面板外侧留下方角黑块；antd 暗色的浮层本身也几乎无阴影。
+//
+// 浮层面板与 FloatButton 请使用 PanelShadows（antd boxShadowSecondary 三层）；
+// 本函数保留给尚未迁到三层、仍按各自组件令牌单独处理的单层消费者。
 func PanelShadow(t *ui.Theme) style.Color {
 	if IsDark(t) {
 		return t.Text.Alpha(0)
 	}
 	return t.Text.Alpha(0.08)
+}
+
+// PanelShadows 返回 antd 6.7.2 boxShadowSecondary 的三层阴影：
+//
+//	0 6px 16px 0 rgba(0,0,0,.08), 0 3px 6px -4px rgba(0,0,0,.12), 0 9px 28px 8px rgba(0,0,0,.05)
+//
+// 亮色（含 HighContrast）以 antd colorShadow=#000 乘 alpha 系数得到精确的
+// rgba(0,0,0,.08/.12/.05)。暗色仍按 MyGo 方角阴影取舍返回全透明（调用方保留
+// 1px 边框补偿）；不返回 antd 暗色的白色 0.2 基色三层，避免方角黑块/亮块。
+// 偏移与模糊是 antd 阴影令牌的固定视觉基准，不随密度缩放。
+func PanelShadows(t *ui.Theme) []style.BoxShadow {
+	shadow := func(alpha float32) style.Color {
+		if IsDark(t) {
+			return PanelShadow(t)
+		}
+		return Ink(t).Alpha(alpha)
+	}
+	return []style.BoxShadow{
+		{Y: 6, Blur: 16, Color: shadow(0.08)},
+		{Y: 3, Blur: 6, Spread: -4, Color: shadow(0.12)},
+		{Y: 9, Blur: 28, Spread: 8, Color: shadow(0.05)},
+	}
 }
 
 // Luma 返回颜色的感知亮度（0 黑 ~ 1 白）。R/G/B 为 0-255 的字节，按

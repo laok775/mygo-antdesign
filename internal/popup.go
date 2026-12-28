@@ -22,25 +22,45 @@ func LayoutBg(t *ui.Theme) s.Color {
 	return t.Surface.Mix(t.Text, 0.04) // #fff → #f5f5f5
 }
 
-// PopupPanel 给浮层面板套上 antd 面板外观（容器色 + 1px 描边 + 圆角 +
-// 轻阴影）。ui.PopoverBase 不做默认样式，浮层必须显式套这层。
+// PopupPanel 给浮层面板套上 antd 面板外观（容器色 + 圆角 + 三层二级阴影）。
+// 亮色按 antd Select/Dropdown/Popover 无边框（保留 1px 透明边框占位以维持原有
+// 尺寸/内容位置），只靠 boxShadowSecondary 分层；暗色继续用透明阴影 + 1px
+// 实色描边补偿 MyGo 方角阴影的登记取舍。
+// ui.PopoverBase 不做默认样式，浮层必须显式套这层。
 func PopupPanel(t *ui.Theme, panel ui.Element) ui.Element {
 	// MyGo 的 stylePanel 自带 4px 内边距；这里清零后由各控件的内容容器自己
 	// 给内边距（12px / 4px 等），否则每个浮层都会多出一圈 4px 的「白边」，
 	// 尺寸也比 antd 大一圈。外边距（与锚点的 4px 间距）保留。
-	return panel.Style(
-		s.Padding(0),
-		s.Radius(t.Radius+t.Space(0.5)),
-		s.Background(BgElevated(t)),
-		s.BorderWidth(1),
-		s.BorderColor(t.Border),
-		s.Shadow(s.BoxShadow{X: 0, Y: 6, Blur: 16, Spread: 0, Color: PanelShadow(t)}),
+	attrs := popupPanelChrome(t)
+	attrs = append(attrs,
 		// antd 6 zoom-big：scale(0.8)→1 + opacity 0→1，200ms；入场 EaseOutCirc、
 		// 退场 EaseInOutCirc（style/motion/zoom.js）。Popover / Popconfirm 共用。
 		ui.Animate(&ui.Transition{Animation: MotionZoomIn(), ExitEase: EaseInOutCirc, Pose: true, Opacity: true}),
 		s.Enter(s.Opacity(0), s.Pose(s.Transform{Scale: 0.8})),
 		s.Exit(s.Opacity(0), s.Pose(s.Transform{Scale: 0.8})),
 	)
+	return panel.Style(attrs...)
+}
+
+// popupPanelChrome 是 PopupPanel / PopupPanelSlide 共用的面板底色、圆角、
+// 阴影与边框策略：亮色三层阴影 + 透明占位边框；暗色阴影全透明 + 1px 实色描边。
+func popupPanelChrome(t *ui.Theme) []s.Attr {
+	attrs := []s.Attr{
+		// MyGo 的 stylePanel 自带 4px 内边距；清零后由控件内容容器自给内边距。
+		s.Padding(0),
+		s.Radius(t.Radius + t.Space(0.5)),
+		s.Background(BgElevated(t)),
+		// MyGo 的边框参与布局：保留 1px 宽度才能不改变既有面板尺寸与内容位置。
+		s.BorderWidth(1),
+	}
+	if IsDark(t) {
+		attrs = append(attrs, s.BorderColor(t.Border))
+	} else {
+		// antd 下拉/气泡无边框：透明边框只占位，背景仍铺满整个圆角盒，不画灰线。
+		attrs = append(attrs, s.BorderColor(Transparent()))
+	}
+	shadows := PanelShadows(t)
+	return append(attrs, s.Shadow(shadows[0], shadows[1:]...))
 }
 
 // PopupPanelSlide 同 PopupPanel，但使用 antd Select / Dropdown 的 slide-up /
@@ -53,17 +73,13 @@ func PopupPanel(t *ui.Theme, panel ui.Element) ui.Element {
 // slide-up / slide-down 两种来源。此前额外的 originBottom 参数在 Transition
 // 的 Pose 插值里不生效，且把所有调用都写成 false，容易误称「未感知 placement」。
 func PopupPanelSlide(t *ui.Theme, panel ui.Element) ui.Element {
-	return panel.Style(
-		s.Padding(0),
-		s.Radius(t.Radius+t.Space(0.5)),
-		s.Background(BgElevated(t)),
-		s.BorderWidth(1),
-		s.BorderColor(t.Border),
-		s.Shadow(s.BoxShadow{X: 0, Y: 6, Blur: 16, Spread: 0, Color: PanelShadow(t)}),
+	attrs := popupPanelChrome(t)
+	attrs = append(attrs,
 		ui.Animate(&ui.Transition{Animation: MotionSlideIn(), ExitEase: EaseInQuint, Pose: true, Opacity: true}),
 		s.Enter(s.Opacity(0), s.Pose(s.Transform{ScaleY: 0.8})),
 		s.Exit(s.Opacity(0), s.Pose(s.Transform{ScaleY: 0.8})),
 	)
+	return panel.Style(attrs...)
 }
 
 // Mask 浮层遮罩（antd colorBgMask）：亮暗都用黑色 45%。

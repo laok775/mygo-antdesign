@@ -18,27 +18,32 @@ import (
 // dropShadowPopover 轮廓光的情况下以面板同色1px 外轮廓（不含基线）保证白底可见。
 //
 // 探针向上默认放置（气泡在锚点下）时箭头外轮廓在面板顶上的逐行暗部为：
-// top-6 .. top-3 = #### / ###### / ##....## / ##......##，中心为白色填充。
-// Popover 与 Popconfirm 用同一断言；旧实现四行全白必失败。
+// top-6 .. top-3 = #### / ##..## / ##....## / ##......##，中心为白色填充。
+// R257 起面板使用三层 boxShadowSecondary，箭头外侧不再是纯白（top-6..top-3
+// 的阴影底约 246–249），故以每行行首的阴影像素为基线，明显更暗（>10）的才
+// 算箭头轮廓；top-5 中间 2px 是抗锯齿填充（246），相对阴影底仅暗 2，与描边
+// 分开。Popover 与 Popconfirm 用同一断言；旧实现四行全白必失败。
 func TestUIUXPopoverPanelArrows(t *testing.T) {
 	want := []string{
 		"..........####...........",
-		".........######..........",
+		".........##..##..........",
 		"........##....##.........",
 		".......##......##........",
 	}
 	checkArrow := func(t *testing.T, tt *ui.Tester, anchor ui.Rect, panelTop float32) {
 		t.Helper()
 		cx := int(anchor.X + anchor.W/2)
+		img := tt.Image()
 		for i, wantRow := range want {
 			y := int(panelTop) - 6 + i
+			shadowBg := int(img.RGBAAt(cx-12, y).R) // 行首在箭头之外，是三层阴影与页面底的合成色
 			row := make([]byte, 0, 25)
 			for x := cx - 12; x <= cx+12; x++ {
-				c := tt.Image().RGBAAt(x, y)
-				if c.R >= 250 && c.G >= 250 && c.B >= 250 {
-					row = append(row, '.')
-				} else {
+				c := img.RGBAAt(x, y)
+				if shadowBg-int(c.R) > 10 {
 					row = append(row, '#')
+				} else {
+					row = append(row, '.')
 				}
 			}
 			if string(row) != wantRow {

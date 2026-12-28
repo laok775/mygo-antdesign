@@ -1442,6 +1442,7 @@ func FloatButton(opts ...FloatButtonOption) ui.Element {
 			if cfg.disabled {
 				pal = buttonDisabled(t, string(variant))
 			}
+			shadows := internal.PanelShadows(t)
 			attrs := []style.Attr{
 				style.MinHeight(internal.ControlHeight(t, Large)),
 				style.MinWidth(internal.ControlHeight(t, Large)),
@@ -1457,8 +1458,9 @@ func FloatButton(opts ...FloatButtonOption) ui.Element {
 				// border / box-shadow 200ms easeInOut（button/style/index.js:34）。
 				// 与 Button 相同用 MotionMid + Colors + Shadow。
 				ui.Animate(&ui.Transition{Animation: internal.MotionMid(), Colors: true, Shadow: true}),
-				// 独立悬浮按钮带二级阴影（boxShadowSecondary）；暗色主题阴影几乎不可见。
-				style.Shadow(style.BoxShadow{X: 0, Y: t.Space(1.5), Blur: t.Space(4), Spread: 0, Color: internal.PanelShadow(t)}),
+				// 独立悬浮按钮带 antd boxShadowSecondary 三层阴影；暗色仍走
+				// PanelShadows 的透明取舍（MyGo 方角阴影），保留按钮 1px 描边。
+				style.Shadow(shadows[0], shadows[1:]...),
 			}
 			if cfg.shape == FloatShapeSquare {
 				attrs = append(attrs, style.Radius(internal.ControlRadius(t, Large)))
