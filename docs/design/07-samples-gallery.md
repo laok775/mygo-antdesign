@@ -223,7 +223,7 @@ samples/
     ├── gallery-dark-compact-largefont.png
     ├── manifest.json        # 平台清单（goos/goarch）
     ├── controls/            # 逐示例基线（1560 张 + manifest.json）
-└── mobile/              # 移动端亮/暗基线（18 例 × 2 组合 = 36 张 + manifest.json）
+    └── mobile/              # 移动端亮/暗基线（18 例 × 2 组合 = 36 张 + manifest.json）
 samples/alldemos/
 ├── alldemos.go              # 通用 13 个分组（Common / Web）+ RegisterAll
 ├── alldemos_desktop.go      # 桌面构建：通用 + native
