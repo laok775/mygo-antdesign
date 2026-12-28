@@ -45,6 +45,7 @@ type uploaderConfig struct {
 	imageFit      ImageFitKind
 	deletable     bool
 	showUpload    bool
+	showFailed    bool
 	deleteIcon    string
 	onCountExceed func(exceed int)
 	disableUpload bool
@@ -58,9 +59,10 @@ type uploaderConfig struct {
 // 保留本地历史默认以免默认画面变化）。
 //
 // n <= 0 表示不限：ShowUpload 为 true 时始终显示添加格，source 结果可追加任意
-// 张，OnCountExceed 不会触发；负数与 0 同义。n > 0 时最多保留 n 张：已满后
-// 不再渲染添加格；本次构建发起的选图源迟到的结果按本次构建的 maxCount 判定，
-// 超出时丢弃并按其超出张数调用本次构建的 OnCountExceed。
+// 张，OnCountExceed 不会触发；负数与 0 同义。n > 0 时最多保留 n 个可见条目
+// （ShowFailed(false) 时隐藏的 Failed 项不占名额；ShowFailed(true) 时即全部
+// 条目）：已满后不再渲染添加格；本次构建发起的选图源迟到的结果按本次构建的
+// maxCount 判定，超出时丢弃并按其超出张数调用本次构建的 OnCountExceed。
 //
 // MaxCount 是构建期快照（见 ImageUploader 的构建期快照边界）：重建为更小的
 // 上限不会追溯作废旧构建已发起的在途 source；旧回调仍按旧 maxCount / 旧
@@ -75,11 +77,14 @@ func ImageUploaderMaxCount(n int) ImageUploaderOption {
 //
 // 本次构建发起的 source 回调每次给出一个 URL 时，组件按到达时刻的
 // items.Peek() 快照与本次构建的 maxCount 判定：若 maxCount > 0 且
-// len(current)+1 > maxCount，则丢弃该结果并同步调用一次 fn(exceed)，
-// exceed = len(current)+1-maxCount（至少 1）。列表恰好已满时迟到一张为 1；
-// 若 items 已被外部加到超过上限，则报告这次添加会造成的全部超出张数。同一
-// 构建的多个迟到 source 结果按到达顺序各自判定、各回调一次。回调不修改
-// items，不调用 OnChange / OnRemove / OnDelete。
+// visible+1 > maxCount，则丢弃该结果并同步调用一次 fn(exceed)，
+// exceed = visible+1-maxCount（至少 1）；visible 为当前 items 在本次构建的
+// ShowFailed 配置下的可见条目数（ShowFailed(true) 时为 len(current)；
+// ShowFailed(false) 时为非 Failed 条目数，隐藏的 Failed 不计入）。列表恰好
+// 已满时迟到一张为 1；若可见条目已被外部加到超过上限，则报告这次添加会造成
+// 的全部超出张数。同一构建的多个迟到 source 结果按到达顺序各自判定、各回调
+// 一次。回调不修改 items（隐藏的 Failed 也保留），不调用 OnChange /
+// OnRemove / OnDelete。
 //
 // 以下情况不触发：未超出本次构建的 maxCount；maxCount <= 0（不限）；
 // BeforeAdd 返回 false；本次构建未传或 nil（此时静默丢弃）。DisableUpload(true)
@@ -113,7 +118,8 @@ func ImageUploaderSource(src ImageUploadSource) ImageUploaderOption {
 // ImageUploaderOnDelete 时先同步调用 OnDelete，返回 false 则本次不调用
 // OnRemove；否则调用本回调，应用可在此更新 items（并可自行调用 OnChange）。
 // 顺序固定为 OnDelete → OnRemove；删除角标未渲染（Deletable(false)）、
-// 预览 / 重试 / 上传遮罩命中等其它路径不调用本回调。
+// 预览 / 重试 / 上传遮罩命中等其它路径不调用本回调。ShowFailed(false) 时
+// Failed 项不渲染角标，不会调用本回调。
 func ImageUploaderOnRemove(fn func(item ImageUploadItem)) ImageUploaderOption {
 	return func(c *uploaderConfig) { c.onRemove = fn }
 }
@@ -130,7 +136,8 @@ func ImageUploaderOnRemove(fn func(item ImageUploadItem)) ImageUploaderOption {
 // 应用在 OnRemove 中自行 items.Set（并可自行调用 OnChange）。固定顺序为
 // OnDelete → OnRemove。预览 / 重试 / 上传遮罩等其它命中路径不调用本回调；
 // Deletable(false) 不渲染角标，因而也不会调用；DisableUpload(true) 只禁添加
-// 格，不改变已选图片的删除角标与 OnDelete。
+// 格，不改变已选图片的删除角标与 OnDelete；ShowFailed(false) 时 Failed 项
+// 不渲染角标，因而也不会调用本回调。
 func ImageUploaderOnDelete(fn func(item ImageUploadItem) bool) ImageUploaderOption {
 	return func(c *uploaderConfig) { c.onDelete = fn }
 }
@@ -140,7 +147,9 @@ func ImageUploaderOnDelete(fn func(item ImageUploadItem) bool) ImageUploaderOpti
 // 仅在新选图结果通过 BeforeAdd / maxCount 检查并加入 items 后调用一次；
 // 被 BeforeAdd 拒绝、超出 maxCount（OnCountExceed）或被 OnDelete 否决的
 // 操作都不调用。删除路径保持旧模型不调用（应用在 OnRemove 中更新 items 后
-// 自行通知）。未传或 nil 时无动作。
+// 自行通知）。ShowFailed(false) 只隐藏 Failed 项的格与计数：它们仍保留在
+// items 信号中，新结果通过检查后的 next 仍是完整 current + candidate（含隐藏
+// Failed，不自动清理），本回调收到的也是完整 next。未传或 nil 时无动作。
 //
 // 配置是构建期快照（见 ImageUploader 的构建期快照边界）：重建前旧构建已
 // 发起的在途 source 在追加成功后调用的是旧构建的 OnChange，不是新构建的
@@ -150,18 +159,22 @@ func ImageUploaderOnChange(fn func(items []ImageUploadItem)) ImageUploaderOption
 }
 
 // ImageUploaderOnPreview 点击非上传中的图片格时回调（index 为当前 items 切片的
-// 0 基索引，item 为当前 item 副本）。仅回调，不内置图片查看器：应用可在其中
-// 打开 ImageViewer，不传时图片格保持旧外观/结构，不增加 Tab 停靠点或按钮角色。
-// 回调不触发 OnRemove / OnChange，也不直接修改 items；上传中（Uploading）遮罩
-// 优先，不显示、不触发预览。
+// 0 基原始索引，item 为当前 item 副本）。仅回调，不内置图片查看器：应用可在
+// 其中打开 ImageViewer，不传时图片格保持旧外观/结构，不增加 Tab 停靠点或
+// 按钮角色。回调不触发 OnRemove / OnChange，也不直接修改 items；上传中
+// （Uploading）遮罩优先，不显示、不触发预览。ShowFailed(false) 时 Failed 项
+// 不渲染故不回调；隐藏项前移也不重编号，可见格仍传它在本构建 items 中的原始
+// index（可能非连续，应用用 items[index] 定位）。
 func ImageUploaderOnPreview(fn func(index int, item ImageUploadItem)) ImageUploaderOption {
 	return func(c *uploaderConfig) { c.onPreview = fn }
 }
 
-// ImageUploaderOnRetry 失败格的重试回调（index 为当前 items 切片的 0 基索引，
-// item 为当前 item 副本）。仅 Failed 且非 Uploading 的格显示居中重试按钮；
-// 回调只通知应用发起重传并更新 items，不直接改信号，也不触发 OnPreview /
-// OnRemove / OnChange。未传、非失败或上传中时不显示重试按钮，保持旧外观。
+// ImageUploaderOnRetry 失败格的重试回调（index 为当前 items 切片的 0 基原始
+// 索引，item 为当前 item 副本）。仅 Failed 且非 Uploading 的格显示居中重试
+// 按钮；回调只通知应用发起重传并更新 items，不直接改信号，也不触发 OnPreview
+// / OnRemove / OnChange。未传、非失败或上传中时不显示重试按钮，保持旧外观。
+// ShowFailed(false) 时 Failed 项全部隐藏、没有重试按钮，本回调不会触发；
+// ShowFailed(true) 时可见失败格的 index 仍为 items 原始下标。
 func ImageUploaderOnRetry(fn func(index int, item ImageUploadItem)) ImageUploaderOption {
 	return func(c *uploaderConfig) { c.onRetry = fn }
 }
@@ -184,6 +197,36 @@ func ImageUploaderDeletable(b bool) ImageUploaderOption {
 // 置为不可用。
 func ImageUploaderShowUpload(b bool) ImageUploaderOption {
 	return func(c *uploaderConfig) { c.showUpload = b }
+}
+
+// ImageUploaderShowFailed 是否渲染 Failed 的已选图片项（antd-mobile
+// showFailed，默认 true）。
+//
+// true（默认）保持旧行为：Failed 项照常占格并显示旧红边，提供预览 / 重试 /
+// 删除角标及对应回调。false 时 Failed 项隐藏：
+//   - 不渲染格子、不调用 RenderItem，不创建预览 / 重试 / 删除角标或任何读屏 /
+//     Tab 节点；OnPreview / OnRetry / OnDelete / OnRemove 对它们不会触发；
+//   - 不占网格格位、不计入每行排布与 ShowUpload 的 maxCount 判断，也不计入
+//     source 结果的上限 / OnCountExceed（maxCount > 0 时 exceed = 可见非
+//     Failed 数量 + 1 - maxCount）；
+//   - 仍保留在 items 信号中：组件不自动删除、不自动改 Failed、不因此调用
+//     OnChange / OnCountExceed；后续添加的 OnChange next 仍包含这些 Failed 项
+//     （未传 OnChange 时也不会凭空清理）；重建为 ShowFailed(true) 后可重新显示。
+//
+// 仅 Failed 参与隐藏：Uploading=true 且 Failed=false 的上传中项仍显示旧遮罩；
+// Failed=true 且 Uploading=true 的项在 false 下隐藏（Failed 优先）。Failed 由
+// 应用信号驱动，外部翻转 Failed 后本构建的 Dynamic 会重新排布，无需重建；
+// ShowFailed 本身是构建期快照（见 ImageUploader 的构建期快照边界）：切换
+// true/false 需重建 ImageUploader。重建前旧构建已发起的在途 source 仍按旧
+// 构建的 ShowFailed / maxCount 计数（见 MaxCount / OnCountExceed）。
+//
+// 可见格的 index 回调仍为原始 items 下标：隐藏项前移后，首格也可能传 index>0；
+// 可见与隐藏项混合时应用用 items[index] 即可定位（朗读名 1 基序号同样按原始
+// 下标）。与 ShowUpload(false) 组合时全隐藏则不渲染任何行（根高 0）；
+// DisableUpload / Deletable / BeforeAdd 的旧规则不变。显式 true 与未传逐字节
+// 一致。
+func ImageUploaderShowFailed(b bool) ImageUploaderOption {
+	return func(c *uploaderConfig) { c.showFailed = b }
 }
 
 // ImageUploaderDisableUpload 是否禁用添加图片格（默认 false；对应 antd-mobile
@@ -212,9 +255,9 @@ func ImageUploaderDisableUpload(b bool) ImageUploaderOption {
 // ImageUploadItem{ID: url, URL: url}（Uploading / Failed 为 false）并调用
 // fn(item)。返回 false 则丢弃：不加入 items、不调用 OnChange / OnRemove、
 // 不占 maxCount 名额，也不触发 OnCountExceed；返回 true 后组件重新读取当前
-// items.Peek() 快照，再检查本次构建的 maxCount（超限时丢弃并按超出张数调用
-// 本次构建的 OnCountExceed），通过才追加并调用本次构建的 OnChange。fn 为
-// nil 等价于直接放行（旧行为）。
+// items.Peek() 快照，再检查本次构建的 maxCount（ShowFailed(false) 时按非
+// Failed 可见数量计；超限时丢弃并按超出张数调用本次构建的 OnCountExceed），
+// 通过才追加并调用本次构建的 OnChange。fn 为 nil 等价于直接放行（旧行为）。
 //
 // 固定顺序（本次构建的每个 source 结果）：构造候选 item → BeforeAdd →
 // 上限检查 / OnCountExceed → 写入 items → OnChange。BeforeAdd 在上限检查
@@ -252,7 +295,8 @@ func ImageUploaderDeleteIcon(svg string) ImageUploaderOption {
 // 右上删除角标、预览 / 重试 / 上传中遮罩及其焦点、键盘与读屏语义全部保留；
 // 这些交互层在自定义内容之上、优先命中——请把自定义节点当纯展示内容，
 // 不要依赖它自行截获删除 / 预览 / 重试点击。返回零值 ui.Element（或 fn 为
-// nil）回退默认 Image；未传时整图与旧行为逐字节一致。
+// nil）回退默认 Image；未传时整图与旧行为逐字节一致。ShowFailed(false) 时
+// Failed 项不渲染、不调用 fn；可见项的 index 仍为原始 items 下标（可能非连续）。
 func ImageUploaderRenderItem(fn func(index int, item ImageUploadItem) ui.Element) ImageUploaderOption {
 	return func(c *uploaderConfig) { c.renderItem = fn }
 }
@@ -290,22 +334,27 @@ func uploaderActionLabel(cur, def string, index int) string {
 //	antmobile.ImageUploader(items)
 //
 // 构建期快照边界：ImageUploaderOption（MaxCount、DisableUpload、
-// BeforeAdd、OnChange、OnCountExceed、OnRemove / OnDelete、ShowUpload 等）
-// 只属于本次 ImageUploader 调用构建的配置快照，不跨构建共享动态状态。
+// BeforeAdd、OnChange、OnCountExceed、OnRemove / OnDelete、ShowUpload、
+// ShowFailed 等）只属于本次 ImageUploader 调用构建的配置快照，不跨构建共享
+// 动态状态。
 // 应用切换选项时应重建 ImageUploader（例如在 ui.Dynamic 中按状态切换）；
 // 重建前旧构建的 ImageUploadSource 已发起但尚未返回的 source 回调，仍绑定
-// 旧快照：按旧 BeforeAdd / 旧 MaxCount 判定，写入同一个 items 信号，并调用
+// 旧快照：按旧 BeforeAdd / 旧 ShowFailed / 旧 MaxCount 判定，写入同一个 items 信号，并调用
 // 旧 OnChange / 旧 OnCountExceed。新构建的 DisableUpload(true)、更小
 // MaxCount、新 BeforeAdd / OnChange / OnCountExceed 不会追溯作用于这些在途
 // 结果，也不会被它们调用。特别地，DisableUpload(true) 只在本次构建内禁用
 // 添加格（不绑定点击、不调用 Source），不是“重建后作废迟到结果”的开关；
 // 需要取消在途选图或按当前状态拦截结果时，由应用在 ImageUploadSource /
 // BeforeAdd / OnChange 中自行处理。
+//
+// ShowFailed(false) 只影响渲染与可见计数：Failed 项不渲染、不占格、不计入
+// maxCount / OnCountExceed，但仍保留在 items 信号中；可见格的 index 回调仍为
+// 原始 items 下标（详见 ImageUploaderShowFailed）。
 func ImageUploader(items *ui.Signal[[]ImageUploadItem], opts ...ImageUploaderOption) ui.Element {
 	if items == nil {
 		panic("antmobile.ImageUploader: items signal must not be nil")
 	}
-	cfg := uploaderConfig{maxCount: 9, columns: 3, imageFit: ImageFitCover, deletable: true, showUpload: true}
+	cfg := uploaderConfig{maxCount: 9, columns: 3, imageFit: ImageFitCover, deletable: true, showUpload: true, showFailed: true}
 	for _, o := range opts {
 		if o != nil {
 			o(&cfg)
@@ -328,10 +377,20 @@ func ImageUploader(items *ui.Signal[[]ImageUploadItem], opts ...ImageUploaderOpt
 	root.Children(func() {
 		ui.Dynamic(func() {
 			list := items.Get()
-			slots := len(list)
+			// visible 保存参与渲染与计数的原始 items 下标：默认 ShowFailed(true)
+			// 时即全部下标；ShowFailed(false) 时跳过 Failed 项（Uploading 且非
+			// Failed 仍显示）。Failed 项仍留在 items 信号里。
+			visible := make([]int, 0, len(list))
+			for i := range list {
+				if !cfg.showFailed && list[i].Failed {
+					continue
+				}
+				visible = append(visible, i)
+			}
+			slots := len(visible)
 			// maxCount <= 0 表示不限（上游 0 = 不限；本地负数同义），始终保留
-			// 添加格；maxCount > 0 时满额后不再渲染添加格。
-			if cfg.showUpload && (cfg.maxCount <= 0 || len(list) < cfg.maxCount) {
+			// 添加格；maxCount > 0 时可见条目满额后不再渲染添加格。
+			if cfg.showUpload && (cfg.maxCount <= 0 || len(visible) < cfg.maxCount) {
 				slots++
 			}
 			for r := 0; r*cfg.columns < slots; r++ {
@@ -339,10 +398,12 @@ func ImageUploader(items *ui.Signal[[]ImageUploadItem], opts ...ImageUploaderOpt
 				row.Children(func() {
 					for cc := 0; cc < cfg.columns; cc++ {
 						i := r*cfg.columns + cc
-						if i < len(list) {
-							item := list[i]
-							uploaderCellBox(i, item, cfg, tok)
-						} else if cfg.showUpload && i == len(list) && (cfg.maxCount <= 0 || len(list) < cfg.maxCount) {
+						if i < len(visible) {
+							// 下标为原始 items 下标：隐藏 Failed 后仍不重编号，
+							// 回调与朗读名按 items[index] 定位。
+							idx := visible[i]
+							uploaderCellBox(idx, list[idx], cfg, tok)
+						} else if cfg.showUpload && i == len(visible) && (cfg.maxCount <= 0 || len(visible) < cfg.maxCount) {
 							uploaderAddCell(items, cfg, tok)
 						}
 					}
@@ -351,6 +412,22 @@ func ImageUploader(items *ui.Signal[[]ImageUploadItem], opts ...ImageUploaderOpt
 		})
 	})
 	return root
+}
+
+// uploaderVisibleCount 返回本次构建 ShowFailed 配置下参与网格/上限计数的可见
+// 条目数：ShowFailed(true) 为全部条目；false 时只计非 Failed 条目（Uploading
+// 且非 Failed 仍计）。
+func uploaderVisibleCount(list []ImageUploadItem, showFailed bool) int {
+	if showFailed {
+		return len(list)
+	}
+	n := 0
+	for _, item := range list {
+		if !item.Failed {
+			n++
+		}
+	}
+	return n
 }
 
 // uploaderAddCell 渲染添加图片格（80×80 ButtonBase）。DisableUpload(true) 时
@@ -398,9 +475,11 @@ func uploaderAddCell(items *ui.Signal[[]ImageUploadItem], cfg uploaderConfig, to
 				}
 				current := items.Peek()
 				if cfg.maxCount > 0 {
-					if exceed := len(current) + 1 - cfg.maxCount; exceed > 0 {
+					// 上限按本次构建（旧快照）的 ShowFailed 可见计数判定；
+					// ShowFailed(false) 时隐藏的 Failed 不占名额。
+					if exceed := uploaderVisibleCount(current, cfg.showFailed) + 1 - cfg.maxCount; exceed > 0 {
 						// 超限：丢弃且不改 items / 不调 OnChange；exceed 为这次
-						// 添加将超出上限的张数（恰满时加一张 = 1）。
+						// 添加将超出可见上限的张数（恰满时加一张 = 1）。
 						if cfg.onCountExceed != nil {
 							cfg.onCountExceed(exceed)
 						}
