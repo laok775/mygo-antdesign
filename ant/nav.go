@@ -229,7 +229,9 @@ type dropdownConfig struct {
 	disabled bool
 	trigger  Trigger         // 默认 TriggerHover（antd trigger）
 	button   []ControlOption // 触发按钮外观（默认 default 型 + 下拉箭头）
-	// leaveDelay 悬停模式的关闭延迟（antd mouseLeaveDelay，默认 150ms）。
+	// enterDelay / leaveDelay 悬停模式的进入与离开延迟，对齐 antd 6.7.2
+	// dropdown.js:40-41 的 mouseEnterDelay=0.15s / mouseLeaveDelay=0.1s。
+	enterDelay time.Duration
 	leaveDelay time.Duration
 }
 
@@ -242,8 +244,9 @@ func DropdownTrigger(mode Trigger) DropdownOption {
 	return func(c *dropdownConfig) { c.trigger = mode }
 }
 
-// DropdownDelay 悬停模式的关闭延迟（antd mouseLeaveDelay，默认 150ms）：
-// 指针离开触发器与菜单后延迟多久关闭，用于跨过缝隙时的容错。
+// DropdownDelay 悬停模式的关闭延迟（antd mouseLeaveDelay，默认 100ms）：
+// 指针离开触发器与菜单后延迟多久关闭，用于跨过缝隙时的容错。悬停进入
+// 延迟固定为 antd 默认的 150ms（mouseEnterDelay），不随本选项改变。
 func DropdownDelay(d time.Duration) DropdownOption {
 	return func(c *dropdownConfig) { c.leaveDelay = d }
 }
@@ -279,7 +282,11 @@ type MenuItem struct {
 //	})
 func Dropdown(label string, items []MenuItem, opts ...DropdownOption) ui.Element {
 	c := ui.Current()
-	cfg := &dropdownConfig{trigger: TriggerHover, leaveDelay: 150 * time.Millisecond}
+	cfg := &dropdownConfig{
+		trigger:    TriggerHover,
+		enterDelay: 150 * time.Millisecond,
+		leaveDelay: 100 * time.Millisecond,
+	}
 	for _, o := range opts {
 		if o != nil {
 			o(cfg)
@@ -291,7 +298,13 @@ func Dropdown(label string, items []MenuItem, opts ...DropdownOption) ui.Element
 	// 弹出状态与悬停跟踪全部由信号 / 事件回调驱动（v2 不再每帧轮询 Hovered）。
 	open := ui.NewSignal(false)
 	var anchorHover, panelHover bool
-	var closeTimer func()
+	var enterTimer, closeTimer func()
+	cancelEnter := func() {
+		if enterTimer != nil {
+			enterTimer()
+			enterTimer = nil
+		}
+	}
 	cancelClose := func() {
 		if closeTimer != nil {
 			closeTimer()
@@ -302,19 +315,32 @@ func Dropdown(label string, items []MenuItem, opts ...DropdownOption) ui.Element
 		panelHover = false
 		cancelClose()
 	}
-	// 悬停模式：指针在锚点或面板上即保持打开；两处都离开后延迟 leaveDelay
-	// （antd mouseLeaveDelay，默认 150ms）再关闭，避免跨过锚点与面板之间的
-	// 缝隙时立即消失。
+	// 悬停模式对齐 antd 6.7.2：进入锚点先等待 enterDelay(150ms) 再打开
+	// （rc-trigger hoverToShow 的进入意图延迟）；已在打开态时进入只取消
+	// 待关闭。两处都离开后等待 leaveDelay(默认100ms) 再关闭，跨过锚点与
+	// 面板缝隙仍保持打开；进入延迟期间离开则撤销打开，不闪出“幽灵菜单”。
 	onHoverChange := func() {
 		if cfg.disabled || cfg.trigger == TriggerClick {
 			return
 		}
 		if anchorHover || panelHover {
 			cancelClose()
-			open.Set(true)
+			if open.Peek() || enterTimer != nil {
+				return
+			}
+			enterTimer = c.After(cfg.enterDelay, func() {
+				enterTimer = nil
+				if anchorHover || panelHover {
+					open.Set(true)
+				}
+			})
 			return
 		}
+		cancelEnter()
 		cancelClose()
+		if !open.Peek() {
+			return
+		}
 		closeTimer = c.After(cfg.leaveDelay, func() {
 			closeTimer = nil
 			if !anchorHover && !panelHover {
@@ -326,8 +352,14 @@ func Dropdown(label string, items []MenuItem, opts ...DropdownOption) ui.Element
 	// 避免卸载后残留的 panelHover 让下次悬停无法正常关闭。
 	ui.Watch(open.Get, func(on, _ bool) {
 		if !on {
+			cancelEnter()
 			resetPanelHover()
+			cancelClose()
 		}
+	})
+	ui.OnCleanup(func() {
+		cancelEnter()
+		cancelClose()
 	})
 	var anchor ui.Element
 	host.Children(func() {
