@@ -75,6 +75,14 @@ type uploadConfig struct {
 	// nil 表示本地默认：仅当对应回调非 nil 时显示，保证旧画面零变化。
 	showPreviewIcon  *bool
 	showDownloadIcon *bool
+	// 移除按钮显隐（antd showUploadList.showRemoveIcon）。nil 表示本地默认
+	// true（移除按钮始终显示，与旧画面一致）；显式 false 隐藏移除入口。
+	showRemoveIcon *bool
+	// 自定义操作图标 SVG 源码（antd removeIcon / previewIcon / downloadIcon）；
+	// 空串或解析失败回落内置 Close / Eye / Download。
+	removeIconSVG   string
+	previewIconSVG  string
+	downloadIconSVG string
 }
 
 // UploadPictureCard 图片卡片样式（antd listType="picture-card"）：
@@ -116,9 +124,10 @@ func UploadHint(s string) UploadOption { return func(c *uploadConfig) { c.hint =
 // 需要在显示 / 隐藏之间切换时，请以不同 Option 重建 Upload（v2 只构建一次）。
 //
 // 上游 showUploadList 还支持对象形式（showRemoveIcon / showPreviewIcon /
-// showDownloadIcon 等逐项配置）；本地只支持布尔开关，预览与下载图标显隐仍用
-// 既有的 UploadShowPreviewIcon / UploadShowDownloadIcon，没有对象形式与
-// UploadShowRemoveIcon。最后一次调用本选项生效。
+// showDownloadIcon 等逐项配置）；本地不提供对象形式，逐项布尔显隐用
+// UploadShowRemoveIcon / UploadShowPreviewIcon / UploadShowDownloadIcon，自定义
+// 操作图标用 UploadRemoveIcon / UploadPreviewIcon / UploadDownloadIcon；extra /
+// itemRender 等对象字段仍不支持。最后一次调用本选项生效。
 func UploadShowUploadList(b bool) UploadOption {
 	return func(c *uploadConfig) { c.showUploadList = &b }
 }
@@ -195,6 +204,11 @@ func UploadOnChange(fn func(files []UploadFile)) UploadOption {
 // 与回调行为（一次允许的移除触发一次 UploadOnChange）。最后一次调用本选项
 // 生效。
 //
+// 传 UploadShowRemoveIcon(false) 时上述移除入口均不渲染（列表行与图片卡片
+// 操作行不占位、不可聚焦/点击，只配下载回调的卡片本体与纯移除旧卡片的本体
+// 也不再当作移除按钮），因此不会调用本回调；文件仍保留在 files 信号中，重建
+// 为默认 / 显式 true 后仍可正常移除。
+//
 // 与上游差异：antd onRemove 可无返回值、返回 bool 或 Promise，只有解析为
 // false 才取消（其余移除）；本地是同步 bool 回调，false 取消、true 允许，
 // 不设置 / nil 表示旧的无条件移除（Go 的 bool 回调无法表达「无返回」），不
@@ -254,6 +268,62 @@ func UploadShowDownloadIcon(b bool) UploadOption {
 	return func(c *uploadConfig) { c.showDownloadIcon = &b }
 }
 
+// UploadShowRemoveIcon 显式覆盖移除按钮的显隐（antd showUploadList.showRemoveIcon）。
+// 未调用本选项时采用本地默认：移除按钮始终渲染（即使 UploadOnRemove 为 nil，
+// 点击仍直接移除文件），与旧画面一致。显式 false 时列表行与图片卡片操作行的
+// 移除图标都不渲染、不占位、不可聚焦/点击，也不调用 UploadOnRemove；纯移除的
+// 旧图片卡片不再把卡片本体当作「点击移除」按钮（不渲染移除朗读名与悬停提示，
+// 卡片本体不可聚焦/点击），只配下载回调的卡片本体也不再走旧移除路径。隐藏只
+// 影响移除入口：文件仍保留在 files 信号中，列表计数 / UploadMaxCount / 预览 /
+// 下载不受影响，也不会触发 UploadOnChange。显式 true 恢复默认显示；最后调用
+// 本选项生效，可在 false 之后再次调用 true 恢复。无论布尔值如何，
+// UploadDisabled 与 UploadShowUploadList(false) 的旧规则始终生效（禁用时不
+// 渲染操作按钮，隐藏列表时不渲染文件行/文件格）；列表行 UploadUploading 时
+// 移除图标按旧规则仍可显示（显式 false 时隐藏），图片卡片上传中旧操作行本就
+// 不显示，旧本体移除路径仅在默认 / 显式 true 时保留。
+func UploadShowRemoveIcon(b bool) UploadOption {
+	return func(c *uploadConfig) { c.showRemoveIcon = &b }
+}
+
+// UploadRemoveIcon 自定义移除按钮图标（antd showUploadList.removeIcon，本地只收
+// SVG 源码字符串，同 ImageUploaderDeleteIcon / SliderIcon 的字符串约定；例如
+// 内置图标常量 ant.Close 或 <svg ...> 源码，不是图标名字符串）。默认使用内置
+// Close；空串或解析失败回落 Close。仅替换列表行与图片卡片操作行里移除按钮内
+// 的图标：按钮角色 / 朗读名（含文件名）/ 20×20 命中区 / 悬停背景 / 焦点环 /
+// Enter、Space、点击行为以及 TextMuted→Danger（Error 态）颜色与 300ms 过渡
+// 都保持不变，图标仍按 t.Space(2.5)（10 DIP）绘制。仅当移除按钮实际显示时
+// 生效（见 UploadShowRemoveIcon、UploadDisabled、UploadShowUploadList）；纯移除
+// 旧图片卡片没有独立移除图标，本选项不会为其新增操作行或改变旧卡片本体。
+// 自定义 SVG 建议使用 currentColor 填充/描边（同内置图标约定），这样操作色
+// 才能随 Done / Error 状态过渡。
+func UploadRemoveIcon(svg string) UploadOption {
+	return func(c *uploadConfig) { c.removeIconSVG = svg }
+}
+
+// UploadPreviewIcon 自定义预览按钮图标（antd showUploadList.previewIcon，SVG
+// 源码字符串约定同 UploadRemoveIcon）。默认使用内置 Eye；空串或解析失败回落
+// Eye。仅替换预览按钮内的图标：角色 / 朗读名 / 20×20 命中区 / 悬停背景 / 焦点
+// 环 / Enter、Space、点击行为以及 TextMuted→Danger（Error 态）颜色与 300ms
+// 过渡保持不变，图标仍按 t.Space(2.5)（10 DIP）绘制。仅在预览按钮实际显示时
+// 生效（UploadOnPreview 非 nil、状态为 Done/Error、未禁用、未被
+// UploadShowPreviewIcon(false) 关闭）；上传中 / 禁用 / 隐藏列表等不显示预览的
+// 状态不会因本选项改变画面或行为。
+func UploadPreviewIcon(svg string) UploadOption {
+	return func(c *uploadConfig) { c.previewIconSVG = svg }
+}
+
+// UploadDownloadIcon 自定义下载按钮图标（antd showUploadList.downloadIcon，SVG
+// 源码字符串约定同 UploadRemoveIcon）。默认使用内置 Download；空串或解析失败
+// 回落 Download。仅替换下载按钮内的图标：角色 / 朗读名 / 20×20 命中区 / 悬停
+// 背景 / 焦点环 / Enter、Space、点击行为以及 TextMuted→Danger（Error 态）颜色
+// 与 300ms 过渡保持不变，图标仍按 t.Space(2.5)（10 DIP）绘制。仅在下载按钮实际
+// 显示时生效（UploadOnDownload 非 nil、状态为 UploadDone、未禁用、未被
+// UploadShowDownloadIcon(false) 关闭）；UploadUploading / UploadError / 禁用 /
+// 隐藏列表等不显示下载的状态不会因本选项改变画面或行为。
+func UploadDownloadIcon(svg string) UploadOption {
+	return func(c *uploadConfig) { c.downloadIconSVG = svg }
+}
+
 // Upload 上传控件（antd Upload）。files 为文件列表信号（antd fileList），由
 // 调用方持有：预置初始值直接给信号初值，用户增删文件时控件写回信号。点击
 // 拖放区打开系统文件对话框；接受从系统拖入的文件；每项可移除：
@@ -278,6 +348,13 @@ func UploadShowDownloadIcon(b bool) UploadOption {
 // showPreviewIcon 默认 true，但本地没有 URL / 缩略图，见 UploadOnPreview）。
 // UploadDisabled 时所有操作按钮都不渲染且不触发。
 //
+// 移除入口默认始终显示；UploadShowRemoveIcon(false) 可显式隐藏列表行与图片卡片
+// 操作行的移除图标（不占位、不可聚焦/点击，不触发 UploadOnRemove；文件仍保留），
+// UploadShowRemoveIcon(true) 恢复默认。UploadRemoveIcon / UploadPreviewIcon /
+// UploadDownloadIcon 可用 SVG 源码替换对应按钮图标（空串/非法 SVG 回落内置
+// Close / Eye / Download），按钮位置、尺寸、朗读名、颜色、焦点与点击/键盘行为
+// 不变；图标只在对应按钮实际显示时生效。
+//
 // 添加前校验、删除前确认与列表显隐：UploadBeforeUpload 在加入前同步否决
 // （false 不加入，经 UploadOnReject 报告）；UploadOnRemove 在删除前同步确认
 // （false 取消移除）；UploadShowUploadList(false) 隐藏文件列表 / 图片卡片文件
@@ -297,6 +374,9 @@ func Upload(files *ui.Signal[[]UploadFile], opts ...UploadOption) ui.Element {
 		}
 	}
 	t := ui.Untrack(c.Theme)
+	removeSVG := uploadActionIconSVG(cfg.removeIconSVG, Close)
+	previewSVG := uploadActionIconSVG(cfg.previewIconSVG, Eye)
+	downloadSVG := uploadActionIconSVG(cfg.downloadIconSVG, Download)
 
 	host := ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space(2)))
 
@@ -339,6 +419,13 @@ func Upload(files *ui.Signal[[]UploadFile], opts ...UploadOption) ui.Element {
 						// 操作按钮若嵌在卡片 ButtonBase 内就不进入无障碍树，键盘也
 						// 无法单独聚焦；平级后每个按钮各自可读、可 Tab、可命中。
 						hasNewActions := !cfg.disabled && (cfg.previewIconShown() || cfg.downloadIconShown())
+						// 移除图标显式隐藏且卡片本体没有可做预览时，卡片本体不再
+						// 是「点击移除」按钮（也不为纯移除旧卡片新增操作行）：改为
+						// 纯展示 Box，不进入 Tab/读屏按钮，不响应点击。禁用卡片仍
+						// 保留旧 Disabled ButtonBase，有预览的卡片仍保留 ButtonBase
+						// 供预览与焦点显形；hasNewActions 始终只由 preview/download
+						// 决定，保证 Round 10 的焦点操作行旧行为不变。
+						cellInteractive := cfg.disabled || cfg.previewIconShown() || cfg.removeIconShown()
 						baseAttrs := []s.Attr{
 							s.Width(t.Space(26)),
 							s.Height(t.Space(26)),
@@ -362,19 +449,23 @@ func Upload(files *ui.Signal[[]UploadFile], opts ...UploadOption) ui.Element {
 							)
 						}
 						buildCell := func() ui.Element {
-							cell := ui.ButtonBase().Style(cellAttrs...).Label(func() string {
-								f := store.Get()
-								if cfg.disabled {
-									return f.Name
-								}
-								// 存在可用的预览入口时，卡片本体的主点击是预览而不是移除
-								// （antd 点击缩略图预览）；朗读名用文件名，具体操作由平级
-								// 的眼睛 / 下载 / 移除按钮给出，避免与眼睛按钮重名。
-								if cfg.previewIconShown() && f.Status != UploadUploading {
-									return f.Name
-								}
-								return sprintf(loc().UploadRemoveFormat, f.Name)
-							})
+							var cell ui.Element
+							if cellInteractive {
+								cell = ui.ButtonBase().Style(cellAttrs...)
+								cell.Label(func() string {
+									f := store.Get()
+									// 存在可用的预览入口时，卡片本体的主点击是预览而不是移除
+									// （antd 点击缩略图预览）；朗读名用文件名，具体操作由平级
+									// 的眼睛 / 下载 / 移除按钮给出，避免与眼睛按钮重名。移除
+									// 被显式隐藏时卡片本体也不再用移除朗读名。
+									if cfg.disabled || (cfg.previewIconShown() && f.Status != UploadUploading) || !cfg.removeIconShown() {
+										return f.Name
+									}
+									return sprintf(loc().UploadRemoveFormat, f.Name)
+								})
+							} else {
+								cell = ui.Box().Style(cellAttrs...)
+							}
 							if !hasNewActions {
 								cell.OnHover(func(in bool) { hovered.Set(in) })
 							}
@@ -419,7 +510,9 @@ func Upload(files *ui.Signal[[]UploadFile], opts ...UploadOption) ui.Element {
 										// 旧占位：没有新增操作入口时，Done 状态固定占位
 										// 「点击移除」文字（hover 只改透明度）。有新增操作
 										// 时底部改为平级操作覆盖层，不再渲染该文字。
-										if !hasNewActions && f.Status == UploadDone {
+										// 禁用卡片沿用旧画面：即使显式隐藏移除，旧卡片
+										// 本来就不可交互，保留其隐形的旧占位布局不变。
+										if !hasNewActions && (cfg.disabled || cfg.removeIconShown()) && f.Status == UploadDone {
 											ui.Text(loc().UploadRemove).Style(
 												s.TextColor(s.Palette.Danger),
 												s.FontSize(internal.FontText(t, 0.78)),
@@ -457,7 +550,7 @@ func Upload(files *ui.Signal[[]UploadFile], opts ...UploadOption) ui.Element {
 										case UploadUploading:
 											bs = s.Dashed
 										}
-										if !cfg.disabled && f.Status != UploadError && hovered.Get() {
+										if !cfg.disabled && (hasNewActions || cfg.removeIconShown()) && f.Status != UploadError && hovered.Get() {
 											bc = s.Palette.Accent
 										}
 										return s.Of(s.BorderColor(bc), s.BorderStyle(bs))
@@ -465,7 +558,7 @@ func Upload(files *ui.Signal[[]UploadFile], opts ...UploadOption) ui.Element {
 									ui.Animate(&ui.Transition{Animation: uploadHoverColorMotion, Colors: true}),
 								).PassThrough(true)
 							})
-							if !cfg.disabled {
+							if cellInteractive && !cfg.disabled {
 								cell.OnClick(func() {
 									f := store.Peek()
 									// 配置了可用的预览入口时，卡片本体主点击走预览（antd
@@ -474,10 +567,14 @@ func Upload(files *ui.Signal[[]UploadFile], opts ...UploadOption) ui.Element {
 										cfg.onPreview(f)
 										return
 									}
-									removeUploadFileChecked(cfg, files, f)
+									if cfg.removeIconShown() {
+										removeUploadFileChecked(cfg, files, f)
+									}
 								})
 							}
-							cell.Disabled(cfg.disabled)
+							if cellInteractive {
+								cell.Disabled(cfg.disabled)
+							}
 							return cell
 						}
 						if !hasNewActions {
@@ -524,7 +621,7 @@ func Upload(files *ui.Signal[[]UploadFile], opts ...UploadOption) ui.Element {
 								)
 								actions.Children(func() {
 									if showPreview {
-										uploadIconAction(t, Eye, uploadPreviewLabel(f.Name),
+										uploadIconAction(t, previewSVG, uploadPreviewLabel(f.Name),
 											func() s.Color { return actionColor.Get() },
 											actionOpacity,
 											internal.FillSecondary(t),
@@ -532,21 +629,23 @@ func Upload(files *ui.Signal[[]UploadFile], opts ...UploadOption) ui.Element {
 											func() { cfg.onPreview(store.Peek()) })
 									}
 									if showDownload {
-										uploadIconAction(t, Download, uploadDownloadLabel(f.Name),
+										uploadIconAction(t, downloadSVG, uploadDownloadLabel(f.Name),
 											func() s.Color { return actionColor.Get() },
 											actionOpacity,
 											internal.FillSecondary(t),
 											func(in bool) { downloadFocused.Set(in) },
 											func() { cfg.onDownload(store.Peek()) })
 									}
-									uploadIconAction(t, Close, sprintf(loc().UploadRemoveFormat, f.Name),
-										func() s.Color { return actionColor.Get() },
-										actionOpacity,
-										t.Danger.Mix(t.Surface, 0.86),
-										func(in bool) { removeFocused.Set(in) },
-										func() {
-											removeUploadFileChecked(cfg, files, store.Peek())
-										})
+									if cfg.removeIconShown() {
+										uploadIconAction(t, removeSVG, sprintf(loc().UploadRemoveFormat, f.Name),
+											func() s.Color { return actionColor.Get() },
+											actionOpacity,
+											t.Danger.Mix(t.Surface, 0.86),
+											func(in bool) { removeFocused.Set(in) },
+											func() {
+												removeUploadFileChecked(cfg, files, store.Peek())
+											})
+									}
 								})
 							})
 						})
@@ -786,30 +885,33 @@ func Upload(files *ui.Signal[[]UploadFile], opts ...UploadOption) ui.Element {
 						if !cfg.disabled {
 							showPreview := cfg.previewIconShown() && f.Status != UploadUploading
 							showDownload := cfg.downloadIconShown() && f.Status == UploadDone
+							showRemove := cfg.removeIconShown()
 							if !showPreview && !showDownload {
 								// 旧默认：没有新增操作入口时，保持原样的单个移除按钮
 								// （节点、尺寸、hover 色、聚焦显形都不变）。
-								x := ui.ButtonBase().Style(
-									s.Width(t.Space(5)),
-									s.Height(t.Space(5)),
-									s.Radius(t.Radius*0.67),
-									s.Align(s.Center),
-									s.Justify(s.Center),
-									s.Opacity(func() float32 {
-										if isErr || hovered.Get() || focused.Get() {
-											return 1
-										}
-										return 0
-									}),
-									s.Hover(s.Background(t.Danger.Mix(t.Surface, 0.86))),
-								).Label(sprintf(loc().UploadRemoveFormat, f.Name))
-								x.OnFocus(func(in bool) { focused.Set(in) })
-								x.Children(func() {
-									Icon(Close, IconSizeDIP(t.Space(2.5))).Style(s.TextColor(func() s.Color { return actionColor.Get() }))
-								})
-								x.OnClick(func() {
-									removeUploadFileChecked(cfg, files, store.Peek())
-								})
+								if showRemove {
+									x := ui.ButtonBase().Style(
+										s.Width(t.Space(5)),
+										s.Height(t.Space(5)),
+										s.Radius(t.Radius*0.67),
+										s.Align(s.Center),
+										s.Justify(s.Center),
+										s.Opacity(func() float32 {
+											if isErr || hovered.Get() || focused.Get() {
+												return 1
+											}
+											return 0
+										}),
+										s.Hover(s.Background(t.Danger.Mix(t.Surface, 0.86))),
+									).Label(sprintf(loc().UploadRemoveFormat, f.Name))
+									x.OnFocus(func(in bool) { focused.Set(in) })
+									x.Children(func() {
+										Icon(removeSVG, IconSizeDIP(t.Space(2.5))).Style(s.TextColor(func() s.Color { return actionColor.Get() }))
+									})
+									x.OnClick(func() {
+										removeUploadFileChecked(cfg, files, store.Peek())
+									})
+								}
 							} else {
 								// 新增操作区：预览眼睛 → 下载 → 移除（antd 操作顺序），
 								// 图标按钮 20×20，与旧移除按钮同尺寸；平时透明、悬停
@@ -827,7 +929,7 @@ func Upload(files *ui.Signal[[]UploadFile], opts ...UploadOption) ui.Element {
 								)
 								actions.Children(func() {
 									if showPreview {
-										uploadIconAction(t, Eye, uploadPreviewLabel(f.Name),
+										uploadIconAction(t, previewSVG, uploadPreviewLabel(f.Name),
 											func() s.Color { return actionColor.Get() },
 											actionOpacity,
 											internal.FillSecondary(t),
@@ -835,21 +937,23 @@ func Upload(files *ui.Signal[[]UploadFile], opts ...UploadOption) ui.Element {
 											func() { cfg.onPreview(store.Peek()) })
 									}
 									if showDownload {
-										uploadIconAction(t, Download, uploadDownloadLabel(f.Name),
+										uploadIconAction(t, downloadSVG, uploadDownloadLabel(f.Name),
 											func() s.Color { return actionColor.Get() },
 											actionOpacity,
 											internal.FillSecondary(t),
 											func(in bool) { downloadFocused.Set(in) },
 											func() { cfg.onDownload(store.Peek()) })
 									}
-									uploadIconAction(t, Close, sprintf(loc().UploadRemoveFormat, f.Name),
-										func() s.Color { return actionColor.Get() },
-										actionOpacity,
-										t.Danger.Mix(t.Surface, 0.86),
-										func(in bool) { focused.Set(in) },
-										func() {
-											removeUploadFileChecked(cfg, files, store.Peek())
-										})
+									if showRemove {
+										uploadIconAction(t, removeSVG, sprintf(loc().UploadRemoveFormat, f.Name),
+											func() s.Color { return actionColor.Get() },
+											actionOpacity,
+											t.Danger.Mix(t.Surface, 0.86),
+											func(in bool) { focused.Set(in) },
+											func() {
+												removeUploadFileChecked(cfg, files, store.Peek())
+											})
+									}
 								})
 							}
 						}
@@ -897,6 +1001,15 @@ func (cfg *uploadConfig) downloadIconShown() bool {
 	return true
 }
 
+// removeIconShown 返回是否应渲染移除入口：本地默认 true（无论 UploadOnRemove
+// 是否为 nil，旧移除按钮始终显示），显式 UploadShowRemoveIcon 可覆盖。
+func (cfg *uploadConfig) removeIconShown() bool {
+	if cfg.showRemoveIcon != nil {
+		return *cfg.showRemoveIcon
+	}
+	return true
+}
+
 // showUploadListShown 返回是否渲染文件列表 / 图片卡片文件格：未调用
 // UploadShowUploadList 时默认 true（与旧画面一致），显式 false 隐藏。
 func (cfg *uploadConfig) showUploadListShown() bool {
@@ -920,6 +1033,18 @@ func uploadDownloadLabel(name string) string {
 		format = DefaultLocale().UploadDownloadFormat
 	}
 	return sprintf(format, name)
+}
+
+// uploadActionIconSVG 解析自定义操作图标（removeIcon / previewIcon /
+// downloadIcon）：空串或解析失败回落内置默认 SVG 源码常量，保证与默认图标
+// 使用相同的尺寸、颜色与按钮外壳。
+func uploadActionIconSVG(custom, fallback string) string {
+	if custom != "" {
+		if _, ok := parseSVG(custom); ok {
+			return custom
+		}
+	}
+	return fallback
 }
 
 // uploadIconAction 构造列表行 / 图片卡片里的图标操作按钮（预览、下载、
