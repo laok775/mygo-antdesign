@@ -576,7 +576,8 @@ func stepsTitle(t *ui.Theme, it StepItem, m *stepMotion) {
 		s.FontWeight(600),
 		s.LineHeight(1.4),
 		s.TextColor(func() s.Color { return m.title.Get() }),
-		s.NoShrink(true),
+		s.MinWidth(0),
+		s.BreakAll(true), // antd steps/style/index.js title: wordBreak break-word
 	}
 	ui.Text(it.Title).Style(attrs...)
 }
@@ -719,50 +720,65 @@ func stepsHorizontal(t *ui.Theme, current int, currentSig *ui.Signal[int], items
 				})
 				continue
 			}
-			// 图标在左、标题在右：antd 非末项 flex: 1 1 auto、末项 flex: 0 1 auto
-			// （按内容宽），项间 16px。之前所有项都 Width(Fill) 等分，900px 窄窗口
-			// 下末项也占 1/3，把前两项挤出折行（「进行中」「剩余 00:00:08」断成两行）。
-			itemAttrs := []s.Attr{s.Gap(t.Space(0.5))}
+			// 图标在左、标题在右：antd 6.7.2 horizontal.js 非末项 flex: 1 1 auto
+			// （Grow + Basis(Auto)，按内容宽起步）、末项 flex: 0 1 auto；项间 16px。
+			// label-placement.js section flex:1; minWidth:0；header nowrap、
+			// align-items:center、minHeight 图标高；标题/副标题 wordBreak: break-word。
+			itemAttrs := []s.Attr{s.Gap(t.Space(2)), s.Align(s.Start)}
 			if !last {
-				itemAttrs = append(itemAttrs, s.Grow(1))
+				itemAttrs = append(itemAttrs, s.Grow(1), s.Basis(s.Auto))
 			}
 			if i > 0 {
 				itemAttrs = append(itemAttrs, s.MarginStart(t.Space(4)))
 			}
-			item := ui.Column().Style(itemAttrs...)
+			item := ui.Row().Style(itemAttrs...)
 			var trigger func(StepStatus)
 			item.Children(func() {
-				// 末项没有 rail，head 保持内容宽（Width(Fill) 会让末项把整行剩余
-				// 宽度吃掉，前两项就只剩最小内容宽，标题/副标题在 900px 窗口下
-				// 卡到折行）；非末项的 head 撑满自己的弹性列，rail 的 Grow(1) 才
-				// 有剩余宽度可占。
-				headAttrs := []s.Attr{s.Align(s.Center), s.Gap(t.Space(2))}
-				if !last {
-					headAttrs = append(headAttrs, s.Width(s.Fill))
-				}
-				head := ui.Row().Style(headAttrs...)
-				head.Children(func() {
-					_, trigger = stepsIcon(t, it, st, cfg, i, stepWave, m)
-					stepsTitle(t, it, m)
-					if it.SubTitle != "" {
-						ui.Text(it.SubTitle).Style(s.FontSize(t.FontSize), s.LineHeight(bodyLineHeight), s.TextColor(internal.TextTertiary(t)), s.NoShrink(true)) // antd 副标题：colorTextDescription；窄窗口由 rail 让出宽度，标题/副标题不折行
-					}
-					if !last {
-						// head 的 Gap 已给 rail 前留 8px；rail 再留 8px（antd 的
-						// marginInlineStart 16 是相对标题/副标题末尾的总间距）。
-						// 若这里再写 MarginStart(16)，与 Gap 相加为 24，比 antd 多 8px，
-						// 窄窗口下正好把「进行中」/「剩余 00:00:08」挤到折行。
-						stepsRail(t, cfg, false, m.rail).Style(s.MarginStart(t.Space(2)))
+				_, trigger = stepsIcon(t, it, st, cfg, i, stepWave, m)
+				// section：图标右侧的弹性文字列（antd flex:1; minWidth:0）；标题/副标题
+				// 放 header，详情在下方。宽度不足时 section 可收缩，文字在 textRow 内折行，
+				// 不会压到 rail 或下一步图标。
+				section := ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.Space(0.5)))
+				section.Children(func() {
+					header := ui.Row().Style(s.Align(s.Center), s.MinHeight(iconSize), s.Gap(t.Space(2)))
+					header.Children(func() {
+						// 标题与副标题同行（antd header 里 title + subtitle）：宽够时保持
+						// 900px 既有单行；宽不够时 subtitle 折到下一行，仍可用整行宽度。
+						textRow := ui.Row().Style(s.Align(s.Center), s.GapX(t.Space(2)), s.Wrap(true), s.MinWidth(0))
+						textRow.Children(func() {
+							stepsTitle(t, it, m)
+							if it.SubTitle != "" {
+								ui.Text(it.SubTitle).Style(
+									s.FontSize(t.FontSize),
+									s.LineHeight(bodyLineHeight),
+									s.TextColor(internal.TextTertiary(t)), // antd 副标题：colorTextDescription
+									s.MinWidth(0),
+									s.BreakAll(true),
+								)
+							}
+						})
+						if !last {
+							// head 的 Gap 8 + rail MarginStart 8 = 标题/副标题末尾到 rail
+							// 的 16px（antd rail marginInlineStart）。rail 顶部固定在图标
+							// 中线（antd horizontal-rail-margin），header 被折行撑高时也
+							// 不会随行居中下移，保持与图标中线/下一步图标对齐。
+							railTop := iconSize/2 - internal.LineWidth/2
+							stepsRail(t, cfg, false, m.rail).Style(
+								s.AlignSelf(s.Start),
+								s.MarginStart(t.Space(2)),
+								s.MarginTop(railTop),
+							)
+						}
+					})
+					if it.Content != "" {
+						ui.Text(it.Content).Style(
+							s.FontSize(t.FontSize),
+							s.LineHeight(bodyLineHeight),
+							s.TextColor(func() s.Color { return m.content.Get() }),
+							s.BreakAll(true),
+						)
 					}
 				})
-				if it.Content != "" {
-					ui.Text(it.Content).Style(
-						s.FontSize(t.FontSize),
-						s.LineHeight(bodyLineHeight),
-						s.PaddingStart(iconSize+t.Space(2)),
-						s.TextColor(func() s.Color { return m.content.Get() }),
-					)
-				}
 			})
 			stepsClickable(item, items, it, cfg, currentSig, i, trigger, m)
 		}
