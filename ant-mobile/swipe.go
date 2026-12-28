@@ -133,6 +133,8 @@ type swiperConfig struct {
 	autoplayInterval time.Duration
 	loop             bool
 	indicator        bool
+	indicatorColor   s.Color
+	indicatorWhite   bool
 	heightDIP        float32
 	onChange         func(index int)
 }
@@ -152,6 +154,22 @@ func SwiperLoop(b bool) SwiperOption { return func(c *swiperConfig) { c.loop = b
 
 // SwiperIndicator 显示底部页码指示器（默认开）。
 func SwiperIndicator(b bool) SwiperOption { return func(c *swiperConfig) { c.indicator = b } }
+
+// SwiperIndicatorColor 指示器圆点自定义色（对应 antd-mobile Swiper
+// indicatorProps.color 的自定义色；默认主题主色）。零色回落默认；非零色覆盖
+// SwiperIndicatorWhite(true) 的白色预设，并同时作用激活点与同色 α0.5 的非激活点。
+// 不改指示器位置/尺寸/页码、滑动、自动播放或 OnChange。
+func SwiperIndicatorColor(c s.Color) SwiperOption {
+	return func(cfg *swiperConfig) { cfg.indicatorColor = c }
+}
+
+// SwiperIndicatorWhite 指示器白色圆点（对应 antd-mobile Swiper
+// indicatorProps.color='white'，默认 false）。true 时激活点为 TextLightSolid、
+// 非激活点为同色 α0.5；SwiperIndicatorColor 非零时自定义色优先。仅在
+// SwiperIndicator(true) 且页数大于 1 时可见；不改其它行为。
+func SwiperIndicatorWhite(b bool) SwiperOption {
+	return func(cfg *swiperConfig) { cfg.indicatorWhite = b }
+}
 
 // SwiperHeightDIP 轮播高度（裸 DIP；默认 160）。
 func SwiperHeightDIP(dip float32) SwiperOption { return func(c *swiperConfig) { c.heightDIP = dip } }
@@ -206,7 +224,7 @@ func Swiper(page *ui.Signal[int], count int, build func(i int), opts ...SwiperOp
 				s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(sp*2),
 				s.Justify(s.Center),
 			).Children(func() {
-				PageIndicator(page, count)
+				PageIndicator(page, count, PageIndicatorColor(cfg.indicatorColor), PageIndicatorWhite(cfg.indicatorWhite))
 			})
 		}
 	})

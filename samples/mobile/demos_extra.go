@@ -656,7 +656,7 @@ func SwiperDemo() {
 			})
 		}, antmobile.SwiperAutoplay(true), antmobile.SwiperAutoplayInterval(3*time.Second),
 			antmobile.SwiperLoop(true),
-			antmobile.SwiperHeightDIP(160), antmobile.SwiperIndicator(true))
+			antmobile.SwiperHeightDIP(160), antmobile.SwiperIndicator(true), antmobile.SwiperIndicatorColor(s.Color{}), antmobile.SwiperIndicatorWhite(false))
 		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 			antmobile.Button("上一页", antmobile.ButtonSize(antmobile.SizeSmall), antmobile.ButtonFill(antmobile.FillOutline),
 				antmobile.ButtonOnClick(func() {

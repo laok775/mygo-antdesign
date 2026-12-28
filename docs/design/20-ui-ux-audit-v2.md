@@ -6029,7 +6029,7 @@
 
 - `ant-mobile/swipe.go:18-24` pageIndicatorConfig 增 `white`/`vertical` bool；`:31-37` 新增 `PageIndicatorWhite(b bool) PageIndicatorOption`；`:39-45` 新增 `PageIndicatorVertical(b bool) PageIndicatorOption`。`:71-82` 颜色分支：无自定义色且 white true 时 activeColor=tok.TextLightSolid、inactiveColor=activeColor.Alpha(0.5)；否则保持旧 primary/tok.Primary + tok.Light；有 cfg.color 时仍自定义色分支且 Alpha(.5)（自定义色优先于 white）。
 - `swipe.go:85-94` 保持 Row 及其 Gap3/Align(Center)/AlignSelf(Start)/Shrink(0)，仅 cfg.vertical 追加 `s.Direction(s.Vertical)`；RoleStatus.Label 与动态页码字符串不变。`:105-122` 激活点 Dynamic 中按 cfg.vertical 选择 width/height（横=currentDIP×totalDIP，竖=totalDIP×currentDIP），非激活仍 totalDIP 见方；Radius1、颜色、gap3 不变。PageIndicatorDIP 仍控制 total/current，仅尺寸轴随方向。
-- 示例 `samples/mobile/demos_extra.go:614` 在默认 PageIndicator 示例原行尾追加 PageIndicatorVertical(false)+PageIndicatorWhite(false)（默认等价、无新增行/视觉变化，覆盖导出）。未改 Swiper 的 indicator 传入（仍无选项默认横/primary）、A11y Label、DIP/Color 旧语义或任何其它控件。
+- 示例 `samples/mobile/demos_extra.go:614` 在默认 PageIndicator 示例原行尾追加 PageIndicatorVertical(false)+PageIndicatorWhite(false)（默认等价、无新增行/视觉变化，覆盖导出）。未改 Swiper 的 indicator 传入（仍无选项默认横/primary）、A11y Label、DIP/Color 旧语义或任何其它控件。（注：Round241 §249 已新增 SwiperIndicatorColor/SwiperIndicatorWhite；此处“未改 Swiper 的 indicator 传入”仅指 Round238 当轮。）
 
 ### 246.3 实测与验证
 
@@ -6092,3 +6092,29 @@
 
 - 只新增两个 Option 无事件对象、无 onAction 全局回调/ref.show/ref.close API；SwipeActionOnActionsReveal 只有 bool 方向、无 side 字符串类型，且只在拖拽松手的最终吸附 target!=0 时调用（不含上游 ref.show/open/focus 触发的 reveal；同侧再次吸附仍回调，取消/未越阈值/点内容/点行外均不回调）。SwipeActionCloseOnAction 默认 true 保持原动作点击“先 close 再 OnTap”顺序；false 时动作点击只 OnTap 不 close、不 OnClose、保持展开，后续点内容/行外仍关闭；不改 `a.OnTap` 字段类型、无 onAction 统一回调、action 颜色/图标/禁用等。`a.OnTap==nil && onClose!=nil && closeOnAction=false` 时动作按钮无 handler（按无行为处理，未单测可访问/焦点差异）。动作按钮在 false 下再次点击是否可点的结果已在测试通过两次成功覆盖。
 - 未测 Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、仅左/仅右/无 actions、空 actions、双动作超宽/多行内容、OnTap nil 与 OnClose/CloseOnAction 组合、非常小/大宽高/滚动嵌套、慢拖/速度抛掷/多指/触摸与鼠标混用、水平 scroll capture 冲突、PopOver/Dialog 内、真实窗口/焦点读屏、ReduceMotion/DPI 缩放、连续打开关闭/动画中间帧、重建多实例；测试仅 Light390×120、60高 Row/双动作、固定三段手势取消/左右滑、一次行外点击与默认关闭。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 249. Round 241：ant-mobile Swiper 补齐 indicatorProps.color（新 Option SwiperIndicatorColor(s.Color)/SwiperIndicatorWhite(bool)，默认主题主色/不白；透传内部 PageIndicator，非零 Color 优先于 White；不改指示器几何、翻页、自动播放或 OnChange）（2026-12-28，goal round 241）
+
+### 249.1 对照、真实发现
+
+- antd-mobile 5.43.0 `swiper/swiper.d.ts` 的 `SwiperProps` 有 `indicatorProps?: Pick<PageIndicatorProps,'color'|'style'|'className'>`；`swiper/swiper.js:329-340` 在 `indicator !== false` 时渲染 `PageIndicator`，先展开 `props.indicatorProps` 再覆盖 `total/current/direction`，所以 `indicatorProps.color` 真实作用于圆点；`page-indicator/page-indicator.d.ts:6-7` 的 `color?: 'primary'|'white'`。本地 Round238 已给独立 `PageIndicator` 增加 `PageIndicatorColor(s.Color)`/`PageIndicatorWhite(bool)`，但 `Swiper` 仍调用 `PageIndicator(page, count)` 默认主色且无颜色入口；旧 §246 边界已声明“未改 Swiper 的 indicator 传入（仍无选项默认横/primary）”。本轮按本地 PageIndicator 的两入口补齐 Swiper 转发，不改 PageIndicator 自身。
+
+### 249.2 实现
+
+- `ant-mobile/swipe.go:131-138` swiperConfig 增 `indicatorColor s.Color`（:136）与 `indicatorWhite bool`（:137），默认零值仍沿用 PageIndicator 的 Primary。
+- `:158-164` 新 `SwiperIndicatorColor(c s.Color) SwiperOption`（对应上游 indicatorProps.color 的自定义色；零色回落默认；非零色覆盖 `SwiperIndicatorWhite(true)` 的白色预设，并同时作用激活点/同色 α0.5 非激活点）；`:166-172` 新 `SwiperIndicatorWhite(b bool) SwiperOption`（对应白色预设；true 时激活点 TextLightSolid、非激活点同色 α0.5）。两者仅写入 config，不改其它字段。
+- `:227` Swiper 内部第 1 页页数>1 的指示器调用改为 `PageIndicator(page, count, PageIndicatorColor(cfg.indicatorColor), PageIndicatorWhite(cfg.indicatorWhite))`；颜色/白色仍走现有 PageIndicator 分支，`PageIndicatorColor` 非零优先于 White（无论选项传入顺序）。SwiperIndicator(false) 或 count<=1 时不渲染指示器，颜色选项不可见；不改 PageIndicator 的 DIP/方向/Label/RoleStatus、不新增 Swiper 的 direction/allowTouchMove 等其它上游 props。
+- 示例 `samples/mobile/demos_extra.go:659` 原行尾追加 `SwiperIndicatorColor(s.Color{})`、`SwiperIndicatorWhite(false)`（默认等价、覆盖导出，无新增行/画面变化）。
+
+### 249.3 实测与验证
+
+- 新正式测试 `ant-mobile/uiux_swiper_indicator_color_test.go:13 TestUIUXMobileSwiperIndicatorColorOptions`：Light 390×120、SwiperHeightDIP(120)+SwiperLoop(true)、3 页各以 #204060 铺满。默认与显式 `SwiperIndicatorColor(s.Color{})+SwiperIndicatorWhite(false)` 整图像素逐字节相等，RoleStatus 名为「第 1 / 3 页」、Bounds 25×3；默认激活点非白非红。
+- White(true)：仍 25×3；首激活点纯白 (255,255,255,255)，首非激活点比深底亮、非纯白；将 white 自身 page 设为 1，Frame 后 RoleStatus 变「第 2 / 3 页」，第二圆点中心 x+17 纯白、原第一圆点位置不再纯白。
+- 自定义红 (`s.Hex("#ff0000")`)：仍 25×3；激活点 (255,0,0)，非激活点红分量大于绿/蓝；`SwiperIndicatorWhite(true)+SwiperIndicatorColor(red)` 激活点为红，证非零 Color 优先 White。测试只覆盖以上颜色组合。
+- 新测单独 PASS `0.08s`（包 `1.871s`）；组合回归（新测+Swiper/PageIndicator/A11y）中 `0.02s`、包 `0.779s`；samples/mobile `2.548s`、完整 ant-mobile `37.624s` 全过；gofmt、`git diff --check`、vet、internal check、golangci-lint 0 issues；apidiff 完整日志 111 行仅 Compatible changes（本轮新增 `SwiperIndicatorColor`、`SwiperIndicatorWhite`，另含前轮未入基线项）、无 Incompatible；docsite `9.570s` PASS；golden1556/16不变、无 r241 探针。
+- 第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant23.164s、ant-mobile39.520s、samples47.615s、samples/mobile3.693s、docs/tutorial56.810s、habit-mobile16.914s、gallery12.069s、gallery-mobile4.713s、tools/docsite21.583s，其它包均ok）；第二次最终全仓全绿（ant24.707s、ant-mobile42.442s、samples48.375s、samples/mobile5.680s、docs/tutorial59.520s、habit-mobile17.438s、gallery10.016s、gallery-mobile3.322s、tools/docsite24.291s，其它包均ok）。
+
+### 249.4 边界
+
+- 只新增两 Option 无事件对象、无 `direction` 字符串/`indicatorProps` 结构体；`SwiperIndicatorColor` 接受任意 `s.Color` 是本地 PageIndicatorColor 映射（上游 color 类型仅 'primary'|'white'）；`SwiperIndicatorWhite` 选白色预设。未支持 `indicator=false|function(total,current)` 自定义渲染（本地仍是 bool SwiperIndicator）、`indicatorProps.style/className`、`--dot-color`/`--active-dot-color` 等 CSS 变量、圆点 DIP/方向；未新增 Swiper direction=vertical、allowTouchMove、autoplay='reverse'、slideSize/trackOffset/stuckAtBoundary/rubberband/total/render props/ref；不改 PageIndicator 自身、翻页手势、自动播放、Loop、OnChange、页码信号、无障碍名或指示器位置。
+- 颜色选项仅在 SwiperIndicator(true) 且 count>1 时渲染；SwiperIndicatorColor 非零时覆盖 White（由现有 PageIndicator 判定，不依赖 Option 顺序）；White 在浅色页面上与上游一样可能不可见，未改 Swiper/Page 背景。未测 Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、count 0/1/2/大量、动态页数/签名/重建实例、Loop 边界/非循环、自动播放中的颜色过渡/动画中间帧、indicator=false 与色选项组合、PageIndicatorColor+White 其它顺序、颜色 alpha/透明/自定义主题 token、真实指针触摸/键盘读屏/窗口、Popover/Dialog/Form/Overlay、ReduceMotion/缩放；测试仅 Light390×120、3页深底、固定页0/1、默认/White/红/白+红。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
