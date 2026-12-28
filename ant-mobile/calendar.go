@@ -1024,6 +1024,23 @@ func calendarPickerSheet(open *ui.Signal[bool], start, end *ui.Signal[time.Time]
 	if end != nil {
 		draftEnd = ui.NewSignal(dateOnlyOf(end.Peek()))
 	}
+	// Popup 默认关闭后保活内容（不再每次重开重建），草稿信号必须随每次真正
+	// 重新打开重置为外部当前值：取消/关闭不改外部值，重开仍从外部值开始；
+	// 首拍 apply 是构建期的初始值，跳过（初始 open=true 已取外部值）。
+	firstOpenWatch := true
+	ui.Watch(open.Get, func(on, _ bool) {
+		if firstOpenWatch {
+			firstOpenWatch = false
+			return
+		}
+		if !on {
+			return
+		}
+		draftStart.Set(dateOnlyOf(start.Peek()))
+		if draftEnd != nil {
+			draftEnd.Set(dateOnlyOf(end.Peek()))
+		}
+	})
 	viewOpts := withCalendarViewOptions(cfg)
 	sheet.Children(func() {
 		if draftEnd == nil {

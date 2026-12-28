@@ -31,18 +31,20 @@ const (
 type PopupOption func(*popupConfig)
 
 type popupConfig struct {
-	position      PopupPosition
-	closeOnMask   bool
-	showCloseIcon bool
-	closeIcon     string
-	onClose       func()
-	onMaskClick   func()
-	afterShow     func()
-	afterClose    func()
-	topRadius     float32 // Picker / Cascader 弹层顶部 8px 圆角
-	closeOnMaskFn func()
-	closeOnSwipe  bool
-	showMask      bool
+	position       PopupPosition
+	closeOnMask    bool
+	showCloseIcon  bool
+	closeIcon      string
+	onClose        func()
+	onMaskClick    func()
+	afterShow      func()
+	afterClose     func()
+	topRadius      float32 // Picker / Cascader 弹层顶部 8px 圆角
+	closeOnMaskFn  func()
+	closeOnSwipe   bool
+	showMask       bool
+	destroyOnClose bool
+	forceRender    bool
 }
 
 // PopupPositionOf 设置弹出方向（默认 bottom；center 即 CenterPopup）。
@@ -66,6 +68,22 @@ func PopupCloseOnSwipe(b bool) PopupOption { return func(c *popupConfig) { c.clo
 
 // PopupShowCloseIcon 显示右上 / 内侧关闭图标（默认关）。
 func PopupShowCloseIcon(b bool) PopupOption { return func(c *popupConfig) { c.showCloseIcon = b } }
+
+// PopupDestroyOnClose 关闭退场完成后销毁内容（对应 antd-mobile Popup
+// destroyOnClose；默认 false，对齐上游 popup-base-props.js）。false 时首次
+// 显示后关闭只隐藏内容，再次打开沿用同一内容节点（输入文本、局部状态、
+// 滚动位置保留，不重新构建）；true 时退场 ghost 结束即卸载内容，再次打开
+// 重新构建（状态重置）。与 PopupForceRender(true) 同时为 true 时按上游
+// ShouldRender 先判 forceRender，内容始终保留，仅隐藏。
+func PopupDestroyOnClose(b bool) PopupOption {
+	return func(c *popupConfig) { c.destroyOnClose = b }
+}
+
+// PopupForceRender 首帧即构建隐藏内容（对应 antd-mobile Popup forceRender；
+// 默认 false）。未打开时内容不占布局、不绘制、不可聚焦/点击、不进入读屏树；
+// 首次打开直接复用，不重新构建；初始 open=true 时与其他 Popup 一样直接显示
+// 终态、不播入场动画。默认 false 时从未显示过的 Popup 在首次打开前不构建内容。
+func PopupForceRender(b bool) PopupOption { return func(c *popupConfig) { c.forceRender = b } }
 
 // PopupCloseIcon 自定义关闭图标（SVG 源码字符串；对应 antd-mobile closeIcon，
 // 但本地只收 SVG 字符串）。空串或解析失败回落 IconCloseOutline；不改变既有
@@ -98,12 +116,13 @@ func PopupAfterShow(fn func()) PopupOption { return func(c *popupConfig) { c.aft
 
 // PopupAfterClose 退场停稳后回调（对应 antd-mobile Popup afterClose；本地无参数、
 // 无事件对象，默认 nil）。在 open 变为 false 之后、遮罩与弹层体/居中卡片的
-// 退场 ghost/弹簧全部结束（For 行回收、alive=false）后的下一处理拍调用一次：
-// 退场首帧与动画中间不调用。与退出动作发生时即触发的 PopupOnClose（用户交互
-// 关闭回调）不同；外部 open.Set(false)、遮罩点击、关闭图标、Esc、确认/取消与
-// 轻扫关闭最终都归一到 open=false，因而都会触发本回调。open 在内容行建出前
-// 又关闭（从未真正显示）与初始 open=false 不调用；退场途中重新打开会取消这次
-// pending 的 afterClose，组件卸载也会取消 pending 回调、不迟到也不 panic。
+// 退场弹簧全部结束、内容层隐藏（destroyOnClose 时销毁）、模态层关闭并归还焦点
+// 后的下一处理拍调用一次：退场首帧与动画中间不调用。与退出动作发生时即触发的
+// PopupOnClose（用户交互关闭回调）不同；外部 open.Set(false)、遮罩点击、关闭
+// 图标、Esc、确认/取消与轻扫关闭最终都归一到 open=false，因而都会触发本回调。
+// open 在内容真正显示前又关闭（从未显示）与初始 open=false 不调用；退场途中
+// 重新打开会取消这次 pending 的 afterClose，组件卸载也会取消 pending 回调、
+// 不迟到也不 panic。
 func PopupAfterClose(fn func()) PopupOption { return func(c *popupConfig) { c.afterClose = fn } }
 
 // popupTopRadius 仅供同包 Picker / Cascader 弹层设置顶部 8px 圆角。
@@ -144,13 +163,29 @@ func clampedSpringAnimation(o ui.SpringOptions) ui.Animation {
 	return ui.Animation{Spring: o}
 }
 
-// popupLifecycle 是一个 Popup 实例的 afterShow / afterClose 生命周期状态。
-// 字段只在窗口主线程上串行读写（构建、Watch apply、行 OnCleanup、AfterFrame
+// popupPhase 是内容层当前所处的显示阶段：Hidden 时内容保持挂载但隐藏
+// （destroyOnClose 时卸载），Enter / Shown / Exiting 时显示并按对应样式目标
+// 驱动入场/退场弹簧。Enter 与 Exiting 使用同一个出场样式，所以再次打开或
+// 关闭时弹簧从当前进度重新指向目标（退场途中重开自然回弹）。
+type popupPhase uint8
+
+const (
+	popupHidden popupPhase = iota
+	popupEnter
+	popupShown
+	popupExiting
+)
+
+// popupLifecycle 是一个 Popup 实例的 afterShow / afterClose 与内容生命周期状态。
+// 字段只在窗口主线程上串行读写（构建、Watch apply、行/层 OnCleanup、AfterFrame
 // 与 After(0) 处理器），不参与响应式绑定。
 type popupLifecycle struct {
+	shownRound   bool // 本轮 open 已真正显示（进入 Shown，或初始 open=true）
 	showPending  bool // open 已 false→true，尚待入场停稳后调用 afterShow
-	closePending bool // open 已 true→false 且内容行已建出，尚待退场收尾后调用 afterClose
+	closePending bool // open 已 true→false 且内容已显示，尚待退场收尾后调用 afterClose
 	closeCancel  func()
+	quiet        int  // 入场无动效路径的连续静止帧数
+	exitQuiet    int  // 退场无动效路径的连续静止帧数
 	disposed     bool // Popup 组件卸载/owner 销毁后不再投递任何生命周期回调
 }
 
@@ -159,6 +194,13 @@ type popupLifecycle struct {
 //	open := ui.NewSignal(false)
 //	antmobile.Popup(open, func() { /* 内容 */ },
 //	    antmobile.PopupPositionOf(antmobile.PopupBottom))
+//
+// 对齐 antd-mobile Popup 的内容生命周期（utils/should-render.js）：默认
+// destroyOnClose=false，首次显示后内容节点常驻，关闭时只隐藏（不占布局/不绘制/
+// 不可聚焦/点击/不进入读屏树），再次打开沿用同一节点与局部状态并重播入场；
+// PopupDestroyOnClose(true) 在退场完成后卸载、重开重建；PopupForceRender(true)
+// 首帧构建隐藏内容。模态/焦点归还/遮罩层仍按每次打开独立管理：关闭后背景
+// 恢复可达，焦点回到触发元素。
 func Popup(open *ui.Signal[bool], content func(), opts ...PopupOption) ui.Element {
 	if open == nil {
 		panic("antmobile.Popup: open signal must not be nil")
@@ -174,7 +216,18 @@ func Popup(open *ui.Signal[bool], content func(), opts ...PopupOption) ui.Elemen
 	if tok == nil {
 		tok = fallbackToken
 	}
-	life := &popupLifecycle{}
+	initial := open.Peek()
+	var phase *ui.Signal[popupPhase]
+	if initial {
+		phase = ui.NewSignal(popupShown)
+	} else {
+		phase = ui.NewSignal(popupHidden)
+	}
+	// alive 控制模态内容层与焦点归还层的存在（open 或退场进行中）；已显示过
+	// （visited）且非 destroyOnClose 时内容层在 alive=false 后仍保活隐藏。
+	alive := ui.NewSignal(initial)
+	visited := ui.NewSignal(initial)
+	life := &popupLifecycle{shownRound: initial}
 	ui.OnCleanup(func() {
 		life.disposed = true
 		life.showPending = false
@@ -185,15 +238,55 @@ func Popup(open *ui.Signal[bool], content func(), opts ...PopupOption) ui.Elemen
 		}
 	})
 
-	// antd-mobile Popup 的 react-spring 退场要保留节点直到 onRest，而
-	// MyGo 在层/子树刚建的同一帧会跳过 Enter（父节点尚未 laid）。分两拍：
-	// alive 开 Overlay+Modal 层并让它先布局一帧；AfterFrame 后 shown 才在
-	// 已布局的层内用单行 For 建带 Enter/Exit 的 mask/body。退场时先
-	// shown=false，For 的 ghost 走完 spring 后 OnCleanup 再 alive=false
-	// 关层并解除模态/归还焦点。首帧 open=true 时两信号同帧建出且不播 Enter。
-	alive := ui.NewSignal(open.Get())
-	shown := ui.NewSignal(open.Get())
-	rows := ui.NewSignal(0)
+	// ticket 是焦点归还层的可编程聚焦锚点（不在 Tab 序、不进入读屏树）。
+	// 该层在每次打开（含退场中重开的首拍）的同一处理里先于内容层打开，记住
+	// 当时持有焦点的触发元素；关闭收尾时先把焦点放到 ticket，再关层，让层按
+	// MyGo 模态层归还规则把焦点还给触发元素（退场中重开沿用第一次的触发元素）。
+	// 不能用内容层自身归还：保活时内容层不再关闭，拿不到每次打开时的触发元素。
+	var ticket ui.Element
+	ui.Show(alive, func() {
+		ui.Overlay(func() {
+			ticket = ui.Box().Style(s.Width(0), s.Height(0)).TabStop(false).AccessHidden(true)
+		})
+	})
+
+	hideNow := func() {
+		phase.Set(popupHidden)
+		if ticket.Valid() {
+			ticket.Focus()
+		}
+		alive.Set(false)
+	}
+
+	finish := func() {
+		if life.disposed || open.Peek() || phase.Peek() != popupExiting {
+			return
+		}
+		hideNow()
+		life.exitQuiet = 0
+		if cfg.afterClose == nil || !life.closePending {
+			life.closePending = false
+			return
+		}
+		life.closePending = false
+		if life.closeCancel != nil {
+			life.closeCancel()
+			life.closeCancel = nil
+		}
+		// 退场弹簧已停、内容已隐藏/销毁、模态已解除、焦点已归还；下一处理拍
+		// 再通知应用（此时可安全读上下文/改 open）。退场途中重开或组件卸载会
+		// 取消这个 pending 回调。
+		life.closeCancel = c.After(0, func() {
+			life.closeCancel = nil
+			if life.disposed || open.Peek() || alive.Peek() || phase.Peek() != popupHidden {
+				return
+			}
+			if cfg.afterClose != nil {
+				cfg.afterClose()
+			}
+		})
+	}
+
 	firstWatch := true
 	ui.Watch(open.Get, func(on, _ bool) {
 		if firstWatch {
@@ -208,217 +301,246 @@ func Popup(open *ui.Signal[bool], content func(), opts ...PopupOption) ui.Elemen
 				life.closeCancel = nil
 			}
 			life.closePending = false
-			if cfg.afterShow != nil {
-				life.showPending = true
+			life.showPending = cfg.afterShow != nil
+			life.quiet = 0
+			life.exitQuiet = 0
+			switch phase.Peek() {
+			case popupHidden:
+				life.shownRound = false
+				// 先开焦点归还层（记住此刻的触发元素），再让内容层出现并取得
+				// 模态焦点。
+				visited.Set(true)
+				alive.Set(true)
+				phase.Set(popupEnter)
+			case popupExiting:
+				// 退场途中重开：内容层与焦点归还层都还在，弹簧从当前位置回弹。
+				phase.Set(popupEnter)
+			case popupEnter, popupShown:
+				// 已显示/正在进入，沿用同一轮。
 			}
-			alive.Set(true)
 			return
 		}
 		life.showPending = false
-		shown.Set(false)
-		// 若内容行尚未真正建出就关了，没有 ghost 的 OnCleanup 可等。
-		if rows.Peek() == 0 {
-			alive.Set(false)
+		switch phase.Peek() {
+		case popupHidden:
 			life.closePending = false
-			return
-		}
-		if cfg.afterClose != nil {
-			life.closePending = true
+			alive.Set(false)
+		case popupEnter:
+			if !life.shownRound {
+				// 从未真正显示（内容行建出前又关闭）：不播退场、不调 afterClose。
+				life.closePending = false
+				hideNow()
+				return
+			}
+			life.closePending = cfg.afterClose != nil
+			life.exitQuiet = 0
+			phase.Set(popupExiting)
+		case popupShown:
+			life.closePending = cfg.afterClose != nil
+			life.exitQuiet = 0
+			phase.Set(popupExiting)
+		case popupExiting:
+			if cfg.afterClose != nil {
+				life.closePending = true
+			}
 		}
 	})
-	ui.Show(alive, func() {
-		modalSet := false
+
+	// ShouldRender：forceRender 始终渲染；alive（open/退场中）渲染；曾显示过
+	// 且非 destroyOnClose 时保留；否则不渲染。与上游 utils/should-render.js 一致：
+	// forceRender 优先于 destroyOnClose。
+	shouldRender := func() bool {
+		if cfg.forceRender || alive.Get() {
+			return true
+		}
+		return !cfg.destroyOnClose && visited.Get()
+	}
+
+	ui.Show(shouldRender, func() {
 		ui.Overlay(func() {
-			// 真正的模态层：焦点移入并在弹层内循环，背景控件 / 读屏不可达，
-			// 关闭后焦点回到触发元素；否则仅标 RoleDialog 的「伪模态」仍能用
-			// Tab 走到遮罩后的页面。Popup 承载 Dialog / Modal / ActionSheet /
-			// 各底部面板，一处修复覆盖全部。
-			layer := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill))
-			layer.Children(func() {
-				ui.AfterFrame(func() {
-					if open.Peek() && !shown.Peek() {
-						shown.Set(true)
-					}
-				})
-				ui.For(func() []bool {
-					if shown.Get() {
-						return []bool{true}
-					}
-					return nil
-				}, func(v bool) bool { return v }, func(bool) {
-					rows.Set(rows.Peek() + 1)
-					ui.OnCleanup(func() {
-						rows.Set(rows.Peek() - 1)
-						if open.Peek() || rows.Peek() != 0 {
-							return
-						}
-						alive.Set(false)
-						if cfg.afterClose == nil || !life.closePending || life.disposed {
-							return
-						}
-						life.closePending = false
-						if life.closeCancel != nil {
-							life.closeCancel()
-							life.closeCancel = nil
-						}
-						// 退场 ghost/弹簧已随行回收结束、alive 已置 false；
-						// 下一处理拍再通知应用（此时可安全读上下文/改 open）。
-						// 退场途中重开或组件卸载会取消这个 pending 回调。
-						life.closeCancel = c.After(0, func() {
-							life.closeCancel = nil
-							if life.disposed || open.Peek() || alive.Peek() || rows.Peek() != 0 {
+			stage := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill))
+			// 关闭/从未打开时不占布局、不绘制、不接收输入、不进入读屏树；退场
+			// 中不可交互、不可聚焦、不进读屏树（对齐旧 ghost 的 inert 语义，也让
+			// Dialog 的 Esc OverlayShortcut 在退场中不重复触发）。
+			stage.Hidden(func() bool { return phase.Get() == popupHidden })
+			stage.AccessHidden(func() bool {
+				p := phase.Get()
+				return p == popupHidden || p == popupExiting
+			})
+			stage.IgnoreInput(func() bool { return phase.Get() == popupExiting })
+			// 常驻内容层本身是模态层；隐藏时 MyGo 自动解除模态（syncModal），
+			// 显示时重新取得焦点，关闭后背景/读屏/键盘完全恢复可达。
+			stage.Modal()
+			var movers []ui.Reader[bool]
+			stage.Children(func() {
+				if cfg.showMask {
+					mask := Mask()
+					mask.Style(
+						ui.Animate(&ui.Transition{Animation: maskSpring, Opacity: true}),
+						// 显示阶段 opacity 1；出场样式（Enter/Exit/Hidden）为 0，
+						// 由 maskSpring 在 Shown 与 0 之间淡入/淡出（对齐上游
+						// useInnerVisible + maskSpring）。
+						s.Opacity(func() float32 {
+							if phase.Get() == popupShown {
+								return 1
+							}
+							return 0
+						}),
+					)
+					if cfg.closeOnMask || cfg.onMaskClick != nil {
+						mask.OnClick(func() {
+							if cfg.onMaskClick != nil {
+								cfg.onMaskClick()
+							}
+							if !cfg.closeOnMask {
 								return
 							}
-							if cfg.afterClose != nil {
-								cfg.afterClose()
+							if cfg.closeOnMaskFn != nil {
+								cfg.closeOnMaskFn()
 							}
+							if cfg.onClose != nil {
+								cfg.onClose()
+							}
+							open.Set(false)
 						})
-					})
-					// movers 是本行里真正承载入场/退场动效的元素（遮罩、弹层体
-					// 或居中卡片）；afterShow 等它们全部由动到静，与
-					// Tester.Animating() 的结束帧一致。
-					var movers []ui.Reader[bool]
-					if cfg.showMask {
-						mask := Mask()
-						mask.Style(
-							// 对齐 antd-mobile popup.js:70-93 的 useInnerVisible 与
-							// mask.js:46-56 的 maskSpring：打开时遮罩从 opacity 0 淡入
-							// 到终态，关闭仍由 Exit 淡出到 0。Enter(Opacity 0) 的挂载
-							// 帧 opacity 为 0、整体不可命中（Round170 曾因"打开首帧即
-							// 点遮罩/关闭"的测试失败而没做）；推进一帧后即可命中，
-							// 真实用户不会在首帧内点击，新增回归
-							// uiux_popup_mask_enter_test.go 先等一帧再点，不退回无入场。
-							ui.Animate(&ui.Transition{Animation: maskSpring, Opacity: true}),
-							s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)),
-						)
-						if cfg.closeOnMask || cfg.onMaskClick != nil {
-							mask.OnClick(func() {
-								if cfg.onMaskClick != nil {
-									cfg.onMaskClick()
-								}
-								if !cfg.closeOnMask {
-									return
-								}
-								if cfg.closeOnMaskFn != nil {
-									cfg.closeOnMaskFn()
-								}
-								if cfg.onClose != nil {
-									cfg.onClose()
-								}
-								open.Set(false)
-							})
-						}
-						if cfg.afterShow != nil {
-							movers = append(movers, mask.Transitioning())
-						}
 					}
-					if cfg.position == PopupCenter {
-						card := buildCenterPopup(cfg, content, tok, open)
-						if cfg.afterShow != nil {
-							movers = append(movers, card.Transitioning())
-						}
-					} else {
-						body := ui.Column().Style(
-							s.Position(s.Absolute),
-							s.Background(tok.Background),
-							s.AlignSelf(s.Stretch),
-						)
-						enter := s.Pose(s.Transform{})
+					movers = append(movers, mask.Transitioning())
+				}
+				if cfg.position == PopupCenter {
+					card := buildCenterPopup(cfg, content, tok, open, phase)
+					movers = append(movers, card.Transitioning())
+				} else {
+					body := ui.Column().Style(
+						s.Position(s.Absolute),
+						s.Background(tok.Background),
+						s.AlignSelf(s.Stretch),
+					)
+					enter := s.Transform{}
+					switch cfg.position {
+					case PopupBottom:
+						body.Style(s.Left(0), s.Right(0), s.Bottom(0), s.Width(s.Fill))
+						enter = s.Transform{YPercent: 100}
+					case PopupTop:
+						body.Style(s.Left(0), s.Right(0), s.Top(0), s.Width(s.Fill))
+						enter = s.Transform{YPercent: -100}
+					case PopupLeft:
+						body.Style(s.Left(0), s.Top(0), s.Bottom(0), s.Height(s.Fill))
+						enter = s.Transform{XPercent: -100}
+					case PopupRight:
+						body.Style(s.Right(0), s.Top(0), s.Bottom(0), s.Height(s.Fill))
+						enter = s.Transform{XPercent: 100}
+					}
+					body.Style(
+						ui.Animate(&ui.Transition{Animation: popupSlideSpring, Pose: true}),
+						// 出场样式（离屏）在 Enter/Exit/Hidden 时生效；Shown 时
+						// 为终态。样式变化由 popupSlideSpring 驱动，与上游同一条
+						// 弹簧；退场中重开时从当前位置回弹到终态。
+						s.Pose(func() s.Transform {
+							if phase.Get() == popupShown {
+								return s.Transform{}
+							}
+							return enter
+						}),
+					)
+					if cfg.topRadius > 0 {
+						// s.Radius 四参数语义为 CSS border-radius：TL, TR, BR, BL
+						//（MyGo style.Round）。底部弹层只圆顶部两角：(r, r, 0, 0)。
+						// 此前 (r, 0, r, 0) 按 TL,TR,BR,BL 解释圆的是对角，顶部两角
+						// 仍是直角。
+						body.Style(s.Radius(cfg.topRadius, cfg.topRadius, 0, 0), s.Overflow(s.Clip))
+					}
+					// 内容先挂、关闭图标后挂：后画的兄弟在上层，否则满宽 header /
+					// 按钮会盖住图标（既看不见也点不到）。
+					body.Children(content)
+					if cfg.showCloseIcon {
+						spot := closeSpot{right: 8, top: 8}
 						switch cfg.position {
-						case PopupBottom:
-							body.Style(s.Left(0), s.Right(0), s.Bottom(0), s.Width(s.Fill))
-							enter = s.Pose(s.Transform{YPercent: 100})
 						case PopupTop:
-							body.Style(s.Left(0), s.Right(0), s.Top(0), s.Width(s.Fill))
-							enter = s.Pose(s.Transform{YPercent: -100})
+							spot = closeSpot{right: 8, bottom: 8}
 						case PopupLeft:
-							body.Style(s.Left(0), s.Top(0), s.Bottom(0), s.Height(s.Fill))
-							enter = s.Pose(s.Transform{XPercent: -100})
+							spot = closeSpot{right: 8, top: 8}
 						case PopupRight:
-							body.Style(s.Right(0), s.Top(0), s.Bottom(0), s.Height(s.Fill))
-							enter = s.Pose(s.Transform{XPercent: 100})
+							spot = closeSpot{left: 8, top: 8}
 						}
-						body.Style(
-							ui.Animate(&ui.Transition{Animation: popupSlideSpring, Pose: true}),
-							s.Enter(enter), s.Exit(enter),
-						)
-						if cfg.topRadius > 0 {
-							// s.Radius 四参数语义为 CSS border-radius：TL, TR, BR, BL
-							//（MyGo style.Round）。底部弹层只圆顶部两角：(r, r, 0, 0)。
-							// 此前 (r, 0, r, 0) 按 TL,TR,BR,BL 解释圆的是对角，顶部两角
-							// 仍是直角。
-							body.Style(s.Radius(cfg.topRadius, cfg.topRadius, 0, 0), s.Overflow(s.Clip))
+						popupCloseIcon(body, tok, spot, open, cfg)
+					}
+					movers = append(movers, body.Transitioning())
+				}
+			})
+			// movers 承载入场/退场弹簧（遮罩、弹层体或居中卡片），afterShow
+			// 等它们全部由动到静，与 Tester.Animating() 的结束帧一致；退场弹簧
+			// 停稳也是内容隐藏/销毁、解除模态与归还焦点的信号。
+			moving := func() bool {
+				for _, m := range movers {
+					if m.Get() {
+						return true
+					}
+				}
+				return false
+			}
+			callAfterShow := func() {
+				if life.disposed || !open.Peek() || !life.showPending {
+					return
+				}
+				life.showPending = false
+				if cfg.afterShow != nil {
+					cfg.afterShow()
+				}
+			}
+			ui.Watch(moving, func(on, _ bool) {
+				if on || life.disposed {
+					return
+				}
+				if open.Peek() {
+					if phase.Peek() == popupShown && life.showPending {
+						callAfterShow()
+					}
+					return
+				}
+				if phase.Peek() == popupExiting {
+					finish()
+				}
+			})
+			ui.AfterFrame(func() {
+				if life.disposed {
+					return
+				}
+				switch phase.Peek() {
+				case popupEnter:
+					if open.Peek() {
+						// 先以出场样式布局一帧，再切到终态让弹簧从起点起步；
+						// 退场途中重开的弹簧会从当前位置直接回弹到终态。
+						phase.Set(popupShown)
+						life.shownRound = true
+						life.quiet = 0
+						life.exitQuiet = 0
+					}
+				case popupShown:
+					if open.Peek() && life.showPending {
+						if moving() {
+							life.quiet = 0
+							return
 						}
-						// 内容先挂、关闭图标后挂：后画的兄弟在上层，否则满宽 header /
-						// 按钮会盖住图标（既看不见也点不到）。
-						body.Children(content)
-						if cfg.showCloseIcon {
-							spot := closeSpot{right: 8, top: 8}
-							switch cfg.position {
-							case PopupTop:
-								spot = closeSpot{right: 8, bottom: 8}
-							case PopupLeft:
-								spot = closeSpot{right: 8, top: 8}
-							case PopupRight:
-								spot = closeSpot{left: 8, top: 8}
-							}
-							popupCloseIcon(body, tok, spot, open, cfg)
-						}
-						if cfg.afterShow != nil {
-							movers = append(movers, body.Transitioning())
+						// 无动效路径（瞬时/减动效）：连续两帧静止视为已停稳。
+						life.quiet++
+						if life.quiet >= 2 {
+							life.quiet = 0
+							callAfterShow()
 						}
 					}
-					if cfg.afterShow != nil && len(movers) > 0 {
-						// 真实动效停稳的精确信号：checkTransitioning 在本帧后置
-						// 钩子里把行内元素的 flagMoving 变化写回这些信号，此时
-						// Tester.Animating() 已为 false。
-						ui.Watch(func() bool {
-							for _, m := range movers {
-								if m.Get() {
-									return true
-								}
-							}
-							return false
-						}, func(moving, prev bool) {
-							if !prev || moving || life.disposed || !open.Peek() || !life.showPending {
-								return
-							}
-							life.showPending = false
-							cfg.afterShow()
-						})
-						// 无动效路径（ReduceMotion/瞬时或首帧无法 Enter）：若连续
-						// 两帧都没有任何动效，则视为已直接显示完成。正常动效时
-						// 上一帧 checkTransitioning 已把 moving 置真，不会误触发。
-						quiet := 0
-						ui.AfterFrame(func() {
-							if life.disposed || !open.Peek() || !life.showPending {
-								quiet = 0
-								return
-							}
-							for _, m := range movers {
-								if m.Peek() {
-									quiet = 0
-									return
-								}
-							}
-							quiet++
-							if quiet < 2 {
-								return
-							}
-							quiet = 0
-							life.showPending = false
-							cfg.afterShow()
-						})
+				case popupExiting:
+					if !open.Peek() {
+						if moving() {
+							life.exitQuiet = 0
+							return
+						}
+						life.exitQuiet++
+						if life.exitQuiet >= 2 {
+							life.exitQuiet = 0
+							finish()
+						}
 					}
-					if !modalSet {
-						modalSet = true
-						layer.Modal()
-						// Modal 在层打开后才设，MyGo 不再按层打开路径找首焦点；
-						// 先把焦点放进 layer，Dialog/Modal 自己内容的 AutoFocus
-						// 会在布局时再移到标题容器。
-						layer.Focus()
-					}
-				})
+				}
 			})
 			if cfg.closeOnSwipe && (cfg.position == PopupBottom || cfg.position == PopupTop) {
 				var (
@@ -426,7 +548,7 @@ func Popup(open *ui.Signal[bool], content func(), opts ...PopupOption) ui.Elemen
 					swipeAt    time.Time
 					swipeOn    bool
 				)
-				layer.DragAxis(s.Vertical).OnPointer(func(ev ui.PointerEvent) {
+				stage.DragAxis(s.Vertical).OnPointer(func(ev ui.PointerEvent) {
 					switch ev.Kind {
 					case ui.PointerPress:
 						if ev.Button != 0 {
@@ -495,14 +617,26 @@ func popupSwipeCloses(position PopupPosition, dy float32, elapsed time.Duration)
 // 不占布局流、不把内容整体下压。MyGo 的 Overflow(Clip) 会把绝对定位子级
 // 排除出命中测试，因此做成双层：外层负责圆角背景 + 动画 + 定位关闭图标，
 // 内层只负责把内容裁进圆角——既不占位，关闭图标又可命中。
-func buildCenterPopup(cfg popupConfig, content func(), tok *MobileToken, open *ui.Signal[bool]) ui.Element {
+// phase 驱动卡片样式目标：Shown 时终态，Enter/Exit/Hidden 时为 0.8 / 透明
+// （由 centerSpring 钳位曲线过渡到终态或退回出场样式）。
+func buildCenterPopup(cfg popupConfig, content func(), tok *MobileToken, open *ui.Signal[bool], phase *ui.Signal[popupPhase]) ui.Element {
 	card := ui.Column().Style(
 		s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0),
 		s.Align(s.Center), s.Justify(s.Center),
 		s.Background(s.Transparent),
 		ui.Animate(&ui.Transition{Animation: centerSpring, Opacity: true, Pose: true}),
-		s.Enter(s.Opacity(0), s.Pose(s.Transform{Scale: 0.8})),
-		s.Exit(s.Opacity(0), s.Pose(s.Transform{Scale: 0.8})),
+		s.Opacity(func() float32 {
+			if phase.Get() == popupShown {
+				return 1
+			}
+			return 0
+		}),
+		s.Pose(func() s.Transform {
+			if phase.Get() == popupShown {
+				return s.Transform{}
+			}
+			return s.Transform{Scale: 0.8}
+		}),
 	).PassThrough(true)
 	card.Children(func() {
 		surface := ui.Box().Style(
