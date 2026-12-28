@@ -242,6 +242,7 @@ func DialogDemo() {
 		}))
 		antmobile.Dialog(open, "提示",
 			antmobile.DialogContent("确认提交当前内容吗？"), antmobile.DialogHeader(""), antmobile.DialogImage(func() ui.Element { return ui.Element{} }),
+			antmobile.DialogAfterShow(nil), antmobile.DialogAfterClose(nil),
 			antmobile.DialogOnConfirm(func() { result.Set("已确认") }),
 			antmobile.DialogOnCancel(func() { result.Set("已取消") }), antmobile.DialogActions([]antmobile.DialogAction(nil)), antmobile.DialogOnAction(nil), antmobile.DialogCloseOnAction(false))
 		ui.Text(func() string { return "结果：" + result.Get() }).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
@@ -311,6 +312,7 @@ func DatePickerDemo() {
 			antmobile.DatePicker(day, antmobile.DatePickerTitle("选择日期"),
 				antmobile.DatePickerConfirmText("确定"), antmobile.DatePickerCancelText("取消"),
 				antmobile.DatePickerOnConfirm(nil), antmobile.DatePickerOnCancel(nil), antmobile.DatePickerOnChange(nil),
+				antmobile.DatePickerRenderLabel(nil),
 				antmobile.DatePickerOnClose(func() { open.Set(false) }))
 		}, antmobile.PopupPositionOf(antmobile.PopupBottom))
 		ui.Text("加载状态：DatePickerLoading(true)").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
@@ -334,7 +336,8 @@ func PopupDemo() {
 			})
 		}, antmobile.PopupPositionOf(antmobile.PopupBottom),
 			antmobile.PopupShowCloseIcon(true), antmobile.PopupCloseIcon(""), antmobile.PopupCloseOnMaskClick(true),
-			antmobile.PopupShowMask(true), antmobile.PopupCloseOnSwipe(true))
+			antmobile.PopupShowMask(true), antmobile.PopupCloseOnSwipe(true),
+			antmobile.PopupAfterShow(nil), antmobile.PopupAfterClose(nil))
 		antmobile.Button("居中弹出", antmobile.ButtonOnClick(func() { centerOpen.Set(true) }))
 		antmobile.CenterPopup(centerOpen, func() {
 			ui.Column().Style(s.Padding(16)).Children(func() {

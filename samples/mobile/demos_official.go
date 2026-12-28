@@ -437,6 +437,7 @@ func CheckboxOfficial() {
 			)
 		})
 		antmobile.CheckboxGroup(sel, items,
+			antmobile.CheckboxGroupLabelContent(nil),
 			antmobile.CheckboxGroupAriaLabel("通知方式"),
 			antmobile.CheckboxGroupDisabledAll(false),
 			antmobile.CheckboxGroupOnChange(func(index int) {

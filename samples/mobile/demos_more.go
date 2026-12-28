@@ -555,7 +555,8 @@ func SwitchCheck() {
 		antmobile.Switch(checked, antmobile.SwitchOnChangeValue(nil),
 			antmobile.SwitchBeforeChange(nil), antmobile.SwitchOnChangeAsync(nil))
 		antmobile.Checkbox(ui.NewSignal(false), "选项甲", antmobile.CheckboxIcon(nil), antmobile.CheckboxOnClick(nil))
-		antmobile.RadioGroup(cur, []string{"甲", "乙", "丙"}, antmobile.RadioBlock(true), antmobile.RadioIcon(nil), antmobile.RadioOnClick(nil))
+		antmobile.RadioGroup(cur, []string{"甲", "乙", "丙"}, antmobile.RadioBlock(true), antmobile.RadioIcon(nil), antmobile.RadioOnClick(nil),
+			antmobile.RadioGroupLabelContent(nil))
 	})
 }
 
@@ -580,7 +581,7 @@ func PickerViewDemo() {
 	top := ui.NewSignal(0)
 	ui.Column().Style(s.Gap(16)).Children(func() {
 		antmobile.PickerView(ui.NewSignal(0), []string{"周一", "周二", "周三"}, antmobile.PickerAriaLabel("日期"),
-			antmobile.PickerOnChange(nil))
+			antmobile.PickerOnChange(nil), antmobile.PickerRenderLabel(nil))
 		antmobile.CascadePickerView(top, []antmobile.CascaderOptionData{
 			{Label: "浙江", Children: []antmobile.CascaderOptionData{{Label: "杭州"}, {Label: "宁波"}}},
 			{Label: "江苏", Children: []antmobile.CascaderOptionData{{Label: "南京"}}},
@@ -911,6 +912,7 @@ func PickerDemo() {
 				antmobile.PickerTitle("配送时间"),
 				antmobile.PickerConfirmText("确定"), antmobile.PickerCancelText("取消"),
 				antmobile.PickerOnConfirm(nil), antmobile.PickerOnCancel(nil), antmobile.PickerOnChange(nil),
+				antmobile.PickerRenderLabel(nil),
 				antmobile.PickerOnClose(func() { open.Set(false) }))
 		}, antmobile.PopupPositionOf(antmobile.PopupBottom))
 	})
