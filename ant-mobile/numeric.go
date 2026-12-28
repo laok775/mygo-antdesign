@@ -496,6 +496,7 @@ type stepperConfig struct {
 	max           float64
 	hasMax        bool
 	step          float64
+	digits        int
 	disabled      bool
 	inputReadOnly bool
 	onChange      func()
@@ -509,6 +510,13 @@ func StepperRange(lo, hi float64) StepperOption {
 
 // StepperStep 步长（默认 1）。
 func StepperStep(step float64) StepperOption { return func(c *stepperConfig) { c.step = step } }
+
+// StepperDigits 固定小数位数（对应 antd-mobile digits，默认未设置 = -1）。
+// n>=0 时未聚焦显示固定 n 位小数；聚焦显示原始数值（不补零），失焦或按钮/键盘
+// 步进后重新格式化；提交与步进会先按既有范围/步长归一化，再取整到 n 位小数且
+// 仍受 min/max 钳制。n<0 等价未设置，保持旧格式与不取整；不改控件外观/尺寸/
+// 焦点、disabled、inputReadOnly、OnChange 形态或其它 Stepper Option。
+func StepperDigits(n int) StepperOption { return func(c *stepperConfig) { c.digits = n } }
 
 // StepperDisabled 禁用。
 func StepperDisabled(b bool) StepperOption { return func(c *stepperConfig) { c.disabled = b } }
@@ -537,7 +545,7 @@ func Stepper(value *ui.Signal[float64], opts ...StepperOption) ui.Element {
 	if value == nil {
 		panic("antmobile.Stepper: value signal must not be nil")
 	}
-	cfg := stepperConfig{step: 1}
+	cfg := stepperConfig{step: 1, digits: -1}
 	for _, o := range opts {
 		if o != nil {
 			o(&cfg)
@@ -547,6 +555,12 @@ func Stepper(value *ui.Signal[float64], opts ...StepperOption) ui.Element {
 	tok := tokenOf(c)
 	if tok == nil {
 		tok = fallbackToken
+	}
+	display := func(v float64) string {
+		if cfg.digits >= 0 {
+			return formatStepperDigits(v, cfg.digits)
+		}
+		return formatStepper(v)
 	}
 
 	normalize := func(v float64) float64 {
@@ -564,6 +578,18 @@ func Stepper(value *ui.Signal[float64], opts ...StepperOption) ui.Element {
 			snapped = math.Round(snapped*1e6) / 1e6
 			if !math.IsNaN(snapped) && !math.IsInf(snapped, 0) {
 				v = snapped
+			}
+			if cfg.hasMax && v > cfg.max {
+				v = cfg.max
+			}
+		}
+		if cfg.digits >= 0 {
+			if rounded := roundStepperDigits(v, cfg.digits); !math.IsNaN(rounded) && !math.IsInf(rounded, 0) {
+				v = rounded
+			}
+			// 范围优先：四舍五入不能把已钳制的值带出边界。
+			if v < cfg.min {
+				v = cfg.min
 			}
 			if cfg.hasMax && v > cfg.max {
 				v = cfg.max
@@ -589,10 +615,10 @@ func Stepper(value *ui.Signal[float64], opts ...StepperOption) ui.Element {
 	}
 
 	focused := false
-	text := ui.NewSignal(formatStepper(value.Peek()))
+	text := ui.NewSignal(display(value.Peek()))
 	ui.Watch(value.Get, func(v, _ float64) {
 		if !focused {
-			text.Set(formatStepper(v))
+			text.Set(display(v))
 		}
 	})
 
@@ -667,7 +693,7 @@ func Stepper(value *ui.Signal[float64], opts ...StepperOption) ui.Element {
 					commit(v + cfg.step)
 				}
 				// 输入框聚焦时 Watch 不覆盖用户输入；按钮步进后主动同步展示文本。
-				text.Set(formatStepper(value.Peek()))
+				text.Set(display(value.Peek()))
 			})
 			return btn
 		}
@@ -705,10 +731,15 @@ func Stepper(value *ui.Signal[float64], opts ...StepperOption) ui.Element {
 			}
 			field.OnFocus(func(in bool) {
 				focused = in
-				if !in {
-					// 失焦后回写格式化文本（antd stepper 同）。
-					text.Set(formatStepper(value.Peek()))
+				if in {
+					if cfg.digits >= 0 {
+						// 聚焦时显示原始数值；失焦后再按 digits 补零格式化。
+						text.Set(formatStepper(value.Peek()))
+					}
+					return
 				}
+				// 失焦后回写格式化文本（antd stepper 同）。
+				text.Set(display(value.Peek()))
 			})
 			field.OnChange(func() {
 				raw := strings.TrimSpace(text.Get())
@@ -731,7 +762,7 @@ func Stepper(value *ui.Signal[float64], opts ...StepperOption) ui.Element {
 				}
 				apply := func(v float64) {
 					commit(v)
-					text.Set(formatStepper(value.Peek()))
+					text.Set(display(value.Peek()))
 				}
 				switch k.Key {
 				case ui.KeyUp:
@@ -773,4 +804,21 @@ func formatStepper(v float64) string {
 		return strconv.FormatFloat(v, 'g', -1, 64)
 	}
 	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+// formatStepperDigits 将有限值显示为固定 n 位小数（StepperDigits）。
+func formatStepperDigits(v float64, digits int) string {
+	return strconv.FormatFloat(v, 'f', digits, 64)
+}
+
+// roundStepperDigits 把有限值按 n 位小数取整；无法解析时保留原值。
+func roundStepperDigits(v float64, digits int) float64 {
+	if digits < 0 {
+		return v
+	}
+	r, err := strconv.ParseFloat(strconv.FormatFloat(v, 'f', digits, 64), 64)
+	if err != nil || math.IsNaN(r) || math.IsInf(r, 0) {
+		return v
+	}
+	return r
 }

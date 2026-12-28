@@ -5635,7 +5635,7 @@
 
 ### 230.4 边界
 
-- 只新增 `StepperInputReadOnly(bool)` 编辑只读开关；true 真正阻止键入/粘贴类文本修改并停用本地 ↑/↓/Home/End 步进，但保留 `+/-` 按钮步进、OnChange、范围/步长归一、焦点、读屏 ReadOnly 语义与静态视觉；不是整组禁用（禁用仍用 StepperDisabled 的淡化/不可聚焦）。不新增 digits、formatter/parser、allowEmpty/stringMode、onFocus/onBlur、inputReadOnly 别名等其它 Stepper props；不改默认 false 的键盘步进、Slider/NumberInput/Rate 等其它数值控件。
+- 只新增 `StepperInputReadOnly(bool)` 编辑只读开关；true 真正阻止键入/粘贴类文本修改并停用本地 ↑/↓/Home/End 步进，但保留 `+/-` 按钮步进、OnChange、范围/步长归一、焦点、读屏 ReadOnly 语义与静态视觉；不是整组禁用（禁用仍用 StepperDisabled 的淡化/不可聚焦）。不新增 digits、formatter/parser、allowEmpty/stringMode、onFocus/onBlur、inputReadOnly 别名等其它 Stepper props；不改默认 false 的键盘步进、Slider/NumberInput/Rate 等其它数值控件。（注：Round242 §250 已新增 StepperDigits(int)；formatter/parser、allowEmpty/stringMode、onFocus/onBlur 等仍未新增，此处边界其余项仅指 Round222 当轮。）
 - 未测 Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、不同尺寸/宽度/小数/负数/极大值/非有限值/自定义 step 下的只读、Set 程序值后聚焦中显示、只读下粘贴/剪切/选择复制/输入法/长文本滚动、OnFocus/OnBlur 下多次切换焦点、readOnly+disabled 的按钮点击（仅验 Access 语义）、动态 Option 切换、连续快速点击、窄宽布局。测试仅 Light 320×120、整数范围0..10、step1、初值3、一次 Type、四个键、+/- 各一次、上限Disabled检查与一次 disabled 组合。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
 
 ## 231. Round 223：ant-mobile Rate 补齐 readOnly（新 Option RateReadOnly(bool)；只读时不可点击/拖动/键盘改值但保留 Focusable、ReadOnly 读屏、Range/Value 与正常颜色；disabled 语义不变）（2026-12-28，goal round 223）
@@ -6118,3 +6118,30 @@
 
 - 只新增两 Option 无事件对象、无 `direction` 字符串/`indicatorProps` 结构体；`SwiperIndicatorColor` 接受任意 `s.Color` 是本地 PageIndicatorColor 映射（上游 color 类型仅 'primary'|'white'）；`SwiperIndicatorWhite` 选白色预设。未支持 `indicator=false|function(total,current)` 自定义渲染（本地仍是 bool SwiperIndicator）、`indicatorProps.style/className`、`--dot-color`/`--active-dot-color` 等 CSS 变量、圆点 DIP/方向；未新增 Swiper direction=vertical、allowTouchMove、autoplay='reverse'、slideSize/trackOffset/stuckAtBoundary/rubberband/total/render props/ref；不改 PageIndicator 自身、翻页手势、自动播放、Loop、OnChange、页码信号、无障碍名或指示器位置。
 - 颜色选项仅在 SwiperIndicator(true) 且 count>1 时渲染；SwiperIndicatorColor 非零时覆盖 White（由现有 PageIndicator 判定，不依赖 Option 顺序）；White 在浅色页面上与上游一样可能不可见，未改 Swiper/Page 背景。未测 Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、count 0/1/2/大量、动态页数/签名/重建实例、Loop 边界/非循环、自动播放中的颜色过渡/动画中间帧、indicator=false 与色选项组合、PageIndicatorColor+White 其它顺序、颜色 alpha/透明/自定义主题 token、真实指针触摸/键盘读屏/窗口、Popover/Dialog/Form/Overlay、ReduceMotion/缩放；测试仅 Light390×120、3页深底、固定页0/1、默认/White/红/白+红。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 250. Round 242：ant-mobile Stepper 补齐 digits（新 Option StepperDigits(int)，默认 -1 未设置；n>=0 固定小数显示、聚焦原始值、失焦/步进格式化、提交与步进按 n 位取整且范围优先；不改几何/步进/只读/禁用）（2026-12-28，goal round 242）
+
+### 250.1 对照、真实发现
+
+- antd-mobile 5.43.0 `stepper/stepper.d.ts:20-35` 的 Stepper Props 有 `digits?: number`（与 formatter/parser/allowEmpty/stringMode 等并列）；`stepper/stepper.js:53` 用 `toFixed(..., digits)` 定义 fixedValue，`:59-68` 的 parseValue/formatValue 用其作为默认展示格式，`:94-97` 在 setValueWithCheck 中把已钳制值再按 fixedValue 取整后写回，`:117-135` 聚焦时展示原始 `String(mergedValue)`、非聚焦依赖格式化并随 digits 更新。本地 Round222 §230 只新增 StepperInputReadOnly，旧边界明确不新增 digits/formatter/parser 等；当前 Stepper 只有 formatStepper（整数省略小数位、超 int64 的整数用紧凑指数、非整数用最短小数），无固定小数位数能力。
+
+### 250.2 实现
+
+- `ant-mobile/numeric.go:494-503` stepperConfig 增 `digits int`（:499，-1 = 未设置）；`:514-519` 新 `StepperDigits(n int) StepperOption`：n>=0 固定 n 位小数，n<0 等价未设置；`:548` 构造默认 `digits:-1`，无 Option 时的旧显示/数值完全不变。
+- `:809-825` 新包内 helper `formatStepperDigits(v,digits)`（`strconv.FormatFloat(v,'f',digits,64)`）与 `roundStepperDigits(v,digits)`（同格式字符串 `strconv.ParseFloat` 回读；无法解析/非有限保留原值）。`:559-565` display 闭包：digits>=0 用固定小数显示，否则沿用 formatStepper。
+- `:586-596` normalize 在既有 range/clamp 与 step 归一化之后、digits>=0 时取整到 n 位，并再次 min/max 钳制（范围优先）；`:618-621` 初始 text 与 value Watch 改走 display（未聚焦时）；`:696` 加减按钮步进后 display；`:732-742` OnFocus：digits>=0 聚焦时回原始数值（`formatStepper`），失焦时 display 固定小数；未设 digits 时聚焦不写文本、失焦仍旧格式。`:765` 既有键盘 Up/Down/Home/End 步进后同样 display。不改输入解析、焦点、只读拦截、步长/范围、OnChange、按钮/图标/颜色/尺寸/布局。
+- 示例 `samples/mobile/demos_official.go:537` 在原 Stepper 调用行尾追加 `StepperDigits(-1)`（默认未设置、无新增行/画面变化，覆盖导出）。
+
+### 250.3 实测与验证
+
+- 新正式测试 `ant-mobile/uiux_stepper_digits_test.go:11 TestUIUXMobileStepperDigits`：Light 320×120、Range(0,10)、Step(0.01)、AriaLabel「数量」、OnChange 计数。默认与显式 `StepperDigits(-1)` 初值1.2 整图像素逐字节相等，文本均「1.2」。
+- digits=2 初值1.2：未聚焦文本「1.20」，信号仍1.2；Click 增加 → 1.21、文本「1.21」、changes=1；Click 减少 → 1.2、文本「1.20」、changes=2。
+- 聚焦后文本为原始「1.2」；Ctrl+A 输入3.456（step0.01 先归一为3.46，再 digits2 取整）→ 信号3.46、聚焦文本保留输入「3.456」、changes=3；ClickAt(300,100) 失焦 → 文本「3.46」、信号/changes 不变。非聚焦程序 `v.Set(2.346)` → 文本「2.35」、信号仍2.346、changes仍3（只格式化显示）。
+- digits=0 初值2.6：未聚焦文本「3」，信号仍2.6；聚焦文本原始「2.6」；Ctrl+A 输入2.7 → 信号取整为3、changes=1、聚焦文本保留「2.7」；失焦文本「3」、changes仍1。仅测试以上值/路径。
+- 新测单独 PASS `0.04s`（包 `1.680s`）；Stepper 组合回归（新测+全部 Stepper 相关）中 `0.01s`、包 `0.460s`；samples/mobile `2.957s`、完整 ant-mobile `31.058s` 全过；gofmt、`git diff --check`、vet、internal check、golangci-lint 0 issues；apidiff 完整日志 112 行仅 Compatible changes（本轮 `StepperDigits: added`，另含前轮未入基线项）、无 Incompatible；docsite `10.304s` PASS；golden1556/16不变、无 r242 探针。
+- 第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant29.445s、ant-mobile65.793s、samples77.500s、samples/mobile9.341s、docs/tutorial75.368s、habit-mobile21.814s、gallery18.914s、gallery-mobile5.633s、tools/docsite25.679s，其它包均ok）；第二次最终全仓全绿（ant37.864s、ant-mobile74.550s、samples80.610s、samples/mobile8.098s、docs/tutorial76.945s、habit-mobile30.266s、gallery11.734s、gallery-mobile3.804s、tools/docsite43.830s，其它包均ok）。
+
+### 250.4 边界
+
+- 只新增 `StepperDigits(int)` 一个 Option，无 formatter/parser/allowEmpty/stringMode/onFocus/onBlur、长按/动态 ref 等其它 Stepper props；n<0（含 -1）仅作本地“未设置”哨兵，不提供负小数位语义。固定格式采用 Go `strconv` 的十进制格式化/回读取整；未测半值平局（如 x.xx5）、浮点极端值/极大 digits、负数/小数逗号 locale。取整在本地既有 step 归一之后并再按 min/max 钳制（范围优先，可能比 n 位小数更精以确保不越界）；未改变本地既有 step 归一逻辑，与上游 setValueWithCheck 的精确小数运算不逐位等同。
+- digits 只影响 Stepper 的显示与提交/步进取整，不反写初始或程序 Set 的信号（仅更新非聚焦显示）；聚焦只在获得焦点时显示原始值，聚焦中按钮/键盘步进仍主动写回格式化文本（本地既有行为，键盘步进本身为本地扩展）。未测 digits 与 OnChange 同值是否重复触发、Disabled/InputReadOnly 组合、上下键/Home/End 下的取整显示、聚焦中程序 Set、粘贴/剪切/IME/长文本滚动、连续快速点击、动态 Option、重建实例；未测 Dark/Compact/HighContrast/自定义主题/RTL/RM/DPR、真实窗口/读屏/触摸、窄宽布局、动画中间帧。测试仅 Light320×120、Range0..10、Step0.01、初值1.2/2.6、digits(-1)/2/0、一次 Ctrl+A Type 与失焦/按钮/程序 Set。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
