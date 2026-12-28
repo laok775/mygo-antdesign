@@ -1,6 +1,7 @@
 package antmobile
 
 import (
+	"math"
 	"time"
 
 	"math/rand/v2"
@@ -8,6 +9,13 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+)
+
+// VirtualInput 光标视觉基准（对齐 antd-mobile virtual-input.css 的
+// --caret-width: 2px 与 1.3em * 95% 高度）；固定像素基准不走主题间距。
+const (
+	virtualInputCaretWidth  float32 = 2
+	virtualInputCaretHeight float32 = 1.3 * 0.95
 )
 
 // TreeSelect / NumberKeyboard / VirtualInput
@@ -509,6 +517,14 @@ func VirtualInput(value *ui.Signal[string], opts ...VirtualInputOption) ui.Eleme
 		tok = fallbackToken
 	}
 	focused := ui.NewSignal(false)
+	// 横向滚动状态：值 / 聚焦变化时滚到末尾（空值回开头），让末尾光标留在
+	// 可视区内（对齐 antd-mobile virtual-input.js 的 scrollToEnd）。
+	scroll := ui.NewScrollState()
+	var (
+		focusAt  time.Time  // 闪烁相位起点：聚焦时刻（窗口时钟，Tester 可推进）
+		caretEnd ui.Element // 有值时的整串文本：右缘即光标 x（已计入滚动偏移）
+		viewport ui.Element // 横向滚动视口：光标裁剪边界（不含清除按钮）
+	)
 	root := ui.Row().Style(
 		s.AlignSelf(s.Stretch),
 		s.Align(s.Center),
@@ -523,24 +539,51 @@ func VirtualInput(value *ui.Signal[string], opts ...VirtualInputOption) ui.Eleme
 	root.Children(func() {
 		ui.Dynamic(func() {
 			v := value.Get()
+			f := focused.Get()
 			if v == "" {
-				ui.Text(cfg.placeholder).Style(
-					s.TextColor(tok.Light),
-					s.FontSize(tok.FontSize9),
-					s.LineHeight(1.5),
-					s.Grow(1), s.Shrink(1),
-					s.SingleLine(true),
-				)
+				// 占位符在左、光标在开头；长占位也不把光标推到末尾。
+				scroll.ScrollTo(0, 0)
 			} else {
-				ui.Text(v).Style(
-					s.TextColor(tok.Text),
-					s.FontSize(tok.FontSize9),
-					s.LineHeight(1.5),
-					s.Grow(1), s.Shrink(1),
-					s.SingleLine(true),
-				)
+				scroll.ScrollTo(math.MaxFloat32, 0)
 			}
-			if cfg.clearable && v != "" && focused.Get() {
+			scroller := ui.ScrollView().Style(
+				s.Direction(s.Horizontal),
+				s.Overflow(s.ScrollX),
+				s.Grow(1), s.Shrink(1), s.MinWidth(0),
+				s.Align(s.Center),
+			).Scrollbars(false).ScrollbarAxes(true, false).TrackScroll(scroll)
+			viewport = scroller
+			scroller.Children(func() {
+				// Shrink(0) + NoWrap：文本按整串宽度横排、不省略号裁切，由
+				// ScrollView 横向裁切；右侧留出光标宽度（上游 --caret-width），
+				// 滚到末尾时光标正好落在视口内。
+				content := ui.Row().Style(
+					s.Shrink(0), s.Align(s.Center),
+					s.MinHeight(tok.FontSize9*1.5),
+					s.LineHeight(1.5),
+					s.PaddingRight(virtualInputCaretWidth),
+				)
+				content.Children(func() {
+					if v == "" {
+						ui.Text(cfg.placeholder).Style(
+							s.TextColor(tok.Light),
+							s.FontSize(tok.FontSize9),
+							s.LineHeight(1.5),
+							s.Shrink(0), s.NoWrap(true),
+						)
+						caretEnd = ui.Element{}
+					} else {
+						text := ui.Text(v).Style(
+							s.TextColor(tok.Text),
+							s.FontSize(tok.FontSize9),
+							s.LineHeight(1.5),
+							s.Shrink(0), s.NoWrap(true),
+						)
+						caretEnd = text
+					}
+				})
+			})
+			if cfg.clearable && v != "" && f {
 				clearName := loc().Clear
 				if clearName == "" {
 					clearName = DefaultLocale().Clear
@@ -564,18 +607,20 @@ func VirtualInput(value *ui.Signal[string], opts ...VirtualInputOption) ui.Eleme
 			}
 		})
 	})
-	// 聚焦光标：2px 宽、1.1em 高，1s linear 闪烁（60% 亮 -> 80% 淡出 -> 熄灭）。
+	// 聚焦光标：2px 宽、1.3em*95% 高、主色；闪烁相位从聚焦时刻起算（对齐
+	// antd-mobile adm-caret-blink：0–60% 亮 → 80% 淡出 → 熄灭到 1s 后重亮），
+	// 1s linear 循环；失焦不画、ReduceMotion 下静止常亮。
 	root.DrawOver(func(p *ui.Painter, r ui.Rect) {
 		if !focused.Peek() {
 			return
 		}
-		v := value.Peek()
-		if v == "" {
-			return
-		}
 		alpha := float32(1)
 		if !p.ReduceMotion() {
-			phase := float32(p.Now().UnixMilli()%1000) / 1000
+			elapsed := p.Now().Sub(focusAt)
+			if elapsed < 0 {
+				elapsed = 0
+			}
+			phase := float32(elapsed%time.Second) / float32(time.Second)
 			switch {
 			case phase < 0.6:
 				alpha = 1
@@ -589,13 +634,37 @@ func VirtualInput(value *ui.Signal[string], opts ...VirtualInputOption) ui.Eleme
 		if alpha <= 0 {
 			return
 		}
-		line := p.ShapeText(v, s.FontSize(tok.FontSize9), 0)
-		x := r.X + line.Width
-		h := tok.FontSize9 * 1.3 * 0.95
-		cy := r.Y + r.H/2
-		p.Fill(ui.Rect{X: x, Y: cy - h/2, W: 2, H: h}, tok.Primary.Alpha(alpha), 1)
+		// 光标锚在文本末尾（Bounds 已计入横向滚动偏移）；空值聚焦时在占位
+		// 开头。锚点在滚动视口外（用户手动往回滚，末尾不可见）时与行内光标
+		// 一样不画；在视口内时再夹进 [左缘, 右缘-光标宽]，不画到 root 外或
+		// 清除按钮上，即使度量/滚动短暂失配也不会出框。
+		view := viewport.Bounds()
+		if view.W <= 0 {
+			view = r
+		}
+		x := view.X
+		if end := caretEnd.Bounds(); end.W > 0 {
+			x = end.X + end.W
+		}
+		if x < view.X-1 || x > view.X+view.W+1 {
+			return
+		}
+		if x < view.X {
+			x = view.X
+		}
+		if maxX := view.X + view.W - virtualInputCaretWidth; x > maxX {
+			x = maxX
+		}
+		h := tok.FontSize9 * virtualInputCaretHeight
+		cy := view.Y + view.H/2
+		p.Fill(ui.Rect{X: x, Y: cy - h/2, W: virtualInputCaretWidth, H: h}, tok.Primary.Alpha(alpha), 1)
 	})
-	root.OnFocus(func(in bool) { focused.Set(in) })
+	root.OnFocus(func(in bool) {
+		if in {
+			focusAt = c.Now()
+		}
+		focused.Set(in)
+	})
 	root.OnClick(func() {
 		root.Focus()
 		if cfg.onClick != nil {
