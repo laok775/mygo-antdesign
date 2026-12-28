@@ -39,34 +39,37 @@ const (
 type CalendarOption func(*calendarConfig)
 
 type calendarConfig struct {
-	onChoose   func(day time.Time)
-	onRange    func(start, end time.Time)
-	title      string
-	minDate    time.Time
-	maxDate    time.Time
-	minPage    time.Time
-	maxPage    time.Time
-	allowClear bool
+	onChoose     func(day time.Time)
+	onRange      func(start, end time.Time)
+	title        string
+	titleContent func() ui.Element
+	hideTitle    bool
+	minDate      time.Time
+	maxDate      time.Time
+	minPage      time.Time
+	maxPage      time.Time
+	allowClear   bool
 
 	shouldDisableDate func(day time.Time) bool
 
-	weekStart       time.Weekday
-	cellHeightDIP   float32
-	renderLabel     func(day time.Time) ui.Element
-	renderDate      func(day time.Time) ui.Element
-	cellRender      func(origin ui.Element, day time.Time) ui.Element
-	renderTop       func(day time.Time) ui.Element
-	renderBottom    func(day time.Time) ui.Element
-	confirmText     string
-	hideHeader      bool
-	dayAriaLabel    func(day time.Time) string
-	month           *ui.Signal[time.Time]
-	onMonthChange   func(month time.Time)
-	today           time.Time
-	prevYearButton  func() ui.Element
-	prevMonthButton func() ui.Element
-	nextMonthButton func() ui.Element
-	nextYearButton  func() ui.Element
+	weekStart         time.Weekday
+	cellHeightDIP     float32
+	renderLabel       func(day time.Time) ui.Element
+	renderDate        func(day time.Time) ui.Element
+	cellRender        func(origin ui.Element, day time.Time) ui.Element
+	renderTop         func(day time.Time) ui.Element
+	renderBottom      func(day time.Time) ui.Element
+	confirmText       string
+	hideHeader        bool
+	titleReserveClose bool
+	dayAriaLabel      func(day time.Time) string
+	month             *ui.Signal[time.Time]
+	onMonthChange     func(month time.Time)
+	today             time.Time
+	prevYearButton    func() ui.Element
+	prevMonthButton   func() ui.Element
+	nextMonthButton   func() ui.Element
+	nextYearButton    func() ui.Element
 }
 
 // CalendarOnChoose 单日选择回调（Calendar 即时回调；CalendarPicker 在
@@ -81,8 +84,82 @@ func CalendarOnRange(fn func(start, end time.Time)) CalendarOption {
 	return func(c *calendarConfig) { c.onRange = fn }
 }
 
-// CalendarTitle 弹层 / CalendarPickerView 顶部标题。
+// CalendarTitle 弹层 / CalendarPickerView 顶部标题文本（对应 antd-mobile
+// CalendarPickerViewProps.title 的字符串形态）。仅作用于 CalendarPickerView /
+// CalendarPickerViewRange / CalendarPicker / CalendarPickerRange 四个 Picker
+// 入口；普通 Calendar / CalendarRange 没有标题槽（月头由 CalendarHideHeader
+// 控制），忽略本选项。
+//
+// 空串（含未传）回退当前 Locale 的 CalendarTitle，与旧行为一致。优先级：
+// CalendarHideTitle(true) > 非 nil 的 CalendarTitleContent 返回有效节点 >
+// 非空 CalendarTitle > Locale 默认标题。零值 ui.Element 的 Content 不参与
+// 替换，仍显示这里的文本；同选项传多次时最后一次生效。
 func CalendarTitle(text string) CalendarOption { return func(c *calendarConfig) { c.title = text } }
+
+// CalendarTitleContent 自定义 Picker 系列顶部标题节点（对应 antd-mobile
+// CalendarPickerViewProps.title 的 ReactNode 形态）。仅作用于
+// CalendarPickerView / CalendarPickerViewRange / CalendarPicker /
+// CalendarPickerRange 四个有顶部标题槽的入口；普通 Calendar / CalendarRange
+// 的月视图头部由 CalendarHideHeader 与 CalendarPrev*/Next*Button 管理，没有
+// 标题槽，本选项被忽略且 fn 不会被调用。
+//
+// 优先级与回退（与传入先后无关）：
+//   - CalendarHideTitle(true) 优先：整个标题栏不构建，本回调不会被调用；
+//   - 否则 fn 非 nil 时在标题槽内调用一次，返回有效 ui.Element 就替换默认
+//     标题文本/节点；fn == nil 或返回零值 ui.Element{}（!Valid()）时回退到
+//     CalendarTitle 的非空文本，仍为空则用当前 Locale 的 CalendarTitle，与旧
+//     画面一致；
+//   - 返回有效但视觉为空的节点（例如空 Box）视为有意替换，不会回退文本。
+//
+// 调用次数与时机：每次构建 PickerView 视图调用一次（标题在月列表 Dynamic
+// 之外，滚动 / 选日 / 外部信号变化不会再次调用）。CalendarPicker /
+// CalendarPickerRange 的视图在 Popup 内容首次构建（首次打开）时调用一次；默认
+// 保活的弹层关闭后重开沿用同一标题节点，不再次调用，初始 open=false 时打开前
+// 不调用；销毁或重建整棵视图时重新调用。多次传本选项时最后一次生效；
+// CalendarTitleContent(nil) 等同未设置，并清除此前设置的回调。
+//
+// 样式与布局：返回节点放在原头部 Row 的 12 DIP 内边距与底线之内，水平 / 垂直
+// 居中；标题槽继承默认标题的 18 DIP 字号、主题 Text 色与字重（节点自身
+// TextColor / FontSize / FontWeight 等显式样式会覆盖）。槽占满可用宽度并
+// Shrink + MinWidth 0 + Overflow Clip：返回节点为文本时自动追加 SingleLine
+// （超长单行省略），其他节点继承 NoWrap（文本不换行、超出部分被裁剪），不撑宽
+// 头部 / 窗口（320 宽窄窗也稳定），不改变日期格高度、月列表滚动位置与顶部
+// 12 DIP 内边距。CalendarPicker / CalendarPickerRange 弹层中槽两侧对称再收窄
+// 32 DIP（居中不变），避免与右上角关闭按钮重叠；纯文本节点与旧标题同高，头部
+// 高度 / 关闭动画 / 弹层高度 / 确认页脚布局不变。
+//
+// 无障碍与交互：标题槽与原标题一样只是普通文本 / 容器，不新增 RoleButton、
+// 按钮、Tab 焦点或读屏节点；未自定义时旧文本节点保持原样。若自定义节点里放
+// Button / ButtonBase 等可交互控件，按 MyGo 最内层命中规则：点击 / 键盘只触发
+// 内嵌控件自身，不冒泡到标题（标题本身无点击处理）；需要交互请内嵌可交互控件，
+// 不要把交互只挂在外层。节点里的文案由调用方负责（本库不新增 locale 文案）。
+func CalendarTitleContent(fn func() ui.Element) CalendarOption {
+	return func(c *calendarConfig) { c.titleContent = fn }
+}
+
+// CalendarHideTitle 隐藏 Picker 系列顶部标题栏（对应 antd-mobile
+// CalendarPickerViewProps.title = false），默认 false。true 时整个标题栏
+// （头部 Row 及其 12 DIP 上下内边距 / 底部 1px 线、默认标题、CalendarTitle
+// 文本与 CalendarTitleContent 节点）都不构建、不占位：星期行直接顶到顶部；
+// 月列表、日期格高度、点击 / 键盘 / ARIA、滚动、CalendarConfirmText 与确认 /
+// 取消 / 关闭保持原有行为，CalendarTitleContent 回调不会被调用（隐藏优先，与
+// 传入顺序无关）。
+//
+// 仅作用于 CalendarPickerView / CalendarPickerViewRange / CalendarPicker /
+// CalendarPickerRange 四个 Picker 入口；普通 Calendar / CalendarRange 的月视图
+// 头部（上一年 / 上月 / 年月 / 下月 / 下一年）不看本选项，继续由
+// CalendarHideHeader 控制（两者互不混用；Calendar / CalendarRange 上传本选项
+// 无任何效果）。CalendarTitle("") 在 HideTitle(false) 时仍按旧行为回退 Locale
+// 默认标题。弹层右上角关闭按钮保持原方位。多次传入时最后一次生效。
+func CalendarHideTitle(b bool) CalendarOption {
+	return func(c *calendarConfig) { c.hideTitle = b }
+}
+
+// calendarTitleReserveClose 仅由 CalendarPicker / CalendarPickerRange 弹层
+// 在转成视图选项时追加：为标题槽两侧预留关闭按钮的避让宽度（居中不变）。
+func calendarTitleReserveClose(b bool) CalendarOption {
+	return func(c *calendarConfig) { c.titleReserveClose = b }
+}
 
 // CalendarMinDate 可选最小日期（含当天；零值不限制）。
 func CalendarMinDate(d time.Time) CalendarOption {
@@ -430,6 +507,7 @@ func CalendarNextYearButton(fn func() ui.Element) CalendarOption {
 // 上月 / 年月标题 / 下月 / 下一年），默认 false。星期标题行与日期网格仍渲染。
 // 不作用于 CalendarPickerView 列表视图。隐藏后组件不再提供月份标题，调用方
 // 需要在外部提供月份标题（可见文本或可访问名），否则读屏用户会失去月份上下文。
+// Picker 系列的顶部标题栏由 CalendarHideTitle 单独控制，两者互不混用。
 func CalendarHideHeader(b bool) CalendarOption {
 	return func(c *calendarConfig) { c.hideHeader = b }
 }
@@ -1329,21 +1407,54 @@ func pickerCalendarView(start, end *ui.Signal[time.Time], cfg calendarConfig) ui
 	)
 	root.Children(func() {
 		// 顶部标题：padding 12、底部 1px、字号 18 居中。
-		header := ui.Row().Style(
-			s.AlignSelf(s.Stretch),
-			s.Padding(dip12, dip12),
-			s.BorderWidth(0, 0, 1, 0),
-			s.BorderColor(tok.Border),
-			s.Align(s.Center),
-			s.Justify(s.Center),
-		)
-		header.Children(func() {
-			ui.Text(title).Style(
-				s.TextColor(tok.Text),
-				s.FontSize(tok.FontSize(10)),
-				s.TextAlign(s.Center),
+		// CalendarHideTitle(true) 时整个标题槽（含默认文本 / 自定义节点）不
+		// 构建、不占位，也不调用 CalendarTitleContent 回调。
+		if !cfg.hideTitle {
+			header := ui.Row().Style(
+				s.AlignSelf(s.Stretch),
+				s.Padding(dip12, dip12),
+				s.BorderWidth(0, 0, 1, 0),
+				s.BorderColor(tok.Border),
+				s.Align(s.Center),
+				s.Justify(s.Center),
 			)
-		})
+			header.Children(func() {
+				if cfg.titleContent != nil {
+					// 自定义节点槽：继承默认标题字号 / 颜色 / 字重，单行裁剪并
+					// 约束宽度（320 窄窗 / 超长内容都不撑破头部）。弹层里额外
+					// 两侧对称留白，避免与右上角关闭按钮重叠；短内容居中不变。
+					slotAttrs := []s.Attr{
+						s.Grow(1), s.Shrink(1), s.MinWidth(0),
+						s.Align(s.Center), s.Justify(s.Center),
+						s.Overflow(s.Clip),
+						s.NoWrap(true),
+						s.TextAlign(s.Center),
+						s.TextColor(tok.Text),
+						s.FontSize(tok.FontSize(10)),
+					}
+					if cfg.titleReserveClose {
+						slotAttrs = append(slotAttrs, s.Padding(0, tok.Space(8)))
+					}
+					slot := ui.Box().Style(slotAttrs...)
+					var built ui.Element
+					slot.Children(func() { built = cfg.titleContent() })
+					if built.Valid() {
+						// 文本根节点自动单行省略；其它节点靠槽的 NoWrap +
+						// Overflow Clip 保高、限宽。
+						built.Style(s.SingleLine(true))
+						return
+					}
+					// nil / 零值（!Valid）回退既有 CalendarTitle / Locale 文本；
+					// 回调内创建但未返回的节点随槽移除。
+					slot.Remove()
+				}
+				ui.Text(title).Style(
+					s.TextColor(tok.Text),
+					s.FontSize(tok.FontSize(10)),
+					s.TextAlign(s.Center),
+				)
+			})
+		}
 		// 星期行：高 45、字号 14（--adm-font-size-6）、左右 8、底部 1px。
 		weekdays := calendarWeekdays()
 		mark := ui.Row().Style(
@@ -1726,7 +1837,9 @@ func calendarPickerSheet(open *ui.Signal[bool], start, end *ui.Signal[time.Time]
 			draftEnd.Set(dateOnlyOf(end.Peek()))
 		}
 	})
-	viewOpts := withCalendarViewOptions(cfg)
+	// 弹层右上角有关闭按钮：标题槽两侧对称预留避让宽度（仅自定义节点路径
+	// 生效，默认标题画面逐像素不变）。
+	viewOpts := append(withCalendarViewOptions(cfg), calendarTitleReserveClose(true))
 	sheet.Children(func() {
 		if draftEnd == nil {
 			CalendarPickerView(draftStart, viewOpts...)
@@ -1816,6 +1929,12 @@ func withCalendarViewOptions(cfg calendarConfig) []CalendarOption {
 	}
 	if cfg.title != "" {
 		out = append(out, CalendarTitle(cfg.title))
+	}
+	if cfg.titleContent != nil {
+		out = append(out, CalendarTitleContent(cfg.titleContent))
+	}
+	if cfg.hideTitle {
+		out = append(out, CalendarHideTitle(true))
 	}
 	if !cfg.minDate.IsZero() {
 		out = append(out, CalendarMinDate(cfg.minDate))
