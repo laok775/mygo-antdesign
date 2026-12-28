@@ -140,13 +140,14 @@ func FormOnValidateFailed(fn func(errors []string)) FormOption {
 	return func(c *formConfig) { c.onValidateFailed = fn }
 }
 
-// FormInstance 是桌面 Form 的可编程校验与提交控制器，对齐 antd FormInstance
-// （form/hooks/useForm.d.ts）在本地同步字符串规则范围内可表达的子集：
-// ValidateFields / Submit / GetFieldError / GetFieldsError / ResetFields，以及
-// 本地扩展的 ValidateField（按字段名寻址的单字段校验）。不提供
-// setFieldValue / setFieldsValue / getFieldsValue / initialValues 等值读写
-// 接口，也不做异步校验、validateTrigger=onBlur、validateFirst、normalize 或
-// 非字符串类型。
+// FormInstance 是桌面 Form 的可编程校验、提交与值写回控制器，对齐 antd
+// FormInstance（form/hooks/useForm.d.ts）在本地同步字符串规则范围内可表达的
+// 子集：ValidateFields / Submit / GetFieldError / GetFieldsError / ResetFields，
+// 本地扩展的 ValidateField（按字段名寻址的单字段校验），以及与
+// FormItemValueBinding 配对的值写回 SetFieldValue / SetFieldsValue。不提供
+// getFieldsValue / initialValues / normalize / validateTrigger=onBlur /
+// validateFirst / 异步校验 / 非字符串类型；值仍由应用侧持有，读取走每个
+// FormItem 提供的 getter。
 //
 // 字段键：桌面 FormItem 没有 name 属性，沿用既有 touched 的约定，以
 // FormItem 的 label 作为字段键；同一 Form 内应保持 label 唯一。重复 label 时
@@ -156,26 +157,45 @@ func FormOnValidateFailed(fn func(errors []string)) FormOption {
 // （其 Required / Rules / Depends / Value 生效），较早那次 FormItem 只保留
 // 自己的 onChange 实时校验，不显示控制器错误，其清理也不会移除较新注册。
 //
-// 值：仍由应用侧持有；每次校验都重新调用 FormItemValue 闭包读取当前值（可
-// 读多个信号，不缓存），值变化不会自动触发控制器校验——控制器只在显式
-// ValidateFields / ValidateField / Submit 时写规则错误快照。FormItem 原有的
-// onChange 实时校验（touched 后按值变化刷新界面）保持不变。
+// 值：仍由应用侧持有；每次校验都重新调用 FormItemValue / FormItemValueBinding
+// 的 getter 闭包读取当前值（可读多个信号，不缓存），值变化不会自动触发控制器
+// 校验——控制器只在显式 ValidateFields / ValidateField / Submit 时写规则错误
+// 快照。FormItem 原有的 onChange 实时校验（touched 后按值变化刷新界面）保持
+// 不变。
+//
+// 值写回：SetFieldValue / SetFieldsValue 按当前活动注册找到 FormItemValueBinding
+// 提供的 setter，在不持有任何控制器内部锁时调用一次；setter 可以同步重入任意
+// FormInstance 方法。成功返回 true / 出现在 SetFieldsValue 返回值里的含义只是
+// setter 已被调用一次：不承诺 getter 已同步，也不承诺校验通过。这两个方法不
+// 直接校验、不写规则错误快照、不调用 FormOnFinish / FormOnFinishFailed /
+// FormOnValidateFailed（Form 也没有 OnChange 回调）。若 setter 写回 getter 读取的
+// 响应式信号，现有 ui.Watch(cfg.value) 会置 touched 并触发现行 onChange 实时
+// 校验（也会解除 ResetFields 的静音）；若 getter 不是响应式读取，界面与错误
+// 只在后续 ValidateField / ValidateFields / Submit 时刷新。ResetFields 不清除
+// setter，Reset 后仍可写。详细返回值语义见 SetFieldValue / SetFieldsValue。
 //
 // 绑定与生命周期：
 //   - 通过 FormController(inst) 在 Form 构建时绑定；同一 Form 多个控制器选项
 //     以最后一个为准（最后一项为 nil 即不绑定）；同一实例绑定多个 Form 时
 //     后构建者生效，控制器方法只操作最近构建的那个 Form。
 //   - 零值 FormInstance 与 NewFormInstance() 均可用；内含互斥锁，开始使用后
-//     不要复制。nil *FormInstance 的所有方法都是安全空操作（返回 nil / "" /
-//     不做任何事），FormController(nil) 不产生绑定。
+//     不要复制。nil *FormInstance 的所有方法都是安全空操作：ValidateFields
+//     返回 nil、ValidateField / GetFieldError 返回 ""、GetFieldsError 返回
+//     nil、SetFieldValue 返回 false、SetFieldsValue 返回非 nil 空切片、Submit
+//     / ResetFields 不做任何事；FormController(nil) 不产生绑定。
 //   - Form 所在作用域清理（ui.Show 隐藏、ui.Dynamic 重建替换、窗口销毁等）时
 //     构建时注册的 ui.OnCleanup 按绑定身份自动解绑：仅当实例当前仍是该次
 //     构建时清空绑定，较旧 Form 的清理不会清掉后构建的绑定；当前绑定卸载后
 //     控制器变为未绑定，不回退到较早仍存活的 Form。重新显示/重建并重新绑定
 //     后恢复可用。解绑后的绑定立即失效：控制器方法不再写旧快照/旧信号、不再
-//     调用其 Value / FormRule.Check / Depends / 提交回调；ValidateFields 返回
-//     nil、ValidateField 返回 ""、GetFieldError 返回 ""、GetFieldsError 返回
-//     nil、Submit / ResetFields 无操作。
+//     调用其 Value / FormRule.Check / Depends / setter / 提交回调；
+//     ValidateFields 返回 nil、ValidateField 返回 ""、GetFieldError 返回 ""、
+//     GetFieldsError 返回 nil、SetFieldValue 返回 false、SetFieldsValue 返回
+//     非 nil 空切片、Submit / ResetFields 无操作。
+//   - FormItem 构建时把 FormItemValueBinding 的 setter 随本次注册身份登记到
+//     该字段当前活动注册（重复 label 只有最后注册者活动；Dynamic/主题重建
+//     替换注册，隐藏/卸载清除活动注册）。旧注册失效后旧 setter 永不再调用；
+//     未传 setter（FormItemValue、nil set 或普通 FormItem）的字段只读。
 //   - 未绑定、已卸载或未传 FormController 时，所有方法都是安全空操作。未传
 //     FormController 或传 nil 时 Form 的像素、touched/onChange 实时校验与旧版
 //     完全一致（不创建控制器信号、不注册字段）。
@@ -194,10 +214,11 @@ func FormOnValidateFailed(fn func(errors []string)) FormOption {
 // FormItemErrorText），但只影响显示与 Invalid/Description，不计入控制器规则
 // 错误、不拦截 Submit，也不被 ResetFields 清除。
 //
-// 并发与重入：Value、FormRule.Check、Depends 取值函数与 dependFn，以及
-// FormOnFinish / FormOnFinishFailed / FormOnValidateFailed 全部在不持有控制器
-// 内部锁时调用，可同步重入任意 FormInstance 方法（ValidateFields /
-// ValidateField / Submit / ResetFields / GetFieldError / GetFieldsError），
+// 并发与重入：Value（getter）、FormRule.Check、Depends 取值函数与 dependFn、
+// setter，以及 FormOnFinish / FormOnFinishFailed / FormOnValidateFailed 全部在
+// 不持有控制器内部锁时调用，可同步重入任意 FormInstance 方法（ValidateFields /
+// ValidateField / Submit / ResetFields / GetFieldError / GetFieldsError /
+// SetFieldValue / SetFieldsValue），
 // 不会自死锁；回调内再次 Submit 是普通嵌套调用，无内部防抖，无限递归由应用
 // 回调自行终止，有限层嵌套每次都完整评估并各按本调用结果触发回调。每次
 // 校验、提交的校验阶段与 ResetFields 在开始时分配单调递增的操作序号；评估
@@ -233,10 +254,15 @@ func FormController(inst *FormInstance) FormOption {
 
 // formFieldReg 是某次 FormItem 构建的注册身份（每次构建新分配）：active
 // 指向它时控制器的并发/重入提交才允许写该字段，旧构建的清理按身份移除，
-// 不会误删后构建的注册。
+// 不会误删后构建的注册。set 是本次构建通过 FormItemValueBinding 提供的
+// setter（nil 表示只读）：注册/重建/隐藏/卸载替换的是整个注册身份，旧注册
+// 的 setter 随 active=false 一起失效，永不再被 SetFieldValue(s) 调用。
 type formFieldReg struct {
 	eval        func(still func() bool) (string, bool)
 	validatable bool
+	// set 只在本次注册身份活动期间有效；调用 setter 永远不持有任何控制器
+	// 内部锁（见 SetFieldValue / SetFieldsValue）。
+	set func(string)
 	// active 报告本次注册当前是否仍是该 label 的活动注册（重复 label 时仅最后
 	// 注册的 FormItem 显示控制器规则错误；重建/移除时旧注册立即失效）。
 	active atomic.Bool
@@ -346,14 +372,16 @@ func (b *formInstanceBinding) allocSeq() uint64 {
 
 // register 在 FormItem 构建时注册（或刷新）一个 label 的活动字段：首次出现的
 // label 追加新槽位（创建 errSig / muted 信号），再次注册（Dynamic/主题重建、
-// 重复 label）复用槽位并替换 active 身份。返回槽位与本次注册身份；绑定已
-// 失效时返回 nil。
-func (b *formInstanceBinding) register(label string, eval func(still func() bool) (string, bool)) (*formField, *formFieldReg) {
+// 重复 label）复用槽位并替换 active 身份。set 是本次构建的 FormItemValueBinding
+// setter（nil 表示只读），随注册身份一起发布/失效：旧注册的 setter 不会被
+// 新注册继承，旧构建的清理也不会移除新注册的 setter。返回槽位与本次注册
+// 身份；绑定已失效时返回 nil。
+func (b *formInstanceBinding) register(label string, eval func(still func() bool) (string, bool), set func(string)) (*formField, *formFieldReg) {
 	if b == nil || b.closed.Load() {
 		return nil, nil
 	}
 	validatable := eval != nil
-	reg := &formFieldReg{eval: eval, validatable: validatable}
+	reg := &formFieldReg{eval: eval, validatable: validatable, set: set}
 	b.mu.Lock()
 	f := b.byLabel[label]
 	if f == nil {
@@ -503,6 +531,32 @@ func (b *formInstanceBinding) entries(still func() bool) ([]formFieldEntry, bool
 	}
 	b.mu.RUnlock()
 	return out, true
+}
+
+// activeSetter 返回 label 当前活动注册身份及其 setter：未注册、当前隐藏
+// （active == nil）或只读（set == nil）时返回 nil。只持有 b.mu 读锁读取内存；
+// 调用方不得在持有任何控制器内部锁时调用返回的 setter（见 SetFieldValue）。
+func (b *formInstanceBinding) activeSetter(label string) (*formFieldReg, func(string)) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	f := b.byLabel[label]
+	if f == nil || f.active == nil || !f.active.active.Load() {
+		return nil, nil
+	}
+	return f.active, f.active.set
+}
+
+// slotLabels 按字段槽位（首次注册）顺序返回全部 label 副本（含当前隐藏的
+// 槽位），供 SetFieldsValue 在锁外逐个应用；绑定锁只用于复制 label，随后每个
+// 字段在真正调用 setter 前重新解析当前活动注册（隐藏/未注册跳过）。
+func (b *formInstanceBinding) slotLabels() []string {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	out := make([]string, 0, len(b.fields))
+	for _, f := range b.fields {
+		out = append(out, f.label)
+	}
+	return out
 }
 
 // purgeInactiveLocked 清除已不再活动（隐藏/被移除）字段的陈旧错误快照并排队
@@ -701,13 +755,144 @@ func (inst *FormInstance) GetFieldsError() map[string]string {
 	return out
 }
 
+// SetFieldValue 通过字段当前的 FormItemValueBinding setter 写入一个字符串值
+// （桌面 FormInstance 对 antd setFieldValue 的本地子集）。字段寻址与
+// GetFieldError / ValidateField 一致：以 FormItem 的 label 为键，取当前活动
+// 注册（重复 label 为最后注册者）；被 ui.Show 隐藏、ui.Dynamic 重建后尚未
+// 重新注册或已清理的字段不可写。以下情况返回 false 且不调用任何 setter：
+// 实例未绑定（含 nil 实例、零值未绑定）、绑定已卸载/被后构建的 Form 替换、
+// label 未知、字段当前隐藏/未注册、字段只读（FormItemValue、只读绑定、
+// nil set 或普通 FormItem）、或该注册身份已失效（重建/清理后的旧 setter
+// 绝不调用）。
+//
+// 调用 setter 时不持有控制器的任何内部锁（inst.mu / formInstanceBinding.mu），
+// 因此 setter 可以同步重入 ValidateFields / ValidateField / Submit /
+// ResetFields / GetFieldError / GetFieldsError / SetFieldValue / SetFieldsValue，
+// 不会自死锁。调用前检查绑定仍可用且本次注册仍是活动身份；setter 至多调用
+// 一次。返回 true 只表示本次确实调用了一次当前活动的 setter，不承诺 getter 已
+// 同步到新值，也不承诺校验通过：本方法不直接校验、不改规则错误快照、不调用
+// FormOnFinish / FormOnFinishFailed / OnValidateFailed（Form 没有 OnChange
+// 回调）。调用后还会复核绑定/注册是否仍活动，但即使 setter 内使绑定失效或
+// 重建了该字段，本次仍返回 true（setter 已被调用）；其后再次调用按最新绑定
+// 状态返回 false。
+//
+// 值如何生效由应用侧的 setter/getter 决定：若 setter 写回 getter 读取的响应式
+// 信号，现有 ui.Watch(cfg.value) 会置该字段 touched=true（首次真实变化后）并
+// 触发现行 onChange 实时校验——错误文案与 Invalid 状态会随新值刷新，ResetFields
+// 之后的静音也按既有语义在真实值变化时解除；若 getter 是非响应式读取（如普通
+// 变量），setter 只改应用数据，错误文案/Invalid 与规则错误快照都不会自动刷新，
+// 需随后调用 ValidateField / ValidateFields / Submit 才会重新读取 getter。
+// ResetFields 不清除 setter，ResetFields 之后 setter 仍可写（其余 Reset 语义不变）。
+// 本方法不绕过 ResetFields 的静音：它不直接触碰 touched/muted/错误快照，
+// 只调用 setter；信号变化后的显示仍完全由既有 ui.Watch / FormItem 路径决定。
+//
+// 并发：可在其它协程调用；内部锁只保护指针/注册表，setter 与 getter 由应用
+// 自行保证对共享数据的同步。
+func (inst *FormInstance) SetFieldValue(label, value string) bool {
+	b := inst.currentBinding()
+	if b == nil || b.closed.Load() {
+		return false
+	}
+	if !b.usable(inst) {
+		return false
+	}
+	reg, set := b.activeSetter(label)
+	if reg == nil || set == nil {
+		return false
+	}
+	// 真正调用前再复核：activeSetter 与这里之间可能发生了卸载/重绑或注册替换；
+	// 锁不跨越 setter 调用。
+	if !b.usable(inst) || !reg.active.Load() {
+		return false
+	}
+	set(value)
+	// 调用后复核绑定/注册身份是否仍活动；结果不改变返回值（true 仅表示
+	// setter 已被调用一次）。SetFieldsValue 用同类复核决定是否继续后续字段。
+	_ = b.usable(inst) && reg.active.Load()
+	return true
+}
+
+// SetFieldsValue 按字段首次注册顺序批量应用 values 中存在的 label（与
+// GetFieldsError 的字段槽顺序一致；重复 label 共享一个槽位、取最后注册的
+// 活动字段，且本次调用至多处理一次）。候选 label 为调用开始时已注册的全部
+// 字段槽（含当前隐藏的槽位）；未注册 label 忽略；调用前逐个重新检查当前是否
+// 仍活动（隐藏/未注册跳过），因此被前面 setter 重新显示的字段也会按当时最新
+// 活动注册应用。只读字段（无 setter：FormItemValue、nil set 或普通 FormItem）
+// 跳过。每个字段最多调用一次当前活动 setter；返回实际调用了 setter 的 label
+// 顺序副本（总是非 nil：空 map、nil map、全未命中或未绑定均返回 []string{}）。
+//
+// values 在方法开始时复制为快照；即使某个 setter 重入修改传入的 map，也不
+// 影响本次后续字段读取的值。setter 可同步重入任意 FormInstance 方法（不持
+// 控制器内部锁调用）：每个字段在调用前重新检查绑定仍可用且该 label 的当前
+// 活动注册仍有 setter；若前面的 setter 隐藏了后续字段则跳过该字段，若前面的
+// setter 重建了 FormItem（Dynamic/主题重建仍属同一绑定）则使用重建后的活动
+// setter，若前面的 setter 使绑定失效（卸载 Form、或被后构建的 Form/重绑替换）
+// 则立即停止，不再调用剩余字段的 setter，返回已应用的 labels。setter 重入
+// SetFieldsValue 是独立的嵌套调用，各自按本次快照顺序应用（各自每个字段至多
+// 一次）；外层仍继续自己的顺序。
+//
+// 与 SetFieldValue 相同：本方法不直接校验、不写规则错误快照、不调用提交/失败
+// 回调，也不直接触发 OnChange；返回的 labels 只表示 setter 被调用。setter
+// 写响应式 getter 信号时由现有 ui.Watch 触发 touched/onChange 校验，写非响应式
+// getter 时错误刷新只在下一次显式 ValidateField / ValidateFields / Submit 发生。
+// 未绑定、已卸载、nil 实例或空 values 返回非 nil 空切片。
+func (inst *FormInstance) SetFieldsValue(values map[string]string) []string {
+	applied := make([]string, 0)
+	b := inst.currentBinding()
+	if b == nil || b.closed.Load() || len(values) == 0 {
+		return applied
+	}
+	if !b.usable(inst) {
+		return applied
+	}
+	// 复制 values 快照：setter 可能重入改写传入 map（Go map 不是并发安全的，
+	// 本次调用也不依赖其后续稳定）。
+	vals := make(map[string]string, len(values))
+	for k, v := range values {
+		vals[k] = v
+	}
+	labels := b.slotLabels()
+	seen := make(map[string]struct{}, len(labels))
+	for _, label := range labels {
+		if _, dup := seen[label]; dup {
+			continue
+		}
+		seen[label] = struct{}{}
+		if !b.usable(inst) {
+			break
+		}
+		v, ok := vals[label]
+		if !ok {
+			continue
+		}
+		reg, set := b.activeSetter(label)
+		if reg == nil || set == nil {
+			continue
+		}
+		if !b.usable(inst) {
+			break
+		}
+		if !reg.active.Load() {
+			continue
+		}
+		set(v)
+		applied = append(applied, label)
+		if !b.usable(inst) {
+			break
+		}
+	}
+	return applied
+}
+
 // ResetFields 清空控制器规则错误（所有字段的快照与界面规则错误显示；包括当前
 // 隐藏字段的陈旧快照），并让字段显示回到「未触碰」状态：已 touched 的字段
 // 在 Reset 后不再显示 onChange 实时规则错误，直到下一次值变化或显式校验 /
 // 提交重新计算。不重置应用侧信号值、不修改 FormItemErrorText 静态错误（它
 // 仍按最高优先级显示）、不调用 FormOnFinish / FormOnFinishFailed /
 // FormOnValidateFailed。下一次 ValidateFields / ValidateField / Submit 重新
-// 调用 Value 计算。未绑定、已卸载或 nil 实例为安全空操作。
+// 调用 Value 计算。不清除 FormItemValueBinding 的 setter：Reset 后 setter 仍可
+// 写（但不会清掉本次 Reset 的静音，除非 setter 写回响应式 getter 信号使既有
+// ui.Watch 路径解除它）。未绑定、已卸载或 nil 实例为安全空操作。
 func (inst *FormInstance) ResetFields() {
 	b := inst.currentBinding()
 	if b == nil || b.closed.Load() {
@@ -815,7 +1000,12 @@ type formItemConfig struct {
 	help     string
 	err      string
 	value    func() string
-	rules    []FormRule
+	// set 是 FormItemValueBinding 提供的写回函数（nil 表示只读）；FormItem 构建时
+	// 随本次注册身份登记到控制器绑定，见 formFieldReg.set 与
+	// FormInstance.SetFieldValue / SetFieldsValue。FormItemValue 会把 set 清回
+	// nil，二者以选项调用顺序最后者为准。
+	set   func(string)
+	rules []FormRule
 	// depends 跨字段依赖（antd dependencies + validator 的轻量等价物）：
 	// deps 为字段名 → 取值函数，dependFn 在当前值与依赖值下返回错误文案。
 	depends  map[string]func() string
@@ -897,12 +1087,14 @@ func (r FormRule) validateStop(v string, still func() bool) (msg string, ok bool
 }
 
 // FormItemRequired 显示必填标记「*」（antd required，红色）。同时提供
-// FormItemValue 时还执行必填校验：值为空显示「必填」错误文案（antd 中
+// FormItemValue 或 FormItemValueBinding 的 getter 时还执行必填校验：值为空显示
+// 「必填」错误文案（antd 中
 // required 属于 rules）。校验时机同 antd 默认 validateTrigger="onChange"：
 // 字段首次值变化（touched）之后才显示必填 / Rules / Depends 错误；未触碰的
-// 空字段只显示星号、不报错。没有 FormItemValue 时只显示星号。
+// 空字段只显示星号、不报错。没有 getter（FormItemValue / FormItemValueBinding）
+// 时只显示星号。
 // FormController 绑定的 FormInstance 在 ValidateFields / ValidateField /
-// Submit 时无视 touched 重新评估本必填（仍需 FormItemValue）。
+// Submit 时无视 touched 重新评估本必填（仍需 getter）。
 func FormItemRequired() FormItemOption {
 	return func(c *formItemConfig) { c.required = true }
 }
@@ -936,13 +1128,59 @@ func FormItemErrorText(s string) FormItemOption {
 //	    ant.FormItemRequired(),
 //	    ant.FormItemValue(email.Get),
 //	    ant.FormItemRules(ant.FormRule{Pattern: emailRe, Message: "邮箱格式不正确"}))
+//
+// 本选项只提供 getter，不登记 setter：FormInstance.SetFieldValue /
+// SetFieldsValue 对该字段返回 false / 跳过。需要程序写回请用
+// FormItemValueBinding（getter/setter 成对）。两者同时出现时按选项调用顺序
+// 以后调用者为准：FormItemValue 会清掉此前绑定的 setter，FormItemValueBinding
+// 会重设 getter 与 setter。get 为 nil 时按旧语义不校验；本选项传 nil get
+// 同样清除此前 setter（字段变为无值只读）。
 func FormItemValue(get func() string) FormItemOption {
-	return func(c *formItemConfig) { c.value = get }
+	return func(c *formItemConfig) {
+		c.value = get
+		c.set = nil
+	}
+}
+
+// FormItemValueBinding 同时提供字段当前值的 getter 与程序写回的 setter
+// （antd Form.Item 的 getValueFromEvent + setFieldValue 的本地轻量等价物）：
+// get 完全等价于 FormItemValue(get)——实时读取、驱动必填 / FormItemRules /
+// FormItemDepends / touched 与 onChange 实时校验，并在 FormController 的
+// ValidateFields / ValidateField / Submit 中每次重新调用；set 在 FormItem
+// 构建时随本次注册身份登记到当前 Form 的绑定，FormInstance.SetFieldValue /
+// SetFieldsValue 会调用当前活动注册的 setter。
+//
+// set 只在本次 FormItem 注册活动期间有效：ui.Dynamic / 主题重建会以新构建的
+// setter 替换旧注册，ui.Show 隐藏、清理或整个 Form 卸载会清除活动注册，旧
+// setter 绝不调用。同一字段（label）后注册的 FormItem 覆盖先注册者的 setter；
+// set 为 nil 等同只读（SetFieldValue 返回 false）。get 为 nil 时按旧
+// FormItemValue nil 语义：无值、不参与必填/Rules/Depends 校验、不创建 touched
+// 与错误 memo，但 setter 仍登记可写。
+//
+// 与 FormItemValue 同时出现时按选项调用顺序以后调用者为准：先
+// FormItemValueBinding 后 FormItemValue 会清空 setter；先 FormItemValue 后
+// FormItemValueBinding 会重设 getter 与 setter。
+//
+// 写回只调用 setter，不直接触发校验/提交回调：setter 若写回 get 读取的响应式
+// 信号，现有 ui.Watch(cfg.value) 会置 touched 并触发 onChange 实时校验；若
+// get 非响应式，错误只在后续 ValidateField / ValidateFields / Submit 刷新。
+// 详见 FormInstance.SetFieldValue / SetFieldsValue。
+//
+//	ant.FormItem("邮箱", func() { ant.TextInput(email) },
+//	    ant.FormItemRequired(),
+//	    ant.FormItemValueBinding(email.Get, func(v string) { email.Set(v) }),
+//	    ant.FormItemRules(ant.FormRule{Pattern: emailRe, Message: "邮箱格式不正确"}))
+func FormItemValueBinding(get func() string, set func(string)) FormItemOption {
+	return func(c *formItemConfig) {
+		c.value = get
+		c.set = set
+	}
 }
 
 // FormItemRules 值变化校验规则（按顺序取第一条失败文案，替代 help 显示；
-// 随 FormItemValue 读取的信号刷新；首次值变化前不显示，见 FormItemValue）。
-// 需同时提供 FormItemValue 提供当前值，否则规则不执行（仅 Required 星号
+// 随 FormItemValue / FormItemValueBinding 的 getter 读取的信号刷新；首次值变化
+// 前不显示，见 FormItemValue）。需同时提供 FormItemValue 或
+// FormItemValueBinding 提供当前值（getter），否则规则不执行（仅 Required 星号
 // 的必填校验不受此限制）。绑定 FormController 后，FormInstance 的显式校验 /
 // 提交也会按声明顺序逐条评估（Required → MinLen/MaxLen → Pattern → Check，
 // 取第一条失败；含 FormRule.Message 覆盖默认文案）并写回规则错误快照。
@@ -953,7 +1191,8 @@ func FormItemRules(rules ...FormRule) FormItemOption {
 // FormItemDepends 跨字段校验（antd dependencies + validator）：deps 为
 // 「字段名 → 取值函数」，fn 在当前值与依赖值下返回错误文案（空串通过）。
 // 在必填与 Rules 之后执行，适合「结束日期 ≥ 开始日期」「两次密码一致」
-// 这类联动判定。需同时提供 FormItemValue 提供当前值，否则不执行。绑定
+// 这类联动判定。需同时提供 FormItemValue 或 FormItemValueBinding 提供当前值
+// （getter），否则不执行。绑定
 // FormController 后，FormInstance 的显式校验 / 提交同样在必填与 Rules 全
 // 通过后读取 deps 并调用 fn（每次重新读取，不缓存）：
 //
@@ -971,9 +1210,10 @@ func FormItemDepends(deps map[string]func() string, fn func(cur string, deps map
 	return func(c *formItemConfig) { c.depends, c.dependFn = deps, fn }
 }
 
-// formItemValidatable 报告该字段存在控制器可评估的校验：必须有 FormItemValue，
-// 且配置了 FormItemRequired / FormItemRules / FormItemDepends（有 dependFn）。
-// 没有 Value 时沿用旧即时校验语义（Required 只显示星号，Rules/Depends 不执行）。
+// formItemValidatable 报告该字段存在控制器可评估的校验：必须有 getter
+// （FormItemValue / FormItemValueBinding 的 value），且配置了 FormItemRequired /
+// FormItemRules / FormItemDepends（有 dependFn）。没有 getter 时沿用旧即时校验
+// 语义（Required 只显示星号，Rules/Depends 不执行）；setter 的有无不影响校验资格。
 func formItemValidatable(cfg *formItemConfig) bool {
 	if cfg.value == nil {
 		return false
@@ -983,7 +1223,7 @@ func formItemValidatable(cfg *formItemConfig) bool {
 
 // formItemEval 按 FormItem 既有即时校验顺序计算一次字段错误：Required（trim
 // 后为空）→ Rules 声明顺序（FormRule.validateStop，取第一条失败）→ Depends。
-// 没有 FormItemValue 或没有可校验规则时返回 ""；通过返回 "", true。still 非
+// 没有 getter 或没有可校验规则时返回 ""；通过返回 "", true。still 非
 // nil（控制器显式校验/提交）时在每次调用用户 Value / Check / Depends 函数前后
 // 检查绑定是否仍有效，失效返回 ok=false，调用方丢弃本次结果。
 func formItemEval(cfg *formItemConfig, still func() bool) (string, bool) {
@@ -1051,7 +1291,9 @@ func formItemEval(cfg *formItemConfig, still func() bool) (string, bool) {
 // 构建的校验绑定；ValidateFields / ValidateField / Submit 写回的规则错误会
 // 无视 touched 强制显示并更新 Invalid / Description / RoleAlert；ResetFields
 // 清掉规则错误并让显示回到未触碰态；ui.Dynamic / 主题重建会按注册身份刷新
-// 注册。未绑定控制器时不注册、不创建控制器信号。
+// 注册。带 FormItemValueBinding 时同时把本次构建的 setter 登记为该 label 当前
+// 活动注册的写回函数（重建替换、隐藏/卸载清除，见 FormInstance.SetFieldValue /
+// SetFieldsValue）。未绑定控制器时不注册、不创建控制器信号。
 //
 //	ant.FormItem("用户名", func() { ant.TextInput(name) })
 func FormItem(label string, fn func(), opts ...FormItemOption) ui.Element {
@@ -1075,19 +1317,21 @@ func FormItem(label string, fn func(), opts ...FormItemOption) ui.Element {
 	}
 
 	// 控制器绑定（fc.val != nil，仅当 Form 用 FormController 绑定了非 nil 实例）
-	// 时把本字段注册到本次构建的绑定：label 作字段键，注册给出求值闭包；同一
-	// label 再次构建（Dynamic/主题重建、重复 label）复用同一槽位并替换活动
-	// 身份，旧构建的 ui.OnCleanup 按注册身份移除，不会误删较新的注册。没有
-	// 控制器时完全不注册、不创建控制器信号，旧表单路径保持不变。
+	// 时把本字段注册到本次构建的绑定：label 作字段键，注册给出求值闭包，并把
+	// FormItemValueBinding 的 setter（cfg.set，可能为 nil）随本次注册身份登记；
+	// 同一 label 再次构建（Dynamic/主题重建、重复 label）复用同一槽位并替换活动
+	// 身份（eval 与 setter 一起替换，旧注册的 setter 随 active=false 失效），
+	// 旧构建的 ui.OnCleanup 按注册身份移除，不会误删较新的注册。没有控制器时
+	// 完全不注册、不创建控制器信号，旧表单路径保持不变。
 	var slot *formField
 	var fieldReg *formFieldReg
 	if fc.val != nil {
 		if formItemValidatable(cfg) {
 			slot, fieldReg = fc.val.register(label, func(still func() bool) (string, bool) {
 				return formItemEval(cfg, still)
-			})
+			}, cfg.set)
 		} else {
-			slot, fieldReg = fc.val.register(label, nil)
+			slot, fieldReg = fc.val.register(label, nil, cfg.set)
 		}
 		if fieldReg != nil {
 			b := fc.val
