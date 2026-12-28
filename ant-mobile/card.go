@@ -16,38 +16,103 @@ import (
 type CardOption func(*cardConfig)
 
 type cardConfig struct {
-	title    string
-	subtitle string
-	extra    string
-	footer   string
-	icon     string
-	onClick  func()
-	onHeader func()
-	onBody   func()
-	label    string
-	hasBg    bool
-	bg       s.Color
-	radius   float32 // >0 覆盖默认 RadiusM
-	bordered bool
-	flush    bool
+	title           string
+	subtitle        string
+	extra           string
+	footer          string
+	icon            string
+	titleContent    func()
+	subtitleContent func()
+	extraContent    func()
+	footerContent   func()
+	iconContent     func()
+	onClick         func()
+	onHeader        func()
+	onBody          func()
+	label           string
+	hasBg           bool
+	bg              s.Color
+	radius          float32 // >0 覆盖默认 RadiusM
+	bordered        bool
+	flush           bool
 }
 
-// CardTitle 卡片标题（17px 主文本色）。
+// CardTitle 卡片标题（15px 粗体主文本色，行高 1.4）。CardTitleContent 非 nil
+// 时忽略本项。
 func CardTitle(text string) CardOption { return func(c *cardConfig) { c.title = text } }
 
-// CardSubtitle 副标题（13px 弱色，标题下一行）。
+// CardSubtitle 副标题（13px 弱色，标题下一行）。CardSubtitleContent 非 nil
+// 时忽略本项。
 func CardSubtitle(text string) CardOption { return func(c *cardConfig) { c.subtitle = text } }
 
-// CardExtra 标题行右侧附加内容（15px 弱色）。
+// CardExtra 标题行右侧附加内容（13px 主文本色、不伸缩、单行省略）。
+// CardExtraContent 非 nil 时忽略本项。
 func CardExtra(text string) CardOption { return func(c *cardConfig) { c.extra = text } }
 
-// CardFooter 页脚文案（分隔线下方 15px 弱色）。
+// CardFooter 页脚文案（分隔线下方 15px 弱色）。CardFooterContent 非 nil 时
+// 忽略本项。
 func CardFooter(text string) CardOption { return func(c *cardConfig) { c.footer = text } }
+
+// CardTitleContent 自定义标题节点闭包（对应 antd-mobile Card 的 title
+// ReactNode）。非 nil 时优先于 CardTitle 并启用标题行（即使字符串为空）；
+// 可放文字、图标、Badge 等任意节点（多节点自行用 Row 组合）。槽位继承原
+// 标题的 15px 字号、700 字重、1.4 行高与主题主文本色，节点自身显式样式
+// 优先；不套用 SingleLine，长内容在标题列内换行。nil 回退 CardTitle 字符串；
+// 本闭包沿用 ButtonContent 惯例、无返回值，故只以 nil（函数类型零值；相当于
+// 返回零值 Element 的回退语义）回退旧文本，不存在返回零值 Element 的写法
+// （非 nil 空闭包仍视为已提供槽位，空槽请传 nil）。
+func CardTitleContent(fn func()) CardOption {
+	return func(c *cardConfig) { c.titleContent = fn }
+}
+
+// CardSubtitleContent 自定义副标题节点闭包（对应 antd-mobile Card 的
+// subtitle 能力）。非 nil 时优先于 CardSubtitle 并启用标题行；槽位继承副
+// 标题的 13px 字号与弱文本色，节点自身显式样式优先；不套用 SingleLine，
+// 窄宽下换行。nil（函数零值）回退 CardSubtitle 字符串；本闭包无返回值，不
+// 存在返回零值 Element 的写法；空闭包仍视为已提供槽位。
+func CardSubtitleContent(fn func()) CardOption {
+	return func(c *cardConfig) { c.subtitleContent = fn }
+}
+
+// CardExtraContent 自定义标题行右侧节点闭包（对应 antd-mobile Card 的
+// extra ReactNode）。非 nil 时优先于 CardExtra 并启用标题行；可放 Badge、
+// Button、Switch、图标等任意节点。槽位保持右侧对齐、主题主文本色、13px
+// 字号与不伸缩，最宽占标题行 50% 并允许换行（内容自身不强制单行），因此
+// 不会把标题挤没或溢出裁切；节点自身显式样式优先。nil（函数零值）回退
+// CardExtra 字符串；本闭包无返回值，不存在返回零值 Element 的写法；空闭包
+// 仍视为已提供槽位。
+func CardExtraContent(fn func()) CardOption {
+	return func(c *cardConfig) { c.extraContent = fn }
+}
+
+// CardFooterContent 自定义页脚节点闭包（本地页脚槽位对称扩展）。非 nil
+// 时优先于 CardFooter 并启用页脚分隔线；槽位继承页脚的 15px 字号与弱文本
+// 色，节点自身显式样式优先；窄宽下换行。nil（函数零值）回退 CardFooter 字
+// 符串；本闭包无返回值，不存在返回零值 Element 的写法；空闭包仍视为已提
+// 供槽位。
+func CardFooterContent(fn func()) CardOption {
+	return func(c *cardConfig) { c.footerContent = fn }
+}
+
+// CardIconContent 自定义标题前图标节点闭包（对应 antd-mobile Card 的 icon
+// ReactNode）。非 nil 时优先于 CardIcon 并独立启用标题行（即使没有标题/副
+// 标题/extra）；槽位至少 18 DIP 宽、与标题列维持 header 的 8px gap，内容
+// 在槽内居中并继承主题主文本色。任意节点不强制 18 DIP 尺寸：小于 18 的
+// 内容居中于 18 DIP 槽，大于 18 的内容按实际尺寸撑开槽位且不裁切；旧
+// CardIcon SVG 路径的 18 DIP 槽位与像素不变。nil 回退 CardIcon SVG（无效
+// SVG 沿用旧图标回退）；单独 CardIcon 字符串仍不创建标题行。本闭包沿用
+// ButtonContent 惯例、无返回值，故只以 nil（函数类型零值；相当于返回零值
+// Element 的回退语义）回退旧 SVG，不存在返回零值 Element 的写法（非 nil 空
+// 闭包仍视为已提供槽位，空槽请传 nil）。
+func CardIconContent(fn func()) CardOption {
+	return func(c *cardConfig) { c.iconContent = fn }
+}
 
 // CardIcon 标题前图标（SVG 源码常量，如 IconHeartOutline；对应 antd-mobile
 // Card icon，但本地只收 SVG 字符串）。默认18 DIP、跟随主题文本色，图标与
 // 标题列间隔沿用 header 的8px gap。仅在标题行存在（CardTitle/CardSubtitle/
-// CardExtra 任一非空）时显示；空串不显示，单独 CardIcon 不会创建标题行。
+// CardExtra 任一非空，或任一自定义 Content 槽位非 nil）时显示；空串不显
+// 示，单独 CardIcon 不会创建标题行。CardIconContent 非 nil 时忽略本项。
 // 不改变点击/按压/分隔线/页脚。
 func CardIcon(svg string) CardOption { return func(c *cardConfig) { c.icon = svg } }
 
@@ -124,7 +189,12 @@ func Card(body func(), opts ...CardOption) ui.Element {
 		card.Style(s.Padding(0), s.Overflow(s.Clip))
 	}
 	card.Children(func() {
-		if cfg.title != "" || cfg.subtitle != "" || cfg.extra != "" {
+		hasTitle := cfg.titleContent != nil || cfg.title != ""
+		hasSubtitle := cfg.subtitleContent != nil || cfg.subtitle != ""
+		hasExtra := cfg.extraContent != nil || cfg.extra != ""
+		hasFooter := cfg.footerContent != nil || cfg.footer != ""
+		hasHeader := hasTitle || hasSubtitle || hasExtra || cfg.iconContent != nil
+		if hasHeader {
 			header := ui.Row().Style(
 				s.Padding(dip12, 0),
 				s.Align(s.Center),
@@ -136,16 +206,37 @@ func Card(body func(), opts ...CardOption) ui.Element {
 				// Flush 只移除卡片外层左右内边距；标题行自带左右 12px，避免贴边。
 				header.Style(s.Padding(dip12, dip12))
 			}
-			if body != nil || cfg.footer != "" {
+			if body != nil || hasFooter {
 				header.Style(s.BorderWidth(0, 0, 0.5, 0), s.BorderColor(tok.Border))
 			}
 			header.Children(func() {
-				if cfg.icon != "" {
+				if cfg.iconContent != nil {
+					// 自定义 icon 槽：至少 18 DIP、内容居中、继承主文本色；内容
+					// 大于 18 时撑开槽位而不裁切，标题列仍由 Row 的 8px gap 分隔。
+					iconSlot := ui.Row().Style(
+						s.MinWidth(dip18),
+						s.Shrink(0),
+						s.Align(s.Center),
+						s.Justify(s.Center),
+						s.TextColor(tok.Text),
+					)
+					iconSlot.Children(cfg.iconContent)
+				} else if cfg.icon != "" {
 					Icon(cfg.icon, IconSizeDIP(18))
 				}
 				col := ui.Column().Style(s.Grow(1), s.Shrink(1), s.Gap(dip2))
 				col.Children(func() {
-					if cfg.title != "" {
+					if cfg.titleContent != nil {
+						// 标题槽：用包裹层继承旧标题样式；节点显式样式优先，且不
+						// 套 SingleLine，让自定义长内容在列内自然换行。
+						slot := ui.Box().Style(
+							s.TextColor(tok.Text),
+							s.FontSize(tok.FontSize7),
+							s.FontWeight(700),
+							s.LineHeight(1.4),
+						)
+						slot.Children(cfg.titleContent)
+					} else if cfg.title != "" {
 						ui.Text(cfg.title).Style(
 							s.TextColor(tok.Text),
 							s.FontSize(tok.FontSize7),
@@ -153,7 +244,13 @@ func Card(body func(), opts ...CardOption) ui.Element {
 							s.LineHeight(1.4),
 						)
 					}
-					if cfg.subtitle != "" {
+					if cfg.subtitleContent != nil {
+						slot := ui.Box().Style(
+							s.TextColor(tok.Weak),
+							s.FontSize(tok.FontSizeMain),
+						)
+						slot.Children(cfg.subtitleContent)
+					} else if cfg.subtitle != "" {
 						ui.Text(cfg.subtitle).Style(
 							s.TextColor(tok.Weak),
 							s.FontSize(tok.FontSizeMain),
@@ -161,7 +258,22 @@ func Card(body func(), opts ...CardOption) ui.Element {
 						)
 					}
 				})
-				if cfg.extra != "" {
+				if cfg.extraContent != nil {
+					// 自定义 extra 槽：右侧对齐（前面常驻 Grow 的标题列）、保留
+					// 旧 extra 的 13px 主文本色与不伸缩；限制最宽 50% 并换行，
+					// 让长内容与长标题互相让位，不被 SingleLine 截断或溢出。
+					extraSlot := ui.Row().Style(
+						s.TextColor(tok.Text),
+						s.FontSize(tok.FontSizeMain),
+						s.Shrink(0),
+						s.MaxWidth(s.Percent(50)),
+						s.MinWidth(0),
+						s.Wrap(true),
+						s.Justify(s.End),
+						s.Align(s.Center),
+					)
+					extraSlot.Children(cfg.extraContent)
+				} else if cfg.extra != "" {
 					ui.Text(cfg.extra).Style(
 						s.TextColor(tok.Text),
 						s.FontSize(tok.FontSizeMain),
@@ -197,7 +309,7 @@ func Card(body func(), opts ...CardOption) ui.Element {
 				})
 			}
 		}
-		if cfg.footer != "" {
+		if hasFooter {
 			footer := ui.Box().Style(
 				s.Padding(dip12, 0),
 				s.AlignSelf(s.Stretch),
@@ -208,10 +320,18 @@ func Card(body func(), opts ...CardOption) ui.Element {
 				footer.Style(s.Padding(dip12, dip12))
 			}
 			footer.Children(func() {
-				ui.Text(cfg.footer).Style(
-					s.TextColor(tok.Weak),
-					s.FontSize(tok.FontSize7),
-				)
+				if cfg.footerContent != nil {
+					slot := ui.Box().Style(
+						s.TextColor(tok.Weak),
+						s.FontSize(tok.FontSize7),
+					)
+					slot.Children(cfg.footerContent)
+				} else {
+					ui.Text(cfg.footer).Style(
+						s.TextColor(tok.Weak),
+						s.FontSize(tok.FontSize7),
+					)
+				}
 			})
 		}
 	})
