@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	st "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -97,6 +98,94 @@ func TestMobileScreenshots(t *testing.T) {
 				Result("提交成功")
 			})
 		}, 300, 380},
+		// ---- 以下为增量新增的固定像素基线（仍为 2 主题）----
+		// 只追加在末尾、不改旧 8 组；新增 shot 均固定日期 / 初始状态，
+		// 不依赖 time.Now()、随机数或持续动画。
+		{"date-picker-view", func() {
+			DatePickerView(ui.NewSignal(time.Date(2025, 6, 15, 0, 0, 0, 0, time.Local)),
+				DatePickerMin(time.Date(2024, 1, 1, 0, 0, 0, 0, time.Local)),
+				DatePickerMax(time.Date(2026, 12, 31, 0, 0, 0, 0, time.Local)))
+		}, 390, 240},
+		{"form", func() {
+			Form([]FormItemConfig{
+				{Label: "姓名", Required: true, Help: "与证件保持一致",
+					Child: func() { Input(ui.NewSignal("张三"), InputPlaceholder("请输入姓名")) }},
+				{Label: "手机号", Help: "用于接收订单通知",
+					Child: func() { Input(ui.NewSignal("13800000000"), InputPlaceholder("请输入手机号")) }},
+				{Label: "邮箱", Invalid: true, InvalidText: "邮箱格式不正确",
+					Child: func() { Input(ui.NewSignal("abc@"), InputPlaceholder("请输入邮箱")) }},
+			},
+				FormHeader("收货信息"),
+				FormFooter(func() {
+					Button("提交", ButtonColor(ColorPrimary), ButtonBlock())
+				}))
+		}, 390, 340},
+		{"calendar", func() {
+			day := time.Date(2025, 6, 15, 0, 0, 0, 0, time.Local)
+			Calendar(ui.NewSignal(day), CalendarToday(day))
+		}, 390, 380},
+		{"popup", func() {
+			Popup(ui.NewSignal(true), func() {
+				ui.Column().Style(st.Width(st.Fill), st.Padding(dip16), st.Gap(dip8)).Children(func() {
+					ui.Text("确认删除该商品？").Style(st.FontSize(18), st.FontWeight(700))
+					ui.Text("删除后无法恢复，请谨慎操作。")
+					ui.Row().Style(st.Width(st.Fill), st.Gap(dip8), st.Justify(st.End)).Children(func() {
+						Button("取消", ButtonFill(FillOutline))
+						Button("删除", ButtonColor(ColorDanger))
+					})
+				})
+			}, PopupShowCloseIcon(true))
+		}, 390, 300},
+		{"tabs", func() {
+			cur := ui.NewSignal(0)
+			Tabs(cur, []string{"首页", "订单", "我的"},
+				TabsContent(func(i int) {
+					ui.Text([]string{"首页内容", "订单内容", "我的内容"}[i])
+				}))
+		}, 390, 160},
+		{"slider", func() {
+			ui.Column().Style(st.Gap(0)).Children(func() {
+				Slider(ui.NewSignal(40.0), SliderRange(0, 100), SliderStep(10), SliderTicks(true))
+				Slider(ui.NewSignal(70.0), SliderRange(0, 100))
+			})
+		}, 320, 90},
+		{"stepper", func() {
+			ui.Column().Style(st.Gap(dip8)).Children(func() {
+				Stepper(ui.NewSignal(1.0), StepperRange(0, 10), StepperStep(1), StepperAriaLabel("数量"))
+				Stepper(ui.NewSignal(2.5), StepperRange(0, 10), StepperStep(0.5), StepperDigits(2), StepperAriaLabel("重量"))
+				Stepper(ui.NewSignal(8.0), StepperDisabled(true), StepperRange(0, 10), StepperAriaLabel("库存"))
+			})
+		}, 280, 110},
+		{"image-uploader", func() {
+			const thumbA = `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 80 80"><rect width="80" height="80" fill="#1677ff"/><circle cx="40" cy="40" r="22" fill="#ffffff"/></svg>`
+			const thumbB = `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 80 80"><rect width="80" height="80" fill="#52c41a"/><rect x="18" y="18" width="44" height="44" fill="#ffffff"/></svg>`
+			items := ui.NewSignalFunc([]ImageUploadItem{
+				{ID: "photo-1", URL: thumbA},
+				{ID: "photo-2", URL: thumbB, Failed: true},
+				{ID: "photo-3", URL: thumbA},
+			}, nil)
+			ImageUploader(items, ImageUploaderColumns(3))
+		}, 300, 200},
+		{"selector-checklist", func() {
+			ui.Column().Style(st.Width(st.Fill), st.Padding(dip12), st.Gap(dip8)).Children(func() {
+				Selector(ui.NewSignal(0), []string{"标准配送", "次日达", "门店自提"}, SelectorColumns(3))
+				CheckList(ui.NewSet(0, 2), []string{"短信通知", "电话通知", "不通知"},
+					CheckListHeader("通知方式"), CheckListMultiple(true))
+			})
+		}, 390, 280},
+		{"searchbar-nav-card", func() {
+			ui.Column().Style(st.Width(st.Fill)).Children(func() {
+				NavBar("订单详情", NavBarBack(true), NavBarBackText("返回"))
+				ui.Column().Style(st.Padding(dip12), st.Gap(dip12)).Children(func() {
+					SearchBar(ui.NewSignal(""), SearchBarPlaceholder("搜索商品"))
+					Card(func() {
+						ui.Text("预计明日送达")
+					},
+						CardTitle("订单 A20250615"), CardSubtitle("已支付"), CardExtra("更多"),
+						CardFooter("共 2 件商品"))
+				})
+			})
+		}, 390, 300},
 	}
 
 	only := os.Getenv("MOBILE_GOLDEN_ONLY")
