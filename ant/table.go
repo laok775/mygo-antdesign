@@ -267,11 +267,20 @@ func TableOnPageChange(fn func(page int)) TableOption {
 }
 
 // TableVirtualHeightDIP 虚拟滚动（行数多时只构建可见行）：dip 为表格主体
-// 最大高度（裸 DIP，常用 `c.Theme().Space(n)` 换算），超出后滚动。启用行多选
-// 时自动退回全量渲染（多选需要全部行的命中区）。虚拟模式用 MyGo 1.0 的
-// 原生 ui.List 实现。虚拟滚动（dip > 0）与 TableColumn.Fixed /
-// TableScrollXDIP 同用时忽略固定与横向内容宽模型，回退旧路径（不启用固定
-// 列、不建横向滚动容器、不 panic），见 Table 的固定列说明。
+// 最大高度（裸 DIP，常用 `c.Theme().Space(n)` 换算），超出后滚动；只约束
+// 表格主体高度，表头静态。启用行多选（TableSelection / TableSelectionOf）也
+// 进入虚拟路径：只构建可见行，行首复选框、整行点击（Cmd/Shift 切换）、选中/
+// hover 底色与普通多选一致；选择集仍是调用方 Set，按完整 rows 的原始行下标
+// （或 TableOf Key）记录，行滚出可见区后选中保留；表头全选/半选/取消仍基于
+// 完整 rows（有过滤时为全部过滤命中集，非仅当前可见行）。排序/筛选/分页/
+// 空态/TableRender/Ellipsis 与 LTR/RTL（构建期与运行时 SetDirection）沿用现有
+// 虚拟列表行语义。
+//
+// 虚拟模式用 MyGo 1.0 原生 ui.List 实现。虚拟滚动（dip > 0）与
+// TableColumn.Fixed / TableScrollXDIP 同用时仍忽略固定与横向内容宽模型，回退
+// 旧路径（不启用固定列、不建横向滚动容器、不 panic；虚拟高度+Fixed 仍 defer），
+// 见 Table 的固定列说明。TableExpandable 与 TableVirtualHeightDIP 同用保留现有
+// 树形虚拟行构建（现状锁）；固定 Summary/嵌套纵向滚动中的固定列仍 defer。
 func TableVirtualHeightDIP(dip float32) TableOption {
 	return func(c *tableConfig) { c.virtualH = dip }
 }
@@ -325,7 +334,8 @@ func TableScrollXDIP(dip float32) TableOption {
 // TableSelection 启用行多选（antd rowSelection），选中集为调用方持有的
 // `*ui.Set[int]`（`ui.NewSet[int]()` 创建），按行下标记录：普通单击替换选择
 // （只选中该行），Cmd / Shift + 单击切换该行。与 TableSelectionOf 同传时以
-// 后者为准：
+// 后者为准。与 TableVirtualHeightDIP 同用时只构建可见行，选中仍按原始行下标
+// 保存在 Set 中，滚动不丢；表头全选/半选基于完整 rows（过滤时为命中集）：
 //
 //	chosen := ui.NewSet[int]()
 //	ant.Table(cols, rows, ant.TableSelection(chosen))
@@ -336,7 +346,9 @@ func TableSelection(sel *ui.Set[int]) TableOption {
 // TableSelectionOf 启用行多选，选中集为 `*ui.Set[string]`，以行 Key 标识
 // （antd rowSelection + rowKey 语义）：数据行数变化时选中集不会错位。
 // **仅限 TableOf**（由它注入每行的 Key）；误配到 Table 时构建期 panic。
-// 与 TableSelection 同传时以本选项为准（TableSelection 被忽略）。
+// 与 TableSelection 同传时以本选项为准（TableSelection 被忽略）。与
+// TableVirtualHeightDIP 同用时同样只构建可见行；Key 稳定，滚动/过滤/排序/
+// 分页不丢已选，外部 Set 跨滚动保留。
 func TableSelectionOf(sel *ui.Set[string]) TableOption {
 	return func(c *tableConfig) { c.keySel = sel }
 }
@@ -462,6 +474,16 @@ func TableExpandable(children func(row int) []int, expanded *ui.Set[int]) TableO
 // 不依赖 Fixed）。内容宽不超过视口时不出现横向滚动、不显示阴影，表头/行底
 // 仍铺满视口，固定列就位、视觉等同普通列。未传 Fixed 且未传 TableScrollXDIP
 // 时旧布局/像素完全不变。
+//
+// 虚拟滚动（TableVirtualHeightDIP>0，独立于 fixedMode）：只约束表格主体高度，
+// 用原生 ui.List 只构建可见行；支持 TableSelection / TableSelectionOf 多选：
+// 行首 checkbox（Role/ARIA/Tab）、整行点击替换、Cmd/Shift 切换、选中/悬停底色
+// 与普通多选一致；选中集由调用方 Set 按原始行下标/TableOf Key 保存，行滚出
+// 可见区后选中仍在 Set；表头全选/半选/取消仍基于完整 rows（有过滤时为全部
+// 过滤命中集，非仅当前可见行）。排序/筛选/分页/空态/TableRender/Ellipsis 与
+// RTL（构建期/运行时 SetDirection）沿用现有虚拟列表行语义。虚拟高度与 Fixed /
+// TableScrollXDIP 同用仍回退旧路径（虚拟固定列 defer）；TableExpandable 与
+// virtual 同用保留现有树形虚拟行构建；固定 Summary、嵌套纵向滚动固定列 defer。
 //
 // 边界：仅 TableVirtualHeightDIP > 0 与 Fixed / TableScrollXDIP 同用时回退旧
 // 路径（不启用固定/横向滚动、不 panic；RTL 下同样回退；虚拟高度+Fixed 仍
@@ -1283,6 +1305,82 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 		})
 	}
 
+	// buildMultiRow 给一行挂多选行首复选框（仅切本行、不冒泡到行）与整行点击
+	// （普通单击替换、Cmd/Shift 切换）。普通行与虚拟 ui.List 行共用同一套
+	// selHas/selToggle/selReplace 与读屏节点，保证非虚拟/虚拟多选行为一致。
+	// 虚拟路径 fixedMode 恒为 false（fixedMode 排除 virtualH>0），因此 selFixed
+	// 分支只会出现在非虚拟固定列路径。
+	buildMultiRow := func(idx int, rowEl ui.Element) {
+		buildRowCheckbox := func() {
+			// 行首复选框（antd rowSelection 列）：点击只切换本行，
+			// 不触发行点击（MyGo 只把点击派发给最内层可点元素）。
+			cb := ui.ButtonBase().Style(
+				style.Width(t.Space(8)),
+				style.Height(internal.ControlHeight(t, cfg.size)),
+				style.Align(style.Center),
+				style.Justify(style.Center),
+			).Group().Label(sprintf(loc().SelectRowFormat, idx+1))
+			// 行复选框同样是 checkbox 角色并绑定本行选中态；朗读名带
+			// 行号，不能再与表头的「全选」同名。
+			cb.Role(ui.RoleCheckBox).
+				Checked(func() bool { return selHas(idx) })
+			cb.Children(func() {
+				tableCheckboxFace(t, func() bool { return selHas(idx) }, func() bool { return false })
+			})
+			cb.OnClick(func() { selToggle(idx) })
+			if fixedMode && !selFixed {
+				// 无起点固定（只有终点固定或不固定）时选择列
+				// 随内容滚：获得焦点后仍要避开终点固定区；
+				// 起点固定时该列自身 sticky 随起点，不能按
+				// “带内”去滚。
+				revealOnFocus(cb, cb)
+			}
+		}
+		if selFixed {
+			// 选择列随起点固定（LTR 左 / RTL 右）：整格
+			// Sticky InsetStart(0)，不透明底 +
+			// 行 hover / 选中底（优先级与旧行级规则一致）。
+			// 内部仍是原来的行复选框（读屏名带行号、只切本行）。
+			rowEl.Children(func() {
+				selCell := ui.Row().Style(
+					style.Width(selW),
+					style.NoShrink(true),
+					style.AlignSelf(style.Stretch),
+					style.Align(style.Center),
+					style.Justify(style.Center),
+					style.Position(style.Sticky),
+					style.InsetStart(0),
+					style.ZIndex(tableFixedZIndex),
+					style.Background(style.Palette.Surface),
+					style.GroupHover(style.Background(internal.FillAlter(t))),
+					style.When(func() bool { return selHas(idx) },
+						style.Background(SelectionBg(t)),
+						style.GroupHover(style.Background(BgHoverColor(t, t.Accent)))),
+					ui.Animate(&ui.Transition{Animation: tableColorMotion, Colors: true}),
+				)
+				if cfg.bordered {
+					selCell.Style(
+						style.BorderWidth(style.Pad(0, 1, 0, 0).Logical()),
+						style.BorderColor(frame),
+					)
+				}
+				selCell.Children(buildRowCheckbox)
+			})
+		} else {
+			rowEl.Children(buildRowCheckbox)
+		}
+		// antd rowSelection：普通单击替换选择；Cmd/Shift 单击切换
+		// 该行（web 网格习惯用 Shift，macOS 用 Cmd）。
+		rowEl.OnClick(func() {
+			mods := ui.Current().Modifiers()
+			if mods&(ui.Cmd|ui.Shift) != 0 {
+				selToggle(idx)
+			} else {
+				selReplace(idx)
+			}
+		})
+	}
+
 	host := ui.Column().Style(style.Width(style.Fill))
 	// 当前方向（逻辑左/右）：构建期取 c.Direction()，随后由 host 子树内的
 	// Effect 响应式读取 ui.Current().Direction() 更新。Effect 在表的子树
@@ -1738,11 +1836,21 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 						view = view[start:end]
 					}
 
-					if cfg.virtualH > 0 && !multi {
+					if cfg.virtualH > 0 {
 						// 限高滚动：用 MyGo 1.0 原生 ui.List 虚拟化（只有可见行被构建）。
+						// 多选/TableSelectionOf 也进入本路径：行首 checkbox、整行点击、
+						// 选中/hover 底色与普通多选行走同一套 buildMultiRow + 选择集；
+						// 未多选时样式序列与旧虚拟路径逐项一致（整图 hash 不变）。
 						ui.List(view, func(idx int) int { return idx }, func(idx int, r ui.ListRow) {
-							rowEl := ui.Row().Style(
-								style.Width(style.Fill),
+							var rowEl ui.Element
+							rowStyle := []style.Attr{style.Width(style.Fill)}
+							if multi {
+								rowEl = ui.Row().Role(ui.RoleNone)
+								rowStyle = append(rowStyle, style.Justify(style.Start))
+							} else {
+								rowEl = ui.Row()
+							}
+							rowStyle = append(rowStyle,
 								style.BorderWidth(0, 0, 1, 0),
 								style.BorderColor(internal.SplitColor(t)),
 								ui.Animate(&ui.Transition{Animation: tableColorMotion, Colors: true}),
@@ -1750,9 +1858,21 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 								// 叠容器，亮 #fafafa / 暗色同表头底），不是 0.06 的
 								// colorBgTextHover。
 								style.Hover(style.Background(internal.FillAlter(t))),
-								// 最后一行不画分隔线。
-								style.When(func() bool { return r.Index() == len(view)-1 }, style.BorderWidth(0)),
 							)
+							if multi {
+								// 选中行：浅主色底；悬停取 antd rowSelectedHoverBg。
+								rowStyle = append(rowStyle, style.When(
+									func() bool { return selHas(idx) },
+									style.Background(SelectionBg(t)),
+									style.Hover(style.Background(BgHoverColor(t, t.Accent))),
+								))
+							}
+							// 最后一行不画分隔线（r.Index() 响应式：虚拟行复用时跟随位置）。
+							rowStyle = append(rowStyle, style.When(func() bool { return r.Index() == len(view)-1 }, style.BorderWidth(0)))
+							rowEl.Style(rowStyle...)
+							if multi {
+								buildMultiRow(idx, rowEl)
+							}
 							buildCells(idx, rowEl, sortedCol)
 						}).Style(style.Height(cfg.virtualH), style.Width(style.Fill))
 					} else {
@@ -1794,74 +1914,7 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 								rowEl.Group()
 							}
 							if multi {
-								buildRowCheckbox := func() {
-									// 行首复选框（antd rowSelection 列）：点击只切换本行，
-									// 不触发行点击（MyGo 只把点击派发给最内层可点元素）。
-									cb := ui.ButtonBase().Style(
-										style.Width(t.Space(8)),
-										style.Height(internal.ControlHeight(t, cfg.size)),
-										style.Align(style.Center),
-										style.Justify(style.Center),
-									).Group().Label(sprintf(loc().SelectRowFormat, idx+1))
-									// 行复选框同样是 checkbox 角色并绑定本行选中态；朗读名带
-									// 行号，不能再与表头的「全选」同名。
-									cb.Role(ui.RoleCheckBox).
-										Checked(func() bool { return selHas(idx) })
-									cb.Children(func() {
-										tableCheckboxFace(t, func() bool { return selHas(idx) }, func() bool { return false })
-									})
-									cb.OnClick(func() { selToggle(idx) })
-									if fixedMode && !selFixed {
-										// 无起点固定（只有终点固定或不固定）时选择列
-										// 随内容滚：获得焦点后仍要避开终点固定区；
-										// 起点固定时该列自身 sticky 随起点，不能按
-										// “带内”去滚。
-										revealOnFocus(cb, cb)
-									}
-								}
-								if selFixed {
-									// 选择列随起点固定（LTR 左 / RTL 右）：整格
-									// Sticky InsetStart(0)，不透明底 +
-									// 行 hover / 选中底（优先级与旧行级规则一致）。
-									// 内部仍是原来的行复选框（读屏名带行号、只切本行）。
-									rowEl.Children(func() {
-										selCell := ui.Row().Style(
-											style.Width(selW),
-											style.NoShrink(true),
-											style.AlignSelf(style.Stretch),
-											style.Align(style.Center),
-											style.Justify(style.Center),
-											style.Position(style.Sticky),
-											style.InsetStart(0),
-											style.ZIndex(tableFixedZIndex),
-											style.Background(style.Palette.Surface),
-											style.GroupHover(style.Background(internal.FillAlter(t))),
-											style.When(func() bool { return selHas(idx) },
-												style.Background(SelectionBg(t)),
-												style.GroupHover(style.Background(BgHoverColor(t, t.Accent)))),
-											ui.Animate(&ui.Transition{Animation: tableColorMotion, Colors: true}),
-										)
-										if cfg.bordered {
-											selCell.Style(
-												style.BorderWidth(style.Pad(0, 1, 0, 0).Logical()),
-												style.BorderColor(frame),
-											)
-										}
-										selCell.Children(buildRowCheckbox)
-									})
-								} else {
-									rowEl.Children(buildRowCheckbox)
-								}
-								// antd rowSelection：普通单击替换选择；Cmd/Shift 单击切换
-								// 该行（web 网格习惯用 Shift，macOS 用 Cmd）。
-								rowEl.OnClick(func() {
-									mods := ui.Current().Modifiers()
-									if mods&(ui.Cmd|ui.Shift) != 0 {
-										selToggle(idx)
-									} else {
-										selReplace(idx)
-									}
-								})
+								buildMultiRow(idx, rowEl)
 							}
 							buildCells(idx, rowEl, sortedCol)
 						}
