@@ -36,6 +36,7 @@ type popupConfig struct {
 	showCloseIcon bool
 	closeIcon     string
 	onClose       func()
+	onMaskClick   func()
 	topRadius     float32 // Picker / Cascader 弹层顶部 8px 圆角
 	closeOnMaskFn func()
 	closeOnSwipe  bool
@@ -73,6 +74,14 @@ func PopupCloseIcon(svg string) PopupOption { return func(c *popupConfig) { c.cl
 // PopupOnClose 用户交互关闭回调（遮罩点击 / 关闭图标 / 启用后的轻扫均触发；
 // 仅应用侧 Set(false) 不触发），与 antd-mobile 的 onClose 一致。
 func PopupOnClose(fn func()) PopupOption { return func(c *popupConfig) { c.onClose = fn } }
+
+// PopupOnMaskClick 点击可见遮罩的回调（对应 antd-mobile Popup onMaskClick；
+// 本地无事件对象/参数）。不论 PopupCloseOnMaskClick 开关都会触发；若该开关
+// 为 true，回调先于 PopupOnClose 与关闭信号执行。PopupShowMask(false) 无遮罩
+// 时不触发；回调本身不改变关闭行为、焦点或其它属性。
+func PopupOnMaskClick(fn func()) PopupOption {
+	return func(c *popupConfig) { c.onMaskClick = fn }
+}
 
 // popupTopRadius 仅供同包 Picker / Cascader 弹层设置顶部 8px 圆角。
 func popupTopRadius(r float32) PopupOption { return func(c *popupConfig) { c.topRadius = r } }
@@ -189,8 +198,14 @@ func Popup(open *ui.Signal[bool], content func(), opts ...PopupOption) ui.Elemen
 							ui.Animate(&ui.Transition{Animation: maskSpring, Opacity: true}),
 							s.Exit(s.Opacity(0)),
 						)
-						if cfg.closeOnMask {
+						if cfg.closeOnMask || cfg.onMaskClick != nil {
 							mask.OnClick(func() {
+								if cfg.onMaskClick != nil {
+									cfg.onMaskClick()
+								}
+								if !cfg.closeOnMask {
+									return
+								}
 								if cfg.closeOnMaskFn != nil {
 									cfg.closeOnMaskFn()
 								}

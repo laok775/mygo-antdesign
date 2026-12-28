@@ -263,7 +263,7 @@ func ActionSheetDemo() {
 			{Text: "拍照", Key: func() { result.Set("拍照") }},
 			{Text: "从相册选择", Key: func() { result.Set("从相册选择") }},
 			{Text: "删除", Danger: true, Key: func() { result.Set("删除") }},
-		}, antmobile.ActionSheetExtra("请选择操作"), antmobile.ActionSheetCancelText("取消"), antmobile.ActionSheetCloseOnAction(true))
+		}, antmobile.ActionSheetExtra("请选择操作"), antmobile.ActionSheetCancelText("取消"), antmobile.ActionSheetCloseOnAction(true), antmobile.ActionSheetOnMaskClick(nil), antmobile.ActionSheetCloseOnMaskClick(true))
 		ui.Text(func() string { return "结果：" + result.Get() }).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 	})
 }
@@ -338,7 +338,7 @@ func PopupDemo() {
 			ui.Column().Style(s.Padding(16)).Children(func() {
 				ui.Text("居中内容")
 			})
-		}, antmobile.PopupShowCloseIcon(true), antmobile.PopupCloseOnMaskClick(true))
+		}, antmobile.PopupShowCloseIcon(true), antmobile.PopupCloseOnMaskClick(true), antmobile.PopupOnMaskClick(nil))
 	})
 }
 

@@ -35,11 +35,13 @@ type ActionSheetAction struct {
 type ActionSheetOption func(*actionSheetConfig)
 
 type actionSheetConfig struct {
-	extra         string
-	cancelText    string
-	onClose       func()
-	closeOnAction bool
-	safeArea      bool
+	extra            string
+	cancelText       string
+	onClose          func()
+	onMaskClick      func()
+	closeOnMaskClick bool
+	closeOnAction    bool
+	safeArea         bool
 }
 
 // ActionSheetExtra 顶部描述行。
@@ -62,9 +64,24 @@ func ActionSheetSafeArea(b bool) ActionSheetOption {
 	return func(c *actionSheetConfig) { c.safeArea = b }
 }
 
-// ActionSheetOnClose 关闭回调（选动作 / 点遮罩 / 点取消都会触发）。
+// ActionSheetOnClose 关闭回调（选动作 / 启用遮罩关闭时点遮罩 / 点取消都会触发）。
 func ActionSheetOnClose(fn func()) ActionSheetOption {
 	return func(c *actionSheetConfig) { c.onClose = fn }
+}
+
+// ActionSheetCloseOnMaskClick 点遮罩是否自动关闭（对应 antd-mobile
+// closeOnMaskClick，默认 true）。false 时点遮罩不关闭、不触发 ActionSheetOnClose，
+// 但 ActionSheetOnMaskClick 仍会触发；不影响选动作/取消/Esc 的关闭逻辑。
+func ActionSheetCloseOnMaskClick(b bool) ActionSheetOption {
+	return func(c *actionSheetConfig) { c.closeOnMaskClick = b }
+}
+
+// ActionSheetOnMaskClick 点击遮罩回调（对应 antd-mobile ActionSheet onMaskClick；
+// 本地无事件对象/参数）。每次点击可见遮罩先调用本回调，再按 ActionSheetCloseOnMaskClick
+// 决定是否关闭并触发 ActionSheetOnClose；closeOnMaskClick=false 时只回调。
+// Popup 无遮罩时不会触发，不改动作点击、取消或 Esc 行为。
+func ActionSheetOnMaskClick(fn func()) ActionSheetOption {
+	return func(c *actionSheetConfig) { c.onMaskClick = fn }
 }
 
 // ActionSheet 受控动作面板（开合由信号绑定，内容切片驱动）：
@@ -79,7 +96,7 @@ func ActionSheet(open *ui.Signal[bool], actions []ActionSheetAction, opts ...Act
 	if open == nil {
 		panic("antmobile.ActionSheet: open signal must not be nil")
 	}
-	cfg := actionSheetConfig{safeArea: true}
+	cfg := actionSheetConfig{safeArea: true, closeOnMaskClick: true}
 	for _, o := range opts {
 		if o != nil {
 			o(&cfg)
@@ -110,6 +127,15 @@ func ActionSheet(open *ui.Signal[bool], actions []ActionSheetAction, opts ...Act
 		}
 	}
 
+	popupOpts := []PopupOption{
+		PopupPositionOf(PopupBottom),
+		popupTopRadius(8),
+		PopupCloseOnMaskClick(cfg.closeOnMaskClick),
+		PopupOnClose(cfg.onClose),
+	}
+	if cfg.onMaskClick != nil {
+		popupOpts = append(popupOpts, PopupOnMaskClick(cfg.onMaskClick))
+	}
 	return Popup(open, func() {
 		root := ui.Column().Style(
 			s.AlignSelf(s.Stretch),
@@ -212,10 +238,5 @@ func ActionSheet(open *ui.Signal[bool], actions []ActionSheetAction, opts ...Act
 				SafeArea(SafeAreaBottom)
 			}
 		})
-	},
-		PopupPositionOf(PopupBottom),
-		popupTopRadius(8),
-		PopupCloseOnMaskClick(true),
-		PopupOnClose(cfg.onClose),
-	)
+	}, popupOpts...)
 }
