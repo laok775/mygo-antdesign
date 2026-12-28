@@ -86,10 +86,17 @@ func checkIcon(tok *MobileToken, state func() (checked, indeterminate bool), dis
 	return box
 }
 
-// checkRow 构造勾选/单选行（图标 + 文字）。row 本身是可聚焦的复选框 / 单选
-// 按钮语义（Role + Checked + 键盘 Enter/Space 激活），不只靠父容器代理点击；
-// 读屏名称默认取子文本，显式 AriaLabel 时覆盖。
-func checkRow(tok *MobileToken, label, ariaLabel string, role ui.AccessRole, checked func() bool, disabled, block bool, iconFn func() ui.Element, onClick func()) ui.Element {
+// checkRow 构造勾选/单选行（图标 + 文字或富标签节点）。row 本身是可聚焦的
+// 复选框 / 单选按钮语义（Role + Checked + 键盘 Enter/Space 激活），不只靠
+// 父容器代理点击；读屏名称优先取 AriaLabel，其次富标签路径显式使用 label
+// 字符串，旧文本路径 / 空 label 由子文本作名。
+//
+// labelContent 非 nil 时先尝试在标签槽中构建任意节点；根元素为零值 Element
+// 时移除空槽并回退旧 ui.Text(label) 路径（像素一致）。富标签槽只施加可继承
+// 的文字色/字号/行高与前间距，自身显式样式优先；不设单行裁剪，随内容自然
+// 撑开换行。禁用时标签槽 40% 淡化，点击/键盘由整行 Disabled 拦截。富标签
+// 路径的 Row 可收缩并限宽到父宽，避免窄宽溢出。
+func checkRow(tok *MobileToken, label, ariaLabel string, role ui.AccessRole, checked func() bool, disabled, block bool, labelContent func() ui.Element, iconFn func() ui.Element, onClick func()) ui.Element {
 	row := ui.Row().Style(
 		s.Align(s.Center),
 		s.AlignSelf(s.Start),
@@ -104,6 +111,38 @@ func checkRow(tok *MobileToken, label, ariaLabel string, role ui.AccessRole, che
 	}
 	row.Children(func() {
 		iconFn()
+		if labelContent != nil {
+			// 富标签槽位于旧文字所在位置，继承原字号/行高/文字色；不设
+			// SingleLine，由内容自然决定高度与换行。disabled 与旧文字一样
+			// 只淡化标签区（图标自带禁用配色），40% 对齐 antd-mobile。
+			slot := ui.Box().Style(
+				s.TextColor(tok.Text),
+				s.FontSize(tok.FontSize9),
+				s.LineHeight(25.0/17.0),
+				s.PaddingStart(dip8),
+				s.Grow(1),
+				s.Shrink(1),
+				s.MinWidth(0),
+			)
+			if disabled {
+				slot.Style(s.Opacity(0.4))
+			}
+			var built ui.Element
+			slot.Children(func() { built = labelContent() })
+			if built.ID() != 0 {
+				// 富标签行参与收缩并限制在父宽内：窄宽时长文本/可换行的
+				// 节点得到有界宽度自然折行，不裁切也不撑破容器。
+				row.Style(s.Shrink(1), s.MaxWidth(s.Fill))
+				if ariaLabel == "" && label != "" {
+					// Rich nodes may add their own visible text (Badge, icon
+					// labels); keep the positional label as the read name.
+					row.Label(label)
+				}
+				return
+			}
+			// 零值 Element = builder 未产出节点：移除空槽，走旧文本路径。
+			slot.Remove()
+		}
 		if label != "" {
 			text := ui.Text(label).Style(
 				s.TextColor(tok.Text),
@@ -143,6 +182,7 @@ type checkConfig struct {
 	onChange      func()
 	onClick       func()
 	label         string
+	labelContent  func() ui.Element
 	indeterminate bool
 	block         bool
 	icon          func(checked, indeterminate bool) ui.Element
@@ -176,6 +216,28 @@ func CheckboxIcon(fn func(checked, indeterminate bool) ui.Element) CheckboxOptio
 	return func(c *checkConfig) { c.icon = fn }
 }
 
+// CheckboxLabelContent 自定义可见标签节点（对应 antd-mobile Checkbox 的
+// children ReactNode）：可为图标 + 文字 + Badge 等任意节点；多节点请自行用
+// Row/Column 组合。提供后替换原 ui.Text(label) 标签区并优先于 label 字符串；
+// 未传、传 nil 或回调返回零值 Element 时回退旧文本路径（逐像素一致）。
+//
+// label 字符串仍是本项的可访问名（RoleCheckBox 的 Label/Access）与状态名，
+// 不因富节点内的可见文字或 Badge 数字而改变。label 为空且未传 AriaLabel 时，
+// 读屏名按 MyGo 惯例取富节点内的文本；若富内容只有图标/Badge，请用
+// CheckboxAriaLabel 提供朗读名。富标签槽沿用原标签位置与前间距（8px），
+// 继承 17px 字号、25px 行高与普通文字色（选中态不改标签色，显式样式仍优先），
+// 可随内容自然撑开/换行（请给多节点 Row 设 Wrap 以在窄宽折行）；不设单行裁剪。
+// 禁用时富标签与旧文字一样 40% 淡化，点击/Enter/Space 不触发 OnClick/OnChange；
+// 整行 Disabled 也会级联禁用富标签内的控件。
+//
+// 读屏边界：本项保持既有 RoleCheckBox（不因富内容改成其他角色），MyGo 按
+// ARIA 将复选框子树视为 presentational，富标签内嵌套的 Button/Switch 等控件
+// 不会单独出现在读屏树中，尽管指针可命中它们且不会冒泡触发行切换。因此不要把
+// 嵌套交互控件作为无障碍可达的唯一入口；需要独立读屏操作时请把按钮放到行外。
+func CheckboxLabelContent(fn func() ui.Element) CheckboxOption {
+	return func(c *checkConfig) { c.labelContent = fn }
+}
+
 // CheckboxAriaLabel 无障碍朗读名。
 func CheckboxAriaLabel(label string) CheckboxOption { return func(c *checkConfig) { c.label = label } }
 
@@ -199,7 +261,7 @@ func Checkbox(checked *ui.Signal[bool], label string, opts ...CheckboxOption) ui
 		tok = fallbackToken
 	}
 	el := checkRow(tok, label, cfg.label, ui.RoleCheckBox,
-		func() bool { return checked.Get() }, cfg.disabled, cfg.block, func() ui.Element {
+		func() bool { return checked.Get() }, cfg.disabled, cfg.block, cfg.labelContent, func() ui.Element {
 			return checkIcon(tok,
 				func() (bool, bool) { return checked.Get(), cfg.indeterminate },
 				func() bool { return cfg.disabled },
@@ -290,7 +352,7 @@ func CheckboxGroup(selected *ui.Set[int], items []string, opts ...CheckboxGroupO
 			idx := i
 			disabled := cfg.disabledAll || (idx < len(cfg.disabled) && cfg.disabled[idx])
 			checkRow(tok, items[idx], "", ui.RoleCheckBox,
-				func() bool { return selected.Has(idx) }, disabled, false, func() ui.Element {
+				func() bool { return selected.Has(idx) }, disabled, false, nil, func() ui.Element {
 					return checkIconBox(tok,
 						func() (bool, bool) { return selected.Has(idx), false },
 						func() bool { return disabled },

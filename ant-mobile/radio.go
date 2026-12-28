@@ -26,6 +26,30 @@ func RadioOnChange(fn func()) RadioOption { return func(c *checkConfig) { c.onCh
 // 选中也会调用，此时既有 OnChange 仍不触发。禁用时不调用；nil 不改变行为。
 func RadioOnClick(fn func()) RadioOption { return func(c *checkConfig) { c.onClick = fn } }
 
+// RadioLabelContent 自定义可见标签节点（对应 antd-mobile Radio 的 children
+// ReactNode）：可为图标 + 文字 + Badge 等任意节点；多节点请自行用 Row/Column
+// 组合。提供后替换原 ui.Text(label) 标签区并优先于 label 字符串；未传、传 nil
+// 或回调返回零值 Element 时回退旧文本路径（逐像素一致）。
+//
+// label 字符串仍是本项的可访问名（RoleRadio 的 Label/Access）与状态名，不因
+// 富节点内的可见文字或 Badge 数字而改变。label 为空且未传 AriaLabel 时，读屏名
+// 按 MyGo 惯例取富节点内的文本；若富内容只有图标/Badge，请用 RadioAriaLabel
+// 提供朗读名。富标签槽沿用原标签位置与前间距（8px），继承 17px 字号、25px 行高
+// 与普通文字色（选中态不改标签色，显式样式仍优先），可随内容自然撑开/换行
+// （请给多节点 Row 设 Wrap 以在窄宽折行）；不设单行裁剪。禁用时富标签与旧文字
+// 一样 40% 淡化，点击/Enter/Space 不触发 OnClick/OnChange；整行 Disabled 也会
+// 级联禁用富标签内的控件。
+//
+// 读屏边界：本项保持既有 RoleRadio（不因富内容改成其他角色），MyGo 按 ARIA 将
+// 单选项子树视为 presentational，富标签内嵌套的 Button/Switch 等控件不会单独
+// 出现在读屏树中，尽管指针可命中它们且不会冒泡触发行切换。因此不要把嵌套交互
+// 控件作为无障碍可达的唯一入口；需要独立读屏操作时请把按钮放到行外。
+// RadioGroup 仍只接受 []string 条目，没有逐项富标签入口；把本选项传给
+// RadioGroup 时同一构建闭包会应用到每个条目，需要不同的富标签请直接组合 Radio。
+func RadioLabelContent(fn func() ui.Element) RadioOption {
+	return func(c *checkConfig) { c.labelContent = fn }
+}
+
 // RadioAriaLabel 无障碍朗读名。
 func RadioAriaLabel(label string) RadioOption { return func(c *checkConfig) { c.label = label } }
 
@@ -71,7 +95,7 @@ func Radio(selected *ui.Signal[int], value int, label string, opts ...RadioOptio
 		tok = fallbackToken
 	}
 	return checkRow(tok, label, cfg.label, ui.RoleRadio,
-		func() bool { return selected.Get() == value }, cfg.disabled, cfg.block, func() ui.Element {
+		func() bool { return selected.Get() == value }, cfg.disabled, cfg.block, cfg.labelContent, func() ui.Element {
 			return checkIcon(tok,
 				func() (bool, bool) { return selected.Get() == value, false },
 				func() bool { return cfg.disabled },
