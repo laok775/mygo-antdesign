@@ -201,6 +201,8 @@ type PopconfirmOption func(*popconfirmConfig)
 type popconfirmConfig struct {
 	message        string
 	onConfirm      func()
+	onCancel       func()
+	onOpenChange   func(open bool)
 	onTrigger      func()
 	onTriggerClick bool
 	danger         bool
@@ -213,6 +215,38 @@ type popconfirmConfig struct {
 // PopconfirmOnConfirm 确认回调（antd onConfirm）。
 func PopconfirmOnConfirm(fn func()) PopconfirmOption {
 	return func(c *popconfirmConfig) { c.onConfirm = fn }
+}
+
+// PopconfirmOnCancel 取消回调（antd onCancel）：点击取消按钮时先把内部 open 置 false
+// 并触发 PopconfirmOnOpenChange(false)（若设置了该回调），随后调用 fn（恰好一次）。
+// 本库通过 ui.Flush 让关闭写入产生的回调在 OnCancel 之前完成，以对齐上游
+// popconfirm/index.js 的 settingOpen(false) → onCancelProp 字面顺序。不触发
+// PopconfirmOnConfirm，也不改变原有的取消关闭行为。fn 为 nil 或未传本选项时不调用。
+//
+// 回调顺序（OnOpenChange 已设置时）：
+// 内部 open.Set(false) → PopconfirmOnOpenChange(false) → PopconfirmOnCancel。
+func PopconfirmOnCancel(fn func()) PopconfirmOption {
+	return func(c *popconfirmConfig) { c.onCancel = fn }
+}
+
+// PopconfirmOnOpenChange 气泡开合变化回调（antd onOpenChange）：仅在内部布尔开合状态
+// 真正发生变化时调用一次，参数是变化后的状态。内部初始 open=false，因此初始化不调用；
+// 对同一状态重复置位不会重复调用。
+//
+// 触发路径：
+//   - 打开：指针释放/点击触发器、Enter/Space、PopconfirmOnTriggerClick，以及
+//     PopconfirmHover 的 100ms 悬停进入，打开后各触发一次 OnOpenChange(true)。
+//   - 关闭：取消按钮、确认按钮、Esc、点击外部，以及 PopconfirmHover 的离开延迟自动
+//     关闭，在内部 open 变为 false 后各触发一次 OnOpenChange(false)。
+//   - 确认按钮顺序：PopconfirmOnConfirm → 内部 open.Set(false) → OnOpenChange(false)；
+//     取消按钮顺序：内部 open.Set(false) → OnOpenChange(false) → PopconfirmOnCancel。
+//
+// 上游 antd 6.7.2 的 PopconfirmProps 只有 onOpenChange，没有 onClose；本地按上游命名
+// 新增本选项，不新增非上游的 PopconfirmOnClose。fn 为 nil 或未传本选项时不改变任何
+// 行为。回调在 Watch 中按状态变化执行，可在其中写应用信号；不要在回调里再次触发同一个
+// Popconfirm 的开合，否则那会构成一次新的状态变化。
+func PopconfirmOnOpenChange(fn func(open bool)) PopconfirmOption {
+	return func(c *popconfirmConfig) { c.onOpenChange = fn }
 }
 
 // PopconfirmOnTriggerClick 显式启用 Popconfirm 对 trigger.OnClick 的独占，并在
@@ -256,7 +290,9 @@ func PopconfirmCancelText(s string) PopconfirmOption {
 // 只有由悬停打开的（hoverOwned）才会在离开后自动关闭；经指针点击、Enter/Space、
 // PopconfirmOnTriggerClick 或辅助技术打开的不会因指针离开被误关。点击外部或
 // Esc 仍由 PopoverBase 立即关闭；面板内的确认/取消按钮可正常交互，
-// PopconfirmOnConfirm 恰好触发一次。组件卸载或关闭时取消 pending 定时器。
+// PopconfirmOnConfirm 恰好触发一次；PopconfirmOnCancel 仅在取消按钮点击时触发一次；
+// PopconfirmOnOpenChange 在悬停进入打开、离开自动关闭及上述点击/键盘/Esc/外部点击
+// 路径的每次开合变化后各触发一次。组件卸载或关闭时取消 pending 定时器。
 //
 // 与 antd 的差异：antd trigger="hover" 由 rc-trigger 仅挂 hover 分支（不处理
 // click/focus），鼠标点击与键盘 Enter 都不打开；本库把悬停作为附加触发，保留
@@ -287,6 +323,12 @@ func PopconfirmHover() PopconfirmOption {
 //
 // 气泡的开关由内部 *ui.Signal[bool] 持有：点击触发器开合，点击外部或按 Esc
 // 由 MyGo 1.0 的 PopoverBase 关闭。
+//
+// 可选回调：取消按钮先关闭并触发 PopconfirmOnOpenChange(false)，随后调用
+// PopconfirmOnCancel（对齐上游 settingOpen(false) → onCancelProp）；确认按钮则先调用
+// PopconfirmOnConfirm，随后关闭并触发 OnOpenChange(false)；PopconfirmOnOpenChange 在
+// 每次内部开合状态真正变化后调用一次（初始不调用，悬停路径同样适用）。三者未传或为
+// nil 都不改变默认行为。
 //
 // 传入 PopconfirmHover() 时额外获得 100ms 悬停进入/离开生命周期（见该选项）；
 // 它不替换上述点击/Enter-Space/OnTriggerClick 路径，所以 hover 模式下触发器
@@ -402,13 +444,20 @@ func Popconfirm(message string, trigger func() ui.Element,
 			row.Children(func() {
 				Button(cfg.cancelText, Size(Small), OnClick(func() {
 					open.Set(false)
+					if cfg.onCancel != nil {
+						// 上游 popconfirm/index.js:60-68 先 settingOpen(false)（同步
+						// onOpenChange(false)）再 onCancelProp；事件处理器会批处理写入，
+						// 用 Flush 先让关闭 watch 运行，保证可观察的回调顺序一致。
+						ui.Flush()
+						cfg.onCancel()
+					}
 				}))
 				// antd okType 默认 primary；danger 由 PopconfirmDanger 显式开启。
 				okClick := func() {
-					open.Set(false)
 					if cfg.onConfirm != nil {
 						cfg.onConfirm()
 					}
+					open.Set(false)
 				}
 				if cfg.danger {
 					Button(cfg.okText, Primary(), Danger(), Size(Small), OnClick(okClick))
@@ -418,6 +467,16 @@ func Popconfirm(message string, trigger func() ui.Element,
 			})
 		})
 	})
+	if cfg.onOpenChange != nil {
+		// 在 PopoverBase 之后注册：开合变化时先让 hoverLifecycle 清理定时器与所有权、
+		// 让浮层更新，再通知应用；初始化 false→false 不触发；Signal 只在值变化时唤醒。
+		onOpenChange := cfg.onOpenChange
+		ui.Watch(open.Get, func(on, prev bool) {
+			if on != prev {
+				onOpenChange(on)
+			}
+		})
+	}
 	return host
 }
 
