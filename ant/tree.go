@@ -1,6 +1,7 @@
 package ant
 
 import (
+	"math"
 	"slices"
 	"time"
 
@@ -44,6 +45,14 @@ type TreeNode struct {
 	// 的 node.disabled 还会禁止选中，本库未改既有选择模型）。未开启
 	// TreeCheckable 时该字段不产生任何影响。
 	Disabled bool
+	// Icon 节点标题前的自定义图标（SVG 源码，如 Star / Heart / Folder 等图标
+	// 常量）。只在该节点有非空且能解析的 SVG 时显示：图标占 24px 槽（随主题
+	// Spacing 缩放）居中，位于展开箭头、复选框之后，标题文字之前，选中/悬停
+	// 胶囊会连同图标一起罩住；空字符串或解析失败时不占位且不显示占位符（回落
+	// 到旧外观）。它对应 antd showIcon + 节点 icon 的逐节点形态：与 antd 不同，
+	// 本库没有全局 showIcon 开关，写了 Icon 即显示；装饰图标不增加可见文案或
+	// 新的无障碍角色。未开启 TreeCheckable 时顺序仍是箭头 → 图标 → 标题。
+	Icon string
 }
 
 // TreeOption 定制 Tree。
@@ -71,6 +80,14 @@ type treeConfig struct {
 	checked *ui.Set[string]
 	// onCheck 用户经复选框或 Space 改选后的回调；程序写 Set 不触发。
 	onCheck func(checked, halfChecked []string)
+	// showLine 显示 antd showLine 的树连接线（默认关）。
+	showLine bool
+	// switcherIcon 自定义分支节点的展开/折叠图标（叶子不调用）。
+	switcherIcon func(expanded bool) ui.Element
+	// blockNode 让标题胶囊填满行剩余宽度（antd blockNode，默认关）。
+	blockNode bool
+	// leafIcon 在 showLine 下替换叶子短横线的自定义 SVG。
+	leafIcon string
 }
 
 // TreeOnSelect 节点选中回调：用户点击行、方向键移动选中（TreeBase.Select）时
@@ -173,6 +190,69 @@ func TreeOnCheck(fn func(checked, halfChecked []string)) TreeOption {
 	return func(c *treeConfig) { c.onCheck = fn }
 }
 
+// TreeShowLine 显示 antd showLine 的树连接线（默认关；不传时渲染与旧版完全
+// 一致）。开启后按当前可见行绘制：
+//   - 每个祖先缩进层级画一条 1px 竖线，位置在所有行 switcher 槽的中心
+//     （标准档 24px 槽的中心；与缩进、switcher 对齐，紧凑档随 t.Space(6) 缩放）；
+//     该祖先在兄弟中是最后一个时，其竖线按 antd indent-unit-end 规则隐藏。
+//   - 叶子节点在自身 switcher 槽画短竖线 + 向右（RTL 为向左）的短横线；叶子是
+//     最后一个兄弟时短竖线只到行中线，否则贯穿整行，与下一行接续。分支不画
+//     叶子线，而在 switcher 槽显示 antd 的 ± 方框（展开为减号，折叠为加号）；
+//     提供 TreeSwitcherIcon 时由自定义图标取代 ± 方框。
+//   - 子节点折叠后其行不构建，连接线随行消失，不会残留；线画在行背景之后、
+//     行内子元素之前（主题 Border token，亮色 #d9d9d9 / 暗色 #424242），
+//     不遮标题胶囊的悬停/选中底、复选框和焦点环，也不进入无障碍树（纯绘制，
+//     不多出节点）。RTL 下按 MyGo 的逻辑起始边镜像到右侧；线只画在行内，并与
+//     绘制时的可见区（p.Visible：滚动容器/裁剪区）求交，固定高度容器滚动时不
+//     越出树视口。
+//   - TreeLeafIcon 提供可解析 SVG 时，叶子槽显示该图标并取代叶子线；空串或
+//     解析失败回落叶子线。
+//
+// 与 antd 的差异：本库只画连接线与叶子线（默认相当于 showLeafIcon:false），
+// 不提供 showLeafIcon:true 的内置文件图标；未实现 draggable 与 loadData 的
+// loading 图标。showLine 的父行本身不画贯穿其中心的线（与 antd 一致，父行是
+// ± 方框），竖线只出现在子行的缩进层级与叶子槽中。
+func TreeShowLine() TreeOption {
+	return func(c *treeConfig) { c.showLine = true }
+}
+
+// TreeSwitcherIcon 为有子节点的分支节点替换默认展开/折叠图标视觉（antd
+// switcherIcon 的渲染函数形态；默认 nil 时保持当前配置的默认视觉）。fn 收到该
+// 分支当前是否展开，并在展开状态变化时重新调用以重建节点（可在展开/折叠返回
+// 不同图标）；叶子节点不调用 fn，仍保留原 switcher 占位。fn 为 nil 或返回零值
+// ui.Element 时回落到默认视觉：未开 TreeShowLine 是 12px Right 旋转箭头，开启
+// TreeShowLine 是 ± 方框（始终响应展开状态）。自定义视觉不自动旋转、不强制
+// 尺寸；请传纯视觉节点（含自身命中块的节点会先截获指针，可能挡住 switcher 的
+// 展开切换）。
+//
+// 外层 switcher 的 24px 槽（紧凑档随主题缩放）、悬停底、独立命中区（点击只
+// 切换展开、不选中）、展开集合/受控展开、禁用节点照常可展开、键盘与无障碍
+// 语义全部保持不变；读屏不会多出节点。
+func TreeSwitcherIcon(fn func(expanded bool) ui.Element) TreeOption {
+	return func(c *treeConfig) { c.switcherIcon = fn }
+}
+
+// TreeBlockNode 开启 antd blockNode 的整块节点外观（默认关；不传时保持旧标题
+// 胶囊）。开启后每行标题胶囊（悬停底、选中底、键盘焦点环所罩的节点内容区）
+// 从标题起点向右填满该行剩余宽度（RTL 下向左填满），行高、缩进、switcher 与
+// 复选框位置不变；文本仍单行并在宽度不足时以省略号收尾，不溢出到行外。开启
+// TreeCheckable 时胶囊从复选框（switcher → 复选框 → 标题）之后开始，复选框
+// 仍只切换勾选；switcher 独立命中、行点击选择与键盘行为不变；焦点环随整块
+// 胶囊外沿绘制。未开启可选内容（图标等）时标题文本与旧版一致。
+func TreeBlockNode() TreeOption {
+	return func(c *treeConfig) { c.blockNode = true }
+}
+
+// TreeLeafIcon 在 TreeShowLine 开启时用 svg（SVG 源码，即包内图标常量值，如
+// File / Folder）替换叶子的短横线（相当于 antd showLine 的 showLeafIcon 自定义
+// 节点）。图标在叶子 switcher 槽居中，标准档 16px、跟随 t.Space(4) 缩放，颜色
+// 为主题 Text；此时该叶子不再画短横线/短竖线，祖先缩进竖线与分支 ± 方框不变。
+// svg 为空或无法解析时回落到默认叶子短横线；未开启 TreeShowLine 时本选项不起
+// 作用（叶子仍留空占位）。分支节点仍显示默认 ± 或 TreeSwitcherIcon，不受影响。
+func TreeLeafIcon(svg string) TreeOption {
+	return func(c *treeConfig) { c.leafIcon = svg }
+}
+
 // treeSize 由 TreeSelect 把它收到的 Size 档传给内部的 Tree（Tree 本身不收
 // ControlOption，这是包内的尺寸传递，不新增导出 API）。
 func treeSize(s internal.SizeKind) TreeOption { return func(c *treeConfig) { c.size = s } }
@@ -210,6 +290,11 @@ func treeRowHeight(t *ui.Theme, s internal.SizeKind) float32 {
 //	    {Label: "src", Children: []ant.TreeNode{{Label: "main.go"}}},
 //	}, ant.TreeSelected(chosen), ant.TreeExpanded(open),
 //	    ant.TreeOnSelect(func(key string) { app.open(key) }))
+//
+// 可选外观扩展（默认全关，不传时像素/交互与旧版完全一致）：TreeShowLine 画
+// antd showLine 的缩进/叶子连接线与 ± 方框；TreeSwitcherIcon 替换分支展开图标；
+// TreeBlockNode 让标题胶囊填满行剩余宽度；TreeLeafIcon / TreeNode.Icon 显示节点
+// 图标。逐项语义、默认值及与 antd 的差异见各自 godoc。
 func Tree(nodes []TreeNode, opts ...TreeOption) ui.Element {
 	c := ui.Current()
 	cfg := &treeConfig{}
@@ -386,22 +471,57 @@ func Tree(nodes []TreeNode, opts ...TreeOption) ui.Element {
 		return ""
 	}
 
+	switcherSize := t.Space(6)
+	var (
+		linePaths  map[string][]bool
+		leafSVG    *ui.SVG
+		leafIconOK bool
+	)
+	if cfg.showLine {
+		linePaths = treeLinePaths(nodes, key)
+		if cfg.leafIcon != "" {
+			leafSVG, leafIconOK = parseSVG(cfg.leafIcon)
+		}
+	}
+
 	host = ui.TreeBase(nodes, key, children, func(n TreeNode, r ui.TreeRow) {
 		k := key(n)
+		depth := r.Depth()
+		rowH := treeRowHeight(t, cfg.size)
 		hovered := ui.NewSignal(false)
 		// 行是普通 Row：点击选择、焦点、方向键与 aria-selected 都由 TreeBase 的
 		// List（.Select）负责；行内只有分支 switcher 自己处理点击（只展开）。
 		row := ui.Row().Style(
 			s.Width(s.Fill),
-			s.Height(treeRowHeight(t, cfg.size)),
+			s.Height(rowH),
 			s.Padding(0, internal.InputPaddingX(t, Small)),
-			s.PaddingStart(t.Space(6)*float32(r.Depth())),
+			s.PaddingStart(switcherSize*float32(depth)),
 			s.Radius(t.Radius),
 			s.Justify(s.Start),
 			s.Gap(t.Space(1)),
 			s.Align(s.Center),
 			ui.Animate(&ui.Transition{Animation: treeNodeColorMotion, Colors: true}),
 		)
+		if cfg.blockNode {
+			// antd block-node：node-content-wrapper flex:auto；去掉行尾内边距，
+			// 标题胶囊才能一直填到行右沿（RTL 为行左沿）。
+			row = row.Style(s.PaddingEnd(0))
+		}
+		if cfg.showLine {
+			path := linePaths[k]
+			leaf := !r.HasChildren()
+			hasLeafIcon := leaf && leafIconOK
+			row = row.Draw(func(p *ui.Painter, rect ui.Rect) {
+				// 方向在绘制时读取：MyGo 的 SetDirection 改变布局/重绘而不重建
+				// 视图，构建期缓存 bool 会来不及镜像（RTL 线跑到行左侧）。
+				view := p.Visible()
+				if view.W <= 0 || view.H <= 0 {
+					return
+				}
+				treeShowLineDraw(p, rect, depth, leaf, hasLeafIcon, path, t,
+					c.Direction() == ui.RightToLeft, switcherSize, view)
+			})
+		}
 		row.Children(func() {
 			// 展开箭头：分支有，叶子留空占位对齐。switcher 占位 24px
 			// （antd switcherSize = controlHeightSM），根节点标题因此从
@@ -449,18 +569,42 @@ func Tree(nodes []TreeNode, opts ...TreeOption) ui.Element {
 			}
 			switcher.Children(func() {
 				if r.HasChildren() {
-					// 始终同一枚 Right 图标，展开转 90°（朝下）；折叠回 0°。
-					// 与 Collapse 的箭头一致（antd Tree 的 svg transform 300ms，
-					// 缺省 CSS ease）；保留同一元素，旋转才能从当前角度继续。
-					angle := func() float32 {
-						if r.Expanded() {
-							return 90
+					switch {
+					case cfg.switcherIcon != nil:
+						// 自定义视觉：展开状态变化时重建节点（同一元素上换图标做不到
+						// 任意 fn 的展开响应，Dynamic 每次读 Expanded 后重新调用 fn）。
+						ui.Dynamic(func() {
+							if custom := cfg.switcherIcon(r.Expanded()); custom.Valid() {
+								return
+							}
+							treeBranchSwitcherDefault(t, cfg.showLine, r)
+						})
+					case cfg.showLine:
+						// antd showLine 的默认分支 switcher：展开减号 / 折叠加号方框。
+						ui.Dynamic(func() {
+							treeLineSwitcher(t, r.Expanded())
+						})
+					default:
+						// 始终同一枚 Right 图标，展开转 90°（朝下）；折叠回 0°。
+						// 与 Collapse 的箭头一致（antd Tree 的 svg transform 300ms，
+						// 缺省 CSS ease）；保留同一元素，旋转才能从当前角度继续。
+						angle := func() float32 {
+							if r.Expanded() {
+								return 90
+							}
+							return 0
 						}
-						return 0
+						Icon(Right, IconSizeDIP(t.Space(3)), IconColor(internal.TextTertiary(t))).Style(
+							s.Rotate(angle),
+							ui.Animate(&ui.Transition{Animation: treeSwitcherArrowMotion, Pose: true}),
+						)
 					}
-					Icon(Right, IconSizeDIP(t.Space(3)), IconColor(internal.TextTertiary(t))).Style(
-						s.Rotate(angle),
-						ui.Animate(&ui.Transition{Animation: treeSwitcherArrowMotion, Pose: true}),
+				} else if leafIconOK {
+					// TreeShowLine + 自定义叶子图标：取代叶子线（此时行 Draw 不画
+					// 短竖线/短横线，祖先缩进竖线保持不变）。
+					ui.Image(leafSVG).Style(
+						s.Width(t.Space(4)), s.Height(t.Space(4)),
+						s.TextColor(t.Text),
 					)
 				}
 			})
@@ -542,7 +686,14 @@ func Tree(nodes []TreeNode, opts ...TreeOption) ui.Element {
 					return s.Transparent
 				}),
 				ui.Animate(&ui.Transition{Animation: treeNodeColorMotion, Colors: true}),
-			).OnHover(func(in bool) { hovered.Set(in) }).Children(func() {
+			)
+			if cfg.blockNode {
+				// antd block-node：node-content-wrapper flex:auto，整行剩余宽度都
+				// 属于标题胶囊（悬停/选中/焦点底随之铺满），文本在不足时省略。
+				titleWrap = titleWrap.Style(s.Grow(1), s.MinWidth(0))
+			}
+			titleWrap = titleWrap.OnHover(func(in bool) { hovered.Set(in) }).Children(func() {
+				treeNodeIcon(n.Icon, t)
 				ui.Text(n.Label).Style(s.TextColor(t.Text), s.FontSize(internal.ControlFont(t, cfg.size)), s.SingleLine(true))
 			})
 			titleWraps[k] = titleWrap
@@ -607,6 +758,157 @@ func Tree(nodes []TreeNode, opts ...TreeOption) ui.Element {
 		})
 	}
 	return host.Element
+}
+
+// treeLinePaths 为 showLine 记录每个节点的祖先/自身「是否最后一个兄弟」路径：
+// path[d] 为 true 表示该节点在深度 d 的祖先（d=len-1 时是它自己）是其父级
+// Children 的最后一个。对应 rc-tree flattenTreeData 的 isEnd，供 indent 竖线
+// （祖先为末子则隐藏）与叶子线（自身为末子则短竖线只到中线）使用。
+func treeLinePaths(nodes []TreeNode, key func(TreeNode) string) map[string][]bool {
+	paths := map[string][]bool{}
+	var walk func([]TreeNode, []bool)
+	walk = func(ns []TreeNode, parent []bool) {
+		for i, n := range ns {
+			path := make([]bool, len(parent)+1)
+			copy(path, parent)
+			path[len(parent)] = i == len(ns)-1
+			k := key(n)
+			if _, dup := paths[k]; !dup {
+				paths[k] = path
+			}
+			if len(n.Children) > 0 {
+				walk(n.Children, path)
+			}
+		}
+	}
+	walk(nodes, nil)
+	return paths
+}
+
+// treeShowLineDraw 在行的 Draw 阶段（背景之后、子元素之前）画 antd showLine
+// 的连接线，坐标以行框为基准：
+//   - 祖先缩进竖线在每层 switcher 槽的中心（LTR 从行左起、RTL 从行右起）；
+//     祖先是末子时隐藏（indent-unit-end）。
+//   - 叶子短竖线在自身 switcher 槽中心；非末子贯穿整行，末子只到行中线。短横线
+//     从竖线向标题方向伸出约 switcher 宽度的 0.4 倍（antd leaf-line :after 宽
+//     switcherSize/2*0.8），落在 switcher 槽内，不会碰到复选框/标题胶囊。
+//   - 线宽 1px（视觉基准），颜色取主题 Border（antd colorBorder）；线全部画在
+//     行框内，并与列表可见视口 view 求交后绘制（MyGo 的行级 Draw 不自动被滚动
+//     容器裁切，固定高度/卷动时若不做这一步线会溢出树 bounds）。
+func treeShowLineDraw(p *ui.Painter, rect ui.Rect, depth int, leaf, leafIcon bool, path []bool, t *ui.Theme, rtl bool, sw float32, view ui.Rect) {
+	if rect.W <= 0 || rect.H <= 0 {
+		return
+	}
+	line := t.Border
+	fill := func(r ui.Rect) {
+		x0 := max(r.X, view.X)
+		x1 := min(r.X+r.W, view.X+view.W)
+		y0 := max(r.Y, view.Y)
+		y1 := min(r.Y+r.H, view.Y+view.H)
+		if x1 <= x0 || y1 <= y0 {
+			return
+		}
+		p.Fill(ui.Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}, line, 0)
+	}
+	half := sw / 2
+	center := func(level int) float32 {
+		if rtl {
+			return rect.X + rect.W - float32(level)*sw - half
+		}
+		return rect.X + float32(level)*sw + half
+	}
+	vx := func(cx float32) float32 {
+		// LTR 的 1px 线占槽中心的左侧像素 [cx-1,cx]；RTL 镜像到 [cx,cx+1]。
+		if rtl {
+			return cx
+		}
+		return cx - 1
+	}
+	for i := 0; i < depth; i++ {
+		if i < len(path) && path[i] {
+			continue
+		}
+		fill(ui.Rect{X: vx(center(i)), Y: rect.Y, W: 1, H: rect.H})
+	}
+	if !leaf || leafIcon {
+		return
+	}
+	cx := center(depth)
+	end := rect.H
+	if depth < len(path) && path[depth] {
+		end = rect.H / 2
+	}
+	fill(ui.Rect{X: vx(cx), Y: rect.Y, W: 1, H: end})
+	// 横线对齐到像素网格（奇数行高的紧凑档 21 的中线 10.5 落在两行像素间）；
+	// 标准档 28 的中线 14 得到像素行 13（与 antd titleHeight/2 的 1px border 一致）。
+	ly := float32(math.Floor(float64(rect.Y + rect.H/2 - 0.5)))
+	tick := sw * 0.4
+	if rtl {
+		fill(ui.Rect{X: cx + 1 - tick, Y: ly, W: tick, H: 1})
+	} else {
+		fill(ui.Rect{X: cx - 1, Y: ly, W: tick, H: 1})
+	}
+}
+
+// treeBranchSwitcherDefault 在自定义 TreeSwitcherIcon 返回零值（或回调为 nil）
+// 时回落到当前配置下的默认分支视觉：showLine 为 ± 方框，否则为 Right 旋转箭头。
+func treeBranchSwitcherDefault(t *ui.Theme, showLine bool, r ui.TreeRow) {
+	if showLine {
+		treeLineSwitcher(t, r.Expanded())
+		return
+	}
+	angle := func() float32 {
+		if r.Expanded() {
+			return 90
+		}
+		return 0
+	}
+	Icon(Right, IconSizeDIP(t.Space(3)), IconColor(internal.TextTertiary(t))).Style(
+		s.Rotate(angle),
+		ui.Animate(&ui.Transition{Animation: treeSwitcherArrowMotion, Pose: true}),
+	)
+}
+
+// treeLineSwitcher 画 antd showLine 的默认分支 switcher 图标：与
+// PlusSquareOutlined / MinusSquareOutlined 等价的方形描边 + 加/减号（currentColor
+// 取主题 Text），折叠加号、展开减号。方框随主题 Spacing 缩放（标准 16px）。
+func treeLineSwitcher(t *ui.Theme, expanded bool) {
+	glyph := Plus
+	if expanded {
+		glyph = Minus
+	}
+	ui.Box().Style(
+		s.Width(t.Space(4)), s.Height(t.Space(4)),
+		s.Radius(t.Space(0.5)),
+		s.BorderWidth(1), s.BorderColor(t.Text),
+		s.Align(s.Center), s.Justify(s.Center),
+	).Children(func() {
+		Icon(glyph, IconSizeDIP(t.Space(3)), IconColor(t.Text))
+	})
+}
+
+// treeNodeIcon 在当前 Children 内构造 TreeNode.Icon 的标题前图标槽：24px
+// （t.Space(6)）宽、居中、不收缩，图标 16px（t.Space(4)）取主题 Text。空串或
+// 无法解析的 SVG 不造元素（不占位、不画 "?" 占位符），保持旧外观。
+func treeNodeIcon(svgData string, t *ui.Theme) {
+	if svgData == "" {
+		return
+	}
+	svg, ok := parseSVG(svgData)
+	if !ok {
+		return
+	}
+	slot := t.Space(6)
+	ui.Box().Style(
+		s.Width(slot), s.Height(slot),
+		s.Align(s.Center), s.Justify(s.Center),
+		s.NoShrink(true),
+	).Children(func() {
+		ui.Image(svg).Style(
+			s.Width(t.Space(4)), s.Height(t.Space(4)),
+			s.TextColor(t.Text),
+		)
+	})
 }
 
 // treeCheckNode 是勾选传导用的一棵静态节点信息；children 保留全部直接子节点
