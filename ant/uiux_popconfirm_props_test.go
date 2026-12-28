@@ -541,10 +541,11 @@ func TestUIUXPopconfirmPropsIcon(t *testing.T) {
 	})
 }
 
-// TestUIUXPopconfirmPropsDisabled：PopconfirmDisabled(true) 时点击、指针
-// 按下/释放、Enter/Space、OnTriggerClick、PopconfirmHover 悬停均不得打开，
-// 无 OnOpenChange(true)/OnConfirm/OnCancel/OnTriggerClick 回调、无定时器；
-// 触发器读屏为 Disabled、Focus 不生效、画面置灰；启用时默认仍能打开。
+// TestUIUXPopconfirmPropsDisabled：PopconfirmDisabled(true) 只拦截确认气泡
+// 开合，不把触发器变成 MyGo 禁用：触发器无 Disabled/置灰、初始整图与启用态
+// 逐字节一致、仍可聚焦；自带 OnClick 在指针点击/按下释放/Enter/Space 下照常
+// 各执行一次；点击/键盘/OnTriggerClick/hover 300ms 均不打开、不触发 Popconfirm
+// 回调、无 timer。OnTriggerClick 的本地扩展回调禁用时仍执行但不切换开合。
 func TestUIUXPopconfirmPropsDisabled(t *testing.T) {
 	// 启用对照：同一触发器（自带 OnClick）默认仍可打开并触发自身 OnClick。
 	enabled, enabledLog := uiuxPopconfirmPropsTT(t, nil, func() ui.Element {
@@ -553,14 +554,11 @@ func TestUIUXPopconfirmPropsDisabled(t *testing.T) {
 	enabledImg := uiuxPopconfirmPropsCopy(enabled)
 	enabledShot := uiuxPopconfirmPropsImage(enabled)
 	enabledInfo := uiuxPopconfirmPropsButton(t, enabled, uiuxPopconfirmAnchor)
-	if enabledInfo.Disabled {
-		t.Fatal("默认触发器不应读屏为 Disabled")
+	if enabledInfo.Disabled || !enabledInfo.Focusable {
+		t.Fatalf("默认触发器应非 Disabled 且可聚焦: %+v", enabledInfo)
 	}
 	uiuxPopconfirmPropsOpen(t, enabled)
 	enabledLog.expect(t, "open")
-	if uiuxPopconfirmShown(enabled) != true {
-		t.Fatal("启用状态下点击锚点应打开")
-	}
 	enabled.Close()
 
 	inline := 0
@@ -572,23 +570,26 @@ func TestUIUXPopconfirmPropsDisabled(t *testing.T) {
 	)
 	defer disabled.Close()
 	info := uiuxPopconfirmPropsButton(t, disabled, uiuxPopconfirmAnchor)
-	if !info.Disabled {
-		t.Errorf("PopconfirmDisabled(true) 触发器应读屏为 Disabled: %+v", info)
+	if info.Disabled {
+		t.Errorf("PopconfirmDisabled(true) 不应把触发器读屏为 Disabled: %+v", info)
+	}
+	if !info.Focusable {
+		t.Errorf("PopconfirmDisabled(true) 触发器应仍可聚焦: %+v", info)
 	}
 	center := info.Bounds.Center()
 
-	// 禁用初始画面：置灰且与启用画面不同；触发器 bounds 不变。
-	if bytes.Equal(uiuxPopconfirmPropsCopy(disabled), enabledImg) {
-		t.Error("PopconfirmDisabled(true) 的触发器画面应与启用态不同（置灰）")
+	// 禁用初始画面：不置灰，与启用态整图逐字节一致；触发器 bounds 不变。
+	if got := uiuxPopconfirmPropsCopy(disabled); !bytes.Equal(got, enabledImg) {
+		t.Error("PopconfirmDisabled(true) 触发器应与启用态整图逐字节一致（不置灰）")
 	}
-	if diff := uiuxPopconfirmPropsRegionDiff(disabled.Image(), enabledShot, info.Bounds); diff < 10 {
-		t.Errorf("禁用触发器区域平均通道差=%.2f，应明显置灰", diff)
+	if diff := uiuxPopconfirmPropsRegionDiff(disabled.Image(), enabledShot, info.Bounds); diff != 0 {
+		t.Errorf("禁用触发器区域平均通道差=%.2f，want 0（无置灰）", diff)
 	}
 	if info.Bounds != enabledInfo.Bounds {
 		t.Errorf("禁用不应改变触发器 bounds：%+v vs %+v", info.Bounds, enabledInfo.Bounds)
 	}
 
-	// 悬停：不建 timer、不打开、不回调用 OnOpenChange。
+	// 悬停：不建 timer、不打开、不回调 OnOpenChange。
 	disabled.MoveTo(center)
 	if got := disabled.Timers(); got != 0 {
 		t.Errorf("Disabled + Hover 悬停进入不应建 timer，Timers=%d", got)
@@ -602,42 +603,61 @@ func TestUIUXPopconfirmPropsDisabled(t *testing.T) {
 	}
 	disabled.MoveTo(ui.Point{X: 8, Y: 8})
 
-	// 聚焦尝试：Focus 不生效（不可聚焦）；随后 Enter/Space 不得打开。
-	if err := disabled.Focus(uiuxPopconfirmAnchor); err != nil {
-		// MyGo 的 Tester.Focus 对 disabled 元素可能直接返回错误，两种行为都可接受。
-		t.Logf("Disabled Focus 返回错误（不可聚焦）: %v", err)
-	}
-	disabled.Frame()
-	if disabled.Focused(uiuxPopconfirmAnchor) {
-		t.Error("Disabled 触发器不应取得焦点")
-	}
-	for _, key := range []ui.Key{ui.KeyEnter, ui.KeySpace} {
-		disabled.Key(0, key)
-		disabled.Frame()
-		if uiuxPopconfirmShown(disabled) {
-			t.Errorf("Disabled 时按 %v 不应打开", key)
-		}
-	}
-
-	// 点击与指针按下/释放：在锚点中心或直接 Click 均不得打开。
+	// 指针点击：触发器自身 OnClick 执行一次；气泡不打开。
+	wantInline := 0
 	disabled.ClickAt(center)
 	disabled.Frame()
-	if uiuxPopconfirmShown(disabled) {
-		t.Error("Disabled 时点击锚点不应打开")
+	wantInline++
+	if inline != wantInline {
+		t.Errorf("Disabled 时指针点击后触发器 OnClick=%d，want %d", inline, wantInline)
 	}
+	if uiuxPopconfirmShown(disabled) {
+		t.Error("Disabled 时点击锚点不应打开 Popconfirm")
+	}
+	// 指针按下/释放照常触发自身 OnClick 一次。
 	disabled.PressButton(center, 0, 1)
 	disabled.Frame()
 	disabled.ReleaseButton(center, 0)
 	disabled.Frame()
-	if uiuxPopconfirmShown(disabled) {
-		t.Error("Disabled 时指针按下/释放不应打开")
+	wantInline++
+	if inline != wantInline {
+		t.Errorf("Disabled 时指针按下/释放后触发器 OnClick=%d，want %d", inline, wantInline)
 	}
-	if err := disabled.Click(uiuxPopconfirmAnchor); err == nil {
+	if uiuxPopconfirmShown(disabled) {
+		t.Error("Disabled 时指针按下/释放不应打开 Popconfirm")
+	}
+
+	// 可聚焦；Enter/Space 各执行自身 OnClick 一次，气泡不打开。
+	if err := disabled.Focus(uiuxPopconfirmAnchor); err != nil {
+		t.Fatalf("Disabled 触发器应可聚焦: %v", err)
+	}
+	disabled.Frame()
+	if !disabled.Focused(uiuxPopconfirmAnchor) {
+		t.Error("Disabled 触发器应取得焦点")
+	}
+	for _, key := range []ui.Key{ui.KeyEnter, ui.KeySpace} {
+		disabled.Key(0, key)
 		disabled.Frame()
+		wantInline++
+		if inline != wantInline {
+			t.Errorf("Disabled 时按 %v 后触发器 OnClick=%d，want %d", key, inline, wantInline)
+		}
 		if uiuxPopconfirmShown(disabled) {
-			t.Error("Disabled 时 Click(name) 不应打开")
+			t.Errorf("Disabled 时按 %v 不应打开", key)
 		}
 	}
+	// 按名称点击同样只执行触发器 OnClick，不打开气泡。
+	if err := disabled.Click(uiuxPopconfirmAnchor); err == nil {
+		disabled.Frame()
+		wantInline++
+		if inline != wantInline {
+			t.Errorf("Disabled 时 Click(name) 后触发器 OnClick=%d，want %d", inline, wantInline)
+		}
+	}
+	if uiuxPopconfirmShown(disabled) {
+		t.Error("Disabled 时 Click(name) 不应打开 Popconfirm")
+	}
+
 	// 关闭态下按 Esc、点外部：不异常也不产生幽灵回调。
 	disabled.Key(0, ui.KeyEscape)
 	disabled.Frame()
@@ -649,20 +669,17 @@ func TestUIUXPopconfirmPropsDisabled(t *testing.T) {
 	}
 	log.expect(t)
 	if log.opens != 0 || log.closes != 0 || log.confirmed != 0 || log.canceled != 0 {
-		t.Fatalf("Disabled 下不应触发回调：opens=%d closes=%d confirmed=%d canceled=%d",
+		t.Fatalf("Disabled 下不应触发 Popconfirm 回调：opens=%d closes=%d confirmed=%d canceled=%d",
 			log.opens, log.closes, log.confirmed, log.canceled)
-	}
-	if inline != 0 {
-		t.Errorf("Disabled 下触发器自带 OnClick=%d，want 0", inline)
 	}
 	if got := disabled.Timers(); got != 0 {
 		t.Errorf("Disabled 下不应残留 timer，Timers=%d", got)
 	}
 
 	t.Run("onTriggerClickPath", func(t *testing.T) {
-		triggered, inline := 0, 0
+		triggered, replacedInline := 0, 0
 		tt, log := uiuxPopconfirmPropsTT(t, nil, func() ui.Element {
-			return ant.Button(uiuxPopconfirmAnchor, ant.OnClick(func() { inline++ }))
+			return ant.Button(uiuxPopconfirmAnchor, ant.OnClick(func() { replacedInline++ }))
 		},
 			ant.PopconfirmDisabled(true),
 			ant.PopconfirmHover(),
@@ -670,8 +687,8 @@ func TestUIUXPopconfirmPropsDisabled(t *testing.T) {
 		)
 		defer tt.Close()
 		info := uiuxPopconfirmPropsButton(t, tt, uiuxPopconfirmAnchor)
-		if !info.Disabled {
-			t.Errorf("Disabled+OnTriggerClick 触发器应读屏为 Disabled: %+v", info)
+		if info.Disabled || !info.Focusable {
+			t.Errorf("Disabled+OnTriggerClick 触发器应非禁用且可聚焦: %+v", info)
 		}
 		center := info.Bounds.Center()
 
@@ -685,7 +702,8 @@ func TestUIUXPopconfirmPropsDisabled(t *testing.T) {
 		}
 		tt.MoveTo(ui.Point{X: 8, Y: 8})
 
-		// 点击、指针释放、Enter/Space 都不得打开，也不回调 OnTriggerClick。
+		// 点击、指针按下/释放、Enter/Space 都不得打开；OnTriggerClick 的
+		// 本地扩展回调仍各执行一次（替换 trigger 自带 OnClick 的约定不变）。
 		tt.ClickAt(center)
 		tt.Frame()
 		tt.PressButton(center, 0, 1)
@@ -693,14 +711,20 @@ func TestUIUXPopconfirmPropsDisabled(t *testing.T) {
 		tt.ReleaseButton(center, 0)
 		tt.Frame()
 		if err := tt.Focus(uiuxPopconfirmAnchor); err != nil {
-			t.Logf("Disabled+OnTriggerClick Focus 返回错误（不可聚焦）: %v", err)
+			t.Fatalf("Disabled+OnTriggerClick 触发器应可聚焦: %v", err)
 		}
 		tt.Frame()
-		if tt.Focused(uiuxPopconfirmAnchor) {
-			t.Error("Disabled+OnTriggerClick 触发器不应取得焦点")
+		if !tt.Focused(uiuxPopconfirmAnchor) {
+			t.Error("Disabled+OnTriggerClick 触发器应取得焦点")
 		}
 		for _, key := range []ui.Key{ui.KeyEnter, ui.KeySpace} {
 			tt.Key(0, key)
+			tt.Frame()
+		}
+		// 重复键过滤规则不因禁用而改变：按住 Enter/Space 的自动重复不再
+		// 调用 OnTriggerClick 回调，也不会打开气泡。
+		for _, key := range []ui.Key{ui.KeyEnter, ui.KeySpace} {
+			tt.KeyRepeat(0, key)
 			tt.Frame()
 		}
 		if uiuxPopconfirmShown(tt) {
@@ -710,8 +734,9 @@ func TestUIUXPopconfirmPropsDisabled(t *testing.T) {
 		if log.opens != 0 || log.closes != 0 || log.confirmed != 0 || log.canceled != 0 {
 			t.Fatalf("Disabled+OnTriggerClick 不应回调开合/确认/取消: %+v", log)
 		}
-		if triggered != 0 || inline != 0 {
-			t.Errorf("Disabled+OnTriggerClick 回调=%d、触发器 OnClick=%d，want 0/0", triggered, inline)
+		if triggered != 4 || replacedInline != 0 {
+			t.Errorf("Disabled+OnTriggerClick 回调=%d、被替换的触发器 OnClick=%d，want 4/0",
+				triggered, replacedInline)
 		}
 		if got := tt.Timers(); got != 0 {
 			t.Errorf("Disabled+OnTriggerClick 后不应残留 timer，Timers=%d", got)

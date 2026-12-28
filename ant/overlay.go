@@ -258,6 +258,11 @@ func PopconfirmOnOpenChange(fn func(open bool)) PopconfirmOption {
 // 气泡开合状态切换之后调用 fn（可为 nil）。该模式让鼠标、Enter/Space 与辅助技术
 // AccessPress 共用 OnClick 路径，但会替换 trigger 闭包内已有的 OnClick；仅适用于
 // 没有自带点击处理的触发器，不要用于 Switch / Checkbox / Link 等自带行为的控件。
+//
+// 与 PopconfirmDisabled(true) 同用时仍会替换 trigger 已有的 OnClick：每次指针
+// 点击或 Enter/Space 激活仍调用 fn（按住 Enter/Space 的重复键仍按原规则过滤），
+// 但不切换气泡开合，因此不会触发 PopconfirmOnOpenChange(true)。默认路径
+// （未传本选项）在禁用时保留触发器自己的 OnClick/OnPointer/OnKey。
 func PopconfirmOnTriggerClick(fn func()) PopconfirmOption {
 	return func(c *popconfirmConfig) {
 		c.onTrigger = fn
@@ -331,23 +336,28 @@ func PopconfirmOkType(v ButtonVariantKind) PopconfirmOption {
 	return func(c *popconfirmConfig) { c.okType = v }
 }
 
-// PopconfirmDisabled 禁用触发器（antd Popconfirm disabled，默认 false）。
-// 传入 true 后，指针按下/释放、点击、Enter/Space、PopconfirmOnTriggerClick
-// 与 PopconfirmHover 的悬停进入均不会打开气泡，也不会触发
-// PopconfirmOnOpenChange(true)、PopconfirmOnConfirm、PopconfirmOnCancel 或
-// PopconfirmOnTriggerClick 的回调；关闭态下的 Esc / 外部点击等路径不 panic。
+// PopconfirmDisabled 禁用确认气泡的开合（antd Popconfirm disabled，默认 false）。
+// 传入 true 后，指针点击、Enter/Space、PopconfirmOnTriggerClick、PopconfirmHover
+// 的悬停进入与内部 toggleOpen 等所有打开入口都不会打开气泡（也不启动悬停
+// timer），不会触发 PopconfirmOnOpenChange(true)、PopconfirmOnConfirm 或
+// PopconfirmOnCancel；关闭态下的 Esc / 外部点击 / 卸载不 panic、无回调，也不
+// 创建遮罩或阻塞页面其它控件。
 //
-// 上游 antd 6.7.2 的 Popconfirm 把 disabled 从 props 解构出来，只用自己的
-// onInternalOpenChange 拦截 Popover 的开合，并从透传给 Popover 的 restProps
-// 中移除：它不会给触发器加 disabled、不会置灰/移出焦点，触发器自带 onClick
-// 仍会执行，也不拦受控 open 的展示。本地没有受控 open 入口（open 始终是组件
-// 内部信号），按「禁用可见、可读、不可触」做更严格的本地对齐：锚点包装 Row 调用
-// ui.Disabled(true)，触发器随 MyGo 禁用语义置灰（主题禁用透明度）、不可聚焦、
-// 不接收指针/键盘、读屏读到 Disabled；同时所有内部打开路径都在处理器/悬停
-// 生命周期之前被拦截，触发器自带 OnClick 与 PopconfirmOnTriggerClick 回调在禁用
-// 时也不执行。由于本选项是构建期静态值，禁用时内部 open 从 false 开始且没有
-// 打开路径，不存在「已打开后禁用」的强制关闭分支，也不提供受控 open 强制展示。
-// 只对 Popconfirm 生效；nil 跳过。
+// 与上游 antd 6.7.2 一致，本选项只拦截气泡开合（上游仅拦 onInternalOpenChange），
+// 不把触发器变成 MyGo 禁用：不对 anchor 调用 Disabled(true)，不置灰、不改变大小/
+// 布局/外观，不移出焦点；触发器仍然可聚焦、可点击、可悬停，自身 OnClick /
+// OnPointer / OnKey 等回调照常执行。默认 click 路径不接管触发器 OnClick。显式
+// 的 PopconfirmOnTriggerClick 是本地扩展，仍按既有约定替换触发器自己的 OnClick；
+// 禁用时其 fn 仍会在每次指针点击/Enter/Space 激活后执行一次（重复键过滤不变），
+// 只是不切换气泡开合。ShowCancel/ShowIcon/Icon/OkType/Danger 等外观选项不受影响，
+// 但禁用时面板没有打开入口，因此确认/取消按钮、Esc 与外部点击都没有可交互面板。
+//
+// 本选项是构建期静态值（v2 只构建一次视图）：同一已挂载实例不能在打开后原地
+// 变为 disabled，本地也不提供受控 open。若应用用 ui.Show/ui.Dynamic 在已打开后
+// 条件重建为 PopconfirmDisabled(true) 的新实例，旧实例随子树卸载、其已打开气泡
+// 随之关闭并清理悬停 timer，新实例从 open=false 起步且任何入口都不打开；不支持
+// 「保持已打开气泡」或「对同一实例动态切换 disabled」。PopconfirmDisabled(false)
+// 或未设置时一切旧行为逐像素不变。只对 Popconfirm 生效；nil 跳过。
 func PopconfirmDisabled(b bool) PopconfirmOption {
 	return func(c *popconfirmConfig) { c.disabled = b }
 }
@@ -370,6 +380,8 @@ func PopconfirmDisabled(b bool) PopconfirmOption {
 // 原有的指针释放、Enter/Space、PopconfirmOnTriggerClick 与触发器自己的 OnClick
 // 路径（本地触发器仍需可聚焦、可键盘操作）。因此 hover 模式下点击锚点仍按本地
 // toggle 开合：悬停打开后点击锚点会收起。进入/离开延迟固定 100ms，不提供自定义。
+// 与 PopconfirmDisabled(true) 同用时不会安装悬停生命周期（不建 enter/close
+// timer、不打开气泡）。
 func PopconfirmHover() PopconfirmOption {
 	return func(c *popconfirmConfig) { c.hover = true }
 }
@@ -398,8 +410,10 @@ func PopconfirmHover() PopconfirmOption {
 // 可选外观/行为：PopconfirmShowCancel(false) 隐藏取消按钮，PopconfirmShowIcon(false)
 // / PopconfirmIcon(svg) 隐藏或替换消息图标，PopconfirmOkType(kind) 切换确认按钮
 // 类型（默认仍为 primary；PopconfirmDanger 仍是既有的红色确认主按钮），
-// PopconfirmDisabled(true) 禁用触发器。它们都是加法式选项：不传时默认画面、
-// 几何与回调完全不变，nil 跳过，选项顺序无关。
+// PopconfirmDisabled(true) 只禁用确认气泡开合（触发器不加 MyGo 禁用、不置灰、
+// 仍可聚焦/点击，自身 OnClick 与 PopconfirmOnTriggerClick 的回调照常执行，见
+// PopconfirmDisabled）。它们都是加法式选项：不传时默认画面、几何与回调完全
+// 不变，nil 跳过，选项顺序无关。
 //
 // 可选回调：取消按钮先关闭并触发 PopconfirmOnOpenChange(false)，随后调用
 // PopconfirmOnCancel（对齐上游 settingOpen(false) → onCancelProp）；确认按钮则先调用
@@ -437,12 +451,8 @@ func Popconfirm(message string, trigger func() ui.Element,
 		anchor = ui.Row()
 		anchor.Children(func() { trig = trigger() })
 	})
-	if cfg.disabled {
-		// 本地把 PopconfirmDisabled 定义为整个锚点包装的 MyGo 禁用：触发器随
-		// 主题禁用透明度置灰、不可聚焦、不接指针/键盘，读屏读到 Disabled。
-		// 上游只拦 onOpenChange（见 PopconfirmDisabled godoc 的差异说明）。
-		anchor.Disabled(true)
-	}
+	// PopconfirmDisabled 只拦气泡开合（上游只拦 onInternalOpenChange），
+	// 绝不对 anchor 调 Disabled(true)：触发器保持原外观、可聚焦、自带回调照常。
 	toggleOpen := func() {
 		if cfg.disabled {
 			return
@@ -460,20 +470,15 @@ func Popconfirm(message string, trigger func() ui.Element,
 		// 显式 opt-in：MyGo 的 OnClick 单槽同时承担鼠标、键盘与 AccessPress。
 		// 这会取代 trigger 内已有的点击处理，调用方改用 onTrigger 提供附带逻辑。
 		trig.OnClick(func() {
-			if cfg.disabled {
-				return
-			}
 			toggleOpen()
 			if cfg.onTrigger != nil {
+				// 禁用只拦 toggleOpen：OnTriggerClick 的附带回调仍执行，不吞掉。
 				cfg.onTrigger()
 			}
 		})
 		// OnClick 路径本身没有旧 OnKey 路径的 repeat 过滤；按住 Enter 会反复
 		// 激活并来回开合气泡。重复键在到达默认激活前消费掉，首次按键不受影响。
 		trig.OnKey(func(k ui.KeyEvent) bool {
-			if cfg.disabled {
-				return false
-			}
 			return k.Repeat && k.Mods == 0 && (k.Key == ui.KeyEnter || k.Key == ui.KeySpace)
 		})
 	} else {
@@ -481,7 +486,7 @@ func Popconfirm(message string, trigger func() ui.Element,
 		// Button 等控件自己的点击行为。
 		pressed := false
 		trig.OnPointer(func(ev ui.PointerEvent) {
-			if ev.Button != 0 || cfg.disabled {
+			if ev.Button != 0 {
 				pressed = false
 				return
 			}
@@ -500,9 +505,6 @@ func Popconfirm(message string, trigger func() ui.Element,
 			}
 		})
 		trig.OnKey(func(k ui.KeyEvent) bool {
-			if cfg.disabled {
-				return false
-			}
 			if k.Mods == 0 && !k.Repeat && (k.Key == ui.KeyEnter || k.Key == ui.KeySpace) {
 				toggleOpen()
 			}
