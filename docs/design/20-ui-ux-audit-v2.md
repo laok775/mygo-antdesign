@@ -5635,7 +5635,7 @@
 
 ### 230.4 边界
 
-- 只新增 `StepperInputReadOnly(bool)` 编辑只读开关；true 真正阻止键入/粘贴类文本修改并停用本地 ↑/↓/Home/End 步进，但保留 `+/-` 按钮步进、OnChange、范围/步长归一、焦点、读屏 ReadOnly 语义与静态视觉；不是整组禁用（禁用仍用 StepperDisabled 的淡化/不可聚焦）。不新增 digits、formatter/parser、allowEmpty/stringMode、onFocus/onBlur、inputReadOnly 别名等其它 Stepper props；不改默认 false 的键盘步进、Slider/NumberInput/Rate 等其它数值控件。（注：Round242 §250 已新增 StepperDigits(int)；formatter/parser、allowEmpty/stringMode、onFocus/onBlur 等仍未新增，此处边界其余项仅指 Round222 当轮。）
+- 只新增 `StepperInputReadOnly(bool)` 编辑只读开关；true 真正阻止键入/粘贴类文本修改并停用本地 ↑/↓/Home/End 步进，但保留 `+/-` 按钮步进、OnChange、范围/步长归一、焦点、读屏 ReadOnly 语义与静态视觉；不是整组禁用（禁用仍用 StepperDisabled 的淡化/不可聚焦）。不新增 digits、formatter/parser、allowEmpty/stringMode、onFocus/onBlur、inputReadOnly 别名等其它 Stepper props；不改默认 false 的键盘步进、Slider/NumberInput/Rate 等其它数值控件。（注：Round242 §250 已新增 StepperDigits(int)，Round243 §251 已新增 StepperFormatter/StepperParser；allowEmpty/stringMode、onFocus/onBlur 等仍未新增，此处边界其余项仅指 Round222 当轮。）
 - 未测 Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、不同尺寸/宽度/小数/负数/极大值/非有限值/自定义 step 下的只读、Set 程序值后聚焦中显示、只读下粘贴/剪切/选择复制/输入法/长文本滚动、OnFocus/OnBlur 下多次切换焦点、readOnly+disabled 的按钮点击（仅验 Access 语义）、动态 Option 切换、连续快速点击、窄宽布局。测试仅 Light 320×120、整数范围0..10、step1、初值3、一次 Type、四个键、+/- 各一次、上限Disabled检查与一次 disabled 组合。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
 
 ## 231. Round 223：ant-mobile Rate 补齐 readOnly（新 Option RateReadOnly(bool)；只读时不可点击/拖动/键盘改值但保留 Focusable、ReadOnly 读屏、Range/Value 与正常颜色；disabled 语义不变）（2026-12-28，goal round 223）
@@ -6144,4 +6144,32 @@
 ### 250.4 边界
 
 - 只新增 `StepperDigits(int)` 一个 Option，无 formatter/parser/allowEmpty/stringMode/onFocus/onBlur、长按/动态 ref 等其它 Stepper props；n<0（含 -1）仅作本地“未设置”哨兵，不提供负小数位语义。固定格式采用 Go `strconv` 的十进制格式化/回读取整；未测半值平局（如 x.xx5）、浮点极端值/极大 digits、负数/小数逗号 locale。取整在本地既有 step 归一之后并再按 min/max 钳制（范围优先，可能比 n 位小数更精以确保不越界）；未改变本地既有 step 归一逻辑，与上游 setValueWithCheck 的精确小数运算不逐位等同。
-- digits 只影响 Stepper 的显示与提交/步进取整，不反写初始或程序 Set 的信号（仅更新非聚焦显示）；聚焦只在获得焦点时显示原始值，聚焦中按钮/键盘步进仍主动写回格式化文本（本地既有行为，键盘步进本身为本地扩展）。未测 digits 与 OnChange 同值是否重复触发、Disabled/InputReadOnly 组合、上下键/Home/End 下的取整显示、聚焦中程序 Set、粘贴/剪切/IME/长文本滚动、连续快速点击、动态 Option、重建实例；未测 Dark/Compact/HighContrast/自定义主题/RTL/RM/DPR、真实窗口/读屏/触摸、窄宽布局、动画中间帧。测试仅 Light320×120、Range0..10、Step0.01、初值1.2/2.6、digits(-1)/2/0、一次 Ctrl+A Type 与失焦/按钮/程序 Set。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+- digits 只影响 Stepper 的显示与提交/步进取整，不反写初始或程序 Set 的信号（仅更新非聚焦显示）；聚焦只在获得焦点时显示原始值，聚焦中按钮/键盘步进仍主动写回格式化文本（本地既有行为，键盘步进本身为本地扩展）。未测 digits 与 OnChange 同值是否重复触发、Disabled/InputReadOnly 组合、上下键/Home/End 下的取整显示、聚焦中程序 Set、粘贴/剪切/IME/长文本滚动、连续快速点击、动态 Option、重建实例；未测 Dark/Compact/HighContrast/自定义主题/RTL/RM/DPR、真实窗口/读屏/触摸、窄宽布局、动画中间帧。测试仅 Light320×120、Range0..10、Step0.01、初值1.2/2.6、digits(-1)/2/0、一次 Ctrl+A Type 与失焦/按钮/程序 Set。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。（注：Round243 §251 已新增 StepperFormatter/StepperParser；此处“无 formatter/parser”仅指 Round242 当轮。）
+
+## 251. Round 243：ant-mobile Stepper 补齐 formatter/parser（新 Option StepperFormatter(func(float64) string)/StepperParser(func(string) float64)；formatter 优先 digits 显示并控制非聚焦/失焦/步进格式，parser 替代默认输入解析，仍走范围/步长/digits/OnChange；nil 恢复默认）（2026-12-28，goal round 243）
+
+### 251.1 对照、真实发现
+
+- antd-mobile 5.43.0 `stepper/stepper.d.ts:23-24` 的 Stepper Props 有 `parser?: (text) => ValueType` 与 `formatter?: (value?) => string`；`stepper/stepper.js:57-64` 的 parseValue 在 parser 存在时返回 `String(parser(text))`、否则 getMiniDecimal；`:65-68` 的 formatValue 在 formatter 存在时返回 `formatter(value)`、否则 fixedValue(value)。前者仍先走 setValueWithCheck（范围/钳制、digits 取整，`:94-97`）；`:117-135` 聚焦时 inputValue 为原始 String(mergedValue)，非聚焦时按 formatValue 格式化。本地 Round242 §250 新增 StepperDigits；`StepperFormatter`/`StepperParser` 此前全仓无符号、无实现，旧 §230/§250 边界记录了 formatter/parser 未新增。
+
+### 251.2 实现
+
+- `ant-mobile/numeric.go:494-506` stepperConfig 增 `formatter func(float64) string`（:500）与 `parser func(string) float64`（:501）；`:523-538` 新增 `StepperFormatter(fn func(value float64) string)` 与 `StepperParser(fn func(text string) float64)`，均只收本地单参函数（不传 nil 值参数/事件对象），`nil` 恢复默认显示/解析。
+- `:578-586` display 闭包改为：formatter 非 nil 时直接 `formatter(v)`（优先于 digits/旧格式）；否则 digits>=0 固定小数；否则 formatStepper。初始 text、value Watch（未聚焦）、按钮/键盘步进后、失焦后的显示仍统一调用 display。digits 的取整仍留在 `normalize`（`:588-621`），不受 formatter 影响。
+- `:754-765` OnFocus：进入聚焦时若 `cfg.digits >= 0 || cfg.formatter != nil` 则文本回到 formatStepper 的原始数值（不调 formatter），失焦调用 display 回写 formatter/digits/旧格式；否则沿用旧行为。
+- `:766-785` OnChange：仍先 `strings.TrimSpace(text.Get())`，空串不解析；parser 非 nil 时用 `cfg.parser(raw)` 替代 `strconv.ParseFloat`，否则保持默认 ParseFloat；之后统一拒绝 NaN/Inf，再 `commit(f)`（既有 scope/step/digits 归一、范围钳制、同值短路与 OnChange 均保持）。解析结果不直接写信号/文本，聚焦中键入原文不覆盖；按钮/键盘步进与 parser 无关。
+- 示例 `samples/mobile/demos_official.go:537` 原行尾追加 `StepperFormatter(nil)`、`StepperParser(nil)`（nil 默认、无新增行/画面变化，覆盖导出）。
+
+### 251.3 实测与验证
+
+- 新正式测试 `ant-mobile/uiux_stepper_formatter_parser_test.go:14 TestUIUXMobileStepperFormatterParser`：Light320×120、Range(0,10)、Step(0.01)、AriaLabel「数量」、OnChange 计数。
+- 默认与显式 `StepperFormatter(nil)+StepperParser(nil)` 初值1.2整图像素逐字节相等、文本「1.2」。formatter `￥%.2f`：初值显示「￥1.20」；Focus 文本原始「1.2」；失焦回「￥1.20」、值1.2/changes0；Click 增加→1.21/「￥1.21」/changes1。
+- digits2+formatter「%.1f」：初值1.2 显示 formatter 的「1.2」而非 digits 的「1.20」；聚焦「1.2」；Ctrl+A Type3.456→信号经 digits/step 取整为3.46、changes1、聚焦保留「3.456」；失焦显示 formatter「3.5」、changes仍1（formatter 优先显示，digits 仍作用于值）。
+- digits2+parser（剥离前缀 `v=`，失败返回 NaN）：初值仍显示 digits「1.20」；聚焦「1.2」；Ctrl+A Type「v=7.346」→parser 后经 step/digits 归一为7.35、changes1、聚焦保留原文「v=7.346」；失焦显示「7.35」、值/changes不变。再次 Focus 后 Ctrl+A Type「bad」→parser 返回 NaN 不提交，信号仍7.35、changes仍1、聚焦保留「bad」；失焦回显「7.35」。测试只覆盖这些函数/文本组合。
+- 新测单独 PASS `0.05s`（包 `1.369s`）；Stepper 组合回归（新测+全部 Stepper 相关）中 `0.02s`、包 `0.526s`；samples/mobile `2.362s`、完整 ant-mobile `43.528s` 全过；gofmt、`git diff --check`、vet、internal check、golangci-lint 0 issues；apidiff 完整日志 114 行仅 Compatible changes（本轮新增 `StepperFormatter: added`、`StepperParser: added`，另含前轮未入基线项）、无 Incompatible；docsite `10.447s` PASS；golden1556/16不变、无 r243 探针。
+- 第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant31.683s、ant-mobile64.007s、samples63.298s、samples/mobile3.662s、docs/tutorial69.704s、habit-mobile22.400s、gallery4.133s、gallery-mobile9.665s、tools/docsite25.710s，其它包均ok）；第二次最终全仓全绿（ant29.332s、ant-mobile58.507s、samples62.031s、samples/mobile3.731s、docs/tutorial60.779s、habit-mobile9.701s、gallery8.175s、gallery-mobile1.376s、tools/docsite26.793s，其它包均ok）。
+
+### 251.4 边界
+
+- 只新增两个函数 Option，无 allowEmpty/stringMode/onFocus/onBlur/长按/ref/动态默认值等其它 Stepper props；formatter 只收 float64（没有上游可选的 undefined/nil 参数），返回值可为空串（显示为空）；不提供错误分发/格式字符串模板。parser 只在非空、已 TrimSpace 的文本上调用，收到的是本地既有 trim 后文本而非原始输入，返回值仅 float64（无效用 NaN/Inf 表达，无法与非法输入原因区分），不提供 stringMode/自定义值类型；nil 回落原实现。parser 有效结果仍经本地既有 ParseFloat→commit 的非有限校验、范围/步长/digits 归一/同值短路/OnChange；formatter 只改显示，不改信号/解析/步长/范围/OnChange/键盘步进。
+- formatter 不用于聚焦时显示（聚焦统一显示本地 formatStepper 原始值，与上游 JS String 在极端数/locale 上可能不逐字相同）；聚焦中按钮/键盘步进仍会主动调用 display 写回格式化文本（本地既有行为），再次失焦也调用。未测 formatter+parser 同时设置、返回空串后的再次编辑、parser 返回 ±Inf/极大值/小数逗号/千分位、parser 化数字与 digits/step 的半值平局、Disabled/InputReadOnly 组合、聚焦中程序 Set、键盘 Up/Down/Home/End、粘贴/剪切/IME/长文本滚动、连续快速点击/动态 Option/重建实例；未测 Dark/Compact/HighContrast/自定义主题/RTL/RM/DPR、真实窗口/读屏/触摸、窄宽布局、动画中间帧。测试仅 Light320×120、Range0..10、Step0.01、初值1.2、digits2 与 formatter/parser 的上述固定文本。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。

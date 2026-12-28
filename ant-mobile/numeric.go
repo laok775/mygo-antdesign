@@ -497,6 +497,8 @@ type stepperConfig struct {
 	hasMax        bool
 	step          float64
 	digits        int
+	formatter     func(float64) string
+	parser        func(string) float64
 	disabled      bool
 	inputReadOnly bool
 	onChange      func()
@@ -517,6 +519,23 @@ func StepperStep(step float64) StepperOption { return func(c *stepperConfig) { c
 // 仍受 min/max 钳制。n<0 等价未设置，保持旧格式与不取整；不改控件外观/尺寸/
 // 焦点、disabled、inputReadOnly、OnChange 形态或其它 Stepper Option。
 func StepperDigits(n int) StepperOption { return func(c *stepperConfig) { c.digits = n } }
+
+// StepperFormatter 自定义数值展示（对应 antd-mobile formatter；本地只收
+// float64 → string，不传 nil 可选值）。未聚焦时替换默认/StepperDigits 的显示；
+// 聚焦时仍显示原始数值，失焦/按钮/键盘步进后再次调用；digits 的取整仍作用于
+// 提交的数值（formatter 只控制显示文字，不改变信号/解析/步长/范围/OnChange）。
+// nil 恢复默认显示；返回空串会显示为空。
+func StepperFormatter(fn func(value float64) string) StepperOption {
+	return func(c *stepperConfig) { c.formatter = fn }
+}
+
+// StepperParser 自定义输入解析（对应 antd-mobile parser；本地只收去首尾空白后
+// 的非空文本）。非 nil 时替代默认 ParseFloat 把键入文本转成 float64；返回 NaN/
+// Inf 不提交且不改信号，合法值仍走既有范围/步长/精度归一与 OnChange。不改变
+// 聚焦文本、默认显示、按钮/键盘步进或 formatter；nil 恢复默认解析。
+func StepperParser(fn func(text string) float64) StepperOption {
+	return func(c *stepperConfig) { c.parser = fn }
+}
 
 // StepperDisabled 禁用。
 func StepperDisabled(b bool) StepperOption { return func(c *stepperConfig) { c.disabled = b } }
@@ -557,6 +576,9 @@ func Stepper(value *ui.Signal[float64], opts ...StepperOption) ui.Element {
 		tok = fallbackToken
 	}
 	display := func(v float64) string {
+		if cfg.formatter != nil {
+			return cfg.formatter(v)
+		}
 		if cfg.digits >= 0 {
 			return formatStepperDigits(v, cfg.digits)
 		}
@@ -732,8 +754,8 @@ func Stepper(value *ui.Signal[float64], opts ...StepperOption) ui.Element {
 			field.OnFocus(func(in bool) {
 				focused = in
 				if in {
-					if cfg.digits >= 0 {
-						// 聚焦时显示原始数值；失焦后再按 digits 补零格式化。
+					if cfg.digits >= 0 || cfg.formatter != nil {
+						// 聚焦时显示原始数值；失焦后再按 digits/formatter 格式化。
 						text.Set(formatStepper(value.Peek()))
 					}
 					return
@@ -746,8 +768,17 @@ func Stepper(value *ui.Signal[float64], opts ...StepperOption) ui.Element {
 				if raw == "" {
 					return
 				}
-				f, err := strconv.ParseFloat(raw, 64)
-				if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+				var f float64
+				if cfg.parser != nil {
+					f = cfg.parser(raw)
+				} else {
+					var err error
+					f, err = strconv.ParseFloat(raw, 64)
+					if err != nil {
+						return
+					}
+				}
+				if math.IsNaN(f) || math.IsInf(f, 0) {
 					return
 				}
 				commit(f)
