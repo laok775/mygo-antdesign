@@ -59,8 +59,13 @@ type uploaderConfig struct {
 //
 // n <= 0 表示不限：ShowUpload 为 true 时始终显示添加格，source 结果可追加任意
 // 张，OnCountExceed 不会触发；负数与 0 同义。n > 0 时最多保留 n 张：已满后
-// 不再渲染添加格，已打开的选图源迟到的结果被丢弃并按其超出张数调用
-// OnCountExceed。
+// 不再渲染添加格；本次构建发起的选图源迟到的结果按本次构建的 maxCount 判定，
+// 超出时丢弃并按其超出张数调用本次构建的 OnCountExceed。
+//
+// MaxCount 是构建期快照（见 ImageUploader 的构建期快照边界）：重建为更小的
+// 上限不会追溯作废旧构建已发起的在途 source；旧回调仍按旧 maxCount / 旧
+// OnCountExceed 判定，可能追加到超过新上限。新上限只约束新构建的添加格与
+// 新构建之后发起的 source 结果。
 func ImageUploaderMaxCount(n int) ImageUploaderOption {
 	return func(c *uploaderConfig) { c.maxCount = n }
 }
@@ -68,16 +73,22 @@ func ImageUploaderMaxCount(n int) ImageUploaderOption {
 // ImageUploaderOnCountExceed 选图结果将超过 maxCount 时的回调（对应
 // antd-mobile onCountExceed；本地 source 每次只回一个 URL，无批量 File）。
 //
-// 每次 source 回调给出一个 URL 时，组件按到达时刻的 items.Peek() 快照判定：
-// 若 maxCount > 0 且 len(current)+1 > maxCount，则丢弃该结果并同步调用一次
-// fn(exceed)，exceed = len(current)+1-maxCount（至少 1）。列表恰好已满时迟到
-// 一张为 1；若 items 已被外部加到超过上限，则报告这次添加会造成的全部超出
-// 张数。多个迟到的 source 结果按到达顺序各自判定、各回调一次。回调不修改
+// 本次构建发起的 source 回调每次给出一个 URL 时，组件按到达时刻的
+// items.Peek() 快照与本次构建的 maxCount 判定：若 maxCount > 0 且
+// len(current)+1 > maxCount，则丢弃该结果并同步调用一次 fn(exceed)，
+// exceed = len(current)+1-maxCount（至少 1）。列表恰好已满时迟到一张为 1；
+// 若 items 已被外部加到超过上限，则报告这次添加会造成的全部超出张数。同一
+// 构建的多个迟到 source 结果按到达顺序各自判定、各回调一次。回调不修改
 // items，不调用 OnChange / OnRemove / OnDelete。
 //
-// 以下情况不触发：未超出上限；maxCount <= 0（不限）；BeforeAdd 返回 false；
-// DisableUpload(true)（直接丢弃迟到结果）。未传或 nil 时保持旧行为（静默
-// 丢弃）。回调在 UI 线程同步运行；是否提示由应用回调自行决定。
+// 以下情况不触发：未超出本次构建的 maxCount；maxCount <= 0（不限）；
+// BeforeAdd 返回 false；本次构建未传或 nil（此时静默丢弃）。DisableUpload(true)
+// 只表示本次构建的添加格不可用（不发起新 source），并不是“丢弃迟到结果”的
+// 开关：重建为 DisableUpload(true) 前旧构建已发起的在途 source 仍按旧
+// maxCount 与旧 OnCountExceed 判定，可能追加并调用旧 OnChange；新构建的
+// OnCountExceed 不会被调用。
+//
+// 回调在 UI 线程同步运行；是否提示由应用回调自行决定。
 func ImageUploaderOnCountExceed(fn func(exceed int)) ImageUploaderOption {
 	return func(c *uploaderConfig) { c.onCountExceed = fn }
 }
@@ -88,6 +99,10 @@ func ImageUploaderColumns(n int) ImageUploaderOption {
 }
 
 // ImageUploaderSource 平台选图接口注入。
+//
+// 每次点击本次构建的添加格调用一次 src，传入的 pick 回调绑定本次构建的
+// 配置快照：异步返回后仍按该快照判定与回调，不受之后重建的新选项影响
+// （见 ImageUploader 的构建期快照边界）。
 func ImageUploaderSource(src ImageUploadSource) ImageUploaderOption {
 	return func(c *uploaderConfig) { c.source = src }
 }
@@ -126,6 +141,10 @@ func ImageUploaderOnDelete(fn func(item ImageUploadItem) bool) ImageUploaderOpti
 // 被 BeforeAdd 拒绝、超出 maxCount（OnCountExceed）或被 OnDelete 否决的
 // 操作都不调用。删除路径保持旧模型不调用（应用在 OnRemove 中更新 items 后
 // 自行通知）。未传或 nil 时无动作。
+//
+// 配置是构建期快照（见 ImageUploader 的构建期快照边界）：重建前旧构建已
+// 发起的在途 source 在追加成功后调用的是旧构建的 OnChange，不是新构建的
+// OnChange；新构建的 OnChange 只服务新构建之后发起的 source 结果。
 func ImageUploaderOnChange(fn func(items []ImageUploadItem)) ImageUploaderOption {
 	return func(c *uploaderConfig) { c.onChange = fn }
 }
@@ -172,10 +191,16 @@ func ImageUploaderShowUpload(b bool) ImageUploaderOption {
 //
 // true 时添加格仍留在网格中并暴露 RoleButton / 朗读名，但以 MyGo Disabled
 // 状态渲染：不可聚焦（Tab 跳过）、不接受点击、读屏读作 Disabled、按主题禁用
-// 透明度淡化，也不会调用 ImageUploadSource。已选图片的预览 / 重试 / 删除
-// 角标及其回调、键盘激活、上传中遮罩全部不受影响。与 ShowUpload(false)
+// 透明度淡化，本次构建也不会调用 ImageUploadSource。已选图片的预览 / 重试 /
+// 删除角标及其回调、键盘激活、上传中遮罩全部不受影响。与 ShowUpload(false)
 // 组合时添加格不渲染；与 MaxCount(0) 组合时添加格仍被禁用。显式 false 与
 // 未传逐字节一致。
+//
+// DisableUpload 是构建期快照（见 ImageUploader 的构建期快照边界）：只禁用
+// 本次构建的添加格，不绑定点击、不调用 Source。重建为 DisableUpload(true)
+// 不会撤销重建前旧构建已发起的在途 source：旧回调仍按旧构建的
+// BeforeAdd / MaxCount / OnChange / OnCountExceed 处理，可能继续追加并调用
+// 旧 OnChange；新构建的选项与回调不会被用于这些旧结果。
 func ImageUploaderDisableUpload(b bool) ImageUploaderOption {
 	return func(c *uploaderConfig) { c.disableUpload = b }
 }
@@ -183,17 +208,24 @@ func ImageUploaderDisableUpload(b bool) ImageUploaderOption {
 // ImageUploaderBeforeAdd 在选图结果加入 items 之前同步过滤（本地语义的
 // beforeUpload；本地 source 只回 URL，无 File / 异步转换，故不冒充上游名）。
 //
-// source 回调给出 url 后，组件构造候选 ImageUploadItem{ID: url, URL: url}
-// （Uploading / Failed 为 false）并调用 fn(item)。返回 false 则丢弃：不加入
-// items、不调用 OnChange / OnRemove、不占 maxCount 名额，也不触发
-// OnCountExceed；返回 true 后组件重新读取当前 items.Peek() 快照，再检查
-// maxCount（超限时丢弃并按超出张数调用 OnCountExceed），通过才追加并调用
-// OnChange。fn 为 nil 等价于直接放行（旧行为）。
+// 本次构建发起的 source 回调给出 url 后，组件构造候选
+// ImageUploadItem{ID: url, URL: url}（Uploading / Failed 为 false）并调用
+// fn(item)。返回 false 则丢弃：不加入 items、不调用 OnChange / OnRemove、
+// 不占 maxCount 名额，也不触发 OnCountExceed；返回 true 后组件重新读取当前
+// items.Peek() 快照，再检查本次构建的 maxCount（超限时丢弃并按超出张数调用
+// 本次构建的 OnCountExceed），通过才追加并调用本次构建的 OnChange。fn 为
+// nil 等价于直接放行（旧行为）。
 //
-// 固定顺序（每个 source 结果）：DisableUpload 检查 → 构造候选 item →
-// BeforeAdd → 上限检查 / OnCountExceed → 写入 items → OnChange。BeforeAdd
-// 在上限检查之前（对应上游 beforeUpload 先于 maxCount 截断）：满额时被
-// BeforeAdd 拒绝不会误报超限。
+// 固定顺序（本次构建的每个 source 结果）：构造候选 item → BeforeAdd →
+// 上限检查 / OnCountExceed → 写入 items → OnChange。BeforeAdd 在上限检查
+// 之前（对应上游 beforeUpload 先于 maxCount 截断）：满额时被 BeforeAdd
+// 拒绝不会误报超限。DisableUpload 不是逐个结果检查的步骤——它只禁用本次
+// 构建的添加格，旧构建已发起的在途结果不会因此被丢弃。
+//
+// 配置是构建期快照（见 ImageUploader 的构建期快照边界）：重建为新的
+// BeforeAdd 后，旧构建已发起的在途 source 仍调用旧 BeforeAdd，新 BeforeAdd
+// 不会被调用；旧结果也不会按新构建的规则过滤。新 BeforeAdd 只作用于新构建
+// 之后发起的 source 结果。
 //
 // 回调在 UI 线程同步运行，传入候选 item 的值副本；在其中读取 items.Peek()
 // 得到加入前的当前集合，也可在其中 items.Set 修改集合——组件在回调返回后
@@ -256,6 +288,19 @@ func uploaderActionLabel(cur, def string, index int) string {
 //
 //	items := ui.NewSignalFunc([]ImageUploadItem{}, nil)
 //	antmobile.ImageUploader(items)
+//
+// 构建期快照边界：ImageUploaderOption（MaxCount、DisableUpload、
+// BeforeAdd、OnChange、OnCountExceed、OnRemove / OnDelete、ShowUpload 等）
+// 只属于本次 ImageUploader 调用构建的配置快照，不跨构建共享动态状态。
+// 应用切换选项时应重建 ImageUploader（例如在 ui.Dynamic 中按状态切换）；
+// 重建前旧构建的 ImageUploadSource 已发起但尚未返回的 source 回调，仍绑定
+// 旧快照：按旧 BeforeAdd / 旧 MaxCount 判定，写入同一个 items 信号，并调用
+// 旧 OnChange / 旧 OnCountExceed。新构建的 DisableUpload(true)、更小
+// MaxCount、新 BeforeAdd / OnChange / OnCountExceed 不会追溯作用于这些在途
+// 结果，也不会被它们调用。特别地，DisableUpload(true) 只在本次构建内禁用
+// 添加格（不绑定点击、不调用 Source），不是“重建后作废迟到结果”的开关；
+// 需要取消在途选图或按当前状态拦截结果时，由应用在 ImageUploadSource /
+// BeforeAdd / OnChange 中自行处理。
 func ImageUploader(items *ui.Signal[[]ImageUploadItem], opts ...ImageUploaderOption) ui.Element {
 	if items == nil {
 		panic("antmobile.ImageUploader: items signal must not be nil")
@@ -309,10 +354,11 @@ func ImageUploader(items *ui.Signal[[]ImageUploadItem], opts ...ImageUploaderOpt
 }
 
 // uploaderAddCell 渲染添加图片格（80×80 ButtonBase）。DisableUpload(true) 时
-// 仍渲染但以 Disabled 置灰：不可聚焦 / 点击 / 调用 Source；UploadContent
-// 只替换图标内容，外层按钮语义不变。点击后 source 的迟到 URL 按到达时刻的
-// 当前 items 快照判定，顺序固定为：DisableUpload → BeforeAdd → maxCount
-// 上限（OnCountExceed）→ 写入 items → OnChange。
+// 仍渲染但以 Disabled 置灰且不绑定 OnClick：不可聚焦 / 点击 / 调用 Source；
+// UploadContent 只替换图标内容，外层按钮语义不变。点击后 source 的迟到 URL
+// 按到达时刻的当前 items 快照与该次构建的配置判定，顺序固定为：BeforeAdd
+// → maxCount 上限（OnCountExceed）→ 写入 items → OnChange。cfg 是本次构建
+// 的值拷贝，source 回调始终按旧快照处理，不读取重建后的新配置。
 func uploaderAddCell(items *ui.Signal[[]ImageUploadItem], cfg uploaderConfig, tok *MobileToken) ui.Element {
 	add := ui.ButtonBase().Style(
 		s.Width(uploaderCell), s.Height(uploaderCell),
@@ -342,11 +388,10 @@ func uploaderAddCell(items *ui.Signal[[]ImageUploadItem], cfg uploaderConfig, to
 				return
 			}
 			cfg.source(func(url string) {
-				// 选图可能异步返回：按到达时刻的当前集合判定。DisableUpload
-				// 持续禁用时静默丢弃（不回调）；BeforeAdd 在上限检查之前。
-				if cfg.disableUpload {
-					return
-				}
+				// 选图可能异步返回：按到达时刻的当前集合与该次构建的快照判定。
+				// cfg 是本次构建的值拷贝；重建后的新配置不追溯影响已在途的
+				// 旧回调（DisableUpload(true) 只会让新构建不再绑定点击 / 发起
+				// source）。
 				candidate := ImageUploadItem{ID: url, URL: url}
 				if cfg.beforeAdd != nil && !cfg.beforeAdd(candidate) {
 					return
