@@ -524,6 +524,31 @@ func PickerView(selected *ui.Signal[int], options []string, opts ...PickerOption
 // DatePickerOption 定制日期选择弹层。
 type DatePickerOption func(*datePickerConfig)
 
+// DatePickerPrecisionKind 日期选择器的精度（antd-mobile DatePickerProps.precision
+// 的日期子集）。零值（""）与 DatePickerPrecisionDay 等价，保持旧默认的三列
+// 年 / 月 / 日；未知值（包括本轮未实现的 hour / minute / second / week /
+// quarter）按 DatePickerPrecisionDay 处理，不 panic。
+//
+// 精度语义（DatePicker 与 DatePickerView 一致）：
+//   - Year：只显示年列；回调 / 写回日期归一到所选年的 1 月 1 日 00:00:00。
+//   - Month：显示年 / 月两列；日期归一到所选月的 1 日 00:00:00。
+//   - Day：显示年 / 月 / 日三列；保留当前值 / 草稿的时分秒与 location
+//     （本地旧行为；上游 convertStringArrayToDate 会把缺失字段归零，这里为
+//     不破坏既有默认行为而保留时分秒）。
+//
+// 年 / 月精度的归一规则对齐上游 convertStringArrayToDate 对缺失字段的默认值
+// （月默认 1、日默认 1、时分秒默认 0）。
+type DatePickerPrecisionKind string
+
+const (
+	// DatePickerPrecisionYear 只选择年份（输出当年 1 月 1 日 00:00:00）。
+	DatePickerPrecisionYear DatePickerPrecisionKind = "year"
+	// DatePickerPrecisionMonth 选择年与月（输出当月 1 日 00:00:00）。
+	DatePickerPrecisionMonth DatePickerPrecisionKind = "month"
+	// DatePickerPrecisionDay 选择年、月、日（默认；保留时分秒）。
+	DatePickerPrecisionDay DatePickerPrecisionKind = "day"
+)
+
 type datePickerConfig struct {
 	title          string
 	onSelect       func()
@@ -535,6 +560,74 @@ type datePickerConfig struct {
 	cancelText     string
 	loading        bool
 	loadingContent func() ui.Element
+	min            time.Time
+	max            time.Time
+	hasMin         bool
+	hasMax         bool
+	precision      DatePickerPrecisionKind
+}
+
+// DatePickerPrecision 设置日期精度（antd-mobile DatePickerProps.precision 的
+// year / month / day 子集，DatePicker 与 DatePickerView 共用）。零值或空字符串
+// 与 DatePickerPrecisionDay 等价，保持旧默认的三列年 / 月 / 日；未知值也回退
+// Day。Year 只显示年列并输出 1 月 1 日 00:00:00；Month 显示年 / 月两列并输出
+// 当月 1 日 00:00:00；Day 保留输入值 / 草稿的时分秒与 location（见
+// DatePickerPrecisionKind）。小时 / 分钟 / 秒、周、季度精度本轮未实现，传入
+// 对应字符串会按 Day 处理。
+func DatePickerPrecision(kind DatePickerPrecisionKind) DatePickerOption {
+	return func(c *datePickerConfig) { c.precision = kind }
+}
+
+// DatePickerMin 设置可选日期下限（antd-mobile DatePickerProps.min），闭区间，
+// DatePicker 与 DatePickerView 共用。DatePickerMax 语义对称，二者可单独设置。
+//
+// 默认与兼容（两个组件一致）：
+//   - 未显式设置 DatePickerMin 且未显式设置 DatePickerMax（或传入零值
+//     time.Time）时，保持本地旧默认：年份候选为当前年-10..当前年+10，月 / 日
+//     为完整范围；初始值或外部写入超出该默认范围时扩展年份候选以包含该年，
+//     不夹断、不写回原值（因此既有“外部年份在默认范围外保留原值”的行为不变）。
+//     需要严格范围时须显式设置至少一项。
+//   - 显式设置任一项后进入严格模式：缺省一侧回退当前年-10（1 月 1 日）/
+//     当前年+10（12 月 31 日）的完整年份；零值 time.Time 视为未设置该项，不会
+//     把公元 1 年当成边界。之后再次设置以最后一次为准，传零值即清除该项。
+//   - 严格模式按精度比较边界（见下）；若归一后 min > max，收敛为单点：显式
+//     设置了 Min 时取 min 为上下界，仅显式设置了 Max 时取 max 为上下界；不
+//     panic，候选列仍为完整可操作的单点范围。
+//   - min == max（同一精度点）同样收敛为单点候选，仍可确认 / 取消。
+//
+// 精度与夹取：
+//   - Year 只比较年份；Month 比较年与月（忽略日 / 时分秒）；Day 只比较各自
+//     time.Time 时区下的日历“年-月-日”，忽略时分秒，不做跨时区瞬时换算。
+//     min / max 所指的当年 / 当月 / 当天都包含在闭区间内。
+//   - 列候选：年列恒为 min.Year..max.Year；月列在最小年份从 min.Month 起、
+//     最大年份到 max.Month 止，中间年份 1..12；日列在最小年月的 min.Day 起、
+//     最大年月的 max.Day 止，其它月份按当月实际天数。切年 / 切月会把已选月 /
+//     日夹进新候选范围（例如 3 月 31 日切到 4 月上限 10 日时变 4 月 10 日）。
+//   - Day 精度夹取保留输入值的时分秒与 location；Year / Month 精度归一到
+//     1 月 1 日 / 当月 1 日 00:00:00。
+//   - DatePicker：初始值与外部 value 只更新夹取 / 归一后的草稿，确认前不写回
+//     value；确认时写回夹取后的日期并按旧顺序触发 OnSelect / OnConfirm /
+//     OnClose（参数与顺序见各回调 godoc）；取消保持 value 原样。
+//   - DatePickerView：零值初始仅按当前日期夹取显示、构建期不写回；显式范围下
+//     初始非零值超界会在构建期静默夹取并写回（不触发回调）。构建后外部写入
+//     超界日期会夹取并写回，OnSelect / OnChange 以夹取后的有效日期各触发一次；
+//     范围内外部写入保持原值，回调参数按精度归一。默认兼容模式下超界只扩展
+//     年份列、不写回。
+func DatePickerMin(t time.Time) DatePickerOption {
+	return func(c *datePickerConfig) {
+		c.min = t
+		c.hasMin = !t.IsZero()
+	}
+}
+
+// DatePickerMax 设置可选日期上限（antd-mobile DatePickerProps.max），闭区间。
+// 默认值、零值处理、严格模式 vs 默认兼容模式、min > max 收敛、按精度比较与
+// 联动的完整语义同 DatePickerMin（该 godoc 为详细说明）。
+func DatePickerMax(t time.Time) DatePickerOption {
+	return func(c *datePickerConfig) {
+		c.max = t
+		c.hasMax = !t.IsZero()
+	}
 }
 
 // DatePickerTitle 弹层标题（DatePicker 用；DatePickerView 无头部）。
@@ -618,6 +711,7 @@ func DatePickerOnCancel(fn func()) DatePickerOption {
 // 触发。DatePickerView 形态在 value 有效变化时回调（滚轮或外部写入），初始
 // 挂载不触发；与 DatePickerOnSelect 同时设置时每次有效变化先调用
 // DatePickerOnSelect，再调用 DatePickerOnChange。一次有效变化只回调一次。
+// 回调日期按当前 precision 归一（Year / Month 归零隐藏字段，Day 保留时分秒）。
 func DatePickerOnChange(fn func(time.Time)) DatePickerOption {
 	return func(c *datePickerConfig) { c.onChange = fn }
 }
@@ -629,118 +723,387 @@ func DatePickerOnClose(fn func()) DatePickerOption {
 	return func(c *datePickerConfig) { c.onClose = fn }
 }
 
-// datePickerWheels 年月日三列滚轮（antd-mobile DatePickerView：年列
-// 默认当前年 ±10，月 1..12，日按当月的天数联动；标签为纯数字）。
-func datePickerWheels(value *ui.Signal[time.Time], fill bool) ui.Element {
-	curYear := time.Now().Year()
-	init := value.Peek()
-	if init.IsZero() {
-		init = time.Now()
-	}
-	minYear, maxYear := curYear-10, curYear+10
-	if init.Year() < minYear {
-		minYear = init.Year()
-	}
-	if init.Year() > maxYear {
-		maxYear = init.Year()
-	}
-	yearLabels := func(lo, hi int) []string {
-		years := make([]string, 0, hi-lo+1)
-		for y := lo; y <= hi; y++ {
-			years = append(years, strconv.Itoa(y))
-		}
-		return years
-	}
-	// 年份列范围可随外部值扩展：初始范围仍为当前年 ±10（含初始值），
-	// 但外部 Set 到范围外时扩展 min/max，而不是把调用方日期夹断再写回。
-	minYearS := ui.NewSignal(minYear)
-	maxYearS := ui.NewSignal(maxYear)
-	months := make([]string, 12)
-	for m := 1; m <= 12; m++ {
-		months[m-1] = strconv.Itoa(m)
-	}
-	yi := ui.NewSignal(clampInt(init.Year()-minYear, 0, maxYear-minYear))
-	mi := ui.NewSignal(int(init.Month()) - 1)
-	di := ui.NewSignal(init.Day() - 1)
+const datePickerDefaultSpanYears = 10
 
-	dayCount := func(y, m int) int {
-		return time.Date(y, time.Month(m)+1, 0, 0, 0, 0, 0, time.UTC).Day()
+// normalizeDatePickerPrecision 把零值 / 未知精度归一为 Day（默认旧行为）。
+func normalizeDatePickerPrecision(kind DatePickerPrecisionKind) DatePickerPrecisionKind {
+	switch kind {
+	case DatePickerPrecisionYear, DatePickerPrecisionMonth, DatePickerPrecisionDay:
+		return kind
+	default:
+		return DatePickerPrecisionDay
 	}
-	selectedYear := func() int {
-		lo, hi := minYearS.Peek(), maxYearS.Peek()
-		return lo + clampInt(yi.Peek(), 0, hi-lo)
+}
+
+func datePickerColumnCount(kind DatePickerPrecisionKind) int {
+	switch normalizeDatePickerPrecision(kind) {
+	case DatePickerPrecisionYear:
+		return 1
+	case DatePickerPrecisionMonth:
+		return 2
+	default:
+		return 3
 	}
+}
+
+// datePickerModel 是一个日期选择器的精度与边界模型。strict 为 false 时保持
+// 本地旧默认：年份候选以当前年±10 为基线、值超界只扩展年份候选而不夹断；
+// strict 为 true（显式设置了 DatePickerMin 或 DatePickerMax 任一项）时严格
+// 按 [min,max] 闭区间夹取。比较统一用“各自时区的日历年月日字段”，不做跨时区
+// 瞬时换算，年 / 月精度只比较各自粒度的日历字段。
+type datePickerModel struct {
+	precision DatePickerPrecisionKind
+	strict    bool
+	min       time.Time
+	max       time.Time
+}
+
+func datePickerMonthDays(year, month int) int {
+	return time.Date(year, time.Month(month)+1, 0, 0, 0, 0, 0, time.UTC).Day()
+}
+
+func datePickerDefaultBounds(now time.Time) (time.Time, time.Time) {
+	loc := now.Location()
+	lo := time.Date(now.Year()-datePickerDefaultSpanYears, 1, 1, 0, 0, 0, 0, loc)
+	hi := time.Date(now.Year()+datePickerDefaultSpanYears, 12, 31, 0, 0, 0, 0, loc)
+	return lo, hi
+}
+
+// datePickerBoundAt 把边界归一到精度粒度（只影响比较与候选，不改原字段的
+// location）：年精度取 1 月 1 日、月精度取当月 1 日、日精度取当天 0 点。
+func datePickerBoundAt(t time.Time, kind DatePickerPrecisionKind) time.Time {
+	loc := t.Location()
+	switch kind {
+	case DatePickerPrecisionYear:
+		return time.Date(t.Year(), 1, 1, 0, 0, 0, 0, loc)
+	case DatePickerPrecisionMonth:
+		return time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, loc)
+	default:
+		return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, loc)
+	}
+}
+
+// datePickerKey 把日期映射成可按精度比较的日历序号（年 < 月 < 日）。
+func datePickerKey(t time.Time, kind DatePickerPrecisionKind) int {
+	switch kind {
+	case DatePickerPrecisionYear:
+		return t.Year() * 10000
+	case DatePickerPrecisionMonth:
+		return t.Year()*10000 + int(t.Month())*100
+	default:
+		return t.Year()*10000 + int(t.Month())*100 + t.Day()
+	}
+}
+
+func newDatePickerModel(cfg datePickerConfig, now time.Time) datePickerModel {
+	kind := normalizeDatePickerPrecision(cfg.precision)
+	lo, hi := datePickerDefaultBounds(now)
+	m := datePickerModel{
+		precision: kind,
+		strict:    cfg.hasMin || cfg.hasMax,
+	}
+	if cfg.hasMin {
+		lo = cfg.min
+	}
+	if cfg.hasMax {
+		hi = cfg.max
+	}
+	lo = datePickerBoundAt(lo, kind)
+	hi = datePickerBoundAt(hi, kind)
+	if datePickerKey(lo, kind) > datePickerKey(hi, kind) {
+		// min > max 的确定性处理：收敛为单点。有显式 Min 时以 min 为准
+		// （包括只给 Min 且晚于默认 max 的情形）；仅显式 Max 时以 max 为准。
+		if cfg.hasMin {
+			hi = lo
+		} else {
+			lo = hi
+		}
+	}
+	m.min, m.max = lo, hi
+	return m
+}
+
+// monthRange 返回给定年份在当前模型下可选的月份闭区间。默认兼容模式恒为
+// 1..12；严格模式只在最小 / 最大年份收紧边界。
+func (m datePickerModel) monthRange(year int) (int, int) {
+	if !m.strict {
+		return 1, 12
+	}
+	lo, hi := 1, 12
+	if year == m.min.Year() {
+		lo = int(m.min.Month())
+	}
+	if year == m.max.Year() {
+		hi = int(m.max.Month())
+	}
+	if lo > hi {
+		lo = hi
+	}
+	return lo, hi
+}
+
+// dayRange 返回给定年月的可选日闭区间。默认兼容模式为该月全部天数；严格
+// 模式在最小年月从 min.Day 起、最大年月到 max.Day 止。
+func (m datePickerModel) dayRange(year, month int) (int, int) {
+	last := datePickerMonthDays(year, month)
+	if !m.strict {
+		return 1, last
+	}
+	lo, hi := 1, last
+	if year == m.min.Year() && month == int(m.min.Month()) {
+		lo = m.min.Day()
+	}
+	if year == m.max.Year() && month == int(m.max.Month()) {
+		hi = m.max.Day()
+	}
+	if lo > hi {
+		hi = lo
+	}
+	return lo, hi
+}
+
+func datePickerAtPrecision(t time.Time, kind DatePickerPrecisionKind) time.Time {
+	loc := t.Location()
+	switch kind {
+	case DatePickerPrecisionYear:
+		return time.Date(t.Year(), 1, 1, 0, 0, 0, 0, loc)
+	case DatePickerPrecisionMonth:
+		return time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, loc)
+	default:
+		return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), loc)
+	}
+}
+
+// datePickerMerge 把 target 的精度内日历字段套到 base 上（保留 base 的
+// location；日精度保留 base 的时分秒，年 / 月精度按上游归零）。
+func datePickerMerge(base, target time.Time, kind DatePickerPrecisionKind) time.Time {
+	loc := base.Location()
+	switch kind {
+	case DatePickerPrecisionYear:
+		return time.Date(target.Year(), 1, 1, 0, 0, 0, 0, loc)
+	case DatePickerPrecisionMonth:
+		return time.Date(target.Year(), target.Month(), 1, 0, 0, 0, 0, loc)
+	default:
+		return time.Date(target.Year(), target.Month(), target.Day(), base.Hour(), base.Minute(), base.Second(), base.Nanosecond(), loc)
+	}
+}
+
+// effective 返回 t 在模型下的有效显示日期：零值取 now；严格模式先按精度夹到
+// [min,max]；最后按精度归一隐藏字段（日精度保留时分秒）。
+func (m datePickerModel) effective(t, now time.Time) time.Time {
+	if t.IsZero() {
+		t = now
+	}
+	if m.strict {
+		key := datePickerKey(t, m.precision)
+		if key < datePickerKey(m.min, m.precision) {
+			return datePickerMerge(t, m.min, m.precision)
+		}
+		if key > datePickerKey(m.max, m.precision) {
+			return datePickerMerge(t, m.max, m.precision)
+		}
+	}
+	return datePickerAtPrecision(t, m.precision)
+}
+
+// outOfRange 报告非零 t 是否在显式 [min,max] 之外（按精度比较）；默认兼容
+// 模式永远返回 false。
+func (m datePickerModel) outOfRange(t time.Time) bool {
+	if !m.strict || t.IsZero() {
+		return false
+	}
+	key := datePickerKey(t, m.precision)
+	return key < datePickerKey(m.min, m.precision) || key > datePickerKey(m.max, m.precision)
+}
+
+func datePickerRangeLabels(lo, hi int) []string {
+	if hi < lo {
+		return nil
+	}
+	out := make([]string, 0, hi-lo+1)
+	for v := lo; v <= hi; v++ {
+		out = append(out, strconv.Itoa(v))
+	}
+	return out
+}
+
+// datePickerWheels 按模型渲染日期滚轮（年列默认当前年±10；严格范围下按边界
+// 收紧年 / 月 / 日候选并按年→月→日联动夹取）。precision=Year 只渲染年列，
+// Month 渲染年 / 月两列，Day 渲染年 / 月 / 日三列；每列 Accessibility 标签仍为
+// 本地化的年 / 月 / 日。滚轮只写 value 传入的信号；DatePicker 传草稿，
+// DatePickerView 传受控 value。
+func datePickerWheels(value *ui.Signal[time.Time], fill bool, model datePickerModel, now time.Time) ui.Element {
+	init := value.Peek()
+	initEff := model.effective(init, now)
+	baseLo, baseHi := datePickerDefaultBounds(now)
+	loYearS := ui.NewSignal(baseLo.Year())
+	hiYearS := ui.NewSignal(baseHi.Year())
+	if model.strict {
+		loYearS.Set(model.min.Year())
+		hiYearS.Set(model.max.Year())
+	} else if !init.IsZero() {
+		// 默认兼容模式：初始值超出当前年±10 时扩展年份候选以包含它。
+		if init.Year() < baseLo.Year() {
+			loYearS.Set(init.Year())
+		}
+		if init.Year() > baseHi.Year() {
+			hiYearS.Set(init.Year())
+		}
+	}
+
+	initY := clampInt(initEff.Year(), loYearS.Peek(), hiYearS.Peek())
+	mlo, mhi := model.monthRange(initY)
+	initM := clampInt(int(initEff.Month()), mlo, mhi)
+	dlo, dhi := model.dayRange(initY, initM)
+	initD := clampInt(initEff.Day(), dlo, dhi)
+
+	ys := ui.NewSignal(initY)
+	ms := ui.NewSignal(initM)
+	ds := ui.NewSignal(initD)
+	yi := ui.NewSignal(clampInt(initY-loYearS.Peek(), 0, hiYearS.Peek()-loYearS.Peek()))
+	mi := ui.NewSignal(clampInt(initM-mlo, 0, mhi-mlo))
+	di := ui.NewSignal(clampInt(initD-dlo, 0, dhi-dlo))
+
 	syncing := false
-	push := func() {
-		if syncing {
-			return
+	normalizeSelection := func(y, m, d int) (int, int, int) {
+		lo, hi := loYearS.Peek(), hiYearS.Peek()
+		y = clampInt(y, lo, hi)
+		mlo, mhi := model.monthRange(y)
+		m = clampInt(m, mlo, mhi)
+		dlo, dhi := model.dayRange(y, m)
+		d = clampInt(d, dlo, dhi)
+		return y, m, d
+	}
+	setSelection := func(y, m, d int) {
+		y, m, d = normalizeSelection(y, m, d)
+		syncing = true
+		ys.Set(y)
+		ms.Set(m)
+		ds.Set(d)
+		lo, hi := loYearS.Peek(), hiYearS.Peek()
+		yi.Set(clampInt(y-lo, 0, hi-lo))
+		mlo, mhi := model.monthRange(y)
+		mi.Set(clampInt(m-mlo, 0, mhi-mlo))
+		dlo, dhi := model.dayRange(y, m)
+		di.Set(clampInt(d-dlo, 0, dhi-dlo))
+		syncing = false
+	}
+	makeDate := func(y, m, d int) time.Time {
+		src := value.Peek()
+		if src.IsZero() {
+			src = initEff
 		}
-		y := selectedYear()
-		m := clampInt(mi.Peek(), 0, 11) + 1
-		n := dayCount(y, m)
-		d := clampInt(di.Peek(), 0, n-1) + 1
-		cur := value.Peek()
-		loc := cur.Location()
-		if cur.IsZero() {
-			// 零值受控信号：滚轮以当前日期作初始显示，但构建期不写回；
-			// 用户首次滚动后按初始显示（当前日期）的时区写入。
-			loc = init.Location()
-		}
-		if cur.Year() != y || int(cur.Month()) != m || cur.Day() != d {
-			value.Set(time.Date(y, time.Month(m), d, cur.Hour(), cur.Minute(), cur.Second(), cur.Nanosecond(), loc))
+		loc := src.Location()
+		switch model.precision {
+		case DatePickerPrecisionYear:
+			return time.Date(y, 1, 1, 0, 0, 0, 0, loc)
+		case DatePickerPrecisionMonth:
+			return time.Date(y, time.Month(m), 1, 0, 0, 0, 0, loc)
+		default:
+			return time.Date(y, time.Month(m), d, src.Hour(), src.Minute(), src.Second(), src.Nanosecond(), loc)
 		}
 	}
-	firstApply := true
-	ui.Watch(func() [3]int { return [3]int{yi.Get(), mi.Get(), di.Get()} }, func(v, prev [3]int) {
+	commit := func(y, m, d int) {
+		y, m, d = normalizeSelection(y, m, d)
+		setSelection(y, m, d)
+		next := makeDate(y, m, d)
+		if !next.Equal(value.Peek()) {
+			value.Set(next)
+		}
+	}
+	// currentEffective 用于区分“用户改滚轮”与“组件按当前 value 同步索引”：
+	// setSelection 写索引信号后，Watch 的 apply 可能在稍后的刷新里才运行；此时
+	// 先看观察到的索引是否已等于当前 value 的有效选择索引，相同就说明是同步
+	// 而非用户选择，直接返回，避免把范围内原值（如月精度下的隐藏日）写回成
+	// 归一后的日期。零值受控信号没有当前值，不做该短路。
+	currentEffective := func() (time.Time, bool) {
+		v := value.Peek()
+		if v.IsZero() {
+			return time.Time{}, false
+		}
+		return model.effective(v, now), true
+	}
+
+	cols := datePickerColumnCount(model.precision)
+	firstY := true
+	ui.Watch(yi.Get, func(idx, _ int) {
+		if firstY {
+			firstY = false
+			return
+		}
 		if syncing {
 			return
 		}
-		// Watch 的首次 apply 在建树期立即运行。零值受控信号不能在构建期被
-		// 改写（DatePickerView 以前会把零值悄悄写成“今天”）；等用户首次
-		// 滚动滚轮，或外部先写入非零值后的首次交互，再走正常吸附与写回。
-		if firstApply {
-			firstApply = false
-			if value.Peek().IsZero() {
+		lo, hi := loYearS.Peek(), hiYearS.Peek()
+		if eff, ok := currentEffective(); ok && idx == clampInt(eff.Year()-lo, 0, hi-lo) {
+			return
+		}
+		commit(lo+clampInt(idx, 0, hi-lo), ms.Peek(), ds.Peek())
+	})
+	if cols >= 2 {
+		firstM := true
+		ui.Watch(mi.Get, func(idx, _ int) {
+			if firstM {
+				firstM = false
 				return
 			}
+			if syncing {
+				return
+			}
+			y := ys.Peek()
+			mlo, mhi := model.monthRange(y)
+			if eff, ok := currentEffective(); ok && eff.Year() == y &&
+				idx == clampInt(int(eff.Month())-mlo, 0, mhi-mlo) {
+				return
+			}
+			commit(y, mlo+clampInt(idx, 0, mhi-mlo), ds.Peek())
+		})
+	}
+	if cols >= 3 {
+		firstD := true
+		ui.Watch(di.Get, func(idx, _ int) {
+			if firstD {
+				firstD = false
+				return
+			}
+			if syncing {
+				return
+			}
+			y, m := ys.Peek(), ms.Peek()
+			dlo, dhi := model.dayRange(y, m)
+			if eff, ok := currentEffective(); ok && eff.Year() == y && int(eff.Month()) == m &&
+				idx == clampInt(eff.Day()-dlo, 0, dhi-dlo) {
+				return
+			}
+			commit(y, m, dlo+clampInt(idx, 0, dhi-dlo))
+		})
+	}
+	firstValue := true
+	ui.WatchFunc(value.Get, func(v, _ time.Time) {
+		if firstValue {
+			firstValue = false
+			return
 		}
-		// 月/年变化导致当月天数变少时把日吸附到末日。
-		lo, hi := minYearS.Peek(), maxYearS.Peek()
-		y := lo + clampInt(v[0], 0, hi-lo)
-		m := clampInt(v[1], 0, 11) + 1
-		n := dayCount(y, m)
-		if v[2] > n-1 {
-			syncing = true
-			di.Set(n - 1)
-			syncing = false
-		}
-		push()
-	})
-	ui.Watch(value.Get, func(v, _ time.Time) {
 		if v.IsZero() {
 			return
 		}
-		lo, hi := minYearS.Peek(), maxYearS.Peek()
-		if v.Year() < lo {
-			lo = v.Year()
-			minYearS.Set(lo)
+		eff := model.effective(v, now)
+		if !model.strict {
+			// 默认兼容模式：外部写入超出当前年±10 时扩展年份候选，不夹断值。
+			lo, hi := loYearS.Peek(), hiYearS.Peek()
+			if v.Year() < lo {
+				syncing = true
+				loYearS.Set(v.Year())
+				syncing = false
+			}
+			if v.Year() > hi {
+				syncing = true
+				hiYearS.Set(v.Year())
+				syncing = false
+			}
 		}
-		if v.Year() > hi {
-			hi = v.Year()
-			maxYearS.Set(hi)
-		}
-		yy := v.Year() - lo
-		mm := int(v.Month()) - 1
-		dd := v.Day() - 1
-		if yi.Peek() == yy && mi.Peek() == mm && di.Peek() == dd {
-			return
-		}
-		syncing = true
-		yi.Set(yy)
-		mi.Set(mm)
-		di.Set(dd)
-		syncing = false
-	})
+		setSelection(eff.Year(), int(eff.Month()), eff.Day())
+	}, func(a, b time.Time) bool { return a.Equal(b) })
 
 	row := ui.Row().Style(s.AlignSelf(s.Stretch))
 	if fill {
@@ -749,7 +1112,7 @@ func datePickerWheels(value *ui.Signal[time.Time], fill bool) ui.Element {
 		row.Style(s.Height(pickerWheelHeightDIP))
 	}
 	row.Children(func() {
-		for col := 0; col < 3; col++ {
+		for col := 0; col < cols; col++ {
 			idx := col
 			cell := ui.Box().Style(
 				s.Grow(1), s.Shrink(1),
@@ -760,22 +1123,20 @@ func datePickerWheels(value *ui.Signal[time.Time], fill bool) ui.Element {
 				switch idx {
 				case 0:
 					ui.Dynamic(func() {
-						lo, hi := minYearS.Get(), maxYearS.Get()
-						pickerWheelFillLabeled(yi, yearLabels(lo, hi), loc().WheelYear)
+						lo, hi := loYearS.Get(), hiYearS.Get()
+						pickerWheelFillLabeled(yi, datePickerRangeLabels(lo, hi), loc().WheelYear)
 					})
 				case 1:
-					pickerWheelFillLabeled(mi, months, loc().WheelMonth)
+					ui.Dynamic(func() {
+						y := ys.Get()
+						mlo, mhi := model.monthRange(y)
+						pickerWheelFillLabeled(mi, datePickerRangeLabels(mlo, mhi), loc().WheelMonth)
+					})
 				default:
 					ui.Dynamic(func() {
-						lo, hi := minYearS.Get(), maxYearS.Get()
-						y := lo + clampInt(yi.Get(), 0, hi-lo)
-						m := clampInt(mi.Get(), 0, 11) + 1
-						n := dayCount(y, m)
-						days := make([]string, n)
-						for d := 1; d <= n; d++ {
-							days[d-1] = strconv.Itoa(d)
-						}
-						pickerWheelFillLabeled(di, days, loc().WheelDay)
+						y, m := ys.Get(), ms.Get()
+						dlo, dhi := model.dayRange(y, m)
+						pickerWheelFillLabeled(di, datePickerRangeLabels(dlo, dhi), loc().WheelDay)
 					})
 				}
 			})
@@ -784,7 +1145,9 @@ func datePickerWheels(value *ui.Signal[time.Time], fill bool) ui.Element {
 	return row
 }
 
-// DatePicker 受控日期滚轮 + 头部 cancel / title / confirm（高 300）：
+// DatePicker 受控日期滚轮 + 头部 cancel / title / confirm（高 300）。范围与
+// 精度用 DatePickerMin / DatePickerMax / DatePickerPrecision 配置（默认兼容
+// 模式与显式严格范围的语义详见 DatePickerMin godoc）：
 //
 //	date := ui.NewSignal(time.Now())
 //	antmobile.DatePicker(date, antmobile.DatePickerTitle("选择日期"))
@@ -806,19 +1169,22 @@ func DatePicker(value *ui.Signal[time.Time], opts ...DatePickerOption) ui.Elemen
 	// 草稿信号：滚轮只改 draft，取消回滚到外部 value，确定时才提交；
 	// 对齐 antd-mobile DatePicker 的 pickerValue 语义（此前滚动即写 selected
 	// 导致取消也回不去）。
-	initial := value.Peek()
-	if initial.IsZero() {
-		initial = time.Now()
-	}
+	now := time.Now()
+	model := newDatePickerModel(cfg, now)
+	initial := model.effective(value.Peek(), now)
 	draft := ui.NewSignal(initial)
 	// 实时回调只在滚轮草稿真正变化时触发：knownDraft 记录最后一次已通知或
 	// 由程序写入的草稿日期，初始挂载、取消复位与外部 value 同步都只更新它，
 	// 不触发 DatePickerOnChange。
 	knownDraft := initial
 	ui.Watch(value.Get, func(v, _ time.Time) {
-		if !v.IsZero() && !draft.Peek().Equal(v) {
-			knownDraft = v
-			draft.Set(v)
+		if v.IsZero() {
+			return
+		}
+		target := model.effective(v, now)
+		if !draft.Peek().Equal(target) {
+			knownDraft = target
+			draft.Set(target)
 		}
 	})
 	ui.Watch(draft.Get, func(v, _ time.Time) {
@@ -834,6 +1200,8 @@ func DatePicker(value *ui.Signal[time.Time], opts ...DatePickerOption) ui.Elemen
 		cur := value.Peek()
 		if cur.IsZero() {
 			cur = initial
+		} else {
+			cur = model.effective(cur, now)
 		}
 		if !draft.Peek().Equal(cur) {
 			knownDraft = cur
@@ -885,7 +1253,7 @@ func DatePicker(value *ui.Signal[time.Time], opts ...DatePickerOption) ui.Elemen
 		if cfg.loading {
 			pickerLoadingBody(cfg.loadingContent)
 		} else {
-			datePickerWheels(draft, true)
+			datePickerWheels(draft, true, model, now)
 		}
 	})
 	return root
@@ -898,8 +1266,15 @@ func DatePicker(value *ui.Signal[time.Time], opts ...DatePickerOption) ui.Elemen
 // DatePickerCancelText 仅 DatePicker 有效：DatePickerView 无头部、按钮与关闭/
 // 取消/确定动作，忽略这些选项。
 //
+// DatePickerMin / DatePickerMax / DatePickerPrecision 与 DatePicker 共用同一
+// 语义（详见 DatePickerMin 与 DatePickerPrecisionKind）：默认兼容模式保留旧
+// 行为（年份当前年±10、初始 / 外部超界扩展年份列且不夹断值）；显式设置任一边
+// 界后严格夹取，构建后外部 Set 超界会夹取并写回，OnSelect / OnChange 以夹取
+// 后的有效日期各触发一次（范围内部写入保持原值，回调参数按精度归一）。
+//
 // value 为零值时滚轮暂以当前日期作为初始显示，但构建期不写回 value；
-// 用户首次滚动滚轮后才把选定日期写入 value（DatePicker 则是确定后才写）。
+// 显式范围下初始非零值超界会在构建期静默夹取并写回（不触发回调）；用户首次
+// 滚动滚轮后才把选定日期写入 value（DatePicker 则是确定后才写）。
 func DatePickerView(value *ui.Signal[time.Time], opts ...DatePickerOption) ui.Element {
 	if value == nil {
 		panic("antmobile.DatePickerView: value signal must not be nil")
@@ -918,20 +1293,51 @@ func DatePickerView(value *ui.Signal[time.Time], opts ...DatePickerOption) ui.El
 		}
 		return pickerLoadingView(tok, cfg.loadingContent)
 	}
-	el := datePickerWheels(value, false)
-	if cfg.onSelect != nil || cfg.onChange != nil {
+	now := time.Now()
+	model := newDatePickerModel(cfg, now)
+	if initial := value.Peek(); model.outOfRange(initial) {
+		// 显式范围下初始非零值也夹进 [min,max]；构建期静默写回，回调 watcher
+		// 尚未安装，因此不触发 OnSelect / OnChange。
+		value.Set(model.effective(initial, now))
+	}
+	el := datePickerWheels(value, false, model, now)
+	if model.strict || cfg.onSelect != nil || cfg.onChange != nil {
 		first := true
-		ui.WatchFunc(value.Get, func(v, _ time.Time) {
-			if first {
-				first = false
-				return
-			}
+		last := time.Time{}
+		fire := func(eff time.Time) {
 			if cfg.onSelect != nil {
 				cfg.onSelect()
 			}
 			if cfg.onChange != nil {
-				cfg.onChange(v)
+				cfg.onChange(eff)
 			}
+		}
+		ui.WatchFunc(value.Get, func(v, _ time.Time) {
+			if first {
+				first = false
+				if !v.IsZero() {
+					last = model.effective(v, now)
+				}
+				return
+			}
+			if v.IsZero() {
+				return
+			}
+			eff := model.effective(v, now)
+			if model.outOfRange(v) {
+				// 显式范围：外部写入超界日期时夹取并写回；即便夹取后与上次
+				// 有效选择相同，也按旧回调语义对这次真实值变化通知一次。
+				// last 先更新，写回引发的再次回调不会重复通知。
+				last = eff
+				value.Set(eff)
+				fire(eff)
+				return
+			}
+			if eff.Equal(last) {
+				return
+			}
+			last = eff
+			fire(eff)
 		}, func(a, b time.Time) bool { return a.Equal(b) })
 	}
 	return el
