@@ -1,6 +1,7 @@
 package ant
 
 import (
+	"slices"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -30,6 +31,19 @@ type TreeNode struct {
 	Key string
 	// Children 子节点；非空时渲染为可展开分支，空时为叶子。
 	Children []TreeNode
+	// Disabled 禁用该节点的复选框（antd TreeNode.disabled 的勾选语义）：复选框
+	// 显示禁用灰态，鼠标点击、复选框自身按键与树上 Space 都不会切换它；复选框
+	// 元素另绑定 RoleCheckBox / Checked / AccessMixed / Disabled / Label，但当前
+	// MyGo v1.0.0-beta.14 把 RoleTreeItem 的子节点视为 presentational，这些节点
+	// 不进入无障碍树（见 TreeCheckable 说明）。它不参与父/子勾选传导：父勾选/取消
+	// 只作用于经未禁用节点可达的后代（遇到禁用节点即停止，不进入其子树）；由未
+	// 禁用子节点推导父节点全选/半选时忽略禁用子节点；禁用节点自身只能由
+	// TreeChecked 的 Set 显式勾选，之后父操作不会清掉它（除非显式移除），也不会
+	// 自动把它带为全选/半选。
+	// 本库只禁用勾选：节点标题仍按 TreeBase 既有行为可选中、可展开/折叠（antd
+	// 的 node.disabled 还会禁止选中，本库未改既有选择模型）。未开启
+	// TreeCheckable 时该字段不产生任何影响。
+	Disabled bool
 }
 
 // TreeOption 定制 Tree。
@@ -49,6 +63,14 @@ type treeConfig struct {
 	// activate 仅由 TreeSelect 传入：TreeBase 的 OnActivate（Enter / 双击）触发时
 	// 调用，用来提交键盘高亮的行并收起浮层（普通 Tree 不用）。
 	activate func(key string)
+	// checkable 开启三态复选框（默认关，TreeSelect 不传）。
+	checkable bool
+	// checkStrictly 父子勾选完全解耦（默认 false，父子全选/半选传导）。
+	checkStrictly bool
+	// checked 受控的「全选节点」集合（antd checkedKeys）；nil 时控件自管。
+	checked *ui.Set[string]
+	// onCheck 用户经复选框或 Space 改选后的回调；程序写 Set 不触发。
+	onCheck func(checked, halfChecked []string)
 }
 
 // TreeOnSelect 节点选中回调：用户点击行、方向键移动选中（TreeBase.Select）时
@@ -86,6 +108,69 @@ func TreeAllExpanded(open *ui.Signal[bool]) TreeOption {
 // 驱动本集合（true = 全部分支展开）。
 func TreeExpanded(set *ui.Set[string]) TreeOption {
 	return func(c *treeConfig) { c.expanded = set }
+}
+
+// TreeCheckable 在每个节点标题左侧显示三态复选框（antd Tree checkable），默认
+// 关闭；不传时整棵树的渲染、交互、无障碍与旧版完全一致。开启后节点内容顺序为
+// 展开箭头 → 复选框 → 标题（标题左移 16px 方块 + 4px 间距，共 +20px）。复选框是
+// 独立命中区，点击只切换勾选，不改变 Tree 选中、不展开、不触发 TreeOnSelect；
+// 点击标题/行仍只按既有行为选择/展开，不改勾选。
+//
+// 非严格模式（默认）下勾选一个节点会连带勾选其下所有可勾选后代；取消会连带
+// 取消；叶子变化向上重算父分支的全选/半选/未选。半选节点点击（或树聚焦时按
+// Space）变为全选；再点已全选节点则取消。TreeNode.Disabled 的节点不参与传导，
+// 也不能被用户切换。
+//
+// 复选框元素设置 RoleCheckBox + Checked / AccessMixed / Disabled + Label（节点
+// Label），不增加 Tab 停靠点（Tab 仍只把树作为一个焦点站）：鼠标点击复选框会把
+// 键盘焦点移到该复选框，Space / Enter 切换它；树自身聚焦时 Space 切换当前 active
+// 节点（带修饰键不处理）。
+//
+// 无障碍边界：MyGo v1.0.0-beta.14 的 presentational(RoleTreeItem)=true 将树节点的
+// 子元素视为 presentational，因此上述复选框的角色/Checked/Mixed/Disabled 当前
+// 不会出现在 Tester.AccessAll / AccessByRole 或平台无障碍树里（只暴露 RoleTree /
+// RoleTreeItem 的 Selected / Expanded / 焦点）；待 MyGo 允许 TreeItem 子节点后
+// 这些绑定即可生效。树原有 RoleTree / RoleTreeItem / Selected / Expanded / 焦点环 /
+// 键盘说明保持不变。
+func TreeCheckable() TreeOption {
+	return func(c *treeConfig) { c.checkable = true }
+}
+
+// TreeCheckStrictly 设置父子勾选是否完全解耦（antd Tree checkStrictly，默认
+// false）。true 时勾选/取消只改当前节点：父勾选不带后代、子勾选不影响父，也不
+// 产生半选；OnCheck 的 halfChecked 恒为空切片，checked 即 Set 的实际成员。
+// Disabled 仍只禁止用户切换该节点的复选框（Set 仍可显式包含它）。
+func TreeCheckStrictly(strict bool) TreeOption {
+	return func(c *treeConfig) { c.checkStrictly = strict }
+}
+
+// TreeChecked 受控的「全选节点」集合（对齐 antd checkedKeys 的数组形态：叶子与
+// 完全选中的父分支；半选父分支不写入，由树结构实时推导）。传入后用户勾选/取消
+// 会把规范化后的完整 checked 集合写回该 Set；外部修改 Set 立即刷新复选框/半选，
+// 但不触发 TreeOnCheck。未传或传 nil 时控件内部管理一个初始为空的 Set（与
+// TreeExpanded 一样随视图重建重置），用户操作后仍会调用 TreeOnCheck。
+//
+// 非严格模式的初始/外部写入：显示状态由 Set 成员加树结构按与 antd conductCheck
+// 相同的规则归一化——Set 含父分支 Key 时其所有可勾选后代也显示全选；全部可勾选
+// 子节点已选（或被父带选）时父分支自动显示全选；部分子节点已选/半选时父分支
+// 显示半选。控件不会在程序写 Set 时就改写它；第一次用户改选后写回的是包含所有
+// 全选后代的完整集合。严格模式不归一化，Set 成员就是实际勾选。
+//
+// Set 中不存在于当前树的 Key 会被忽略（不显示、不出现在回调里，并在下一次用户
+// 写回时剔除）。TreeNode.Disabled 规则见 TreeNode.Disabled 的说明。
+func TreeChecked(set *ui.Set[string]) TreeOption {
+	return func(c *treeConfig) { c.checked = set }
+}
+
+// TreeOnCheck 用户经复选框或 Space 改选后的回调，每次改选触发一次（改选前已把
+// 新集合同步写回 TreeChecked 的 Set）。checked 为全选节点 Key（叶子与完全选中的
+// 父分支，含被传导选中的后代），halfChecked 为半选父分支 Key；两者都是按树前序
+// （先父后子、兄弟按 Children 顺序）排列的独立切片副本，空时是非 nil 的空切片。
+// 严格模式（TreeCheckStrictly(true)）下 halfChecked 恒为空，checked 为 Set 成员。
+// 程序化修改 TreeChecked 的 Set 不触发；Disabled 节点被用户点击也不触发。
+// 未传时安全（不回传）。
+func TreeOnCheck(fn func(checked, halfChecked []string)) TreeOption {
+	return func(c *treeConfig) { c.onCheck = fn }
 }
 
 // treeSize 由 TreeSelect 把它收到的 Size 档传给内部的 Tree（Tree 本身不收
@@ -172,6 +257,49 @@ func Tree(nodes []TreeNode, opts ...TreeOption) ui.Element {
 				expanded.Clear()
 			}
 		})
+	}
+
+	// 勾选状态：仅在 TreeCheckable 开启时建立索引/推导 memo，关闭时这段不参与，
+	// 原路径（渲染、按键、无障碍）零变化。checkedSet 是显示的真源：非严格模式
+	// 下 TreeChecked 的 Set 只提供成员种子，显示状态由 treeCheckFill 按树结构
+	// 归一化（含半选）；用户改选后写回完整全选集合并回调。
+	var (
+		checkInfo   *treeCheckInfo
+		checkState  *ui.Memo[treeCheckView]
+		checkedSet  *ui.Set[string]
+		toggleCheck func(key string)
+	)
+	if cfg.checkable {
+		checkInfo = treeCheckIndex(nodes, key)
+		checkedSet = cfg.checked
+		if checkedSet == nil {
+			checkedSet = ui.NewSet[string]()
+		}
+		checkState = ui.NewMemoFunc(func() treeCheckView {
+			raw := make(map[string]bool, len(checkInfo.keys))
+			for _, k := range checkInfo.keys {
+				if checkedSet.Has(k) {
+					raw[k] = true
+				}
+			}
+			if cfg.checkStrictly {
+				return treeCheckStrictView(checkInfo, raw)
+			}
+			return treeCheckFill(checkInfo, raw)
+		}, func(a, b treeCheckView) bool {
+			return slices.Equal(a.checkedKeys, b.checkedKeys) && slices.Equal(a.halfKeys, b.halfKeys)
+		})
+		toggleCheck = func(k string) {
+			ent := checkInfo.nodes[k]
+			if ent == nil || ent.disabled {
+				return
+			}
+			next := treeCheckToggle(checkInfo, checkState.Peek(), cfg.checkStrictly, k)
+			checkedSet.Replace(next.checkedKeys...)
+			if cfg.onCheck != nil {
+				cfg.onCheck(append([]string{}, next.checkedKeys...), append([]string{}, next.halfKeys...))
+			}
+		}
 	}
 
 	// ui.TreeBase 的 List 自己持有选择：单击行 / 方向键移动选中，并给
@@ -336,6 +464,59 @@ func Tree(nodes []TreeNode, opts ...TreeOption) ui.Element {
 					)
 				}
 			})
+			if cfg.checkable {
+				// antd 节点 DOM 顺序：switcher → checkbox → node-content-wrapper。
+				// 复选框是独立命中区：ButtonBase 自己取走指针命中，TreeBase 的行
+				// 选择/展开不会触发；TabStop(false) 不新增 Tab 停靠点（键盘用 Space
+				// 通过树焦点切换；点击后焦点移到复选框，Space/Enter 切换它自己）。
+				// RoleCheckBox + Checked/AccessMixed/Disabled/Label 已绑定；当前
+				// MyGo 的 presentational(RoleTreeItem) 会把它们挡在无障碍树外，见
+				// TreeCheckable godoc 的无障碍边界。16px 方块沿用同包 checkboxFace
+				// 的 antd 三态绘制与主题 token。
+				cb := ui.ButtonBase().Style(
+					s.Width(t.Space(4)), s.Height(t.Space(4)),
+					s.Radius(internal.ControlRadius(t, Small)),
+					s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+				).Role(ui.RoleCheckBox).TabStop(false).FocusRing(false).Label(n.Label)
+				cb.Checked(func() bool { return checkState.Get().checked[k] })
+				cb.AccessMixed(func() bool {
+					v := checkState.Get()
+					return !v.checked[k] && v.half[k]
+				})
+				cb.Children(func() {
+					checkboxFace(t, &controlConfig{disabled: n.Disabled}, func() ui.CheckState {
+						v := checkState.Get()
+						switch {
+						case v.checked[k]:
+							return ui.CheckOn
+						case v.half[k]:
+							return ui.CheckMixed
+						default:
+							return ui.CheckOff
+						}
+					})
+				})
+				cb.DrawOver(func(p *ui.Painter, rect ui.Rect) {
+					if cb.FocusVisible() {
+						p.FocusRing(rect, internal.ControlRadius(t, Small))
+					}
+				})
+				if n.Disabled {
+					// 显式禁用配色（checkboxFace）已画出，关掉 MyGo 默认的 50% 淡化。
+					cb.Disabled(true).DimDisabled(false)
+				} else {
+					cb.OnClick(func() { toggleCheck(k) })
+					cb.OnKey(func(ev ui.KeyEvent) bool {
+						// 焦点落在复选框上时（点击/读屏聚焦后）Space、Enter 切换它；
+						// 带修饰键不处理，也不让父级 Enter/Space 行为误触。
+						if ev.Mods != 0 || (ev.Key != ui.KeySpace && ev.Key != ui.KeyEnter) {
+							return false
+						}
+						toggleCheck(k)
+						return true
+					})
+				}
+			}
 			// antd 默认（非 blockNode）：选中底色只包住标题（padding 0 8px、圆角 6 的
 			// 胶囊），整行只做悬停提亮。选中文字为 colorText（nodeSelectedColor），
 			// 不是主色——主色文字 + 浅底是 antd 4 的样式。
@@ -402,7 +583,240 @@ func Tree(nodes []TreeNode, opts ...TreeOption) ui.Element {
 			cfg.activate(key(n))
 		}
 	})
+	if cfg.checkable {
+		// 树本身持有焦点时：Space 切换当前 active（可见的已选行，否则首可见行）。
+		// 不移动选中、不展开（返回 true 吞掉，避免 Space 变成列表翻页滚动）。
+		// 焦点在复选框上时由复选框自己的 OnKey 处理，这里不重复触发。
+		host.OnKey(func(k ui.KeyEvent) bool {
+			if k.Mods != 0 || k.Key != ui.KeySpace || !host.Focused() {
+				return false
+			}
+			active := activeTreeKey()
+			if active == "" {
+				return false
+			}
+			ent := checkInfo.nodes[active]
+			if ent == nil {
+				return false
+			}
+			if ent.disabled {
+				return true
+			}
+			toggleCheck(active)
+			return true
+		})
+	}
 	return host.Element
+}
+
+// treeCheckNode 是勾选传导用的一棵静态节点信息；children 保留全部直接子节点
+// Key（含禁用子节点，传导时按 TreeNode.Disabled 规则过滤）。
+type treeCheckNode struct {
+	key      string
+	disabled bool
+	parent   string
+	children []string
+}
+
+// treeCheckInfo 是 TreeCheckable 开启时对整棵树（含折叠/未显示子树）的静态索引；
+// keys 为前序 Key（先父后子、兄弟按 Children 顺序），用于回调/显示顺序的确定性。
+type treeCheckInfo struct {
+	keys  []string
+	nodes map[string]*treeCheckNode
+}
+
+// treeCheckIndex 收集勾选传导所需的父/子关系与禁用标记。重复 Key 沿用 Tree 的
+// 既有约定（同一棵树内唯一）；重复项只取第一次出现，避免输出重复 Key。
+func treeCheckIndex(nodes []TreeNode, key func(TreeNode) string) *treeCheckInfo {
+	info := &treeCheckInfo{nodes: map[string]*treeCheckNode{}}
+	var walk func([]TreeNode, string)
+	walk = func(ns []TreeNode, parent string) {
+		for _, n := range ns {
+			k := key(n)
+			if _, dup := info.nodes[k]; dup {
+				continue
+			}
+			info.keys = append(info.keys, k)
+			ent := &treeCheckNode{key: k, disabled: n.Disabled, parent: parent}
+			info.nodes[k] = ent
+			for _, c := range n.Children {
+				ent.children = append(ent.children, key(c))
+			}
+			if len(n.Children) > 0 {
+				walk(n.Children, k)
+			}
+		}
+	}
+	walk(nodes, "")
+	return info
+}
+
+// treeCheckView 是一次归一化后的勾选显示状态：checked 为全选节点（对齐 antd
+// checkedKeys：叶子与完全选中的父分支），half 为半选父分支；两者按树前序列出。
+type treeCheckView struct {
+	checked     map[string]bool
+	half        map[string]bool
+	checkedKeys []string
+	halfKeys    []string
+}
+
+// treeCheckStrictView 是 checkStrictly=true 的状态：Set 成员即实际勾选，不去重
+// 传导也不产生半选；只保留当前树中存在的 Key，按前序输出。
+func treeCheckStrictView(info *treeCheckInfo, raw map[string]bool) treeCheckView {
+	v := treeCheckView{checked: map[string]bool{}, half: map[string]bool{}}
+	for _, k := range info.keys {
+		if raw[k] {
+			v.checked[k] = true
+			v.checkedKeys = append(v.checkedKeys, k)
+		}
+	}
+	return v
+}
+
+// treeCheckFill 按 antd @rc-component/tree conductCheck 的规则把「已选 Key」归一化
+// 为显示状态（checkStrictly=false）：
+//   - 自上而下：未禁用的已选节点把它所有未禁用后代补为已选；遇到禁用节点即停在
+//     该分支（不进入其子树），禁用节点自身是否已选只看 Set 的显式成员。
+//   - 自下而上：每个未禁用且至少有一个未禁用子节点的节点重算——未禁用子节点全部
+//     已选则全选；否则只要有一个未禁用子节点已选或半选就半选；否则未选。禁用
+//     子节点不参与父状态，禁用节点自身也不由子节点推导。
+//   - 没有任何未禁用子节点的未禁用节点（叶子，或子节点全禁用）不推导，只保留
+//     显式成员；因此禁用节点可以经 Set 显式显示为全选，但不会出现半选。
+func treeCheckFill(info *treeCheckInfo, raw map[string]bool) treeCheckView {
+	checked := make(map[string]bool, len(info.keys))
+	for _, k := range info.keys {
+		if raw[k] {
+			checked[k] = true
+		}
+	}
+	for _, k := range info.keys {
+		ent := info.nodes[k]
+		if !checked[k] || ent.disabled {
+			continue
+		}
+		for _, ck := range ent.children {
+			ce := info.nodes[ck]
+			if ce == nil || ce.disabled {
+				continue
+			}
+			checked[ck] = true
+		}
+	}
+	half := make(map[string]bool, len(info.keys))
+	for i := len(info.keys) - 1; i >= 0; i-- {
+		k := info.keys[i]
+		ent := info.nodes[k]
+		if ent.disabled || len(ent.children) == 0 {
+			continue
+		}
+		eligible, all, partial := 0, true, false
+		for _, ck := range ent.children {
+			ce := info.nodes[ck]
+			if ce == nil || ce.disabled {
+				continue
+			}
+			eligible++
+			if !checked[ck] {
+				all = false
+			}
+			if checked[ck] || half[ck] {
+				partial = true
+			}
+		}
+		if eligible == 0 {
+			continue
+		}
+		if all {
+			checked[k] = true
+			half[k] = false
+		} else {
+			delete(checked, k)
+			if partial {
+				half[k] = true
+			}
+		}
+	}
+	v := treeCheckView{checked: checked, half: half}
+	for _, k := range info.keys {
+		if checked[k] {
+			v.checkedKeys = append(v.checkedKeys, k)
+		} else if half[k] {
+			v.halfKeys = append(v.halfKeys, k)
+		}
+	}
+	return v
+}
+
+// treeCheckUncheck 是用户取消一个全选节点的传导：先移除它和所有经未禁用路径可达
+// 的后代（禁用节点及其子树保持不动），再由下而上清理祖先里不再全选的成员，最后
+// 用 treeCheckFill 重算半选。结果与 antd onNodeCheck 中「先 fill 再删除目标并
+// clean」一致：禁用后代的成员关系保留，祖先只按未禁用子节点重算。
+func treeCheckUncheck(info *treeCheckInfo, raw map[string]bool, target string) treeCheckView {
+	var remove func(string)
+	remove = func(k string) {
+		delete(raw, k)
+		ent := info.nodes[k]
+		if ent == nil {
+			return
+		}
+		for _, ck := range ent.children {
+			ce := info.nodes[ck]
+			if ce == nil || ce.disabled {
+				continue
+			}
+			remove(ck)
+		}
+	}
+	remove(target)
+	if ent := info.nodes[target]; ent != nil {
+		for p := ent.parent; p != ""; {
+			pe := info.nodes[p]
+			if pe == nil || pe.disabled {
+				break
+			}
+			eligible, all := 0, true
+			for _, ck := range pe.children {
+				ce := info.nodes[ck]
+				if ce == nil || ce.disabled {
+					continue
+				}
+				eligible++
+				if !raw[ck] {
+					all = false
+				}
+			}
+			if eligible > 0 && all {
+				raw[p] = true
+			} else {
+				delete(raw, p)
+			}
+			p = pe.parent
+		}
+	}
+	return treeCheckFill(info, raw)
+}
+
+// treeCheckToggle 计算一次用户改选后的新状态：当前已全选（含半选不算）则取消
+// 并传导，否则（未选或半选，半选点击=全选）勾选当前节点并传导。严格模式只切换
+// 该 Key。禁用节点不应传入（调用方先过滤）。
+func treeCheckToggle(info *treeCheckInfo, cur treeCheckView, strict bool, key string) treeCheckView {
+	raw := make(map[string]bool, len(cur.checkedKeys)+1)
+	for _, k := range cur.checkedKeys {
+		raw[k] = true
+	}
+	if strict {
+		if raw[key] {
+			delete(raw, key)
+		} else {
+			raw[key] = true
+		}
+		return treeCheckStrictView(info, raw)
+	}
+	if raw[key] {
+		return treeCheckUncheck(info, raw, key)
+	}
+	raw[key] = true
+	return treeCheckFill(info, raw)
 }
 
 // treeBranchKeys 收集树中全部分支（有子节点）的 Key，用于默认展开与受控全展开。
