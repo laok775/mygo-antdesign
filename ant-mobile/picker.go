@@ -39,6 +39,7 @@ type pickerConfig struct {
 	cancelText     string
 	loading        bool
 	loadingContent func() ui.Element
+	renderLabel    func(column int, option string) ui.Element
 }
 
 // PickerColumns 设置多列滚轮（每列的选项；设置后 options 参数被忽略，
@@ -131,6 +132,33 @@ func PickerLoading(b bool) PickerOption { return func(c *pickerConfig) { c.loadi
 // 头部、尺寸和边框。传 nil 或 loading=false 不调用内容闭包。
 func PickerLoadingContent(content func() ui.Element) PickerOption {
 	return func(c *pickerConfig) { c.loadingContent = content }
+}
+
+// PickerRenderLabel 自定义 Picker / PickerView 每项滚轮的显示标签（对齐
+// antd-mobile PickerProps.renderLabel / PickerViewProps.renderLabel）。回调
+// 参数：column 为从 0 开始的列索引（单列恒为 0；PickerColumns 多列按列顺序），
+// option 为该列的原始选项字符串（也是滚轮的值与无障碍当前值，不受显示标签
+// 影响）。Picker 与 PickerView 共用本 Option：两者都生效。
+//
+// 与上游差异：antd-mobile 的 renderLabel(item: PickerColumnItem) 接收含
+// label / value / key 的完整项，默认返回 item.label；本地 PickerColumn 只有
+// Options []string，没有独立的 label/value，因此以列索引 + 原始 option 字符串
+// 作为参数。回调只在候选列构建时逐项调用一次（DatePicker 的日期列在候选变化时
+// 重建），选中项变化只移动滚轮而不重建标签，也不提供 selected 参数——选中态
+// 由共享的 34 DIP 选中带 / 上下边框标示。加载态（PickerLoading）不构建滚轮，
+// 因此不调用回调。
+//
+// 返回的节点只替换标签槽内容：槽继承原 ui.Text 的文字色、tok.FontSize8（16）
+// 字号与行高，并把 NoWrap 继承到子文本保持单行（子文本显式 NoWrap(false) 可
+// 覆盖），节点自身的显式样式优先；固定 34 DIP 行高，短标签水平居中，最多占满
+// 列宽，超长标签从列左缘开始单行裁切（不会换行、撑破列宽/列高或影响多列布局/
+// 滚动/条带/选中边框/拖动/点击/键盘与 ARIA）。需要图标、前缀或后缀等多节点时
+// 请在回调内用 ui.Row 组合（每次回调新建元素，不要跨列/跨项复用同一 Element）。
+//
+// 未传、传 nil 或回调对某项返回零值 ui.Element{} 时回退旧 ui.Text(option)
+// 路径（整图像素一致）；可逐项混合自定义与零值回退。nil Option 无效。
+func PickerRenderLabel(fn func(column int, option string) ui.Element) PickerOption {
+	return func(c *pickerConfig) { c.renderLabel = fn }
 }
 
 // pickerLoadingView 是 PickerView 形态（日期/级联内嵌滚轮）的加载区：
@@ -260,8 +288,9 @@ func pickerHeader(title, cancelText, okText string, onCancel, onOK func(), tok *
 	return header
 }
 
-// pickerWheelsRow 多列滚轮行（填满父容器高度）。
-func pickerWheelsRow(sigs []*ui.Signal[int], cols [][]string, labels []string) ui.Element {
+// pickerWheelsRowLabeled 是多列滚轮行（填满父容器高度），把可选标签 builder
+// 与对应列索引传给每个滚轮列；builder 为 nil 时完全保持旧路径。
+func pickerWheelsRowLabeled(sigs []*ui.Signal[int], cols [][]string, labels []string, renderLabel func(column int, option string) ui.Element) ui.Element {
 	row := ui.Row().Style(s.AlignSelf(s.Stretch), s.Grow(1), s.Shrink(1))
 	row.Children(func() {
 		for i := range cols {
@@ -276,7 +305,11 @@ func pickerWheelsRow(sigs []*ui.Signal[int], cols [][]string, labels []string) u
 				if idx < len(labels) {
 					label = labels[idx]
 				}
-				pickerWheelFillLabeled(sigs[idx], cols[idx], label)
+				if renderLabel != nil {
+					pickerWheelFillLabeledBuilder(sigs[idx], cols[idx], label, idx, renderLabel)
+				} else {
+					pickerWheelFillLabeled(sigs[idx], cols[idx], label)
+				}
 			})
 		}
 	})
@@ -431,7 +464,7 @@ func Picker(selected *ui.Signal[int], options []string, opts ...PickerOption) ui
 		if cfg.loading {
 			pickerLoadingBody(cfg.loadingContent)
 		} else {
-			pickerWheelsRow(drafts, cols, wheelLabels(cfg, len(cols)))
+			pickerWheelsRowLabeled(drafts, cols, wheelLabels(cfg, len(cols)), cfg.renderLabel)
 		}
 	})
 	return root
@@ -489,7 +522,11 @@ func PickerView(selected *ui.Signal[int], options []string, opts ...PickerOption
 				s.Overflow(s.Clip),
 			)
 			cell.Children(func() {
-				pickerWheelFillLabeled(sigs[idx], cols[idx], labels[idx])
+				if cfg.renderLabel != nil {
+					pickerWheelFillLabeledBuilder(sigs[idx], cols[idx], labels[idx], idx, cfg.renderLabel)
+				} else {
+					pickerWheelFillLabeled(sigs[idx], cols[idx], labels[idx])
+				}
 			})
 		}
 	})
@@ -565,6 +602,7 @@ type datePickerConfig struct {
 	hasMin         bool
 	hasMax         bool
 	precision      DatePickerPrecisionKind
+	renderLabel    func(kind DatePickerPrecisionKind, value int) ui.Element
 }
 
 // DatePickerPrecision 设置日期精度（antd-mobile DatePickerProps.precision 的
@@ -668,6 +706,42 @@ func DatePickerLoading(b bool) DatePickerOption {
 // 时不调用。弹层的禁用确定与取消行为不受自定义内容影响。
 func DatePickerLoadingContent(content func() ui.Element) DatePickerOption {
 	return func(c *datePickerConfig) { c.loadingContent = content }
+}
+
+// DatePickerRenderLabel 自定义 DatePicker / DatePickerView 各日期列每项的
+// 显示标签（对齐 antd-mobile DatePickerProps.renderLabel /
+// DatePickerViewProps.renderLabel）。回调参数：kind 为列对应的精度类型
+// （DatePickerPrecisionYear / DatePickerPrecisionMonth / DatePickerPrecisionDay），
+// value 为该列的数值（年份如 2026、月份 1–12、日 1–31），不是带「年 / 月 / 日」
+// 后缀的显示字符串。DatePicker 与 DatePickerView 共用本 Option：两者都生效。
+//
+// 精度与列：Year 精度只调用 Year 列；Month 精度依次调用 Year / Month 列；Day
+// （默认；零值或未知精度按 Day 归一）依次调用 Year / Month / Day 列。候选列
+// 仍由 DatePickerMin / DatePickerMax / DatePickerPrecision 决定，自定义标签
+// 不会新增、删除或改变列数、候选范围与联动夹取。本轮只支持到日精度，hour /
+// minute / second / week / quarter 与 tillNow 的 'now' 项不会传给回调（对应
+// 精度尚未实现，传入未知精度按 Day 处理）。
+//
+// 与上游差异：antd-mobile RenderLabel(type, data, { selected }) 额外提供
+// selected 布尔以及 'now' 类型；本地标签在候选列构建时逐项构建，选中变化只
+// 移动滚轮（选中带 / 上下边框标示选中行），不会为 selected 重建标签，因此
+// 不提供 selected 参数，标签不应依赖选中态。年 / 月 / 日数值与上游一致；上游
+// 默认对 hour / minute / second 补零、对 now 用 Locale 文案，本地仅年 / 月 / 日
+// 默认文本保持原十进制整数。
+//
+// 返回的节点只替换标签槽内容：槽继承原 ui.Text 的文字色、tok.FontSize8（16）
+// 字号与行高，并把 NoWrap 继承到子文本保持单行（子文本显式 NoWrap(false) 可
+// 覆盖），节点自身的显式样式优先；固定 34 DIP 行高，短标签水平居中，最多占满
+// 列宽，超长标签从列左缘开始单行裁切（不会换行、撑破列宽/列高或影响三列布局、
+// 滚动、选中带、拖动/点击/键盘与 ARIA 朗读名 / 原始数值）。多节点（图标 +
+// 年/月/日文字等）请在回调内用 ui.Row 组合，每次回调新建元素，不要跨项复用
+// 同一 Element。
+//
+// 未传、传 nil 或回调对某项返回零值 ui.Element{} 时回退旧数字 ui.Text 路径
+// （整图像素一致）；可逐项混合自定义与零值回退。加载态（DatePickerLoading）
+// 不构建滚轮，不调用回调。nil Option 无效。
+func DatePickerRenderLabel(fn func(kind DatePickerPrecisionKind, value int) ui.Element) DatePickerOption {
+	return func(c *datePickerConfig) { c.renderLabel = fn }
 }
 
 // DatePickerOnSelect 选择回调（兼容旧 API，值由信号持有）：DatePicker 在确定时
@@ -927,12 +1001,14 @@ func datePickerRangeLabels(lo, hi int) []string {
 	return out
 }
 
-// datePickerWheels 按模型渲染日期滚轮（年列默认当前年±10；严格范围下按边界
-// 收紧年 / 月 / 日候选并按年→月→日联动夹取）。precision=Year 只渲染年列，
-// Month 渲染年 / 月两列，Day 渲染年 / 月 / 日三列；每列 Accessibility 标签仍为
-// 本地化的年 / 月 / 日。滚轮只写 value 传入的信号；DatePicker 传草稿，
-// DatePickerView 传受控 value。
-func datePickerWheels(value *ui.Signal[time.Time], fill bool, model datePickerModel, now time.Time) ui.Element {
+// datePickerWheelsWithLabel 按模型渲染日期滚轮（年列默认当前年±10；严格范围下
+// 按边界收紧年 / 月 / 日候选并按年→月→日联动夹取）。precision=Year 只渲染
+// 年列，Month 渲染年 / 月两列，Day 渲染年 / 月 / 日三列；每列 Accessibility 标签
+// 仍为本地化的年 / 月 / 日。滚轮只写 value 传入的信号；DatePicker 传草稿，
+// DatePickerView 传受控 value。额外接受可选的日期标签 builder（kind 为列精度，
+// value 为数值）；nil 时完全保持旧文本 / 像素路径，builder 返回零值 Element
+// 的项回退旧数字文本。
+func datePickerWheelsWithLabel(value *ui.Signal[time.Time], fill bool, model datePickerModel, now time.Time, renderLabel func(kind DatePickerPrecisionKind, value int) ui.Element) ui.Element {
 	init := value.Peek()
 	initEff := model.effective(init, now)
 	baseLo, baseHi := datePickerDefaultBounds(now)
@@ -1111,6 +1187,29 @@ func datePickerWheels(value *ui.Signal[time.Time], fill bool, model datePickerMo
 	} else {
 		row.Style(s.Height(pickerWheelHeightDIP))
 	}
+	kindForColumn := func(col int) DatePickerPrecisionKind {
+		switch col {
+		case 0:
+			return DatePickerPrecisionYear
+		case 1:
+			return DatePickerPrecisionMonth
+		default:
+			return DatePickerPrecisionDay
+		}
+	}
+	dateWheel := func(sig *ui.Signal[int], items []string, label string, col int) ui.Element {
+		if renderLabel == nil {
+			return pickerWheelFillLabeled(sig, items, label)
+		}
+		kind := kindForColumn(col)
+		return pickerWheelFillLabeledBuilder(sig, items, label, col, func(_ int, option string) ui.Element {
+			v, err := strconv.Atoi(option)
+			if err != nil {
+				return ui.Element{}
+			}
+			return renderLabel(kind, v)
+		})
+	}
 	row.Children(func() {
 		for col := 0; col < cols; col++ {
 			idx := col
@@ -1124,19 +1223,19 @@ func datePickerWheels(value *ui.Signal[time.Time], fill bool, model datePickerMo
 				case 0:
 					ui.Dynamic(func() {
 						lo, hi := loYearS.Get(), hiYearS.Get()
-						pickerWheelFillLabeled(yi, datePickerRangeLabels(lo, hi), loc().WheelYear)
+						dateWheel(yi, datePickerRangeLabels(lo, hi), loc().WheelYear, idx)
 					})
 				case 1:
 					ui.Dynamic(func() {
 						y := ys.Get()
 						mlo, mhi := model.monthRange(y)
-						pickerWheelFillLabeled(mi, datePickerRangeLabels(mlo, mhi), loc().WheelMonth)
+						dateWheel(mi, datePickerRangeLabels(mlo, mhi), loc().WheelMonth, idx)
 					})
 				default:
 					ui.Dynamic(func() {
 						y, m := ys.Get(), ms.Get()
 						dlo, dhi := model.dayRange(y, m)
-						pickerWheelFillLabeled(di, datePickerRangeLabels(dlo, dhi), loc().WheelDay)
+						dateWheel(di, datePickerRangeLabels(dlo, dhi), loc().WheelDay, idx)
 					})
 				}
 			})
@@ -1253,7 +1352,7 @@ func DatePicker(value *ui.Signal[time.Time], opts ...DatePickerOption) ui.Elemen
 		if cfg.loading {
 			pickerLoadingBody(cfg.loadingContent)
 		} else {
-			datePickerWheels(draft, true, model, now)
+			datePickerWheelsWithLabel(draft, true, model, now, cfg.renderLabel)
 		}
 	})
 	return root
@@ -1300,7 +1399,7 @@ func DatePickerView(value *ui.Signal[time.Time], opts ...DatePickerOption) ui.El
 		// 尚未安装，因此不触发 OnSelect / OnChange。
 		value.Set(model.effective(initial, now))
 	}
-	el := datePickerWheels(value, false, model, now)
+	el := datePickerWheelsWithLabel(value, false, model, now, cfg.renderLabel)
 	if model.strict || cfg.onSelect != nil || cfg.onChange != nil {
 		first := true
 		last := time.Time{}

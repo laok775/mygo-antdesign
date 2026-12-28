@@ -23,7 +23,26 @@ func pickerWheelFillLabeled(value *ui.Signal[int], items []string, label string)
 	return pickerWheelWith(value, items, s.Height(s.Fill), label)
 }
 
+// pickerWheelFillLabeledBuilder 与 pickerWheelFillLabeled 相同，但额外接受
+// 可选的逐项标签 builder（column 为列索引、option 为原始选项字符串）。builder
+// 为 nil 时不走自定义路径，保持旧文本/像素/节点结构完全不变；builder 返回零值
+// Element 的单个选项也回退旧 ui.Text(items[idx]) 路径。
+func pickerWheelFillLabeledBuilder(value *ui.Signal[int], items []string, label string, column int, renderLabel func(column int, option string) ui.Element) ui.Element {
+	return pickerWheelLabeled(value, items, s.Height(s.Fill), label, column, renderLabel)
+}
+
 func pickerWheelWith(value *ui.Signal[int], items []string, height s.Attr, label string) ui.Element {
+	return pickerWheelLabeled(value, items, height, label, 0, nil)
+}
+
+// pickerWheelLabeled 是滚轮的实际实现。renderLabel 非 nil 时每个选项先尝试
+// 在标签槽中构建自定义节点：槽继承原 ui.Text 的文字色、字号与行高，并以
+// NoWrap 约束子文本单行（节点显式样式优先），固定高 34 DIP、不超出列宽并裁剪，
+// 只替换标签内容；行高、轨道宽度、选中带/边框、拖动/点击/键盘与 ARIA 值
+// （始终为原始选项字符串）均不变。builder 返回零值 Element 时移除空槽并回退
+// 旧 ui.Text 路径（整图像素一致）。builder 只在节点构建时调用，选中变化不会
+// 重建滚轮。
+func pickerWheelLabeled(value *ui.Signal[int], items []string, height s.Attr, label string, column int, renderLabel func(column int, option string) ui.Element) ui.Element {
 	c := ui.Current()
 	tok := tokenOf(c)
 	if tok == nil {
@@ -197,6 +216,33 @@ func pickerWheelWith(value *ui.Signal[int], items []string, height s.Attr, label
 					s.Justify(s.Center),
 				)
 				row.Children(func() {
+					if renderLabel != nil {
+						// 自定义标签槽：位于旧文字所在位置，继承原字号/文字色/
+						// 行高；NoWrap 继承到子文本保持单行（节点显式 NoWrap(false)
+						// 可覆盖），固定 34 DIP 高、限宽到列并裁剪。短标签由 Row
+						// 居中；超长标签从槽左缘开始、在列内裁切。节点自身显式
+						// 样式优先。返回零值 Element 时移除空槽，回退旧文本路径。
+						var built ui.Element
+						slot := ui.Box().Style(
+							s.TextColor(tok.Text),
+							s.FontSize(tok.FontSize8),
+							s.NoWrap(true),
+							s.Height(pickerWheelItemDIP),
+							s.MaxWidth(s.Fill),
+							s.MinWidth(0),
+							s.Shrink(1),
+							s.Align(s.Start),
+							s.Justify(s.Center),
+							s.Overflow(s.Clip),
+						)
+						slot.Children(func() {
+							built = renderLabel(column, items[idx])
+						})
+						if built.ID() != 0 {
+							return
+						}
+						slot.Remove()
+					}
 					ui.Text(items[idx]).Style(
 						s.TextColor(tok.Text),
 						s.FontSize(tok.FontSize8),
