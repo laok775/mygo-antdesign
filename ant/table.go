@@ -56,6 +56,16 @@ type tableExpandLines struct {
 // 但跟随颜色变化而非布局（本库 Table 内嵌 pager 此前完全无过渡）。
 var tablePagerColorMotion = ui.Animation{Duration: 200 * time.Millisecond, Ease: internal.EaseCSS}
 
+// TableFilterItem 是表头筛选面板中的一个复选项（antd ColumnFilterItem 的
+// 字符串轻量版）。选中态以 Value 为键。
+type TableFilterItem struct {
+	// Label 是面板中显示（并作为复选项朗读名）的文案；留空时回退到 Value。
+	Label string
+	// Value 是传给 OnFilter 的筛选值，也是选中态的比较键。同一列的多个
+	// 选中值之间为 OR；不同列之间为 AND。
+	Value string
+}
+
 // TableColumn 表格列定义（antd Table 的 columns）。
 type TableColumn struct {
 	// Title 表头文字。
@@ -73,6 +83,38 @@ type TableColumn struct {
 	Comparator func(a, b string) int
 	// Align 单元格内容对齐。
 	Align style.Alignment
+	// Filters 该列的筛选项（antd column.filters）。非空时表头在标题右侧
+	// 显示漏斗按钮并可打开筛选面板；为空时该列表头保持原有结构、几何与
+	// 行为不变。Value 相同视为同一选项。
+	Filters []TableFilterItem
+	// OnFilter 判断一行是否命中某个筛选值（antd column.onFilter）：value 为
+	// 已选中的 TableFilterItem.Value，row 为原始行数据（对 TableOf 即 Cells，
+	// 不随排序 / 筛选 / 分页改变，也不做副本，勿修改）。同一列命中的多个
+	// value 之间为 OR；多列同时有筛选时逐列求值后再 AND。nil 时默认取该行
+	// 对应列（该 TableColumn 在 columns 中的下标）的单元格字符串与 value
+	// 精确比较；行缺列按空串比较。
+	OnFilter func(value string, row []string) bool
+	// FilteredValues 可选受控读取当前已应用的筛选值：非 nil 时每次筛选求值、
+	// 打开面板与判断漏斗激活态都会调用它取当前值，nil 或空切片表示该列未
+	// 筛选。若函数内部读取信号，信号变化会驱动行区、分页、空态与漏斗激活
+	// 态刷新（v2 视图只构建一次，无需重建）。用户点「确定」不会直接改写它，
+	// 而是以新的选中值调用 OnFilterChange，由应用更新 FilteredValues 读取的
+	// 状态；nil 时由控件内部信号保存已应用值。受控函数返回的切片按只读处理。
+	FilteredValues func() []string
+	// OnFilterChange 用户点「确定」使某列已应用筛选值发生变化时调用一次
+	// （antd onFilterChange 的轻量版）：columnID 为列标识（ID，留空用 Title），
+	// values 是按 Filters 声明顺序规范化后的值副本（清空后为非 nil 空切片；
+	// 受控 FilteredValues 中不在 Filters 里的值保留在末尾）。Esc、点击外部、
+	// 开合面板、只改草稿而不确认都不调用；受控模式下控件不写内部应用状态，
+	// 由应用在回调里更新 FilteredValues 的信号。应用筛选导致当前页归 1 时
+	// 只写 TableCurrent 绑定的信号，不触发 TableOnPageChange。
+	OnFilterChange func(columnID string, values []string)
+	// Ellipsis 该列正文的默认文本单元格（未使用 TableRender 时）单行省略
+	// （antd column.ellipsis）：超出列宽时以「…」截断而不换行、不撑开列宽，
+	// 行高保持单行；与 Width 或既有均分 / 剩余列宽算法配合。表头不省略，
+	// 始终保留标题与排序 / 筛选图标；使用 TableRender 的单元格不自动裁剪，
+	// 由自定义内容自行处理溢出。未开启时单元格仍按原样换行。
+	Ellipsis bool
 }
 
 // TableOption 定制 Table。
@@ -241,6 +283,16 @@ func TableExpandable(children func(row int) []int, expanded *ui.Set[int]) TableO
 // 列定义 TableColumn 比 ui.TableColumn 多 Comparator（排序），暂无 MinWidth /
 // MaxWidth / Fixed；需要数十万行虚拟化时用 TableVirtualHeightDIP（内部走原生
 // ui.List）或原生 ui.Table。
+// 列筛选：Filters 非空的列在表头显示漏斗按钮。筛选在行序派生阶段先于排序与
+// 分页执行（列内选中值 OR、列间 AND），分页总数 / 空态随之更新。面板草稿只有
+// 「确定」才应用并调用 OnFilterChange，且把当前页归 1；「重置」只清空草稿；
+// Esc / 点击外部取消草稿、不改结果并把焦点还给漏斗。未传 FilteredValues 时
+// 由控件内部信号保存已应用值；传了则由应用读取它，并在 OnFilterChange 中更新
+// 其读取的信号（函数内读取信号即可驱动刷新，无需重建 Table）。TableExpandable
+// 下逐层求值：自身及全部祖先都命中的行才保留，失败的父行连同子树丢弃；分页
+// 按过滤后的顶层行计。TableColumn 的新字段都追加在尾部，未键名字面量按新字段
+// 数补零值。Ellipsis 仅作用于默认文本正文（单行省略，表头与 TableRender 自绘
+// 内容不裁剪）。
 // 分页：传入 TablePageSize(n) 即分页，页码默认由控件自己的 ui.Signal 保存
 // （初始第 1 页），需要程序控制时再用 TableCurrent(*ui.Signal[int]) 绑定；
 // 翻页回调用 TableOnPageChange。
@@ -276,6 +328,39 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 	t := ui.Untrack(c.Theme)
 	// 单元格内边距（按尺寸档；TableSize 显式传 Middle 才走 medium 12/8）。
 	padV, padH := cellPad(t, cfg.size, cfg.sizeSet)
+	// 列筛选状态：仅 Filters 非空的列需要（无筛选时完全不建信号 / 不读筛选
+	// 函数，旧表零额外开销）。受控列以 FilteredValues 为准，非受控列用内部
+	// 信号保存已应用值。open 信号按列保存，供表头漏斗与 PopoverBase 共用。
+	filterConfigured := false
+	for i := range columns {
+		if len(columns[i].Filters) > 0 {
+			filterConfigured = true
+			break
+		}
+	}
+	var filterSignals []*ui.Signal[[]string]
+	var filterOpen []*ui.Signal[bool]
+	if filterConfigured {
+		filterSignals = make([]*ui.Signal[[]string], len(columns))
+		filterOpen = make([]*ui.Signal[bool], len(columns))
+		for i := range columns {
+			if len(columns[i].Filters) > 0 {
+				filterSignals[i] = ui.NewSignalFunc([]string(nil), slices.Equal)
+				filterOpen[i] = ui.NewSignal(false)
+			}
+		}
+	}
+	// appliedFilter 读取某列当前已应用的筛选值；在 memo / 绑定里调用时，
+	// 内部信号或受控 FilteredValues 内部的信号读取都会被订阅。
+	appliedFilter := func(colIdx int) []string {
+		if columns[colIdx].FilteredValues != nil {
+			return columns[colIdx].FilteredValues()
+		}
+		if filterSignals == nil || filterSignals[colIdx] == nil {
+			return nil
+		}
+		return filterSignals[colIdx].Get()
+	}
 	// 行多选（TableSelection / TableSelectionOf）：选择列 + 行点击共用同一套选择集操作。
 	multi := cfg.selection != nil || cfg.keySel != nil
 	frame := style.Palette.Border
@@ -355,11 +440,22 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 	// 排序下标：平面表沿用 sortIndexes；TableExpandable 按 antd
 	// getSortData 的语义先排每层兄弟、再递归 children，输出深度优先前序
 	// （树形分页/展开/选择仍作用于原始行下标）。无排序保持原行序。
+	// 有筛选时先按「列内 OR、列间 AND」过滤（树形要求自身及祖先全部命中），
+	// 再在命中的行上排序；filter → sort → 树形/分页的顺序由该 memo 与下方
+	// 可见行 / 分页派生共同保证。
 	order := ui.NewMemoFunc(func() []int {
-		if cfg.expand != nil {
-			return sortTreeIndexes(columns, rows, sortOrder.Get(), expandParent)
+		so := sortOrder.Get()
+		if !filterConfigured {
+			if cfg.expand != nil {
+				return sortTreeIndexes(columns, rows, so, expandParent)
+			}
+			return sortIndexes(columns, rows, so)
 		}
-		return sortIndexes(columns, rows, sortOrder.Get())
+		keep := tableFilterKeep(columns, rows, expandParent, appliedFilter)
+		if cfg.expand != nil {
+			return sortTreeIndexesKept(columns, rows, so, expandParent, keep)
+		}
+		return sortIndexesKept(columns, rows, so, keep)
 	}, nil)
 	rowVisible := func(idx int) bool {
 		if cfg.expand == nil {
@@ -376,27 +472,78 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 	if page == nil {
 		page = ui.NewSignal(1)
 	}
-	pageCount := 1
+	pageCountStatic := 1
 	if cfg.pageSize > 0 {
 		total := len(rows)
 		if cfg.expand != nil {
 			total = rootCount
 		}
-		pageCount = (total + cfg.pageSize - 1) / cfg.pageSize
-		if pageCount < 1 {
-			pageCount = 1
+		pageCountStatic = (total + cfg.pageSize - 1) / cfg.pageSize
+		if pageCountStatic < 1 {
+			pageCountStatic = 1
 		}
 	}
-	// effPage 把页码钳在 [1, pageCount]；只读，不写回调用方信号。
+	// filteredTotal 是过滤后的分页总行数：平面表为命中行数，树形表为命中的
+	// 顶层行数（与既有「按顶层行分页」一致）。无筛选时不会被读取。
+	filteredTotal := func() int {
+		ord := order.Get()
+		if cfg.expand == nil {
+			return len(ord)
+		}
+		n := 0
+		for _, idx := range ord {
+			if expandParent[idx] < 0 {
+				n++
+			}
+		}
+		return n
+	}
+	// pageCountNow 无筛选时返回静态值；有筛选时由过滤后的总行数响应式推导。
+	pageCountNow := func() int {
+		if !filterConfigured || cfg.pageSize <= 0 {
+			return pageCountStatic
+		}
+		total := filteredTotal()
+		n := (total + cfg.pageSize - 1) / cfg.pageSize
+		if n < 1 {
+			n = 1
+		}
+		return n
+	}
+	// effPage 把页码钳在 [1, pageCountNow()]；只读，不写回调用方信号。
 	effPage := func() int {
 		p := page.Get()
 		if p < 1 {
 			return 1
 		}
-		if p > pageCount {
-			return pageCount
+		if pc := pageCountNow(); p > pc {
+			return pc
 		}
 		return p
+	}
+	// commitFilter 在用户确认草稿时应用一列的筛选值：只在实际变化时写内部
+	// 状态 / 回调，并把当前页归 1。受控列不写内部状态；受控但没有回调时无法
+	// 应用，直接忽略。values 会按 Filters 顺序规范化并复制后交给回调。
+	commitFilter := func(ci int, values []string) {
+		col := columns[ci]
+		next := tableNormalizeFilterValues(col, values)
+		prev := tableNormalizeFilterValues(col, appliedFilter(ci))
+		if slices.Equal(next, prev) {
+			return
+		}
+		if col.FilteredValues != nil {
+			if col.OnFilterChange == nil {
+				return
+			}
+		} else {
+			filterSignals[ci].Set(tableCloneFilterValues(next))
+		}
+		if page.Peek() != 1 {
+			page.Set(1)
+		}
+		if col.OnFilterChange != nil {
+			col.OnFilterChange(tableColumnID(col), tableCloneFilterValues(next))
+		}
 	}
 
 	// 选择集操作：TableSelection（行下标）与 TableSelectionOf（行 Key）双轨收拢在此。
@@ -446,6 +593,33 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 	}
 	// selSetAll 全选 / 清空（表头全选框）。
 	selSetAll := func(on bool) {
+		if filterConfigured {
+			// 有筛选时「全选」只作用于命中筛选的行（对齐 antd 只选当前
+			// 数据源）；过滤掉的行留在原选择集里不被动写。
+			ord := order.Peek()
+			if cfg.keySel != nil {
+				if on {
+					keys := make([]string, 0, len(ord))
+					for _, i := range ord {
+						if i < len(cfg.keys) {
+							keys = append(keys, cfg.keys[i])
+						}
+					}
+					cfg.keySel.Replace(keys...)
+				} else {
+					cfg.keySel.Clear()
+				}
+				return
+			}
+			if cfg.selection != nil {
+				if on {
+					cfg.selection.Replace(ord...)
+				} else {
+					cfg.selection.Clear()
+				}
+			}
+			return
+		}
 		if cfg.keySel != nil {
 			if on {
 				cfg.keySel.Replace(cfg.keys...)
@@ -468,6 +642,18 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 	}
 	// 表头全选框：全选 / 半选 / 未选（依赖选择集，响应式）。
 	allSelected := func() bool {
+		if filterConfigured {
+			ord := order.Get()
+			if len(ord) == 0 {
+				return false
+			}
+			for _, i := range ord {
+				if !selHas(i) {
+					return false
+				}
+			}
+			return true
+		}
 		if len(rows) == 0 {
 			return false
 		}
@@ -479,6 +665,14 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 		return true
 	}
 	someSelected := func() bool {
+		if filterConfigured {
+			for _, i := range order.Get() {
+				if selHas(i) {
+					return true
+				}
+			}
+			return false
+		}
 		for i := range rows {
 			if selHas(i) {
 				return true
@@ -614,6 +808,12 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 				} else {
 					cellStyle = append(cellStyle, style.Grow(1))
 				}
+				if columns[col].Ellipsis && cfg.render == nil {
+					// 默认文本正文的单行省略：单元格裁掉溢出，最小宽允许收缩到
+					// 内边距，配合 SingleLine 文本让列宽不被长文撑破。TableRender
+					// 的自绘内容不自动裁剪。
+					cellStyle = append(cellStyle, style.Overflow(style.Clip), style.MinWidth(0))
+				}
 				cell := ui.Row().Style(cellStyle...)
 				// 树形缩进：首列内容前按深度加空白（每级 6 个主题单位 = 24px）。
 				indent := float32(0)
@@ -636,6 +836,15 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 				cell.Children(func() {
 					if indent > 0 {
 						ui.Box().Style(style.Width(indent), style.Height(t.Space(0.5)), style.NoShrink(true)).Children(func() {})
+					}
+					if columns[col].Ellipsis {
+						// 仅正文省略；表头保持标题 / 排序 / 筛选图标完整可见。
+						ui.Text(value).Style(
+							style.TextColor(style.Palette.Text),
+							style.FontSize(t.FontSize),
+							style.SingleLine(true),
+						)
+						return
 					}
 					ui.Text(value).Style(style.TextColor(style.Palette.Text), style.FontSize(t.FontSize))
 				})
@@ -790,6 +999,7 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 							}
 							return ui.Text(text).Style(style.TextColor(style.Palette.Text), style.FontWeight(600), style.FontSize(t.FontSize))
 						}
+						filterable := len(col.Filters) > 0
 						if col.Sortable {
 							// 名称已由可排序列头自身（Label）朗读；隐藏可见标题文本
 							// 的读屏节点，避免读两遍（同 MyGo 原生 Table 的做法）。
@@ -797,8 +1007,21 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 							// 标题占满剩余宽度，把 sorter 推到列右缘；标题文字
 							// 仍在自己的弹性区内按 column.align 对齐，对应 th 的
 							// text-align 继承（居中/右对齐的列表头样式不丢失）。
-							titleBox := ui.Row().Style(style.Grow(1), cellJustify(col.Align))
-							titleBox.Children(func() { titleStyle(col.Title).AccessHidden(true) })
+							// 有筛选时标题区再拆出标题弹性区 + 漏斗按钮（antd
+							// filter-column：标题占剩余宽、trigger 贴右缘），
+							// 排序箭头仍留在 titleBox 之后、整格右缘。
+							if filterable {
+								titleBox := ui.Row().Style(style.Grow(1), style.Gap(t.Space(1)))
+								titleBox.Children(func() {
+									titleArea := ui.Row().Style(style.Grow(1), cellJustify(col.Align))
+									titleArea.Children(func() { titleStyle(col.Title).AccessHidden(true) })
+									tableFilterTrigger(t, col, ci, filterOpen[ci],
+										func() []string { return appliedFilter(ci) }, commitFilter)
+								})
+							} else {
+								titleBox := ui.Row().Style(style.Grow(1), cellJustify(col.Align))
+								titleBox.Children(func() { titleStyle(col.Title).AccessHidden(true) })
+							}
 							// antd 6.7.2 useSorter 用实心 CaretUp/CaretDown：大小
 							// fontSizeIcon=fontSizeSM(12px)，叠放时 down 上移
 							// -0.3em；默认 headerIconColor=colorIcon×.65，
@@ -833,6 +1056,14 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 										style.MarginTop(-size*0.3),
 										ui.Animate(&ui.Transition{Animation: tableSorterColorMotion, Colors: true}))
 								})
+							})
+						} else if filterable {
+							titleBox := ui.Row().Style(style.Grow(1), style.Gap(t.Space(1)))
+							titleBox.Children(func() {
+								titleArea := ui.Row().Style(style.Grow(1), cellJustify(col.Align))
+								titleArea.Children(func() { titleStyle(col.Title) })
+								tableFilterTrigger(t, col, ci, filterOpen[ci],
+									func() []string { return appliedFilter(ci) }, commitFilter)
 							})
 						} else {
 							titleStyle(col.Title)
@@ -924,17 +1155,28 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 						selectedRoot[root] = true
 					}
 				}
-				for r := range rows {
-					idx := r
-					if r < len(ord) {
-						idx = ord[r]
+				if filterConfigured {
+					// 过滤后的 ord 只含命中行（以及祖先全部命中的树形行）；
+					// 仍需按展开态 / 顶层分页取可见子集。
+					for _, idx := range ord {
+						if !rowVisible(idx) || (selectedRoot != nil && !selectedRoot[expandRoot[idx]]) {
+							continue
+						}
+						view = append(view, idx)
 					}
-					// 树形数据：被收起父行的后代不进入可见行（rowVisible 里的
-					// expandSet.Has 是响应式的，点箭头会重跑本 Dynamic）。
-					if !rowVisible(idx) || (selectedRoot != nil && !selectedRoot[expandRoot[idx]]) {
-						continue
+				} else {
+					for r := range rows {
+						idx := r
+						if r < len(ord) {
+							idx = ord[r]
+						}
+						// 树形数据：被收起父行的后代不进入可见行（rowVisible 里的
+						// expandSet.Has 是响应式的，点箭头会重跑本 Dynamic）。
+						if !rowVisible(idx) || (selectedRoot != nil && !selectedRoot[expandRoot[idx]]) {
+							continue
+						}
+						view = append(view, idx)
 					}
-					view = append(view, idx)
 				}
 				if cfg.pageSize > 0 && cfg.expand == nil {
 					start := (curPage - 1) * cfg.pageSize
@@ -1048,32 +1290,516 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 				}
 			})
 
-			if len(rows) == 0 {
-				empty := cfg.emptyText
-				if empty == "" {
-					empty = loc().Empty
-				}
-				// antd Table 空态：Empty 的 simple 插画 + 描述（而非一行灰字）；
-				// TableEmpty 的自定义文案仍是 Empty 的描述。
+			empty := cfg.emptyText
+			if empty == "" {
+				empty = loc().Empty
+			}
+			// antd Table 空态：Empty 的 simple 插画 + 描述（而非一行灰字）；
+			// TableEmpty 的自定义文案仍是 Empty 的描述。
+			tableEmpty := func() {
 				ui.Column().Style(style.Width(style.Fill)).Children(func() {
 					Empty(EmptyDescription(empty))
 				})
 			}
+			if filterConfigured {
+				// 无筛选时保持旧的静态构建（零变化）；有筛选时空态随过滤后
+				// 行数出现 / 消失（无匹配行也显示空态）。
+				ui.DynamicOn(func() bool { return len(order.Get()) == 0 }, func(none bool) {
+					if none {
+						tableEmpty()
+					}
+				})
+			} else if len(rows) == 0 {
+				tableEmpty()
+			}
 		})
 
 		// 分页器：表格外框下方（antd Table pagination 位置）。
-		pagerRows := len(rows)
-		if cfg.expand != nil {
-			pagerRows = rootCount
-		}
-		if cfg.pageSize > 0 && pagerRows > cfg.pageSize {
-			ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Padding(t.Space(3), 0, 0, 0)).
-				Children(func() {
-					tablePager(t, page, pageCount, cfg.onPageChange)
-				})
+		if filterConfigured {
+			// 分页器只在过滤后总行数多于每页行数时出现，并随总数重建页码按钮；
+			// DynamicOn 只跟随总行数，翻页（page 信号）不会重建分页器、不丢焦点。
+			ui.DynamicOn(func() int {
+				if cfg.pageSize <= 0 {
+					return 0
+				}
+				return filteredTotal()
+			}, func(total int) {
+				if cfg.pageSize <= 0 || total <= cfg.pageSize {
+					return
+				}
+				pc := (total + cfg.pageSize - 1) / cfg.pageSize
+				ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Padding(t.Space(3), 0, 0, 0)).
+					Children(func() {
+						tablePager(t, page, pc, cfg.onPageChange)
+					})
+			})
+		} else {
+			pagerRows := len(rows)
+			if cfg.expand != nil {
+				pagerRows = rootCount
+			}
+			if cfg.pageSize > 0 && pagerRows > cfg.pageSize {
+				ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Padding(t.Space(3), 0, 0, 0)).
+					Children(func() {
+						tablePager(t, page, pageCountStatic, cfg.onPageChange)
+					})
+			}
 		}
 	})
 	return host
+}
+
+// tableFilterText 读取列筛选用到的文案，并让新增字段留空时回退到
+// DefaultLocale（旧字段的语义不变，这里只处理 Table 筛选新增的六项）。
+type tableFilterTextValue struct {
+	button       string
+	buttonFormat string
+	title        string
+	reset        string
+	confirm      string
+	empty        string
+}
+
+func tableFilterText() tableFilterTextValue {
+	l, d := loc(), DefaultLocale()
+	pick := func(v, fallback string) string {
+		if v != "" {
+			return v
+		}
+		return fallback
+	}
+	return tableFilterTextValue{
+		button:       pick(l.TableFilterButton, d.TableFilterButton),
+		buttonFormat: pick(l.TableFilterButtonFormat, d.TableFilterButtonFormat),
+		title:        pick(l.TableFilterTitle, d.TableFilterTitle),
+		reset:        pick(l.TableFilterReset, d.TableFilterReset),
+		confirm:      pick(l.TableFilterConfirm, d.TableFilterConfirm),
+		empty:        pick(l.TableFilterEmpty, d.TableFilterEmpty),
+	}
+}
+
+// tableFilterItemLabel 返回筛选项的显示 / 朗读文案：Label 留空时用 Value。
+func tableFilterItemLabel(it TableFilterItem) string {
+	if it.Label != "" {
+		return it.Label
+	}
+	return it.Value
+}
+
+// tableCloneFilterValues 返回独立副本（空结果也是非 nil 空切片），供内部信号
+// 与 OnFilterChange 使用，调用方随后修改传入切片不会影响已应用值。
+func tableCloneFilterValues(vals []string) []string {
+	out := make([]string, len(vals))
+	copy(out, vals)
+	return out
+}
+
+// tableNormalizeFilterValues 把一组筛选值规范化为：去重、按 Filters 声明顺序
+// 排列；不在 Filters 中的值（来自受控 FilteredValues）保留在末尾，顺序沿用
+// 输入。这样 OnFilterChange 的 values 稳定可比较，受控值也不会被丢弃。
+func tableNormalizeFilterValues(col TableColumn, vals []string) []string {
+	out := make([]string, 0, len(vals))
+	seen := make(map[string]bool, len(vals))
+	for _, it := range col.Filters {
+		if seen[it.Value] || !slices.Contains(vals, it.Value) {
+			continue
+		}
+		out = append(out, it.Value)
+		seen[it.Value] = true
+	}
+	for _, v := range vals {
+		if seen[v] {
+			continue
+		}
+		out = append(out, v)
+		seen[v] = true
+	}
+	return out
+}
+
+// tableToggleFilterValue 在草稿中切换一项筛选值并返回规范化后的新切片。
+func tableToggleFilterValue(col TableColumn, cur []string, value string) []string {
+	next := make([]string, 0, len(cur)+1)
+	found := false
+	for _, v := range cur {
+		if v == value {
+			found = true
+			continue
+		}
+		next = append(next, v)
+	}
+	if !found {
+		next = append(next, value)
+	}
+	return tableNormalizeFilterValues(col, next)
+}
+
+// tableFilterClause 是一列已激活筛选的快照：values 为该列当前已应用值（列内
+// OR），pred 为 OnFilter（nil 用默认的对应列精确比较）。
+type tableFilterClause struct {
+	col    int
+	values []string
+	pred   func(value string, row []string) bool
+}
+
+// tableFilterKeep 按列筛选返回每行是否命中（长度同 rows）：先逐列（列内
+// OR），再列间 AND；parent 非 nil（树形）时还要求全部祖先命中，父行失败则
+// 子树整体丢弃（对齐 antd getFilterData 对每层数据的递归过滤结果）。read 会
+// 对每个有 Filters 的列调用一次（即使返回空）以便 memo 订阅受控信号变化。
+func tableFilterKeep(columns []TableColumn, rows [][]string, parent []int, read func(col int) []string) []bool {
+	keep := make([]bool, len(rows))
+	clauses := make([]tableFilterClause, 0, len(columns))
+	for col := range columns {
+		if len(columns[col].Filters) == 0 {
+			continue
+		}
+		values := read(col)
+		if len(values) == 0 {
+			continue
+		}
+		clauses = append(clauses, tableFilterClause{
+			col: col, values: values, pred: columns[col].OnFilter,
+		})
+	}
+	if len(clauses) == 0 {
+		for i := range keep {
+			keep[i] = true
+		}
+		return keep
+	}
+	for ri := range rows {
+		ok := true
+		for _, cl := range clauses {
+			hit := false
+			for _, val := range cl.values {
+				if cl.pred != nil {
+					if cl.pred(val, rows[ri]) {
+						hit = true
+						break
+					}
+				} else if cellAt(rows, ri, cl.col) == val {
+					hit = true
+					break
+				}
+			}
+			if !hit {
+				ok = false
+				break
+			}
+		}
+		keep[ri] = ok
+	}
+	if parent != nil {
+		for i := range keep {
+			if !keep[i] {
+				continue
+			}
+			for p, n := parent[i], 0; p >= 0 && n <= len(rows); p, n = parent[p], n+1 {
+				if !keep[p] {
+					keep[i] = false
+					break
+				}
+			}
+		}
+	}
+	return keep
+}
+
+// sortIndexesKept 返回命中的行下标按 sortOrder 稳定排序的结果；无排序或无效
+// 排序列时保持原行序。与 sortIndexes 同一比较器。
+func sortIndexesKept(columns []TableColumn, rows [][]string, sortOrder ui.SortOrder, keep []bool) []int {
+	order := make([]int, 0, len(rows))
+	for i := range rows {
+		if i < len(keep) && keep[i] {
+			order = append(order, i)
+		}
+	}
+	less := tableSortLess(columns, rows, sortOrder)
+	if less == nil {
+		return order
+	}
+	sort.SliceStable(order, func(a, b int) bool {
+		return less(order[a], order[b])
+	})
+	return order
+}
+
+// sortTreeIndexesKept 是 sortTreeIndexes 的过滤版：只在 keep 命中的行里按
+// 同层兄弟排序并深度优先前序输出；父与子不互相比较，失败父行的子树已由
+// tableFilterKeep 剔除。无排序时保持命中行的原序（与 sortTreeIndexes 一致）。
+func sortTreeIndexesKept(columns []TableColumn, rows [][]string, sortOrder ui.SortOrder, parent []int, keep []bool) []int {
+	order := make([]int, 0, len(rows))
+	for i := range rows {
+		if i < len(keep) && keep[i] {
+			order = append(order, i)
+		}
+	}
+	less := tableSortLess(columns, rows, sortOrder)
+	if less == nil {
+		return order
+	}
+	kids := make([][]int, len(rows))
+	roots := make([]int, 0, len(rows))
+	for i := range rows {
+		if i >= len(keep) || !keep[i] {
+			continue
+		}
+		if p := parent[i]; p >= 0 && p < len(rows) && p < len(keep) && keep[p] {
+			kids[p] = append(kids[p], i)
+		} else {
+			roots = append(roots, i)
+		}
+	}
+	sort.SliceStable(roots, func(a, b int) bool { return less(roots[a], roots[b]) })
+	for _, ks := range kids {
+		if len(ks) > 1 {
+			sort.SliceStable(ks, func(a, b int) bool { return less(ks[a], ks[b]) })
+		}
+	}
+	out := make([]int, 0, len(order))
+	visited := make([]bool, len(rows))
+	var walk func(int)
+	walk = func(i int) {
+		if i < 0 || i >= len(rows) || visited[i] {
+			return
+		}
+		visited[i] = true
+		out = append(out, i)
+		for _, k := range kids[i] {
+			walk(k)
+		}
+	}
+	for _, root := range roots {
+		walk(root)
+	}
+	for _, i := range order {
+		if !visited[i] {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// tableFilterTrigger 构建单列表头的漏斗按钮与锚定在其上的筛选面板（经
+// PopoverBase 管理开合 / 外部点击 / Esc / 回焦）。只在 Filters 非空的列调用；
+// applied 读取当前已应用值，commit 负责把确认后的草稿值写回 / 回调 / 归页。
+func tableFilterTrigger(t *ui.Theme, col TableColumn, colIdx int, open *ui.Signal[bool],
+	applied func() []string, commit func(colIdx int, values []string)) ui.Element {
+	lc := tableFilterText()
+	label := lc.button
+	if col.Title != "" {
+		label = sprintf(lc.buttonFormat, col.Title)
+	}
+	active := func() bool { return len(applied()) > 0 }
+	btn := ui.ButtonBase().Style(
+		style.Width(t.Space(5.5)),
+		style.Height(t.Space(5.5)),
+		style.Padding(0),
+		style.Radius(t.Radius),
+		style.NoShrink(true),
+		style.Align(style.Center),
+		style.Justify(style.Center),
+		style.Hover(style.Background(internal.FillSecondary(t))),
+		style.Pressed(style.Background(internal.FillTertiary(t))),
+	).Label(label).HasPopup(ui.PopupMenu)
+	btn.OnClick(func() {
+		if open.Peek() {
+			open.Set(false)
+			return
+		}
+		// 打开前把焦点放到漏斗：PopoverBase 以打开时的焦点作为关闭回焦目标，
+		// 这样鼠标点击打开后，Esc / 外部点击 / 确定关闭也能回到漏斗按钮。
+		btn.Focus()
+		open.Set(true)
+	})
+	btn.Children(func() {
+		Icon(Filter, IconSizeDIP(t.Space(3))).Style(
+			style.TextColor(func() style.Color {
+				if active() {
+					return style.Palette.Accent
+				}
+				return internal.TextTertiary(t).Alpha(0.65)
+			}),
+		)
+	})
+	ui.PopoverBase(btn, open, func(panel ui.Element) {
+		tableFilterPanel(t, col, colIdx, open, applied, commit, panel)
+	}, ui.Placement{Side: ui.SideBottom, Align: style.End, Offset: t.Space(1)})
+	// PopoverBase 在关闭时已把焦点还给打开时的焦点（漏斗），但点击面板外的
+	// 空白处会在同一次按下里继续把焦点清成 0。下一帧若焦点没有被别的可编辑 /
+	// 可选文本接管，就补回漏斗，保证「点击外部关闭并回焦按钮」。用 Post 而不是
+	// 同步 Focus：同一次指针按下尚未结束时不能抢回被点击控件的焦点。
+	ctx := ui.Current()
+	ui.Watch(open.Get, func(on, prev bool) {
+		if on || !prev {
+			return
+		}
+		ctx.Post(func() {
+			if open.Peek() || btn.Focused() || ctx.FocusTakesText() || ctx.FocusSelectsText() || ctx.FocusInOverlay() {
+				return
+			}
+			btn.Focus()
+		})
+	})
+	return btn
+}
+
+// tableFilterPanel 构建筛选浮层内容：多选复选列表（草稿信号，仅面板打开期间
+// 存在；关闭即丢弃，所以 Esc / 外部点击天然回到已应用值）、底部重置（只清
+// 草稿）/ 确定（提交草稿 -> commit -> 关闭）。键盘 ↑↓ / Home / End 移焦点，
+// Space 由复选按钮默认激活、Enter 由本面板显式切换（RoleCheckBox 的 Enter
+// 默认留给窗口），Tab 走焦点顺序，Esc 由 PopoverBase 关闭并回焦漏斗。
+func tableFilterPanel(t *ui.Theme, col TableColumn, colIdx int, open *ui.Signal[bool],
+	applied func() []string, commit func(colIdx int, values []string), panel ui.Element) {
+	lc := tableFilterText()
+	panel = internal.PopupPanel(t, panel)
+	panel.Label(lc.title)
+	panel.Style(style.MinWidth(t.Space(30)), style.Overflow(style.Clip))
+	// 打开面板时从当前已应用值初始化草稿（受控读 / 内部信号）。
+	draft := ui.NewSignalFunc(tableNormalizeFilterValues(col, applied()), slices.Equal)
+	if col.FilteredValues != nil {
+		// 受控值在面板打开期间被外部改写时，把草稿同步回当前已应用值（未确认
+		// 的临时勾选丢弃），使勾选态始终来自 FilteredValues（对齐 antd 的
+		// useEffect([propFilteredKeys, mergedVisible])）。
+		ui.WatchFunc(func() []string {
+			return tableNormalizeFilterValues(col, applied())
+		}, func(v, _ []string) {
+			draft.Set(tableCloneFilterValues(v))
+		}, slices.Equal)
+	}
+	var rowEls []ui.Element
+	panel.Children(func() {
+		if len(col.Filters) == 0 {
+			ui.Text(lc.empty).Style(
+				style.Padding(t.Space(3)),
+				style.TextColor(internal.TextTertiary(t)),
+				style.FontSize(t.FontSize),
+				style.SingleLine(true),
+			)
+		} else {
+			// antd tableFilterDropdownHeight=264（t.Space(66)）：选项多时列表内
+			// 滚动，底部按钮固定；窄窗 / 矮窗由 PopoverBase 的 layer 自动翻转、
+			// 贴边与限高，面板本身裁掉溢出。
+			scroll := ui.ScrollView().Style(style.Width(style.Fill), style.MaxHeight(t.Space(66)))
+			scroll.Children(func() {
+				list := ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(1)))
+				list.Children(func() {
+					rows := make([]ui.Element, 0, len(col.Filters))
+					for _, it := range col.Filters {
+						item := it
+						label := tableFilterItemLabel(item)
+						value := item.Value
+						row := ui.ButtonBase().Style(
+							style.Width(style.Fill),
+							style.MinHeight(t.Space(8)),
+							style.Padding(t.Space(1.25), t.Space(3)),
+							style.Radius(internal.ControlRadius(t, Small)),
+							style.Gap(t.Space(2)),
+							style.Align(style.Center),
+							style.Justify(style.Start),
+							style.Hover(style.Background(internal.FillTertiary(t))),
+						).Role(ui.RoleCheckBox).Label(label).Group().Checked(func() bool {
+							return slices.Contains(draft.Get(), value)
+						})
+						row.Children(func() {
+							tableCheckboxFace(t, func() bool {
+								return slices.Contains(draft.Get(), value)
+							}, func() bool { return false })
+							ui.Text(label).Style(
+								style.TextColor(style.Palette.Text),
+								style.FontSize(t.FontSize),
+								style.SingleLine(true),
+								style.Grow(1),
+							).AccessHidden(true)
+						})
+						rows = append(rows, row)
+					}
+					rowEls = rows
+					for i := range rows {
+						rows[i].OnClick(func() {
+							draft.Set(tableToggleFilterValue(col, draft.Peek(), col.Filters[i].Value))
+						})
+						rows[i].OnKey(func(k ui.KeyEvent) bool {
+							if k.Mods != 0 {
+								return false
+							}
+							move := func(to int) { rows[to].Focus() }
+							switch k.Key {
+							case ui.KeyDown:
+								move((i + 1) % len(rows))
+								return true
+							case ui.KeyUp:
+								move((i + len(rows) - 1) % len(rows))
+								return true
+							case ui.KeyHome:
+								move(0)
+								return true
+							case ui.KeyEnd:
+								move(len(rows) - 1)
+								return true
+							case ui.KeyEnter:
+								if !k.Repeat {
+									draft.Set(tableToggleFilterValue(col, draft.Peek(), col.Filters[i].Value))
+								}
+								return true
+							}
+							return false
+						})
+					}
+					if len(rows) > 0 {
+						rows[0].AutoFocus()
+					}
+				})
+			})
+		}
+		footer := ui.Row().Style(
+			style.Width(style.Fill),
+			style.Justify(style.SpaceBetween),
+			style.Align(style.Center),
+			style.Padding(t.Space(1.75), t.Space(2)),
+			style.BorderWidth(1, 0, 0, 0),
+			style.BorderColor(internal.BorderSecondary(t)),
+		)
+		footer.Children(func() {
+			// 重置：清空草稿但不应用（上游 reset 也只 setFilteredKeys([])，
+			// 仍需点确定才触发过滤）；草稿为空时禁用。
+			reset := ui.ButtonBase().Style(
+				style.Height(t.Space(6)),
+				style.Padding(0, t.Space(2)),
+				style.Radius(t.Radius),
+				style.Align(style.Center),
+				style.Justify(style.Center),
+				style.TextColor(func() style.Color {
+					if len(draft.Get()) == 0 {
+						return internal.TextDisabled(t)
+					}
+					return style.Palette.Accent
+				}),
+				style.When(func() bool { return len(draft.Get()) > 0 },
+					style.Hover(style.TextColor(HoverColor(t, t.Accent))),
+					style.Pressed(style.TextColor(ActiveColor(t, t.Accent))),
+				),
+			).Label(lc.reset).Disabled(func() bool { return len(draft.Get()) == 0 })
+			reset.OnClick(func() {
+				if len(draft.Peek()) > 0 {
+					draft.Set([]string{})
+				}
+				// 清空后重置按钮会变为禁用并失去焦点；把焦点交给首项，键盘
+				// 用户可以继续 Tab / ↑↓ 操作，不至于掉出面板。
+				if len(rowEls) > 0 {
+					rowEls[0].Focus()
+				}
+			})
+			reset.Children(func() {
+				ui.Text(lc.reset).Style(style.FontSize(internal.ControlFont(t, Small)), style.SingleLine(true))
+			})
+			Button(lc.confirm, Primary(), Size(Small), OnClick(func() {
+				next := tableNormalizeFilterValues(col, draft.Peek())
+				commit(colIdx, next)
+				open.Set(false)
+			}))
+		})
+	})
 }
 
 // cellJustify 返回单元格内容对齐对应的 Justify 属性（antd column.align）。

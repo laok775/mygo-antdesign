@@ -121,6 +121,18 @@ type Locale struct {
 	TransferSelectInvert, TransferSelectMenu string
 	// Steps 步骤状态朗读名。
 	StepFinish, StepError, StepProcess, StepWait string
+	// Table 列筛选文案。TableFilterButton 是漏斗按钮没有列标题时的基础
+	// 朗读名，TableFilterButtonFormat 是带列标题的朗读名（fmt：%s = 列
+	// 标题），TableFilterTitle 是筛选面板的朗读名，TableFilterReset /
+	// TableFilterConfirm 是面板底部的重置 / 确定按钮，TableFilterEmpty
+	// 是筛选面板无筛选项时的占位。新增字段留空时控件回退到 DefaultLocale
+	// 的对应文案。
+	TableFilterButton       string
+	TableFilterButtonFormat string // fmt：%s
+	TableFilterTitle        string
+	TableFilterReset        string
+	TableFilterConfirm      string
+	TableFilterEmpty        string
 }
 
 // DefaultLocale 返回默认的简体中文文案副本，供局部修改后 SetLocale。
@@ -211,6 +223,12 @@ func DefaultLocale() Locale {
 		StepError:                   "出错",
 		StepProcess:                 "进行中",
 		StepWait:                    "等待中",
+		TableFilterButton:           "筛选",
+		TableFilterButtonFormat:     "筛选 %s",
+		TableFilterTitle:            "筛选",
+		TableFilterReset:            "重置",
+		TableFilterConfirm:          "确定",
+		TableFilterEmpty:            "无筛选项",
 	}
 }
 
