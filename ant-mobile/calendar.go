@@ -54,6 +54,10 @@ type calendarConfig struct {
 	cellHeightDIP   float32
 	renderLabel     func(day time.Time) ui.Element
 	renderDate      func(day time.Time) ui.Element
+	cellRender      func(origin ui.Element, day time.Time) ui.Element
+	renderTop       func(day time.Time) ui.Element
+	renderBottom    func(day time.Time) ui.Element
+	confirmText     string
 	hideHeader      bool
 	dayAriaLabel    func(day time.Time) string
 	month           *ui.Signal[time.Time]
@@ -248,11 +252,123 @@ func CalendarRenderLabel(fn func(day time.Time) ui.Element) CalendarOption {
 //
 // 适用入口：Calendar、CalendarRange、CalendarPickerView、
 // CalendarPickerViewRange、CalendarPicker、CalendarPickerRange（后四者经
-// CalendarPicker 弹层透传）。不属于本选项的边界：上游 cellRender（整格内容
-// 替换）、CalendarPickerView 的 renderTop / renderBottom / confirmText、
-// Calendar 的 title 等未在本轮新增。
+// CalendarPicker 弹层透传）。与新增槽位选项的关系：CalendarCellRender 在
+// RenderDate / RenderLabel 之后取得整个默认日期内容节点（可包裹或替换）；
+// CalendarRenderTop / CalendarRenderBottom 只作用于 Picker 系列的日期格
+// 上下 14 DIP 标签槽，不替换日期数字；CalendarConfirmText 只改 Picker 页脚
+// 确认按钮文案。Calendar 的标题仍是 string（CalendarTitle / CalendarHideHeader），
+// 本轮不把 title 节点化；上游 renderTop / renderBottom 只属于 PickerView。
 func CalendarRenderDate(fn func(day time.Time) ui.Element) CalendarOption {
 	return func(c *calendarConfig) { c.renderDate = fn }
+}
+
+// CalendarCellRender 在默认日期内容外层提供自定义包裹 / 替换（对应
+// antd-mobile Calendar 的 cellRender(oriNode, {date})，本地适配为
+// (origin, day)）。仅作用于 Calendar / CalendarRange 六周网格的每个日期格；
+// CalendarPickerView / CalendarPickerViewRange / CalendarPicker /
+// CalendarPickerRange 忽略本选项（上游 calendar-picker-view 没有 cellRender，
+// fn 不会被调用）。nil 等价不传，恢复旧的构建路径与整图像素。
+//
+// 调用时机与 origin：对 Calendar / CalendarRange 的 42 个日期格（含相邻月、
+// 今日、选中、禁用格）各调用一次；day 为按天归零的 00:00:00（无纳秒、保留
+// 网格 Location），与 CalendarRenderDate / CalendarRenderLabel /
+// CalendarDayAriaLabel / CalendarShouldDisableDate 收到的是同一个日期。
+// 构建顺序固定为：先按 CalendarRenderDate 得到日期数字槽（未传或回调返回零值
+// 时为默认日号），再在其下方构建 CalendarRenderLabel（未传或返回零值时是
+// 默认 12 DIP 空占位），这两部分合起来成为 origin。因此 RenderDate 的零值
+// 回退仍先生效，cellRender 总是看到已经确定的日期数字与标签。origin 是一个
+// 宽高填满日期格、水平居中、底对齐并裁剪的 ui.Column 节点；回调内可以把
+// origin 原样返回（不改内容），或新建容器后调用 origin.ReparentTo(container)
+// 把它移入其中再返回容器（包裹；origin 的数字、标签与继承色一起保留），也
+// 可以忽略 origin 直接返回新节点（完全替换默认内容，RenderDate / RenderLabel
+// 的结果不再显示）。若返回零值（或无效）ui.Element，组件保留 origin 回退旧
+// 内容，并移除回调中已创建但未返回的临时节点，不残留。同一日期格的
+// CalendarRenderDate 回调先于 CalendarCellRender 调用。
+//
+// 外层日期格不变：选中 / 区间的主题主色底与 4 DIP 圆角、今日与禁用文字色、
+// 可点击选择 / 区间两次点击 / AllowClear、方向键 / Home / End / Enter / Space、
+// 禁用格不可点不可聚焦、RoleButton、CalendarDayAriaLabel 或默认 ISO 朗读名、
+// AccessSelected / AccessDisabled / Focusable 全部仍由外层日期格负责；本选项
+// 只替换 / 包裹日期格内部内容。origin 内的默认数字与标签继承原日期格状态色
+// （选中可选 = TextLightSolid、禁用 / 相邻月 = Light、可选今日 = Primary）；
+// 回调自己新建且不包裹 origin 的节点按 MyGo 普通主题色绘制，如需状态色请
+// 显式设置。不要依赖内嵌可交互控件：外层日期格仍是唯一的 RoleButton，若自定义
+// 节点里放 ButtonBase 等可交互子节点，按 MyGo 命中规则指针会先命中子节点而不
+// 冒泡到日期格（不选日期）；禁用格没有外层点击 / 键盘处理器，自定义节点应为
+// 纯视觉内容。Calendar 的 42 格布局（含固定格高 / 裁剪）不变，内容应适合格宽。
+func CalendarCellRender(fn func(origin ui.Element, day time.Time) ui.Element) CalendarOption {
+	return func(c *calendarConfig) { c.cellRender = fn }
+}
+
+// CalendarRenderTop 自定义 Picker 系列日期格日期数字上方的顶部标签槽
+// （对应 antd-mobile CalendarPickerViewProps.renderTop，上游
+// `renderTop?: (date) => ReactNode | false`）。仅作用于
+// CalendarPickerView / CalendarPickerViewRange / CalendarPicker /
+// CalendarPickerRange；Calendar / CalendarRange 忽略本选项（上游 Calendar 没有
+// renderTop，fn 不会被调用）。CalendarConfirmText 不影响本槽，CalendarTitle
+// 仍只控制弹层 / 视图顶部标题与滚动月标题。
+//
+// 默认路径（fn == nil）：保持旧画面——每个日期格始终有 14 DIP 高的顶部槽，
+// 槽内按旧规则显示区间开始 / 结束 / 开始/结束或「今日」标签（无标签时为
+// 空白，但 14 DIP 高度保留），文字颜色沿用原状态色（普通 = Weak、禁用 =
+// Light、选中 = TextLightSolid）、字号 1 档（默认 9 DIP）。显式传 nil 等价不传。
+//
+// 提供 fn（非 nil）后：对滚动列表实际渲染的每个月内日期格各调用一次（不调用
+// 空占位格，也不调用范围外月份；日期归零 / Location 口径与 CalendarRenderDate
+// 相同），fn 取代默认「今日 / 开始 / 结束 / 开始/结束」文案：返回非零元素时
+// 该节点显示在日期数字上方的固定 14 DIP 槽内（宽填满格宽、水平 / 垂直居中、
+// 文本色继承上述状态色与字号 1 档（默认 9 DIP）、溢出裁剪；显式 TextColor / FontSize 可
+// 覆盖）。返回零值 ui.Element 表示该日隐藏顶部槽：不渲染该槽节点、不占
+// 14 DIP 高度、也不回退默认文案（等价上游 renderTop: false 的关闭语义，逐格
+// 生效）；回调中已创建但未返回的节点随临时槽移除。隐藏 / 显示顶部槽会让同一
+// 列的日期数字在格内垂直居中位置变化，但日期格的固定 55 DIP 高、行距、滚动
+// 列表与相邻格位置不变。固定 14 DIP 槽把自定义内容夹在槽内，超出部分被裁剪，
+// 不会盖住日期数字或相邻行；需要更丰富内容时请放适合 14 DIP 高的小节点。
+//
+// 保留不变：日期数字（含 CalendarRenderDate 结果）、选中 / 区间底色与圆角、
+// 禁用 / 今日语义、点击选择 / 区间两次点击 / 草稿确认、方向键 / Home / End /
+// Enter / Space、禁用格不可交互、RoleButton 与 ISO 朗读名。顶部槽仍是日期格
+// 内部内容（外层 RoleButton 的子节点在读屏中为 presentational），不要放可
+// 交互子节点；否则指针先命中子节点而不选日期。仅外观槽位变化，不改月标题 /
+// 星期行 / 确认按钮。
+func CalendarRenderTop(fn func(day time.Time) ui.Element) CalendarOption {
+	return func(c *calendarConfig) { c.renderTop = fn }
+}
+
+// CalendarRenderBottom 自定义 Picker 系列日期格日期数字下方的底部标签槽
+// （对应 antd-mobile CalendarPickerViewProps.renderBottom，上游
+// `renderBottom?: (date) => ReactNode | false`）。适用入口、调用日期口径、
+// 零值隐藏 / 非零占槽、固定 14 DIP 槽与裁剪、继承状态色 / 字号 1 档、不改
+// 日期数字 / 点击 / 键盘 / ARIA 等语义均同 CalendarRenderTop；本槽位于日期
+// 数字下方。
+//
+// 默认路径（fn == nil）：保持旧画面与旧布局——日期数字下方始终有 14 DIP 高
+// 的空白底部占位行（CalendarPickerView 既有实现），不会新增文案或节点。
+// 显式传 nil 等价不传。提供 fn 后，返回非零元素占该 14 DIP 槽（替换空占位）；
+// 返回零值 ui.Element 时整个底部槽不渲染、不占 14 DIP 高度（等价上游
+// renderBottom: false；不显示也不回退空占位），回调中创建但未返回的节点一并
+// 移除。顶 / 底槽可同时自定义（两次回调均调用，各自独立决定显示与否），也
+// 可与 CalendarRenderDate 组合。仅作用于 PickerView / Picker 四个入口；
+// Calendar / CalendarRange 忽略（fn 不会被调用）。
+func CalendarRenderBottom(fn func(day time.Time) ui.Element) CalendarOption {
+	return func(c *calendarConfig) { c.renderBottom = fn }
+}
+
+// CalendarConfirmText 覆盖 CalendarPicker / CalendarPickerRange 底部页脚确认
+// 按钮的文案（对应 antd-mobile CalendarPickerViewProps.confirmText）。仅作用于
+// 带确认按钮的两个 Picker 弹层入口；CalendarPickerView / CalendarPickerViewRange
+// 没有确认按钮，忽略本选项；Calendar / CalendarRange 也没有确认按钮，忽略。
+//
+// 优先级：非空 text 直接使用；text == ""（含未传 / 显式空串）回退到当前
+// Locale 的 CalendarConfirm（antmobile.SetLocale 定制的值）；若该值也为空，
+// 再回退 DefaultLocale().CalendarConfirm，避免出现空文案按钮。旧默认值未传 /
+// 空串时与旧实现一致（默认 Locale 为「确认」）。调用方可在按钮文案里使用任意
+// 文本（不做本地化改写 / 截断），显式传入的文案只影响确认按钮，不改
+// CalendarTitle、再次点击已选日期的 CalendarAllowClear 清空行为、点击确认
+// 写回 / 回调 / 关闭、CalendarPicker 的禁用校验（CalendarShouldDisableDate
+// 越界 / 禁用端点时按钮仍 Disabled 且不提交）以及全宽布局。
+func CalendarConfirmText(text string) CalendarOption {
+	return func(c *calendarConfig) { c.confirmText = text }
 }
 
 // CalendarPrevYearButton 自定义 Calendar / CalendarRange 头部「上一年」按钮
@@ -984,49 +1100,80 @@ func legacyCalendar(day, end *ui.Signal[time.Time], cfg calendarConfig) ui.Eleme
 							}
 							dd := dateOnlyOf(d)
 							cell.Children(func() {
-								col := ui.Column().Style(
-									s.Width(s.Fill), s.Height(s.Fill),
-									s.Align(s.Center),
-									s.Justify(s.End),
-									s.Overflow(s.Clip),
-								)
-								col.Children(func() {
-									if cfg.renderDate != nil {
-										// 自定义日期数字：槽继承原数字文字色 / 字号，
-										// 只替换数字节点；返回零值 Element 时回退旧数字。
-										var built ui.Element
-										slot := ui.Box().Style(
-											s.TextColor(textColor),
-											s.FontSize(tok.FontSize(10)),
-											s.Align(s.Center),
-											s.Justify(s.Center),
-										)
-										slot.Children(func() { built = cfg.renderDate(dd) })
-										if built.Valid() {
-											// 保留该格的自定义节点，继续渲染下方标签。
+								buildContent := func() ui.Element {
+									col := ui.Column().Style(
+										s.Width(s.Fill), s.Height(s.Fill),
+										s.Align(s.Center),
+										s.Justify(s.End),
+										s.Overflow(s.Clip),
+									)
+									col.Children(func() {
+										if cfg.renderDate != nil {
+											// 自定义日期数字：槽继承原数字文字色 / 字号，
+											// 只替换数字节点；返回零值 Element 时回退旧数字。
+											var built ui.Element
+											slot := ui.Box().Style(
+												s.TextColor(textColor),
+												s.FontSize(tok.FontSize(10)),
+												s.Align(s.Center),
+												s.Justify(s.Center),
+											)
+											slot.Children(func() { built = cfg.renderDate(dd) })
+											if built.Valid() {
+												// 保留该格的自定义节点，继续渲染下方标签。
+											} else {
+												slot.Remove()
+												ui.Text(strconv.Itoa(d.Day())).Style(
+													s.TextColor(textColor),
+													s.FontSize(tok.FontSize(10)),
+												)
+											}
 										} else {
-											slot.Remove()
 											ui.Text(strconv.Itoa(d.Day())).Style(
 												s.TextColor(textColor),
 												s.FontSize(tok.FontSize(10)),
 											)
 										}
-									} else {
-										ui.Text(strconv.Itoa(d.Day())).Style(
-											s.TextColor(textColor),
-											s.FontSize(tok.FontSize(10)),
-										)
-									}
-									// 自定义标签（antd renderLabel）：在列内创建并取代
-									// 默认 12DIP 空占位；零值 Element 回退到空占位。
-									if cfg.renderLabel != nil {
-										if label := cfg.renderLabel(dd); label.Valid() {
-											return
+										// 自定义标签（antd renderLabel）：在列内创建并取代
+										// 默认 12DIP 空占位；零值 Element 回退到空占位。
+										if cfg.renderLabel != nil {
+											if label := cfg.renderLabel(dd); label.Valid() {
+												return
+											}
 										}
+										// 底部 12px 预留行（antd renderLabel 空）。
+										ui.Box().Style(s.Height(dip12))
+									})
+									return col
+								}
+								if cfg.cellRender == nil {
+									buildContent()
+									return
+								}
+								// origin 先放进临时 holder，便于回调把它 ReparentTo
+								// 到自己的包裹容器；arena 收集回调里创建的所有节点，
+								// 返回零值时可整体移除（不留孤儿节点）。
+								holder := ui.Box()
+								var origin ui.Element
+								holder.Children(func() { origin = buildContent() })
+								arena := ui.Box()
+								var wrapped ui.Element
+								arena.Children(func() { wrapped = cfg.cellRender(origin, dd) })
+								if wrapped.Valid() {
+									if wrapped.ReparentTo(cell) {
+										arena.Remove()
 									}
-									// 底部 12px 预留行（antd renderLabel 空）。
-									ui.Box().Style(s.Height(dip12))
-								})
+									// 回调若包裹了 origin，holder 已空；若返回全新的
+									// 替换节点，holder 里的 origin 随 holder 一起移除。
+									holder.Remove()
+									return
+								}
+								arena.Remove()
+								if !origin.ReparentTo(cell) {
+									// 保底：搬运失败时保留 holder 中的原内容。
+									return
+								}
+								holder.Remove()
 							})
 							ariaLabel := dd.Format("2006-01-02")
 							if cfg.dayAriaLabel != nil {
@@ -1388,16 +1535,38 @@ func pickerCalendarView(start, end *ui.Signal[time.Time], cfg calendarConfig) ui
 												s.Justify(s.Center),
 											)
 											colB.Children(func() {
-												top := ui.Box().Style(
-													s.Height(dip14), s.Align(s.Center), s.Justify(s.Center),
-													s.AlignSelf(s.Stretch),
-												)
-												top.Children(func() {
-													ui.Text(topLabel).Style(
+												// renderTop / renderBottom 自定义槽：固定 14 DIP 高，
+												// 继承原顶部标签的状态色与字号；返回零值时整槽移除
+												// （不占高度），回调里创建但未返回的节点也一并移除。
+												renderSlot := func(fn func(time.Time) ui.Element) {
+													slot := ui.Box().Style(
+														s.Height(dip14),
+														s.Align(s.Center), s.Justify(s.Center),
+														s.AlignSelf(s.Stretch),
+														s.Overflow(s.Clip),
 														s.TextColor(topColor),
 														s.FontSize(tok.FontSize(1)),
 													)
-												})
+													var built ui.Element
+													slot.Children(func() { built = fn(dd) })
+													if !built.Valid() {
+														slot.Remove()
+													}
+												}
+												if cfg.renderTop == nil {
+													top := ui.Box().Style(
+														s.Height(dip14), s.Align(s.Center), s.Justify(s.Center),
+														s.AlignSelf(s.Stretch),
+													)
+													top.Children(func() {
+														ui.Text(topLabel).Style(
+															s.TextColor(topColor),
+															s.FontSize(tok.FontSize(1)),
+														)
+													})
+												} else {
+													renderSlot(cfg.renderTop)
+												}
 												dt := ui.Row().Style(
 													s.Height(dip22),
 													s.Align(s.Center), s.Justify(s.Center),
@@ -1434,8 +1603,12 @@ func pickerCalendarView(start, end *ui.Signal[time.Time], cfg calendarConfig) ui
 														)
 													}
 												})
-												// 底部 14px 预留行（renderBottom 默认空）。
-												ui.Box().Style(s.Height(dip14))
+												if cfg.renderBottom == nil {
+													// 底部 14px 预留行（renderBottom 默认空）。
+													ui.Box().Style(s.Height(dip14))
+												} else {
+													renderSlot(cfg.renderBottom)
+												}
 											})
 										})
 										cell.Role(ui.RoleButton).Label(dd.Format("2006-01-02")).AccessSelected(isSelect)
@@ -1511,6 +1684,12 @@ func calendarPickerSheet(open *ui.Signal[bool], start, end *ui.Signal[time.Time]
 		tok = fallbackToken
 	}
 	minD, maxD := dateOnlyOf(cfg.minDate), dateOnlyOf(cfg.maxDate)
+	// 确认按钮文案：非空选项优先；空串回退当前 Locale，再回退默认 Locale，
+	// 避免定制 Locale 漏填 CalendarConfirm 时出现空文案按钮。
+	confirmText := cfg.confirmText
+	if confirmText == "" {
+		confirmText = locOr(loc().CalendarConfirm, DefaultLocale().CalendarConfirm)
+	}
 	sizeH := c.Size().Peek().Height
 	if sizeH <= 0 {
 		sizeH = 640
@@ -1596,7 +1775,7 @@ func calendarPickerSheet(open *ui.Signal[bool], start, end *ui.Signal[time.Time]
 		footer.Children(func() {
 			// 未配置谓词：保持旧的直接确认按钮（零像素 / 交互差异）。
 			if cfg.shouldDisableDate == nil {
-				Button(loc().CalendarConfirm,
+				Button(confirmText,
 					ButtonColor(ColorPrimary),
 					ButtonBlock(),
 					ButtonOnClick(commitDraft),
@@ -1614,7 +1793,7 @@ func calendarPickerSheet(open *ui.Signal[bool], start, end *ui.Signal[time.Time]
 					chosenEnd = dateOnlyOf(draftEnd.Get())
 				}
 				invalid := calendarPickInvalid(chosenStart, chosenEnd, draftEnd == nil, minD, maxD, &cfg)
-				Button(loc().CalendarConfirm,
+				Button(confirmText,
 					ButtonColor(ColorPrimary),
 					ButtonBlock(),
 					ButtonDisabled(invalid),
@@ -1649,6 +1828,12 @@ func withCalendarViewOptions(cfg calendarConfig) []CalendarOption {
 	}
 	if cfg.renderDate != nil {
 		out = append(out, CalendarRenderDate(cfg.renderDate))
+	}
+	if cfg.renderTop != nil {
+		out = append(out, CalendarRenderTop(cfg.renderTop))
+	}
+	if cfg.renderBottom != nil {
+		out = append(out, CalendarRenderBottom(cfg.renderBottom))
 	}
 	return out
 }
