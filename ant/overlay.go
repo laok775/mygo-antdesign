@@ -502,12 +502,19 @@ func ContextMenu(target func(),
 	m := ui.ContextMenuBase(targetEl, open)
 	m.Popup(func(panel ui.Element) {
 		// antd 6.7.2 Dropdown 菜单：内边距 4、圆角 borderRadiusLG(8)、
-		// boxShadowSecondary，无描边（此前 1px border + radius 6 且无投影）。
+		// boxShadowSecondary 三层，无描边（此前 1px border + radius 6 且无投影）。
+		shadows := internal.PanelShadows(t)
 		panel.Style(
 			style.Padding(t.Space(1)),
 			style.Radius(internal.ControlRadius(t, Large)),
 			style.Background(style.Palette.Surface),
-			style.Shadow(style.BoxShadow{X: 0, Y: t.Space(1.5), Blur: t.Space(4), Spread: 0, Color: internal.PanelShadow(t)}),
+			style.Shadow(shadows[0], shadows[1:]...),
+			// antd Dropdown 菜单触发（trigger="contextMenu"）复用 dropdown 的
+			// slide-up 200ms：enter EaseOutQuint / exit EaseInQuint，scaleY .8→1。
+			// 右键菜单在指针处弹出，沿锚点指针位置展开。
+			ui.Animate(&ui.Transition{Animation: internal.MotionSlideIn(), ExitEase: internal.EaseInQuint, Pose: true, Opacity: true}),
+			style.Enter(style.Opacity(0), style.Pose(style.Transform{ScaleY: 0.8})),
+			style.Exit(style.Opacity(0), style.Pose(style.Transform{ScaleY: 0.8})),
 		)
 		for _, it := range items {
 			fg := style.Palette.Text
@@ -521,6 +528,9 @@ func ContextMenu(target func(),
 				style.Padding(t.Space(1.25), t.Space(3)),
 				style.Radius(internal.ControlRadius(t, Small)),
 				style.Hover(style.Background(internal.FillTertiary(t))),
+				// antd dropdown/style/index.js:201-214 的 .ant-dropdown-menu-item
+				// transition all 200ms（CSS 默认 ease），底色/hover 走该 Colors 过渡。
+				ui.Animate(&ui.Transition{Animation: dropdownMenuMotion, Colors: true}),
 			)
 			item.Children(func() {
 				ui.Text(it.Label).Style(

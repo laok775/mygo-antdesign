@@ -690,6 +690,11 @@ func TestUIUXContextMenuMetrics(t *testing.T) {
 		t.Fatalf("右键失败: %v", err)
 	}
 	tt.Frame()
+	// Round257 ContextMenu 接入 antd slide-up 200ms：等入场收拢完成（scaleY
+	// .8→1）后再量菜单项的稳定几何，避免把动画中间态 29.3px 误当最终行高。
+	for i := 0; i < 20 && tt.Animating(); i++ {
+		tt.Advance(16 * time.Millisecond)
+	}
 	item, ok := fbuxAccessNamed(tt, "重命名")
 	if !ok {
 		t.Fatal("右键菜单项未显示")
