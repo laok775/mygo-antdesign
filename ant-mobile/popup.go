@@ -192,11 +192,15 @@ func Popup(open *ui.Signal[bool], content func(), opts ...PopupOption) ui.Elemen
 					if cfg.showMask {
 						mask := Mask()
 						mask.Style(
-							// 淡入淡出只做视觉：不给 mask 挂 Enter(Opacity 0)——进入态
-							// 未被推进到终值时，元素整体不可交互（点遮罩 / 点关闭全部
-							// 失效，CenterPopup 的回归测试曾因此挂掉）；Exit 淡出保留。
+							// 对齐 antd-mobile popup.js:70-93 的 useInnerVisible 与
+							// mask.js:46-56 的 maskSpring：打开时遮罩从 opacity 0 淡入
+							// 到终态，关闭仍由 Exit 淡出到 0。Enter(Opacity 0) 的挂载
+							// 帧 opacity 为 0、整体不可命中（Round170 曾因"打开首帧即
+							// 点遮罩/关闭"的测试失败而没做）；推进一帧后即可命中，
+							// 真实用户不会在首帧内点击，新增回归
+							// uiux_popup_mask_enter_test.go 先等一帧再点，不退回无入场。
 							ui.Animate(&ui.Transition{Animation: maskSpring, Opacity: true}),
-							s.Exit(s.Opacity(0)),
+							s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)),
 						)
 						if cfg.closeOnMask || cfg.onMaskClick != nil {
 							mask.OnClick(func() {
