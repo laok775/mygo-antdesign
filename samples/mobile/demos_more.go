@@ -719,7 +719,7 @@ func miscDemo() sample.WidgetDemo {
 // sample:footerDemo
 // FooterDemo 页脚链接行。
 func FooterDemo() {
-	antmobile.Footer(antmobile.FooterLinks([]string{"官网", "隐私政策", "联系我们"}))
+	antmobile.Footer(antmobile.FooterLinks([]string{"官网", "隐私政策", "联系我们"}), antmobile.FooterContent(""), antmobile.FooterChips([]antmobile.FooterChip{}), antmobile.FooterOnChipClick(nil))
 }
 
 // /sample

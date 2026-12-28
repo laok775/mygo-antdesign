@@ -6199,3 +6199,30 @@
 
 - 只新增两个无参回调 Option，无事件对象/FocusEvent/坐标/源元素；不新增 AutoFocus/onEnterPress 等其它 Stepper/Input props。回调只在真实焦点进入/离开时按既有 `field.OnFocus` 调用：聚焦进入时先切原始显示再 OnFocus，失焦先回写格式化文本再 OnBlur；重复 Focus 同字段在 Tester 下未重复回调（由真实焦点切换驱动，无额外去重代码）；不提供程序化焦点管理。初建不自动聚焦；程序 Set 不触发；不修改值/范围/步长/digits/formatter/parser/只读/禁用/OnChange 或视觉布局。没有专门测试点击输入框聚焦（用 Tester.Focus 真实聚焦）、Tab 键聚焦、两个 Stepper 间直接切换焦点、点击加减按钮/键盘步进造成焦点变化时回调次数、Disabled/InputReadOnly 组合、digits-only+焦点回调（本测试用 formatter 计数验证顺序）、parser+回调、回调内修改信号/回调内再次 Focus/重入/抛错、nil 与默认整图相等（仅验 nil 可聚焦/失焦）、动态 Option/重建实例。
 - 未测 Dark/Compact/HighContrast/自定义主题/RTL/RM/DPR、真实窗口/读屏/触摸/键盘、窄宽布局、动画中间帧；测试仅 Light320×120、初值1.2、formatter `%.2f`+OnFocus/OnBlur/OnChange 计数、一次 Focus/外部 ClickAt 两次失焦幂等/再 Focus+Ctrl+A Type2.5/程序 Set3/nil 回调 Tester。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。
+
+## 253. Round 245：ant-mobile Footer 补齐 content 与 chips/onChipClick（新 Option FooterContent(string)、FooterChip{Text,Link}、FooterChips([]FooterChip)、FooterOnChipClick(func(index int))；说明行浅色居中，胶囊12px FillContent/Weak 与 link Wathet/Primary，仅 Link 可点并按索引回调；空值不改旧默认）（2026-12-28，goal round 245）
+
+### 253.1 对照、真实发现
+
+- antd-mobile 5.43.0 `footer/footer.d.ts:7-10` 有 ChipItem `{text: ReactNode; type?: 'plain'|'link'}`，`:14-16` FooterProps 有 `content?: ReactNode`、`chips?: ChipItem[]`、`onChipClick?: (item,index)=>void`；`footer/footer.js:10-11` 默认 content ''、chips []，`:23-27` clickChipItem 仅当 chips.length 且 item.type==='link' 才调可选 onChipClick(item,index)，`:49-58` 在 links 后渲染 content div 和 chips 行（每项 chip 带 link class）。
+- `footer/footer.css:23-27` `.adm-footer-content` flex/align-items:center、margin 8px 0、color light；`:29-49` chips 行 align-items:center/white-space:nowrap/margin 8px 0；chip 右距20px、font-size12px、背景 FillContent、字 Weak、padding 4px 12px、圆角100px，link 项背景 Wathet/字 Primary，末项无右距。本地 Footer 此前仅 FooterLinks/FooterOnLink/FooterLabel（label 为本地无障碍名、不画 Divider），没有 content、chips 或 onChipClick；审计旧边界未涉及此缺口。
+
+### 253.2 实现
+
+- `ant-mobile/misc.go:621-628` footerConfig 增 `content string`、`chips []FooterChip`、`onChip func(index int)`；`:630-638` 新 `FooterChip{Text string; Link bool}`（Text 只收 string，Link=true 对应上游 type="link"，false 即普通/plain 标签）；`:649-652` 新 `FooterContent(text string)`；`:654-660` 新 `FooterChips(items []FooterChip)`；`:662-667` 新 `FooterOnChipClick(fn func(index int))`（本地只传 index、无 item/事件对象）。均 nil/空值不改旧行为。
+- `:731-743` 承接原 links 之后，content 非空才渲染 Row（Align Center/Justify Center/Margin 8px 0），内为 Text(content)，TextColor `tok.Light`、FontSize `font13`（tok.FontSizeMain）；空串不渲染任何节点。`:744-791` chips 长度>0 才渲染同 margin 的居中 Row，`font12:=tok.FontSize(4)`（默认主题 12px）；每项 Link 用 ui.ButtonBase、普通用 ui.Box；普通标签 bg `tok.FillContent`/fg `tok.Weak`，Link bg `tok.Wathet`/fg `tok.Primary`；统一 Shrink(0)/Padding(dip4,dip12)/Radius(100)/Align Center/Justify Center；除末项外 `MarginEnd(dip20)`；内层 ui.Text 用 fg/font12/SingleLine(true)。仅 Link 项挂 OnClick 并 `if cfg.onChip != nil { cfg.onChip(idx) }`；普通标签无 handler。
+- 行顺序沿原 col.Children：links → content → chips。不改 FooterLinks/FooterOnLink/FooterLabel 语义、背景/链接样式或 label 无障碍处理；新增不触发布局其它控件。
+- 示例 `samples/mobile/demos_more.go:722` 原 Footer 调用行尾追加 `FooterContent("")`、`FooterChips([]antmobile.FooterChip{})`、`FooterOnChipClick(nil)`（空默认、无新增行/视觉不变，覆盖导出）。
+
+### 253.3 实测与验证
+
+- 新正式测试 `ant-mobile/uiux_footer_content_chips_test.go:11 TestUIUXMobileFooterContent` 与 `:48 TestUIUXMobileFooterChips`（辅助 `mathNear` :139）；Light390×180、Apply(Light())，Frame×2。
+- Content：FooterLinks{"官网"} 与再传 FooterContent("") 整图像素逐字节相等。FooterLinks{"官网"}+FooterContent("版权所有 © 2026")：两文案均可 Find；content.Y > link.Y+link.H/2（在链接行下方）；与默认 FooterLinks 整图不同。
+- Chips：FooterLinks{"官网"}+FooterContent("版权说明")+FooterChips{{"帮助"(普通)}, {"反馈",Link:true}}+FooterOnChipClick 记录索引+FooterOnLink 计数。四文案可 Find；纵向 links < content < chips，两 chip 同行（plain.Y==link.Y）；`link.X-plain.X ≈ plain.W+12+20+12`（±0.01，右内边距+项间距20+下个左内边距）。在文字左侧6px、垂直中心采样像素：普通 chip 背景 (245,245,245)=FillContent，link chip (231,241,255)=Wathet。普通「帮助」不暴露 RoleButton，link「反馈」暴露 RoleButton；Click("帮助") 后 fired/linkClicks 均0；Click("反馈") 成功且 fired=[1]/linkClicks=0；再 Click("官网") 后 linkClicks=1/fired 仍[1]。另 FooterLinks{"官网"}+FooterChips(nil)+（若触发则 t.Fatal 的）FooterOnChipClick：整图与仅 FooterLinks 相等且未触发。
+- 新两测同跑 PASS（`0.04s`/`0.01s`，包 `1.371s`）；Footer 组合回归（两新测+既有 Footer 测试）`0.01s`/`0.00s`、包 `0.388s` 全过；samples/mobile `1.687s`、完整 ant-mobile `32.722s` 全过；gofmt、`git diff --check`、vet、internal check、golangci-lint 0 issues；apidiff 完整日志 120 行仅 Compatible changes（本轮新增 `FooterChip`、`FooterChips`、`FooterContent`、`FooterOnChipClick`，另含前轮未入基线项）、无 Incompatible；docsite `14.506s` PASS；golden1556/16不变、无 r245 探针。
+- 第一次最终全仓 `go test ./... -count=1 -timeout 300s` 全绿（ant27.963s、ant-mobile55.524s、samples58.629s、samples/mobile4.844s、docs/tutorial64.571s、habit-mobile17.339s、gallery6.121s、gallery-mobile3.319s、tools/docsite24.081s，其它包均ok）；第二次最终全仓全绿（ant28.393s、ant-mobile55.643s、samples59.421s、samples/mobile6.601s、docs/tutorial54.696s、habit-mobile22.648s、gallery9.302s、gallery-mobile1.567s、tools/docsite27.476s，其它包均ok）。
+
+### 253.4 边界
+
+- 只新增 FooterContent/FooterChip/FooterChips/FooterOnChipClick，不改 FooterLabel（仍是本地无障碍名、不渲染上游 Divider）、FooterLinks（仍 []string、无 href/rel/LinkItem 结构）、FooterOnLink（仍只 index）等旧 API；content/chip 文本只收 string 不带 ReactNode/自定义节点，Chip 用 Link bool 表达 plain|link，不支持其它 type 或逐项样式/回调/disabled。onChipClick 仅传索引，不传 item/事件对象；仅 Link 项挂点击并按索引调用，普通项无 handler（Tester.Click 仍可对文字派发但无回调）；内容/胶囊不做右键/键盘自定义 handler，Link 用 ButtonBase 提供可见语义但本轮只指针 Click 验证，未测键盘 Enter/Space/焦点环。
+- 样式用主题 token tok.Light/FillContent/Weak/Wathet/Primary 与 FontSize(4)=12，沿用本地链接行的 FontSizeMain(13) 作为 content 字号（未独立对照真实浏览器继承行高）；未支持 --background-color 等 CSS 变量覆盖/自定义主题。未测空/纯空白 content（仅空串与正常文本）、长文本换行/窄屏溢出、chips 不换行超宽/重复文案/空 Text、Link 但回调 nil、OnChipClick 与 OnLink 同时触发的其它顺序、动态 Option/重建、多个 Footer、Dark/Compact/HighContrast/自定义主题 token、RTL/RM/DPR、真实窗口/读屏/触摸/键盘、动画中间帧。测试仅 Light390×180、FooterLinks{"官网"}、content 两文本、chips 普通/链接两枚、固定像素采样/顺序/回调隔离。无新截图/golden。旧 backlog（Tooltip离开延迟、Notification共享容器600+200ms、TextInput长值滚动、caret blink/其它动画、ImageViewer/PageView、其它未移植API等）保留，整体 goal active。

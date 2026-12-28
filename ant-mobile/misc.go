@@ -619,9 +619,22 @@ func sideBarCorner(p *ui.Painter, r ui.Rect, top bool, color s.Color) {
 type FooterOption func(*footerConfig)
 
 type footerConfig struct {
-	links  []string
-	onLink func(index int)
-	label  string
+	links   []string
+	onLink  func(index int)
+	label   string
+	content string
+	chips   []FooterChip
+	onChip  func(index int)
+}
+
+// FooterChip 页脚胶囊标签条目（对应 antd-mobile Footer ChipItem；本地只收
+// 文本 string，不带 ReactNode）。
+type FooterChip struct {
+	// Text 标签文案。
+	Text string
+	// Link 对应 antd-mobile type="link"：Wathet 底/主色文字、可点击并触发
+	// FooterOnChipClick；false（零值 / plain）为 FillContent 底/弱色文字的普通标签。
+	Link bool
 }
 
 // FooterLinks 链接文案列表。
@@ -633,7 +646,27 @@ func FooterOnLink(fn func(index int)) FooterOption { return func(c *footerConfig
 // FooterLabel 无障碍朗读名。
 func FooterLabel(label string) FooterOption { return func(c *footerConfig) { c.label = label } }
 
-// Footer 页脚（链接行 + 版权说明由调用方内容闭包外的 Label 表达）：
+// FooterContent 页脚说明文案（对应 antd-mobile Footer content；本地只收
+// string）。非空时在链接行之后显示浅色（tok.Light）说明行，居中、上下 8px
+// 外边距；空串不显示，不改 links/label/chips 或回调。
+func FooterContent(text string) FooterOption { return func(c *footerConfig) { c.content = text } }
+
+// FooterChips 页脚胶囊标签列表（对应 antd-mobile Footer chips，本地文本只收
+// string；Link 对应 type="link"）。非空时在说明行之后渲染一行 12px 全圆角
+// 胶囊：项间右距 20px，内边距上下 4px/左右 12px，上下 8px 外边距；普通标签
+// FillContent/Weak 不可点击，Link 标签 Wathet/Primary 可点击。
+func FooterChips(items []FooterChip) FooterOption {
+	return func(c *footerConfig) { c.chips = items }
+}
+
+// FooterOnChipClick 点击 link 型胶囊标签回调（对应 antd-mobile onChipClick；
+// 本地只传 index、无 item/事件对象）。仅 FooterChip.Link 为 true 的标签点击
+// 触发；普通标签不触发；空列表、空回调无行为。
+func FooterOnChipClick(fn func(index int)) FooterOption {
+	return func(c *footerConfig) { c.onChip = fn }
+}
+
+// Footer 页脚（label 作无障碍名；可含链接行、说明文案与胶囊标签）：
 //
 //	antmobile.Footer(antmobile.FooterLinks([]string{"官网", "隐私政策"}))
 func Footer(opts ...FooterOption) ui.Element {
@@ -692,6 +725,67 @@ func Footer(opts ...FooterOption) ui.Element {
 							cfg.onLink(idx)
 						}
 					})
+				}
+			})
+		}
+		if cfg.content != "" {
+			row := ui.Row().Style(
+				s.Align(s.Center),
+				s.Justify(s.Center),
+				s.Margin(dip8, 0),
+			)
+			row.Children(func() {
+				ui.Text(cfg.content).Style(
+					s.TextColor(tok.Light),
+					s.FontSize(font13),
+				)
+			})
+		}
+		if len(cfg.chips) > 0 {
+			font12 := tok.FontSize(4)
+			row := ui.Row().Style(
+				s.Align(s.Center),
+				s.Justify(s.Center),
+				s.Margin(dip8, 0),
+			)
+			row.Children(func() {
+				for i, item := range cfg.chips {
+					var chip ui.Element
+					if item.Link {
+						chip = ui.ButtonBase()
+					} else {
+						chip = ui.Box()
+					}
+					bg, fg := tok.FillContent, tok.Weak
+					if item.Link {
+						bg, fg = tok.Wathet, tok.Primary
+					}
+					chip.Style(
+						s.Shrink(0),
+						s.Padding(dip4, dip12),
+						s.Radius(100),
+						s.Background(bg),
+						s.Align(s.Center),
+						s.Justify(s.Center),
+					)
+					if i < len(cfg.chips)-1 {
+						chip.Style(s.MarginEnd(dip20))
+					}
+					chip.Children(func() {
+						ui.Text(item.Text).Style(
+							s.TextColor(fg),
+							s.FontSize(font12),
+							s.SingleLine(true),
+						)
+					})
+					if item.Link {
+						idx := i
+						chip.OnClick(func() {
+							if cfg.onChip != nil {
+								cfg.onChip(idx)
+							}
+						})
+					}
 				}
 			})
 		}
