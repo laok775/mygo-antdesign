@@ -1798,6 +1798,7 @@ type stepperConfig struct {
 	inputReadOnly bool
 	onChange      func()
 	label         string
+	empty         *ui.Signal[bool]
 }
 
 // StepperRange 取值区间（未设置时下界 0、无上界；max 仅在设置后生效）。
@@ -1819,14 +1820,16 @@ func StepperDigits(n int) StepperOption { return func(c *stepperConfig) { c.digi
 // float64 → string，不传 nil 可选值）。未聚焦时替换默认/StepperDigits 的显示；
 // 聚焦时仍显示原始数值，失焦/按钮/键盘步进后再次调用；digits 的取整仍作用于
 // 提交的数值（formatter 只控制显示文字，不改变信号/解析/步长/范围/OnChange）。
-// nil 恢复默认显示；返回空串会显示为空。
+// nil 恢复默认显示；返回空串会显示为空。启用 StepperAllowEmpty 且处于空态时，
+// 空串显示优先于本 formatter（不调用 formatter）。
 func StepperFormatter(fn func(value float64) string) StepperOption {
 	return func(c *stepperConfig) { c.formatter = fn }
 }
 
 // StepperParser 自定义输入解析（对应 antd-mobile parser；本地只收去首尾空白后
 // 的非空文本）。非 nil 时替代默认 ParseFloat 把键入文本转成 float64；返回 NaN/
-// Inf 不提交且不改信号，合法值仍走既有范围/步长/精度归一与 OnChange。不改变
+// Inf 不提交且不改信号（启用 StepperAllowEmpty 时按空态处理：置 empty=true 并
+// 触发一次 OnChange），合法值仍走既有范围/步长/精度归一与 OnChange。不改变
 // 聚焦文本、默认显示、按钮/键盘步进或 formatter；nil 恢复默认解析。
 func StepperParser(fn func(text string) float64) StepperOption {
 	return func(c *stepperConfig) { c.parser = fn }
@@ -1849,12 +1852,50 @@ func StepperDisabled(b bool) StepperOption { return func(c *stepperConfig) { c.d
 
 // StepperInputReadOnly 输入框只读（对应 antd-mobile inputReadOnly，默认 false）。
 // true 时不接受输入框键入，也停用本地既有 OnKey 上下/Home/End 步进；+/- 按钮、
-// 范围/步长/OnChange、焦点/读屏与既有视觉保持，区别于 StepperDisabled 的整组禁用/淡化。
+// 范围/步长/OnChange、焦点/读屏与既有视觉保持，区别于 StepperDisabled 的整组
+// 禁用/淡化。启用 StepperAllowEmpty 时只读不阻止 +/- 从空态（底数 0）起步。
 func StepperInputReadOnly(b bool) StepperOption {
 	return func(c *stepperConfig) { c.inputReadOnly = b }
 }
 
-// StepperOnChange 值变化回调。
+// StepperAllowEmpty 传入外部受控的逻辑空态信号（对应 antd-mobile allowEmpty，
+// 加法式扩展；nil option 或 nil 信号等同未传，完全保持旧行为、旧画面与旧
+// OnChange 语义）。value 仍始终保留最近一次数值（不以 NaN 代替空），empty 是
+// 独立的逻辑空态真源：
+//
+//   - empty.Peek()==true 时，无论聚焦还是失焦都显示空串（空态优先于 formatter/
+//     digits），不写 value；聚焦空态开始键入后显示键入原文，并按解析结果提交
+//     或回到空态。
+//   - 用户把输入清空（去首尾空白后为空）时，若尚未 empty，则置 empty=true 并
+//     调用一次 OnChange，保留 value；重复清空不重复回调。
+//   - 启用本选项时，无法解析的文本（默认 ParseFloat 失败）或 parser 返回 NaN/
+//     Inf 也按空态处理（置 empty=true，尚未 empty 时调用一次 OnChange，保留
+//     value）；聚焦期间保留键入原文，失焦显示空串。未启用时这些输入仍按旧
+//     行为不提交、失焦回显旧值。
+//   - 空态下点 +/- 以 0 为底数做 0±step 再走既有范围/步长/精度归一；空态下
+//     按 Up/Down 为 0±step、Home 为下界、End 为上界（均归一）。动作会清
+//     empty=false 并写值，即使结果等于保留的旧 value 也调用一次 OnChange（空
+//     →数值是一次有效变化）；空态下加减按钮不会因 min/max 被判为边界禁用，
+//     StepperDisabled 仍全禁；StepperInputReadOnly 只锁输入文本（以及既有
+//     键盘步进拦截），不阻止 +/- 从空态起步。
+//   - 程序写入 empty.Set(true) 只显示空串、写入 empty.Set(false) 只显示当前
+//     value 的格式化文本，均不触发 OnChange；外部 value.Set(v) 到不同数值时
+//     自动清 empty=false（Watch 同步，不触发 OnChange）。若外部把 value 设回
+//     与保留值相同的数，Signal 等值不唤醒，无法自动清空，需显式 empty.Set(false)。
+//   - 失焦时仍为空保持 empty、显示空串、不写 value、不重复 OnChange；
+//     StepperOnFocus/StepperOnBlur 回调照旧；OnChange 只由用户动作导致的有效
+//     变化（数值变化或空↔数值）各触发一次，程序写入不回调。
+//
+// 本选项只覆盖空态；antd-mobile 的 stringMode 与独立 StepperNullable 入口不在
+// 范围内。
+func StepperAllowEmpty(empty *ui.Signal[bool]) StepperOption {
+	return func(c *stepperConfig) { c.empty = empty }
+}
+
+// StepperOnChange 值变化回调（对应 antd-mobile onChange，本地无参数，调用时
+// value/empty 信号已是新值）。仅由用户动作导致的有效变化触发，一次动作至多
+// 一次：数值变化，或启用 StepperAllowEmpty 后的空↔数值（含空态动作结果等于
+// 保留旧值）；程序写入不回调。
 func StepperOnChange(fn func()) StepperOption { return func(c *stepperConfig) { c.onChange = fn } }
 
 // StepperAriaLabel 无障碍朗读名。
@@ -1867,6 +1908,8 @@ const stepperHeight = float32(28)
 //
 //	v := ui.NewSignal(1.0)
 //	antmobile.Stepper(v, antmobile.StepperRange(0, 10), antmobile.StepperStep(1))
+//
+// 传入 StepperAllowEmpty 可用第二个受控信号表示逻辑空态；未传时行为与旧版一致。
 func Stepper(value *ui.Signal[float64], opts ...StepperOption) ui.Element {
 	if value == nil {
 		panic("antmobile.Stepper: value signal must not be nil")
@@ -1890,6 +1933,13 @@ func Stepper(value *ui.Signal[float64], opts ...StepperOption) ui.Element {
 			return formatStepperDigits(v, cfg.digits)
 		}
 		return formatStepper(v)
+	}
+	allowEmpty := cfg.empty != nil
+	shown := func() string {
+		if allowEmpty && cfg.empty.Peek() {
+			return ""
+		}
+		return display(value.Peek())
 	}
 
 	normalize := func(v float64) float64 {
@@ -1926,6 +1976,10 @@ func Stepper(value *ui.Signal[float64], opts ...StepperOption) ui.Element {
 		}
 		return v
 	}
+	// emptyChangedByUs 标记 Stepper 自身改写 empty（用户清空/提交、外部
+	// value.Set 自动清空）：此时显示文字已由输入框原文或动作处理函数决定，空态
+	// 的 Watch 只同步外部 empty.Set，避免覆盖聚焦期间用户键入的原文。
+	emptyChangedByUs := false
 	commit := func(v float64) {
 		if math.IsNaN(v) || math.IsInf(v, 0) {
 			return
@@ -1934,22 +1988,83 @@ func Stepper(value *ui.Signal[float64], opts ...StepperOption) ui.Element {
 		if math.IsNaN(v) || math.IsInf(v, 0) {
 			return
 		}
-		if v == value.Peek() {
+		if !allowEmpty {
+			if v == value.Peek() {
+				return
+			}
+			value.Set(v)
+			if cfg.onChange != nil {
+				cfg.onChange()
+			}
 			return
 		}
-		value.Set(v)
+		wasEmpty := cfg.empty.Peek()
+		changed := v != value.Peek()
+		if !wasEmpty && !changed {
+			return
+		}
+		if changed {
+			value.Set(v)
+		}
+		if wasEmpty {
+			// 空 → 数值是一次有效变化：即使结果等于保留的旧值，也清空并回调。
+			emptyChangedByUs = true
+			cfg.empty.Set(false)
+		}
+		if cfg.onChange != nil {
+			cfg.onChange()
+		}
+	}
+	clearEmpty := func() {
+		if !allowEmpty || cfg.empty.Peek() {
+			return
+		}
+		emptyChangedByUs = true
+		cfg.empty.Set(true)
 		if cfg.onChange != nil {
 			cfg.onChange()
 		}
 	}
 
 	focused := false
-	text := ui.NewSignal(display(value.Peek()))
-	ui.Watch(value.Get, func(v, _ float64) {
-		if !focused {
-			text.Set(display(v))
-		}
-	})
+	text := ui.NewSignal(shown())
+	if !allowEmpty {
+		ui.Watch(value.Get, func(v, _ float64) {
+			if !focused {
+				text.Set(display(v))
+			}
+		})
+	} else {
+		// allowEmpty 下 value 的 Watch 负责把外部 value.Set 到不同值同步成非空，
+		// 并在非聚焦时刷新显示；初始 apply 不得把初始 empty=true 清掉。
+		first := true
+		ui.Watch(value.Get, func(v, prev float64) {
+			if first {
+				first = false
+				return
+			}
+			if v != prev && cfg.empty.Peek() {
+				emptyChangedByUs = true
+				cfg.empty.Set(false)
+			}
+			if !focused {
+				text.Set(shown())
+			}
+		})
+		// empty 的 Watch 只处理程序/外部 empty.Set 的文字同步；Stepper 内部
+		// 改写 empty 时显示文字由键入原文或动作处理函数决定。
+		ui.Watch(cfg.empty.Get, func(isEmpty, _ bool) {
+			if emptyChangedByUs {
+				emptyChangedByUs = false
+				return
+			}
+			if isEmpty {
+				text.Set("")
+				return
+			}
+			text.Set(display(value.Peek()))
+		})
+	}
 
 	const (
 		inputW  = float32(44)
@@ -1983,14 +2098,21 @@ func Stepper(value *ui.Signal[float64], opts ...StepperOption) ui.Element {
 			} else {
 				btn.Label(loc().StepUp)
 			}
+			// empty 分支：空态只受整组 disabled 约束，不因 min/max 判为边界禁用。
+			off := func() bool {
+				v := value.Get()
+				if cfg.disabled {
+					return true
+				}
+				if allowEmpty && cfg.empty.Get() {
+					return false
+				}
+				return (down && v <= cfg.min) || (!down && cfg.hasMax && v >= cfg.max)
+			}
 			btn.Children(func() {
 				ui.Dynamic(func() {
-					v := value.Get()
-					off := cfg.disabled ||
-						(down && v <= cfg.min) ||
-						(!down && cfg.hasMax && v >= cfg.max)
 					color := tok.Primary
-					if off {
+					if off() {
 						color = tok.Weak
 					}
 					svg := IconAddOutline
@@ -2002,13 +2124,19 @@ func Stepper(value *ui.Signal[float64], opts ...StepperOption) ui.Element {
 			})
 			// 边界与整组禁用都暴露 disabled 语义（不可聚焦 / 点击），并且不
 			// 进入 ButtonBase 默认的整块淡化（只有图标变灰，与 antd 一致）。
-			btn.Disabled(func() bool {
-				v := value.Get()
-				return cfg.disabled ||
-					(down && v <= cfg.min) ||
-					(!down && cfg.hasMax && v >= cfg.max)
-			}).DimDisabled(false)
+			btn.Disabled(off).DimDisabled(false)
 			btn.OnClick(func() {
+				if allowEmpty && cfg.empty.Peek() {
+					// 空态以 0 为底数做 0±step，再走既有归一；即使结果等于保留的
+					// 旧 value，commit 也会清 empty 并恰好回调一次 OnChange。
+					if down {
+						commit(0 - cfg.step)
+					} else {
+						commit(0 + cfg.step)
+					}
+					text.Set(shown())
+					return
+				}
 				v := value.Peek()
 				if down {
 					if v <= cfg.min {
@@ -2022,7 +2150,7 @@ func Stepper(value *ui.Signal[float64], opts ...StepperOption) ui.Element {
 					commit(v + cfg.step)
 				}
 				// 输入框聚焦时 Watch 不覆盖用户输入；按钮步进后主动同步展示文本。
-				text.Set(display(value.Peek()))
+				text.Set(shown())
 			})
 			return btn
 		}
@@ -2061,7 +2189,10 @@ func Stepper(value *ui.Signal[float64], opts ...StepperOption) ui.Element {
 			field.OnFocus(func(in bool) {
 				focused = in
 				if in {
-					if cfg.digits >= 0 || cfg.formatter != nil {
+					if allowEmpty && cfg.empty.Peek() {
+						// 空态优先：即使开启 digits/formatter 也保持空串，不把保留值写回。
+						text.Set("")
+					} else if cfg.digits >= 0 || cfg.formatter != nil {
 						// 聚焦时显示原始数值；失焦后再按 digits/formatter 格式化。
 						text.Set(formatStepper(value.Peek()))
 					}
@@ -2070,8 +2201,8 @@ func Stepper(value *ui.Signal[float64], opts ...StepperOption) ui.Element {
 					}
 					return
 				}
-				// 失焦后回写格式化文本（antd stepper 同）。
-				text.Set(display(value.Peek()))
+				// 失焦后回写格式化文本（antd stepper 同）；空态优先显示空串。
+				text.Set(shown())
 				if cfg.onBlur != nil {
 					cfg.onBlur()
 				}
@@ -2079,6 +2210,9 @@ func Stepper(value *ui.Signal[float64], opts ...StepperOption) ui.Element {
 			field.OnChange(func() {
 				raw := strings.TrimSpace(text.Get())
 				if raw == "" {
+					if allowEmpty {
+						clearEmpty()
+					}
 					return
 				}
 				var f float64
@@ -2088,10 +2222,16 @@ func Stepper(value *ui.Signal[float64], opts ...StepperOption) ui.Element {
 					var err error
 					f, err = strconv.ParseFloat(raw, 64)
 					if err != nil {
+						if allowEmpty {
+							clearEmpty()
+						}
 						return
 					}
 				}
 				if math.IsNaN(f) || math.IsInf(f, 0) {
+					if allowEmpty {
+						clearEmpty()
+					}
 					return
 				}
 				commit(f)
@@ -2106,14 +2246,19 @@ func Stepper(value *ui.Signal[float64], opts ...StepperOption) ui.Element {
 				}
 				apply := func(v float64) {
 					commit(v)
-					text.Set(display(value.Peek()))
+					text.Set(shown())
+				}
+				base := value.Peek()
+				if allowEmpty && cfg.empty.Peek() {
+					// 空态键盘步进/跳边界按底数 0 起步，不从保留的旧值起跳。
+					base = 0
 				}
 				switch k.Key {
 				case ui.KeyUp:
-					apply(value.Peek() + cfg.step)
+					apply(base + cfg.step)
 					return true
 				case ui.KeyDown:
-					apply(value.Peek() - cfg.step)
+					apply(base - cfg.step)
 					return true
 				case ui.KeyHome:
 					apply(cfg.min)
