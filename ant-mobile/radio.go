@@ -15,6 +15,13 @@ import (
 // RadioOption 定制单选项。
 type RadioOption func(*checkConfig)
 
+// RadioGroupOption 定制单选组。与 RadioOption 是同一类型的别名：
+// RadioGroup 沿用既有 RadioOption 参数以保持签名兼容，RadioDisabled /
+// RadioOnChange / RadioOnClick / RadioBlock / RadioIcon / RadioLabelContent
+// 等既有单选项可直接传给 RadioGroup / RadioGroupHorizontal；组专属的
+// RadioGroupLabelContent 也返回本类型。
+type RadioGroupOption = RadioOption
+
 // RadioDisabled 禁用。
 func RadioDisabled(b bool) RadioOption { return func(c *checkConfig) { c.disabled = b } }
 
@@ -44,10 +51,42 @@ func RadioOnClick(fn func()) RadioOption { return func(c *checkConfig) { c.onCli
 // 单选项子树视为 presentational，富标签内嵌套的 Button/Switch 等控件不会单独
 // 出现在读屏树中，尽管指针可命中它们且不会冒泡触发行切换。因此不要把嵌套交互
 // 控件作为无障碍可达的唯一入口；需要独立读屏操作时请把按钮放到行外。
-// RadioGroup 仍只接受 []string 条目，没有逐项富标签入口；把本选项传给
-// RadioGroup 时同一构建闭包会应用到每个条目，需要不同的富标签请直接组合 Radio。
+// 把本选项传给 RadioGroup / RadioGroupHorizontal 时，同一构建闭包会应用到
+// 每个条目（所有项共用；闭包拿不到索引，如需逐项不同的富标签请用
+// RadioGroupLabelContent，它非 nil 时按项覆盖本选项）。
 func RadioLabelContent(fn func() ui.Element) RadioOption {
 	return func(c *checkConfig) { c.labelContent = fn }
+}
+
+// RadioGroupLabelContent 逐项自定义单选组内每个选项的可见标签节点
+// （对应 antd-mobile Radio.Group children ReactNode 的逐项表达；本地 items
+// 仍保持 []string，与 TabsTitleContent 的按索引构建同一形态）。回调收到从
+// 0 开始的项索引与该索引对应的 items 字符串，返回一个 ui.Element，可放
+// 图标 + 文字 + Badge 等任意节点（多节点请自行用 Row 组合）。每项只在自己的
+// 标签槽构建时调用一次该索引的节点，索引/标签一一对应。
+//
+// 未传本选项、传入 nil，或回调返回零值 Element 时，该行回退旧的
+// ui.Text(items[idx]) 路径（逐像素一致，默认布局/golden 不变）。同时传
+// RadioLabelContent 时：本选项非 nil 的逐项 builder 优先生效（返回零值
+// Element 时回退旧文本，不再用共享闭包）；本选项为 nil 时沿用共享的
+// RadioLabelContent（两者都不传时即旧文本）。
+//
+// items 字符串仍是每项 RoleRadio 的可访问名（Label/Access），也是选中、
+// 回调参数与排序的索引依据，不因富节点内的可见文字或 Badge 数字而改变。
+// 富标签复用 RadioLabelContent 的标签槽规则：位于图标后 8px，继承 17px
+// 字号、25px 行高与普通文字色（选中态不改标签色，显式样式优先），可随内容
+// 自然撑开/换行；请给多节点 Row 设 Wrap 以便窄宽折行。RadioDisabled /
+// RadioBlock / RadioIcon / RadioOnChange / RadioOnClick / RadioAriaLabel
+// 等既有选项语义不变；禁用项仍按原规则 40% 淡化并拦截点击/键盘。
+//
+// 仅作用于 RadioGroup / RadioGroupHorizontal；单独 Radio 会忽略本选项
+// （请改用 RadioLabelContent）。读屏边界：本项保持既有 RoleRadio（组根
+// 保持 RoleRadioGroup，不因富内容改成其他角色），MyGo 按 ARIA 将单选项
+// 子树视为 presentational，富标签内嵌套的 Button/Switch 等控件不会单独
+// 出现在读屏树中，尽管指针可命中它们且不会冒泡触发行切换。因此不要把嵌套
+// 交互控件作为无障碍可达的唯一入口；需要独立读屏操作时请把按钮放到行外。
+func RadioGroupLabelContent(fn func(index int, label string) ui.Element) RadioGroupOption {
+	return func(c *checkConfig) { c.groupLabelContent = fn }
 }
 
 // RadioAriaLabel 无障碍朗读名。
@@ -94,6 +133,12 @@ func Radio(selected *ui.Signal[int], value int, label string, opts ...RadioOptio
 	if tok == nil {
 		tok = fallbackToken
 	}
+	return radioRow(selected, value, label, cfg, tok)
+}
+
+// radioRow 按已解析配置构建单个单选行；RadioGroup 复用同一路径，以便在
+// 不重复应用选项的前提下，为每项注入由 RadioGroupLabelContent 生成的闭包。
+func radioRow(selected *ui.Signal[int], value int, label string, cfg checkConfig, tok *MobileToken) ui.Element {
 	return checkRow(tok, label, cfg.label, ui.RoleRadio,
 		func() bool { return selected.Get() == value }, cfg.disabled, cfg.block, cfg.labelContent, func() ui.Element {
 			return checkIcon(tok,
@@ -119,6 +164,9 @@ func Radio(selected *ui.Signal[int], value int, label string, opts ...RadioOptio
 //
 //	val := ui.NewSignal(0)
 //	antmobile.RadioGroup(val, []string{"甲", "乙", "丙"})
+//
+// 各选项默认渲染为 ui.Text(items[i])；需要逐项不同的图标/Badge 等富标签时
+// 传 RadioGroupLabelContent。
 func RadioGroup(selected *ui.Signal[int], items []string, opts ...RadioOption) ui.Element {
 	return radioGroup(selected, items, false, opts)
 }
@@ -137,10 +185,25 @@ func radioGroup(selected *ui.Signal[int], items []string, horizontal bool, opts 
 	if tok == nil {
 		tok = fallbackToken
 	}
+	base := checkConfig{}
+	for _, o := range opts {
+		if o != nil {
+			o(&base)
+		}
+	}
 	gap := tok.Space(2) // 8px（组件基准）
 	var makeEl func() ui.Element
 	if horizontal {
-		makeEl = func() ui.Element { return ui.Row().Style(s.Gap(gap), s.AlignSelf(s.Start)) }
+		makeEl = func() ui.Element {
+			row := ui.Row().Style(s.Gap(gap), s.AlignSelf(s.Start))
+			if base.groupLabelContent != nil {
+				// 逐项富标签可能是长文本：不换行时 flex 收缩会把较短项挤到
+				// 接近零宽（Badge/文字被裁切），故仅在逐项富标签启用时让横排
+				// 组占满父宽并换行；默认旧文本组保持原紧凑单行布局不变。
+				row.Style(s.Width(s.Fill), s.Wrap(true))
+			}
+			return row
+		}
 	} else {
 		// 根撑满父宽，RadioBlock(true) 的行才能通过 AlignSelf(Stretch) 真正
 		// 撑满；未传 block 的行仍 AlignSelf(Start)，保持内容宽。
@@ -150,7 +213,13 @@ func radioGroup(selected *ui.Signal[int], items []string, horizontal bool, opts 
 	el.Role(ui.RoleRadioGroup)
 	el.Children(func() {
 		for i, label := range items {
-			Radio(selected, i, label, opts...)
+			idx, lbl := i, label
+			cfg := base
+			if base.groupLabelContent != nil {
+				build := base.groupLabelContent
+				cfg.labelContent = func() ui.Element { return build(idx, lbl) }
+			}
+			radioRow(selected, idx, lbl, cfg, tok)
 		}
 	})
 	return el

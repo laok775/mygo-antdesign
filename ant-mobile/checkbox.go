@@ -178,14 +178,17 @@ func checkRow(tok *MobileToken, label, ariaLabel string, role ui.AccessRole, che
 type CheckboxOption func(*checkConfig)
 
 type checkConfig struct {
-	disabled      bool
-	onChange      func()
-	onClick       func()
-	label         string
-	labelContent  func() ui.Element
-	indeterminate bool
-	block         bool
-	icon          func(checked, indeterminate bool) ui.Element
+	disabled     bool
+	onChange     func()
+	onClick      func()
+	label        string
+	labelContent func() ui.Element
+	// groupLabelContent 仅由 RadioGroup / RadioGroupHorizontal 读取：按项
+	// 覆盖共享 labelContent，单个 Radio 忽略它。
+	groupLabelContent func(index int, label string) ui.Element
+	indeterminate     bool
+	block             bool
+	icon              func(checked, indeterminate bool) ui.Element
 }
 
 // CheckboxDisabled 禁用。
@@ -285,11 +288,12 @@ func Checkbox(checked *ui.Signal[bool], label string, opts ...CheckboxOption) ui
 type CheckboxGroupOption func(*checkboxGroupConfig)
 
 type checkboxGroupConfig struct {
-	vertical    bool
-	disabled    []bool
-	disabledAll bool
-	onChange    func(index int)
-	label       string
+	vertical     bool
+	disabled     []bool
+	disabledAll  bool
+	onChange     func(index int)
+	label        string
+	labelContent func(index int, label string) ui.Element
 }
 
 // CheckboxGroupVertical 纵向排列（默认横向流式换行）。
@@ -319,11 +323,41 @@ func CheckboxGroupAriaLabel(label string) CheckboxGroupOption {
 	return func(c *checkboxGroupConfig) { c.label = label }
 }
 
+// CheckboxGroupLabelContent 逐项自定义复选组内每个选项的可见标签节点
+// （对应 antd-mobile Checkbox.Group children ReactNode 的逐项表达；本地
+// items 仍保持 []string，与 TabsTitleContent 的按索引构建同一形态）。
+// 回调收到从 0 开始的项索引与该索引对应的 items 字符串，返回一个
+// ui.Element，可放图标 + 文字 + Badge 等任意节点（多节点请自行用 Row 组合）。
+// 每项只在自己的标签槽构建时调用一次该索引的节点，索引/标签一一对应。
+//
+// 未传本选项、传入 nil，或回调返回零值 Element 时，该行回退旧的
+// ui.Text(items[idx]) 路径（逐像素一致，默认布局/golden 不变）。
+//
+// items 字符串仍是每项 RoleCheckBox 的可访问名（Label/Access），也是选中、
+// 回调参数与排序的索引依据，不因富节点内的可见文字或 Badge 数字而改变。
+// 富标签复用 CheckboxLabelContent 的标签槽规则：位于图标后 8px，继承 17px
+// 字号、25px 行高与普通文字色（选中态不改标签色，显式样式优先），可随内容
+// 自然撑开/换行；请给多节点 Row 设 Wrap 以便窄宽折行。禁用项与
+// CheckboxGroupDisabledAll 仍按原规则 40% 淡化并拦截点击/键盘，不改变
+// Checked、OnChange 与逐项/整组禁用语义。
+//
+// 读屏边界：本项保持既有 RoleCheckBox（组根沿用 CheckboxGroupAriaLabel
+// 的 RoleGroup 语义，不因富内容改成其他角色），MyGo 按 ARIA 将复选框子树
+// 视为 presentational，富标签内嵌套的 Button/Switch 等控件不会单独出现在
+// 读屏树中，尽管指针可命中它们且不会冒泡触发行切换。因此不要把嵌套交互
+// 控件作为无障碍可达的唯一入口；需要独立读屏操作时请把按钮放到行外。
+func CheckboxGroupLabelContent(fn func(index int, label string) ui.Element) CheckboxGroupOption {
+	return func(c *checkboxGroupConfig) { c.labelContent = fn }
+}
+
 // CheckboxGroup 受控复选框组（选中集合由 ui.Set 绑定；横向 wrap 或纵向列）：
 //
 //	sel := ui.NewSet[int]()
 //	antmobile.CheckboxGroup(sel, []string{"选项甲", "选项乙"},
 //	    antmobile.CheckboxGroupOnChange(func(i int) {}))
+//
+// 各选项默认渲染为 ui.Text(items[i])；需要逐项不同的图标/Badge 等富标签时
+// 传 CheckboxGroupLabelContent。
 func CheckboxGroup(selected *ui.Set[int], items []string, opts ...CheckboxGroupOption) ui.Element {
 	if selected == nil {
 		panic("antmobile.CheckboxGroup: selected set must not be nil (ui.Set)")
@@ -351,8 +385,12 @@ func CheckboxGroup(selected *ui.Set[int], items []string, opts ...CheckboxGroupO
 		for i := range items {
 			idx := i
 			disabled := cfg.disabledAll || (idx < len(cfg.disabled) && cfg.disabled[idx])
+			var labelContent func() ui.Element
+			if cfg.labelContent != nil {
+				labelContent = func() ui.Element { return cfg.labelContent(idx, items[idx]) }
+			}
 			checkRow(tok, items[idx], "", ui.RoleCheckBox,
-				func() bool { return selected.Has(idx) }, disabled, false, nil, func() ui.Element {
+				func() bool { return selected.Has(idx) }, disabled, false, labelContent, func() ui.Element {
 					return checkIconBox(tok,
 						func() (bool, bool) { return selected.Has(idx), false },
 						func() bool { return disabled },
