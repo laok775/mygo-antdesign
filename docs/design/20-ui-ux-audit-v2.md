@@ -7105,3 +7105,106 @@
 - 子智能体与 Lead 分工：`fix-mobile-picker-render-label`（§298）、`fix-mobile-popup-lifecycle`（§299）、`fix-mobile-form-extras`（§300）、`fix-mobile-check-group-rich`（§301）、`fix-desktop-popconfirm-callbacks`（§302）、`fix-desktop-wave-polish`（§303）为 6 个实现子智能体；`audit-round6-residual` 只读复查产出 `.audit/r262/audit-residual.md`（gitignored，Wave P1/P2 与后续清单来源）；Lead 完成示例接线、API 基线、golden 重渲染/核对、全仓集成、静态门禁与台账。全部子智能体 inactive；无临时 probe 残留（工作区仅 6 个正式新测试文件）。
 - 只读复查结论（`.audit/r262/audit-residual.md` top）：P1 Wave quick 曲线与 P2 Wave 叠加已于 §303 关闭；**下一批最高价值**：①桌面 Collapse 项级 `Extra/ShowArrow/Collapsible` 与 `expandIconPlacement/Bordered/DestroyOnHidden`（默认 destroyOnHidden=false 内容保活，约 200 行，视觉/交互收益中高）；②桌面 Popconfirm 剩余 props（showCancel/icon/disabled/完整 okType/onPopupClick，小-中改，等 overlay.go 本轮合并后可做）；③ant-mobile Form 校验引擎/rules/FormInstance（大改，独立轮次，先 API 设计）；④DatePicker hour/minute/second 时间精度（中等，可复用现列模型；week/quarter/filter/tillNow 另开）；⑤Popup `destroyOnClose/forceRender` 与默认内容保活（中偏大）；⑥Stepper `allowEmpty`/`stringMode`（API 形状需决策，P3）；⑦Tabs direction、ListItem Title 节点、Sidebar inlineCollapsed/Tree checkable（大改另立项）。另确认 Wave 覆盖/Checkbox 仅勾选播/Radio.Button/3px 焦点环 offset1/ReduceMotion 等均非缺口，Tooltip leave 100ms、Tree 高度、PullToRefresh 阶段、PageView/Swiper 过冲、Notification 共享容器仍为上游/低收益边界；Notification、Shadow、箭头、Tabs 等已关闭项不重复。
 - 拆分提交（每任务一提交并推送 `origin/main`）：Picker 自定义标签；Popup 生命周期；FormItem Extra/Arrow；Checkbox/Radio 组富标签；Popconfirm 回调；Wave quick+叠加（含 4 张 golden）；示例接线；API 基线；本台账文档。整体目标继续保持 active。
+
+## 305. Round 263 续 1：桌面 Collapse 项级与全局面板 API（2026-12-28，goal round 7）
+
+### 305.1 对照与实现
+
+- 承接 §304 下一批第一项，对照上游 `.audit/antd-6.7.2/package/es/collapse/Collapse.d.ts:28-47,60-63`、`Collapse.js`、`collapse/style/index.js`：本地旧 `CollapseItem` 只有 Key/Header/Content，箭头固定左侧，内容收起即卸载，不能放头部右侧的 Switch/Badge/Button，也不能禁用单项或控制是否保活。
+- `CollapseItem` 新增 `ExtraContent func()`（头部右侧独立节点，点击不展开/收起、不触发 `CollapseOnChange`、不污染头部读屏名；nil 不占位）、`HideArrow bool`（默认 false；true 隐藏箭头，头部仍 RoleButton、可点击、支持 Enter/Space 与 aria-expanded）、`Disabled bool`（默认 false；点击/Enter/Space 全拦截、不进 Tab、读屏 Disabled=true 且仍报告 Expanded，头部文字/箭头淡化、CursorNotAllowed；已展开内容仍显示且内部控件可交互，对应 antd `collapsible="disabled"` 只阻止头部切换）。
+- 新增 `type CollapseIconPlacementKind int` 与 `CollapseExpandIconStart`（默认）、`CollapseExpandIconEnd`；新增 `CollapseExpandIconPlacement`、`CollapseBordered(bool)`（默认 true）、`CollapseDestroyOnHidden(bool)`（默认 false，对齐上游）。
+- 默认保活：每项一个 `mounted` 信号，首次展开或默认展开时构建；收起后用 Hidden+AccessHidden+IgnoreInput 隐藏（不占布局、不绘制、不可聚焦/点击、不读屏），内容节点保留；`Collapse/Opacity` 200ms motion + Transitioning 监听结束后才置隐藏；`DestroyOnHidden(true)` 收起退场结束后卸载、重开重建；未开启项不预建，force 不涉及。
+- `CollapseBordered(false)` 按上游实际 CSS 保留项间 1px 分隔与根 8px 圆角，只去外框、内容 border-top 与最后一项底边；内容透明露 FillAlter，padding 4/16/16/16、header FillAlter；`ghost + Bordered(false)` 与此前 ghost 逐字节一致（仍无分隔/透明）。
+
+### 305.2 实测、测试与边界
+
+- 新增 `ant/uiux_collapse_panel_test.go`（12 个顶层测试）：Extra 点击不切换/不触发 OnChange/不混入读屏名；HideArrow/End 箭头定位；Disabled 拦截（OnChange=0、内层 Button 可用）；Start/End 箭头布局；bordered 三态像素；默认保活与 destroy 重建；DefaultOpen 只构建一次；End 箭头旋转 220ms 中间帧；头部 hover；ReduceMotion；受控 activeKeys 保活。
+- 实测：HideArrow/End 使标题 X 左移 20px（End 标题 X=41 vs Start 61）；borderless header/body 高 250/250（bordered 250/255），边框行像素 bordered 4 / borderless 1 / ghost 0；默认保活 builds 0→1→1、内层 Switch 状态保留，关闭后 Find/Access 不可查/不可聚焦、下一项 Y 恢复、无帧请求；destroy=true builds=2 且 Switch 重置；DefaultOpen builds=1；End 箭头 220ms 有中间旋转帧。
+- **既有测试未改**：Accordion/activeKeys/OnChange/ghost/箭头与旧默认视觉全过；`go test ./ant -count=1` PASS；golden 零变化（示例仅在 CollapseDemo 追加默认值 `CollapseExpandIconPlacement(CollapseExpandIconStart)`、`CollapseBordered(true)`、`CollapseDestroyOnHidden(false)`）。
+- 边界：未做 `collapsible` 头部开关/自定义 `expandIcon`/`size`/RTL/旧别名 `expandIconPosition`/`destroyInactivePanel`；`ExtraContent` 是闭包而非字符串；`HideArrow` 是 bool 无 `ShowArrow`；整体 goal active。
+
+## 306. Round 263 续 2：桌面 Popconfirm 剩余表单属性（2026-12-28，goal round 7）
+
+### 306.1 对照与实现
+
+- 承接 §302 边界与 §304 下一批第二项：对照上游 `popconfirm/index.js`/`index.d.ts`/`PurePanel.js` 与 `popconfirm/style/index.js`。旧 Popconfirm 不能隐藏取消按钮或图标、不能换图标/按钮变体，也无禁用态。
+- `ant/overlay.go` 新增 5 个 `PopconfirmOption`：`PopconfirmShowCancel(bool)`（默认 true；false 不渲染取消按钮，确认按钮 Bounds 与默认一致）、`PopconfirmShowIcon(bool)`（默认 true；false 整个 14px 图标槽不占位，标题/正文左移 22px=14+8）、`PopconfirmIcon(svg string)`（自定义 SVG；空/无效回落默认实心感叹号；14px 槽 + 主题 Warning 色，Dark 用 Dark.Warning；ShowIcon(false) 时忽略）、`PopconfirmOkType(ButtonVariantKind)`（复用现有按钮变体：Solid/零值/未知/Filled→primary，Outlined→default，Dashed/Text/Link 对应；`PopconfirmDanger` 未显式改类型或 primary 时仍 Primary+Danger 红，与其它类型组合也危险红；选项顺序无关）、`PopconfirmDisabled(bool)`（默认 false；锚点包装 Disabled(true)，点击/指针/Enter/Space/OnTriggerClick/hover 全不开；OnOpenChange(true)/OnConfirm/OnCancel 不触发，无 hover timer；禁用视觉、读屏 Disabled、不可聚焦）。
+- `PopconfirmDisabled(true)` 还会阻止触发器自身 OnClick（比上游更严格，godoc 写明）；未实现 `PopconfirmOnPopupClick`（上游 PurePanel 显式传 undefined，跳过）、ok/cancelButtonProps、任意节点 icon、动态 disabled/受控 open（旧差距，非本轮新增）。
+
+### 306.2 实测、测试与边界
+
+- 新增 `ant/uiux_popconfirm_props_test.go`（6 个顶层测试）：显式默认选项与未传整图逐字节一致；ShowCancel 后按钮数 3→2、确认按钮位置不变、键盘/ARIA/OnCancel 不触发；ShowIcon 左移 22px、自定义 QuestionCircle 在 14px 槽内约 12×12；Disabled 平均通道差 46.6、hover 300ms 不开、无 timer/回调；OkType 五类画面两两不同、Danger 默认仍红；无取消+无图标、320 窄宽不越界等组合。
+- 既有 Popconfirm hover/回调/顺序测试全过；完整 `go test ./ant -count=1` PASS；golden 零变化（`samples/feedback/demo.go` OverlayDemo 追加默认值 `PopconfirmShowCancel(true)`、`PopconfirmShowIcon(true)`、`PopconfirmIcon("")`、`PopconfirmOkType(ant.VariantSolid)`、`PopconfirmDisabled(false)`，保留原非 nil 回调）。
+- 边界：同 §306.1；未测真实触屏/RTL；整体 goal active。
+
+## 307. Round 263 续 3：ant-mobile DatePicker 时 / 分 / 秒精度（2026-12-28，goal round 7）
+
+### 307.1 对照与实现
+
+- 承接 §298 边界与 §304 下一批第四项；对照上游 `.audit/antd-mobile-5.43.0/package/es/components/date-picker/date-picker-date-utils.js`、`date-picker-utils.js`、`date-picker.d.ts`、`date-picker-view.d.ts` 的 `precision: hour/minute/second`、`precisionLengthRecord` 与 min/max 比较。旧本地只支持 year/month/day，hour/minute/second 被当未知值回退 Day。
+- `ant-mobile/picker.go` 新增 `DatePickerPrecisionHour`、`DatePickerPrecisionMinute`、`DatePickerPrecisionSecond`（字符串 `"hour"`/`"minute"`/`"second"`）；Hour 4 列（年/月/日/时 0..23），Minute 5 列（+分 0..59），Second 6 列（+秒 0..59）。Year/Month/Day 旧行为保持，week/quarter/其他值仍回退 Day。
+- 输出归零：Year 输出 1 月 1 日 00:00:00；Month 输出当月 1 日 00:00:00；Day 保持旧行为保留输入时分秒与纳秒；Hour 归零分/秒/纳秒；Minute 归零秒/纳秒；Second 归零纳秒（保留 UpToSecond）。所有输出保留原 location。
+- 严格范围：显式设置 `DatePickerMin` 或 `DatePickerMax` 任一项才启用 strict，按精度截断后以完整日历字段比较；min/max 截到年月日时分级（时精度到小时、分精度到分钟、秒精度到秒）；min > max 时确定性收敛为单点（有显式 Min 以 Min 为准，仅显式 Max 以 Max 为准）。候选年/月/日/时/分/秒逐级收紧并联动夹取：例 `min=2026-03-15 10:30`、`max=2026-04-10 08:45` → 3/15 时 10..23，10 时 分 30..59；4/10 时 0..8，8 时 分 0..45；切日/时/分时联动夹取。支持 min==max、DatePickerView 外部 Set 超界夹取写回与回调、DatePickerRenderLabel 新 kind（Hour/Minute/Second）列传正确 kind+数值；loading 路径不调用 builder。
+- **ARIA 边界**：Locale 无时/分/秒字段且本任务只改 picker.go，新时间列朗读名暂用 `"hour"/"minute"/"second"`；旧年/月/日仍走 Locale。
+
+### 307.2 测试与边界
+
+- 新增 `ant-mobile/uiux_datepicker_time_test.go`（11 个顶层测试）：常量与模型、列/交互、Minute/Hour/Second 边界联动、跨午夜跨年、min==max、View 外部 Set、RenderLabel、Popup 分/秒、零信号 strict。
+- 经 Lead 授权，旧测试做最小更新：`ant-mobile/uiux_datepicker_range_test.go` 与 `ant-mobile/uiux_picker_render_label_test.go` 把 `hour/minute/second` 从“未知精度回退 Day”列表移出（week/quarter/bogus 保留），其余断言不变。
+- `go test ./ant-mobile -run 'DatePicker|Picker|Cascade' -count=1`、完整 `go test ./ant-mobile -count=1` PASS；默认 Day/Year/Month 几何、像素、回调与旧测试不变，golden 零变化。集成时修掉 `uiux_datepicker_time_test.go` 的 QF1003 风格告警；测试数据中 hour/minute/second 的未知回退语义变化已写清。
+- 边界：未做 `week`/`quarter`、`filter`/`tillNow`、`mouseWheel`、日期时间列本地化 ARIA；整体 goal active。
+
+## 308. Round 263 续 4：ant-mobile Form 校验第一阶段（2026-12-28，goal round 7）
+
+### 308.1 对照与实现
+
+- 承接 §304 下一批第三项与 `.audit/r257/audit-mobile-props.md` 第 1 节；对照上游 `form/form.d.ts`、`form-item.d.ts`、`form.js`、`form-item.js`，旧本地 Form 只有静态 Invalid/InvalidText，无 Rules 引擎。本轮落地同步字符串规则与提交拦截，不做异步/FormInstance/dependencies/initialValues。
+- 新增 `type FormRule struct { Required bool; Pattern string; MinLen int; MaxLen int; Validator func(value string) string; Message string }`；`FormItemConfig` 新增 `Value func() string`、`Rules []FormRule`；新增 `FormOnFinishFailed(func())` 与 `FormOnValidateFailed(func(errors []string))`；`Locale` 新增 `FormRequired`（"必填"）、`FormPattern`（"格式不正确"）、`FormMinLenFormat`（"至少 %d 个字符"）、`FormMaxLenFormat`（"最多 %d 个字符"），空字段经 `locOr` 回退 `DefaultLocale`。
+- 规则顺序（单条内）：Required → Pattern 编译（非法即失败、不 panic，即使可选值为空也失败）→ MinLen → MaxLen → Pattern 匹配 → Validator。`MinLen`/`MaxLen` 按 rune 计，<=0 未设；未设 Required 的空值跳过长度与合法 Pattern，但 Validator 仍以空串调用；`Message` 仅覆盖内置规则，Validator 非空返回文案始终优先。Required 仅精确空串失败、不 trim（纯空格视为非空）。
+- 提交：按 items 顺序校验全部含 Rules 项、不短路，每项取第一条失败规则；`Value` 每次提交重新调用、可读多信号，nil Value 视为空串，无 Rules 的项不调用 Value。**兼容方案 B**：没有任何含 Rules 项时完全走旧路径直接提交、不调失败回调、外部 invalid 不拦截；有 Rules 且全通过时清规则错误并调用 `FormOnSubmit` 一次；失败时写内部错误信号，先 `FormOnValidateFailed(errors)`（errors 按 items 顺序列出失败项首条错误）再 `FormOnFinishFailed()` 各一次，不调用 FormOnSubmit。外部 `Invalid`/`InvalidSignal` 不拦截提交、不写/清，只影响展示与无障碍：外部 invalid 为真显示 `InvalidText`，否则规则错误，否则 `Help`。错误仅在提交后显示，修改值不清错直到下次成功提交；无 blur/change 实时校验。FormFooter 自动绑定条件为 `cfg.onSubmit != nil || hasRules`。
+
+### 308.2 测试与边界
+
+- 新增 `ant-mobile/uiux_form_rules_test.go`（13 个顶层测试、33 个子测）：全字段校验与提交门禁、空格不 trim、错误样式与静态 Invalid 一致、rune 长度边界、内置规则顺序、非法正则不 panic、Locale 回退/覆盖、外部 Invalid 优先级与动态 InvalidSignal、静态 Invalid 共存但不拦截、提交路径、Value 多信号、nil Value/空 Rules、旧无 Rules 整图逐像素一致。
+- `go test ./ant-mobile -run 'Form' -count=1`、完整 `go test ./ant-mobile -count=1` PASS；旧 Form 示例、错误/禁用/只读与 golden 零变化。
+- 边界：未做异步校验、FormInstance/外部控制器、dependencies、initialValues、blur/change 触发、hasFeedback/helpIcon、validateTrigger/First/normalize、非字符串类型；Required 星号不从 Rules 自动推导；整棵 Form 重建重置错误；整体 goal active。
+
+## 309. Round 263 续 5：ant-mobile ListItem 节点化标题（2026-12-28，goal round 7）
+
+### 309.1 对照与实现
+
+- 承接 §304 下一批第七项与 `.audit/r262/audit-residual.md` 的 ListItem `Title` 仍为 string 候选；对照上游 `list/list-item.js:18-35`、`list-item.d.ts:4-18`（title 为 ReactNode）。`ant-mobile/list.go` 的 `ListItem` 新增 `TitleContent func()`：非 nil 时优先于 `Title` 字符串并替换旧 `ui.Text(Title)` 槽；nil 回退旧文本路径；非 nil 空闭包仍占用标题槽、不回落（与既有 DescriptionContent/ExtraContent 一致，godoc 写明）。
+- `Title` 非空时仍是可点击行的 Label/读屏名；Title 为空且 TitleContent 非 nil 时不设显式 Label，由 MyGo 按行内文本派生可访问名（实测单富标题 "仅富标题"，带描述时 "带描述标题 第二行描述"）。
+- 标题槽继承标题的 17px、行高 1.5、主文字色与 12px 上下内边距；节点显式样式优先；不强制 SingleLine，长内容自然换行。`richContent` 判定包含 TitleContent → 可点行改用 RoleLink（与上游 clickable 的 `<a>` 一致）；旧文本行继续 RoleButton。内层 Button/Switch 点击/按键只触发自身；`row.OnKey` 仅在 `row.Focused()` 时处理 Enter/Space（修复内层控件按键被外层行截获）；Disabled 整槽随 main 列 40% 淡化并拦截；HideArrow/Clickable 保持。
+
+### 309.2 实测、测试与边界
+
+- 新增 `ant-mobile/uiux_list_title_content_test.go`（8 个顶层测试）：富标题与读屏、显式样式、内层控件、长标题折行、nil/空闭包回退、Clickable/HideArrow、Disabled、Title 为空可访问名。
+- 实测：默认标题 H25.5 X32；长标题折行 H76.5 不裁切且 Description/Extra/箭头保持；Disabled 标题 luma 51→173（期望 173.4）；8 个测试通过，`go test ./ant-mobile -run 'List' -count=1` 与完整 `ant-mobile` PASS；旧 rich/List/A11y/像素/golden 不变。
+- 边界：未改 `Title` 为空时的自定义读屏名（仍由 MyGo 派生）；整体 goal active。
+
+## 310. Round 263 续 6：ant-mobile Popup 内容保活、destroyOnClose 与 forceRender（2026-12-28，goal round 7）
+
+### 310.1 对照与实现
+
+- 承接 §304 下一批第五项；对照上游 `popup/popup-base-props.js`（destroyOnClose:false、forceRender:false）、`popup.js:80-81,123-126`、`utils/should-render.js:6-11`（`forceRender || visible || initialized`）。旧本地 Popup 靠 `For(shown)` 与 ghost 每次关闭即卸载内容，无法保活输入/滚动/局部状态，也无 forceRender 预建。
+- `ant-mobile/popup.go` 新增 `PopupDestroyOnClose(bool)`（默认 false）与 `PopupForceRender(bool)`（默认 false）：ShouldRender = `forceRender || active || (initialized && !destroyOnClose)`；forceRender 优先；初始 open=false 且二者默认时首次打开前不构建。
+- 架构：常驻内容层在 Overlay+Modal 中，`phase`（Hidden/Enter/Shown/Exiting）驱动 mask opacity、slide pose、center 0.8 缩放+opacity 与原 spring；隐藏时 Hidden+AccessHidden（不占布局/不绘制/不可点/不可聚焦/不读屏），退场 IgnoreInput+AccessHidden 防 Dialog Esc 重入；`stage.Modal()` 随隐藏自动解除模态，恢复背景/读屏/键盘；额外短命空非模态焦点归还层记录触发元素，关闭时先聚焦 TabStop(false)/AccessHidden(true) 锚点再由 MyGo popLayer 归还焦点；重开从当前位置回弹；首次挂载先画出场样式一帧，AfterFrame 再入场。
+- 生命周期：afterShow 仍等遮罩/body/卡片 `Transitioning()` 全静；afterClose 等退场弹簧停稳/隐藏或销毁/模态解除/焦点归还后 `After(0)` 投递；重开取消旧 afterClose、卸载取消 pending；初始 open=true 直接终态不播入场/不调 afterShow；close before shown 不播退场/不调 afterClose；无动效两帧静止兜底。Dialog 不改代码继承默认保活；DialogBody 局部计数/Input 文本保留、builder 只跑一次；内部 reclaim/命令式 DialogAlert/Confirm 回收不变。
+- `ant-mobile/calendar.go` 最小授权修复：`calendarPickerSheet` 每次 open false→true 时把 `draftStart`（range 同时 `draftEnd`）重置为外部 `start`/`end`（Watch 跳过首拍），保留旧“关闭未确认草稿丢弃、Cancel 回滚”的语义；`TestCalendarPickerStagesUntilConfirm` 通过。
+
+### 310.2 测试与边界
+
+- 新增 `ant-mobile/uiux_popup_keepalive_test.go`（8 个顶层测试）：默认保活（首次 built 0→1→1，局部计数/Input 文本/Scroll 偏移保留，隐藏后不可查/点/聚焦/读屏，背景可点，焦点归触发，afterShow/afterClose 每轮一次，停 600ms 无泄漏 timer/帧）、CenterPopup、初始 open=true、destroyOnClose=true（重开 built=2、状态重置）、forceRender=true（首帧 built=1 但隐藏/无动画/timer，首开复用）、force+destroy 优先级、退场中重开保留状态且旧 afterClose 取消、Dialog 保活/关闭后不读屏/焦点归还/取消与 Esc。旧 Popup/Dialog/ActionSheet/Modal 测试未改并全过；完整 `ant-mobile` PASS；golden 零变化。
+- **habit-mobile 回归与适配**：Popup 默认保活后 `TestHabitReminderFlow` 失败（编辑提醒时仍显示旧“添加提醒 · 学习”标题），因 `habit-mobile/sheets.go` 三张底部面板（记录打卡、提醒、主题）在内容闭包里构建时读取普通字段 `a.ciEditID`/`a.remEditID`/`a.data.Theme(...)`/`thEditing` 等，依赖每次打开重建。已在三处 Popup 显式加 `PopupDestroyOnClose(true)`（opt-out 保留旧语义，不改库默认），`go test ./habit-mobile -count=1` PASS，全仓复跑通过。这验证了新选项对旧“即时构建”应用的必要性。
+- 边界：DatePicker 内联草稿若被应用放进自定义 Popup 并以遮罩/关闭图标关闭，默认保活可能保留未确认草稿（仅 Cancel 路径 resetDraft），建议该 Popup 传 destroy true 或后续处理；MyGo caret timer 最多 530ms（非泄漏）；bulk Popup 其它 props（maskStyle/onClick/disableBodyScroll/getContainer 等）未做；整体 goal active。
+
+## 311. Round 263 最终验证、集成收尾与后续（2026-12-28）
+
+- 全量 `go test ./... -count=1 -timeout 480s`：**全部通过**（ant 25.629s、ant-mobile 42.179s、samples 42.638s、samples/mobile 3.749s、docs/tutorial 43.093s、gallery 9.000s、gallery-mobile 3.073s、habit-mobile 11.392s、tools/docsite 17.076s、tools/pages 6.091s，其余包均 ok）。最终门禁：`gofmt -l`（含 habit-mobile）空；`go vet ./...` 无输出；`internal/check` 通过；`git diff --check` 空；`golangci-lint run ./...` **0 issues**；`tools/tokens -check` 最新；`tools/docsite` 统计/覆盖通过（147 构造 / 105 页 / 389 示例不变）。全量测试中途曾暴露 habit-mobile Popup 保活回归（见 §310.2），修复后全绿。
+- 视觉基线：桌面 `TestControlScreenshots` PASS（21.245s，**1556 张全部不变**）；集成后 `samples` 全包 PASS；移动端 16 张固定 golden 不变；新选项示例均为默认/nil 回退。示例接线：桌面 `samples/display/demo.go` CollapseDemo 加默认 `CollapseExpandIconPlacement(CollapseExpandIconStart)`/`CollapseBordered(true)`/`CollapseDestroyOnHidden(false)`；`samples/feedback/demo.go` OverlayDemo Popconfirm 加五个默认 prop；移动端 `samples/mobile/demos.go` PopupDemo 加 `PopupDestroyOnClose(false)`/`PopupForceRender(false)`。
+- API 基线：`api/ant.txt`（461102 bytes）新增 Collapse 的 `ExtraContent`/`HideArrow`/`Disabled` 字段、`CollapseIconPlacementKind` 与两个常量、`CollapseBordered`/`CollapseExpandIconPlacement`/`CollapseDestroyOnHidden`，以及 `PopconfirmShowCancel`/`PopconfirmShowIcon`/`PopconfirmIcon`/`PopconfirmOkType`/`PopconfirmDisabled`；`api/ant-mobile.txt`（616957 bytes）新增 `DatePickerPrecisionHour`/`Minute`/`Second` 常量、`FormRule`、`FormItemConfig.Value`/`Rules`、`FormOnFinishFailed`/`FormOnValidateFailed`、`Locale` 四个校验文案字段、`ListItem.TitleContent`、`PopupDestroyOnClose`/`PopupForceRender`。两个基线已重生并复跑不带 `-w` 的 apidiff 无输出；`api/internal.txt` 未动。`ant/collapse.go::CollapseItem` 与 `ant-mobile/form.go::FormItemConfig` 均为尾部增字段，兼容旧键值字面量。
+- 子智能体与 Lead 分工：6 个实现子智能体 `fix-desktop-collapse-panel-api`（§305）、`fix-desktop-popconfirm-props`（§306）、`fix-mobile-datepicker-time`（§307）、`fix-mobile-form-rules-phase1`（§308）、`fix-mobile-list-title-content`（§309）、`fix-mobile-popup-keepalive`（§310）全部 inactive；Lead 负责范围冲突裁决（DatePicker 旧未知精度断言、Form 的 A/B 兼容方案、calendar 草稿同步、habit-mobile 回归）、示例接线、API 基线、golden/全仓集成、静态门禁与本台账。
+- 本轮变更文件：`ant/collapse.go`、`ant/overlay.go`、`ant-mobile/{picker,form,locale,list,popup,calendar}.go`、`habit-mobile/sheets.go`、6 个新增 `uiux_*_test.go`、`uiux_datepicker_range_test.go`/`uiux_picker_render_label_test.go`（授权最小断言更新）、`samples/{display,feedback,mobile}`、`api/{ant,ant-mobile}.txt`、本台账。
+- 拆分提交（每任务一提交并推送 `origin/main`）：Collapse 面板 API；Popconfirm 剩余 props；DatePicker 时分秒精度；Form Rules 第一阶段；ListItem TitleContent；Popup 保活/destroy/force（含 calendar 草稿同步与 habit-mobile 适配）；示例接线；API 基线；本台账。整体目标继续保持 active。
+- 剩余 backlog（下一批按价值）：①Form 异步校验/FormInstance/dependencies/initialValues/blur-change 实时触发/normalize/非字符串类型；②DatePicker `week`/`quarter`/`filter`/`tillNow`/`mouseWheel` 与时间列 ARIA 本地化、自定义保活 Popup 中的内联草稿；③Popup 其余 props（maskStyle/onClick/disableBodyScroll/getContainer 等）与 DatePicker 草稿边界；④Popconfirm `OnPopupClick`、ok/cancelButtonProps、任意节点 icon、动态 disabled/受控 open；⑤Stepper allowEmpty/stringMode（API 形状需决策）；⑥Tabs direction、Sidebar inlineCollapsed、Tree checkable（大改另立项）；⑦真实读屏/触屏/高对比/RTL 人工验收。Tooltip 离场 100ms、Tree 子树高度、PullToRefresh 阶段文案、PageView/Swiper 过冲、Notification 共享容器仍为 MyGo/上游边界或低收益项。
