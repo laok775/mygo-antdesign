@@ -456,6 +456,7 @@ func SideTabsDemo() {
 				antmobile.TabsContent(func(i int) {
 					ui.Text(contents[i]).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 				}),
+				antmobile.TabsForceRender(nil), antmobile.TabsDestroyOnClose(nil),
 			)
 		})
 	})

@@ -262,7 +262,8 @@ func CapsuleTabsOfficial() {
 	notes := []string{"为你精选的今日好物", "本周上新，抢先体验", "大家都在买的口碑商品", "限时折扣，满减叠加"}
 	ui.Column().Style(s.Gap(12), s.AlignSelf(s.Stretch)).Children(func() {
 		antmobile.CapsuleTabs(cur, sections,
-			antmobile.CapsuleTabsOnChange(func(index int) { changed.Set(changed.Peek() + 1) }))
+			antmobile.CapsuleTabsOnChange(func(index int) { changed.Set(changed.Peek() + 1) }),
+			antmobile.CapsuleTabsForceRender(nil), antmobile.CapsuleTabsDestroyOnClose(nil))
 		ui.Dynamic(func() {
 			i := cur.Get()
 			ui.Column().Style(s.Gap(4), s.AlignSelf(s.Stretch)).Children(func() {

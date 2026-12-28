@@ -13,7 +13,11 @@ import (
 //
 // 与 ui.Tabs / ant.Tabs 语义不同：antd-mobile 的指示条是底部细线；
 // Tabs 默认只渲染页签行（内容由应用配 PageView），传 TabsContent 时渲染
-// 当前页签的内容面板（默认 12px 内边距，可经 TabsContentPadding(false) 关闭）。
+// 内容面板（默认 12px 内边距，可经 TabsContentPadding(false) 关闭）。
+// 面板与上游 antd-mobile 的 ShouldRender 一致：首次访问时构建一次，切走后
+// 默认保留（页内局部状态/滚动/焦点所在控件不重建），非当前页不占布局、
+// 不绘制、不可聚焦也不进入读屏树；TabsForceRender 可预先构建指定页，
+// TabsDestroyOnClose 可让指定页切走后销毁、再访问时重建。
 
 // TabsActiveLineModeKind 是 Tabs 底部墨条的宽度与对齐模式（antd-mobile
 // activeLineMode: auto / full / fixed）。零值即 Auto。
@@ -35,6 +39,8 @@ type tabsConfig struct {
 	content        func(index int)
 	activeLineMode TabsActiveLineModeKind
 	stretch        bool
+	forceRender    []bool
+	destroyOnClose []bool
 }
 
 // TabsDisabled 逐项禁用（长度不足时按 false）。
@@ -46,11 +52,32 @@ func TabsOnChange(fn func(index int)) TabsOption { return func(c *tabsConfig) { 
 // TabsContentPadding 内容区带 12px 内边距（默认带；与 PageView 组合时可关）。
 func TabsContentPadding(b bool) TabsOption { return func(c *tabsConfig) { c.contentPadding = b } }
 
-// TabsContent 当前页签的内容面板构建函数（索引即 selected 的当前值）。
-// 提供后 Tabs 会在页签行下方用 Dynamic 切换对应面板，并带 RoleTabPanel
-// 语义；不提供时保持旧行为（仅页签行 + 可选 12px 占位，内容由应用自配）。
+// TabsContent 页签内容面板的构建函数（索引即 selected 的当前值）。
+// 提供后 Tabs 在页签行下方为各页建一个 RoleTabPanel，首次访问某页时调用
+// 一次该页的构建函数；之后默认保活（保活页切走时隐藏，不占布局、不参与
+// 绘制/焦点/读屏，切回时直接显示原面板）——与 antd-mobile Tabs 的
+// ShouldRender 默认行为一致。TabsForceRender/TabsDestroyOnClose 可按页
+// 改为预构建/切走销毁。不提供时保持旧行为（仅页签行 + 可选 12px 占位，
+// 内容由应用自配）。
 func TabsContent(fn func(index int)) TabsOption {
 	return func(c *tabsConfig) { c.content = fn }
+}
+
+// TabsForceRender 逐项预先构建内容面板（对齐 antd-mobile TabProps.forceRender，
+// 默认全部 false；长度不足的项按 false）。指定页即使在未访问状态也会在首帧
+// 调用构建函数并保活，但非当前页仍隐藏（不占布局、不可聚焦、不进入读屏树）。
+// 与 TabsDestroyOnClose 同时为 true 时以 ForceRender 为准（与上游一致）。
+func TabsForceRender(forceRender []bool) TabsOption {
+	return func(c *tabsConfig) { c.forceRender = forceRender }
+}
+
+// TabsDestroyOnClose 逐项设置「切走后销毁内容面板」（对齐 antd-mobile
+// TabProps.destroyOnClose，默认全部 false；长度不足的项按 false）。为 true
+// 的页在离开时销毁面板，再切回时重新调用 TabsContent 构建（页内局部状态
+// 重置为初始值）；为 false 的页默认保活。与 TabsForceRender 同时为 true
+// 时该页始终保留（上游 ShouldRender 先判断 forceRender）。
+func TabsDestroyOnClose(destroyOnClose []bool) TabsOption {
+	return func(c *tabsConfig) { c.destroyOnClose = destroyOnClose }
 }
 
 // TabsStretch 是否让页签等分撑满可用宽度（antd-mobile stretch，默认 true）；
@@ -65,6 +92,54 @@ func TabsStretch(b bool) TabsOption {
 // 选中页签内居中。未知值回落 Auto；不影响点击/键盘/选中变化与滚动动画。
 func TabsActiveLineMode(mode TabsActiveLineModeKind) TabsOption {
 	return func(c *tabsConfig) { c.activeLineMode = mode }
+}
+
+// tabsContentPanels 在页签行下方按页构建常驻面板，语义对齐 antd-mobile
+// tabs.js + utils/should-render.js：每页首次激活时构建一次；ForceRender 的页
+// 首帧即构建；非当前页用 Hidden + AccessHidden 隐藏（不占布局/不绘制/不拦截
+// 输入与焦点/不进入读屏树）；默认切走后保活，DestroyOnClose 的页离开时由
+// ui.Show 销毁、再访问时重建。须在构建 Tabs 的视图体内调用。
+func tabsContentPanels(items []string, selected *ui.Signal[int], content func(int),
+	forceRender, destroyOnClose []bool, padding bool) {
+	n := len(items)
+	if content == nil || n == 0 {
+		return
+	}
+	clamped := func() int { return clampInt(selected.Get(), 0, n-1) }
+	visited := make([]*ui.Signal[bool], n)
+	for i := range visited {
+		visited[i] = ui.NewSignal(false)
+	}
+	// visited 一旦置真就保持（对齐 useInitialized 的 ref）；apply 是 untracked，
+	// 可以在读到 selected 变化时写 signal。首次 apply 立即执行，因此初始页会被
+	// 记为已访问，离开时按默认策略保活。
+	ui.Watch(clamped, func(idx, _ int) {
+		if idx >= 0 && idx < n && !visited[idx].Peek() {
+			visited[idx].Set(true)
+		}
+	})
+	flagAt := func(flags []bool, i int) bool {
+		return i >= 0 && i < len(flags) && flags[i]
+	}
+	for i := 0; i < n; i++ {
+		idx := i
+		active := func() bool { return clamped() == idx }
+		panel := ui.Box().Style(s.Width(s.Fill), s.AlignSelf(s.Stretch)).Role(ui.RoleTabPanel)
+		if padding {
+			panel.Style(s.Padding(dip12))
+		}
+		// Hidden：非当前页不占布局、不绘制、不接收输入/焦点（并把页内焦点移走）；
+		// AccessHidden：同时从读屏树移除（role=tabpanel 的非当前页 aria-hidden）。
+		panel.Hidden(func() bool { return !active() })
+		panel.AccessHidden(func() bool { return !active() })
+		panel.Children(func() {
+			ui.Show(func() bool {
+				return flagAt(forceRender, idx) || active() || (!flagAt(destroyOnClose, idx) && visited[idx].Get())
+			}, func() {
+				content(idx)
+			})
+		})
+	}
 }
 
 // Tabs 受控页签（选中索引由信号绑定；条目切片驱动）：
@@ -379,16 +454,7 @@ func Tabs(selected *ui.Signal[int], items []string, opts ...TabsOption) ui.Eleme
 			})
 		})
 		if cfg.content != nil && len(items) > 0 {
-			panel := ui.Box().Style(s.Width(s.Fill), s.AlignSelf(s.Stretch)).Role(ui.RoleTabPanel)
-			if cfg.contentPadding {
-				panel.Style(s.Padding(dip12))
-			}
-			panel.Children(func() {
-				ui.Dynamic(func() {
-					idx := clampInt(selected.Get(), 0, len(items)-1)
-					cfg.content(idx)
-				})
-			})
+			tabsContentPanels(items, selected, cfg.content, cfg.forceRender, cfg.destroyOnClose, cfg.contentPadding)
 		} else if cfg.contentPadding {
 			ui.Box().Style(s.Height(sp * 3))
 		}
@@ -400,9 +466,11 @@ func Tabs(selected *ui.Signal[int], items []string, opts ...TabsOption) ui.Eleme
 type CapsuleTabsOption func(*capsuleConfig)
 
 type capsuleConfig struct {
-	onChange func(index int)
-	disabled []bool
-	content  func(index int)
+	onChange       func(index int)
+	disabled       []bool
+	content        func(index int)
+	forceRender    []bool
+	destroyOnClose []bool
 }
 
 // CapsuleTabsOnChange 选中变化回调。
@@ -416,10 +484,28 @@ func CapsuleTabsDisabled(disabled []bool) CapsuleTabsOption {
 	return func(c *capsuleConfig) { c.disabled = disabled }
 }
 
-// CapsuleTabsContent 当前胶囊页签的内容面板构建函数；提供后在页签行下方
-// 用 Dynamic 切换对应面板（12px 内边距，RoleTabPanel 语义）。
+// CapsuleTabsContent 胶囊页签内容面板的构建函数（索引即 selected 的当前值）。
+// 提供后在页签行下方为各页建一个 12px 内边距的 RoleTabPanel；与上游
+// antd-mobile CapsuleTabs 相同，首次访问时构建一次、默认切走后保活隐藏，
+// 可用 CapsuleTabsForceRender/CapsuleTabsDestroyOnClose 按页调整。
 func CapsuleTabsContent(fn func(index int)) CapsuleTabsOption {
 	return func(c *capsuleConfig) { c.content = fn }
+}
+
+// CapsuleTabsForceRender 逐项预先构建胶囊页签内容面板（对齐 antd-mobile
+// CapsuleTabProps.forceRender，默认全部 false；长度不足的项按 false）。
+// 非当前页虽已构建仍隐藏：不占布局、不可聚焦、不进入读屏树。
+func CapsuleTabsForceRender(forceRender []bool) CapsuleTabsOption {
+	return func(c *capsuleConfig) { c.forceRender = forceRender }
+}
+
+// CapsuleTabsDestroyOnClose 逐项设置胶囊页签「切走后销毁面板」（对齐
+// antd-mobile CapsuleTabProps.destroyOnClose，默认全部 false；长度不足的项
+// 按 false）。为 true 的页离开时销毁，再访问时重新调用 CapsuleTabsContent
+// 构建（局部状态重置）；与 CapsuleTabsForceRender 同时为 true 时以
+// ForceRender 为准。
+func CapsuleTabsDestroyOnClose(destroyOnClose []bool) CapsuleTabsOption {
+	return func(c *capsuleConfig) { c.destroyOnClose = destroyOnClose }
 }
 
 // CapsuleTabs 受控胶囊页签（灰底容器内滚动页签、选中白底圆角块）：
@@ -624,15 +710,7 @@ func CapsuleTabs(selected *ui.Signal[int], items []string, opts ...CapsuleTabsOp
 			})
 		})
 		if cfg.content != nil && len(items) > 0 {
-			panel := ui.Box().Style(
-				s.Width(s.Fill), s.AlignSelf(s.Stretch), s.Padding(dip12),
-			).Role(ui.RoleTabPanel)
-			panel.Children(func() {
-				ui.Dynamic(func() {
-					idx := clampInt(selected.Get(), 0, len(items)-1)
-					cfg.content(idx)
-				})
-			})
+			tabsContentPanels(items, selected, cfg.content, cfg.forceRender, cfg.destroyOnClose, true)
 		}
 	})
 	return root
