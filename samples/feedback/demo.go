@@ -125,7 +125,7 @@ func Demo() samples.WidgetDemo {
 			},
 			{
 				Title:       "气泡卡片",
-				Description: "Popover 点击触发按钮弹出气泡，点击外部或按 Esc 关闭。",
+				Description: "Popover 支持悬停（100ms 进入/离开）或点击触发气泡，点击外部或按 Esc 关闭。",
 				Code:        samples.Extract(demoSrc, "popover"),
 				View:        PopoverDemo,
 				Page:        "Popover",
@@ -506,7 +506,7 @@ func PopoverDemo() {
 		}, open, func() {
 			ant.Paragraph("这是 Popover 的气泡内容。")
 			ant.Paragraph("点击气泡外部或按 Esc 关闭。", ant.TextSecondary())
-		}, ant.PopoverTitle("气泡标题"))
+		}, ant.PopoverTitle("气泡标题"), ant.PopoverHover())
 	})
 }
 

@@ -2,6 +2,7 @@ package ant
 
 import (
 	"math"
+	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -386,7 +387,10 @@ func Popconfirm(message string, trigger func() ui.Element,
 // PopoverOption 定制 Popover。
 type PopoverOption func(*popoverConfig)
 
-type popoverConfig struct{ title string }
+type popoverConfig struct {
+	title string
+	hover bool
+}
 
 // PopoverTitle 气泡标题（antd Popover 的 title）：600 字重，标题与内容之间以 1px
 // 分隔线断开；不传时只有内容（与 antd 省略 title 时一致）：
@@ -399,6 +403,19 @@ type popoverConfig struct{ title string }
 //	}, ant.PopoverTitle("标题"))
 func PopoverTitle(s string) PopoverOption {
 	return func(c *popoverConfig) { c.title = s }
+}
+
+// PopoverHover 为 Popover 开启 antd 默认的悬停生命周期（opt-in；默认仍完全
+// 受控、不自动触发）：指针在锚点停留 100ms（mouseEnterDelay）后把 open 置
+// true；离开锚点与面板后保持 100ms（mouseLeaveDelay）再置 false；从锚点移到
+// 面板或反向移入时取消待关闭；进入延迟期间离开则撤销待打开，不闪幽灵气泡。
+//
+// 只有由本选项的悬停打开（hoverOwned）才会自动关闭：应用外部 open.Set(true)
+// 打开、或调用方自己点击打开的受控气泡，不会因指针离开被误关。点击面板外
+// 部/Esc 仍由 PopoverBase 立即关回 false；调用方在锚点上的 OnClick 仍照常
+// 执行。需要完全固定的受控开关时不要传本选项。
+func PopoverHover() PopoverOption {
+	return func(c *popoverConfig) { c.hover = true }
 }
 
 // Popover 通用气泡卡片（antd Popover）：完全由 open 信号控制的锚定浮层（本控件
@@ -429,7 +446,78 @@ func Popover(anchor func(), open *ui.Signal[bool], body func(), opts ...PopoverO
 		anchorEl = ui.Row()
 		anchorEl.Children(anchor)
 	})
+	var anchorHover, panelHover, hoverOwned bool
+	var enterTimer, closeTimer func()
+	cancelEnter := func() {
+		if enterTimer != nil {
+			enterTimer()
+			enterTimer = nil
+		}
+	}
+	cancelClose := func() {
+		if closeTimer != nil {
+			closeTimer()
+			closeTimer = nil
+		}
+	}
+	// 与 antd Popover（tooltip/index.js:76-77）默认同为 100ms 进入/离开。
+	const hoverDelay = 100 * time.Millisecond
+	onHoverChange := func() {
+		if !cfg.hover {
+			return
+		}
+		if anchorHover || panelHover {
+			cancelClose()
+			if open.Peek() || enterTimer != nil {
+				return
+			}
+			enterTimer = c.After(hoverDelay, func() {
+				enterTimer = nil
+				if (anchorHover || panelHover) && !open.Peek() {
+					hoverOwned = true
+					open.Set(true)
+				}
+			})
+			return
+		}
+		cancelEnter()
+		cancelClose()
+		if !open.Peek() || !hoverOwned {
+			return
+		}
+		closeTimer = c.After(hoverDelay, func() {
+			closeTimer = nil
+			if !anchorHover && !panelHover && hoverOwned {
+				hoverOwned = false
+				open.Set(false)
+			}
+		})
+	}
+	if cfg.hover {
+		anchorEl.OnHover(func(in bool) {
+			anchorHover = in
+			onHoverChange()
+		})
+	}
+	ui.Watch(open.Get, func(on, _ bool) {
+		if !on {
+			cancelEnter()
+			cancelClose()
+			panelHover = false
+			hoverOwned = false
+		}
+	})
+	ui.OnCleanup(func() {
+		cancelEnter()
+		cancelClose()
+	})
 	ui.PopoverBase(anchorEl, open, func(panel ui.Element) {
+		if cfg.hover {
+			panel.OnHover(func(in bool) {
+				panelHover = in
+				onHoverChange()
+			})
+		}
 		panel = internal.PopupPanel(t, panel)
 		panel.DrawOver(func(p *ui.Painter, r ui.Rect) {
 			drawPanelArrow(p, panel, anchorEl, r, internal.BgElevated(t), t.Border)
