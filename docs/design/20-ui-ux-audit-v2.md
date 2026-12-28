@@ -7513,7 +7513,7 @@
 
 - 漏斗 22×22 位于标题弹性区与排序箭头之间，`RoleButton/HasPopup/Expanded`，朗读“筛选 <标题>”；打开进首项；↑↓循环/Home/End/Space+Enter 切复选/Tab 复选→重置→确定/Esc 关闭回焦；`RolePopup/CheckBox`；有已应用值漏斗 Accent、idle TextTertiary×0.65；面板最小宽 120，3 项约 120×145，320 窄窗 12 项 120×305 不越界。筛选后行选择用原始行下标，全选只 Replace 命中行。
 - Ellipsis 仅默认文本单元格：Overflow Clip + MinWidth 0 + Text SingleLine；表头不省略、`TableRender` 自绘不裁剪；未标记列旧换行；默认 false 像素不变。
-- 测试：新 `ant/uiux_table_filter_ellipsis_test.go` **17 个顶层 + 7 子测**；`ant -run 'Table|Data'`、完整 `ant`、lint 0、check 通过；旧 Table 全过、预期 golden 0。未做 fixed 固定列、列宽拖拽、自定义 filterDropdown、搜索、单选、defaultFilteredValue、表头省略等。
+- 测试：新 `ant/uiux_table_filter_ellipsis_test.go` **17 个顶层 + 10 子测**（Round 10 复查更正：原记 7 子测）；`ant -run 'Table|Data'`、完整 `ant`、lint 0、check 通过；旧 Table 全过、预期 golden 0。未做 fixed 固定列、列宽拖拽、自定义 filterDropdown、搜索、单选、defaultFilteredValue、表头省略等。
 
 ## 333. Round 266 续 4：移动 Form 反馈列表与 label 帮助气泡（2026-12-29）
 
@@ -7585,3 +7585,101 @@
 - 子智能体分工：Round 10 共 10 个（9 实现/修复 + 1 只读）全部 inactive —— `fix-desktop-form-instance`（§330）、`fix-desktop-tree-checkable`（§331）、`fix-desktop-table-filter`（§332）、`fix-mobile-form-feedback`（§333）、`fix-mobile-calendar-custom`（§334）、`fix-mobile-popup-click-icon`（§335）、`fix-mobile-golden-coverage`（§336）、`fix-slider-marks-snap`（§337.2）、`fix-upload-card-focus`（§337.3）；只读 `review-round9-changes`（§337.1）。Lead 负责范围裁决、Sidebar 旧测试适配后的集成、示例接线、Tree 示例 golden 更新、API 基线/全仓门禁/台账；临时探针已清理。
 - 拆分提交（每任务一提交并推送 `origin/main`）：桌面 FormInstance；Tree checkable；Table 筛选+Ellipsis；移动 Form 反馈/帮助；移动 Calendar 自定义；移动 Popup onClick/closeIcon；移动 golden 扩展；Slider 吸附/气泡修复；Upload 卡片聚焦修复；示例接线+Tree 示例 4 张 golden；API 基线；本台账文档。整体目标继续保持 active。
 - 下一轮优先 backlog：①桌面 Table fixed 固定列（列宽/粘性/水平滚动）与 Table 剩余（列宽拖拽、自定义 filterDropdown、搜索）；②桌面 DateInput/DateRangePicker 能力面（长线大改）、Tree showLine/拖拽/blockNode/checkable TreeSelect；③桌面 Form 异步校验/validateTrigger/initialValues/normalize/setFieldValue；④移动 Calendar `cellRender`/renderTop/renderBottom/Header title/Picker 自定义；⑤移动 ImageUploader 队列/beforeUpload/onDelete；⑥移动 Slider range/icon、Stepper allowEmpty/stringMode、移动 Form 异步/validateTrigger/dependencies/LabelContent；⑦桌面 Popup 节点版 onMaskClick 等不可移植 props、TimeInput 12h/禁用时段/NeedConfirm、DatePicker tillNow/mouseWheel、Upload showUploadList 对象/customRequest、Tree ARIA Checkbox 需 MyGo 放宽 `RoleTreeItem` presentational；⑧真实读屏/触屏/高对比/RTL 人工验收。复查 P3 未修项（AlertOnClick 冒泡差异、Sidebar hover 焦点策略、FormInstance ValidateFields 中止/通过歧义、DatePicker filter 窗口不从 filter 扩窗）继续保留文档/backlog。Tooltip 离场 100ms、Tree 子树高度、PullToRefresh 阶段文案、PageView/Swiper 过冲、Notification 共享容器仍为 MyGo/上游边界或低收益项。
+
+## 339. Round 267 续 1：桌面 Tree showLine、自定义切换图标、blockNode 与节点图标（2026-12-29，goal round 11）
+
+### 339.1 API 与实现
+
+- 对照上游 antd 6.7.2 `tree/Tree.d.ts`（`showLine`/`showIcon`/`switcherIcon`/`blockNode`/`icon`）、`tree/utils/iconUtil.js`、`tree/style/index.js` 的 showLine/blockNode/switcher/icon 段与 rc-tree 行结构。新增 5 个加法 API：`TreeShowLine()`（默认关）、`TreeSwitcherIcon(fn func(expanded bool) ui.Element)`（默认 nil）、`TreeBlockNode()`（默认关）、`TreeLeafIcon(svg string)`（仅 showLine 下生效）、`TreeNode.Icon string`（尾部字段）。
+- **showLine**：在 `row.Draw`（行背景之后、子元素之前）用 Painter 自绘，纯装饰不进入无障碍树；线与 `p.Visible()` 求交，滚动不越出树视口。缩进/switcher 单位 `t.Space(6)`（标准 24px / 紧凑 18px）；祖先竖线在每层 switcher 槽中心（LTR 占 `[center-1, center]`、RTL 镜像），叶子短竖线在自身槽中心，末子只到行中线、非末子贯穿整行；短横线从竖线向标题方向伸约 `0.4×switcherSize`（标准 9.6px），落在 switcher 槽内不碰复选框/标题。`treeLinePaths` 还原 rc-tree 的 `isEnd`（祖先为末子隐藏缩进竖线、自身末子缩短叶线）；线色 `t.Border`（亮 `#d9d9d9`/暗 `#424242`），行中线按像素网格对齐，RTL 绘制时动态读 `c.Direction()`（`SetDirection` 不重建视图）。showLine 分支默认视觉为 ± 方框（16px 描边方框 + Plus/Minus，展开减号/折叠加号，`t.Text` 色）；未实现内置 `showLeafIcon` 文件图标（由 `TreeLeafIcon` 自定义 SVG 提供），分支行本身不画贯穿中心的竖线。
+- **TreeSwitcherIcon**：仅对分支调用、叶子不调用；展开变化用 `ui.Dynamic` 重建并重新调用 `fn(expanded)`；返回零值 `ui.Element{}` 回退该配置默认视觉（showLine 开为 ± 方框，关为原 Right 箭头）；自定义图标不自动旋转（godoc 说明，由 fn 按 expanded 决定）；保留 24px（紧凑 18px）switcher 槽/悬停底/独立命中（只展开不选中）/受控展开/禁用节点仍可展开。
+- **TreeBlockNode**：`titleWrap` 加 `Grow(1)` + `MinWidth(0)`，行 `PaddingEnd(0)`；选中/悬停/焦点胶囊从标题起点铺到行右沿（标准窗口实测非 checkable `76..355`、checkable `96..355`，RTL 镜像到左沿）；长标题单行省略不溢出；switcher/checkbox 几何与点击语义不变。
+- **TreeNode.Icon**：标题前图标占 `t.Space(6)` 槽（16px、`t.Text` 色），顺序 switcher → checkbox → icon → title，罩在标题胶囊内、不增加 Access 节点；`TreeLeafIcon` 在叶子槽画 16px 图标并取代叶子短竖线/短横线；空串/非法 SVG 不占位、不画 `?`；无全局 showIcon 开关（逐节点语义）。
+
+### 339.2 测试与边界
+
+- 新 `ant/uiux_tree_extra_test.go` **14 个顶层 / 30 个 t.Run 子测**：默认整图 hash `6a8d8d9d37b988d3` 不变（含 `TreeSwitcherIcon(nil)`/零值回退/空 `LeafIcon`/空 `Icon` 惰性场景）；showLine 几何、展开折叠、checkable/disabled/selected/hover、RTL、深色/紧凑 token、switcherIcon 替换/回退/± 方框、leafIcon、nodeIcon、blockNode、blockNode+checkable、blockNode 焦点/RTL、滚动裁剪。
+- `go test ./ant -run Tree`、完整 `ant`、lint 0、check 通过；旧 Tree 测试未改且全过；预期 golden 默认 0（示例接线后仅 TreeDemo 4 张按预期更新，见 §345）。未做：`draggable`（MyGo TreeBase 无拖放重排）、checkable TreeSelect、`loadData`/`switcherLoadingIcon`、内置 `showLeafIcon:true` 图标、全局 showIcon。
+
+## 340. Round 267 续 2：桌面 TimeInput 草稿确认与禁用时段（2026-12-29）
+
+### 340.1 上游核实与 API
+
+- 上游 antd 6.7.2 依赖 `@rc-component/picker ~1.17.0`（`.audit` 副本仅透传 extends）；实现前下载 npm tarball 读 `es/*.mjs` 并与 GitHub 源码/文档交叉核对。核实：上游 TimePicker 默认 `needConfirm=true`（`multipleInteractivePicker`），本地为旧默认零变化改为**默认关**并在 godoc 明示；`onNow` 走 `onPresetSubmit(now) → triggerSubmitChange(next)` 不经草稿（仅 passed 才关面板）；页脚上游 Now 在 OK 前、无 Cancel，本地按任务加取消且顺序为「此刻 → 取消 → 确定」；`disableSubmit` 对任一无效值禁用 OK；禁用项仍渲染 `aria-disabled`、点击被拦、键盘只走 enabled unit；当前值落禁用时段即 invalid；`generateUnits` 先 Steps 后禁用，`findValidateTime` 取不大于当前的最大可用候选否则最小，按 hour→minute→second 级联。
+- 新增 4 个 `ControlOption`（仅 TimeInput 读取）：`TimeInputNeedConfirm()`、`TimeInputDisabledHours(fn func() []int)`、`TimeInputDisabledMinutes(fn func(hour int) []int)`、`TimeInputDisabledSeconds(fn func(hour, minute int) []int)`；复用现有 `Locale.Ok`/`Cancel`/`TimeNow`，`ant/locale.go` 未改。未做 `hideDisabledOptions`（禁用项始终保留置灰，对齐上游默认 `false`）与 12 小时制。
+
+### 340.2 本地契约、测试与边界
+
+- **NeedConfirm**：点列与 ↑↓/Home/End 只改草稿高亮/AccessSelected/ActiveDescendant/滚动 reveal，不写 `tm`、不调 OnChange、不关面板；「确定」按旧写回规则提交（日期/未开秒列时原秒与纳秒/零值今天日期承载/Steps 向下对齐），真实变化 OnChange 一次，无变化仍关闭不回调；取消/Esc/外部点击/再点时钟按钮丢弃草稿不写不回调；重开草稿=当前 tm 按 Steps 向下对齐；外部改 tm 自动同步草稿。非末列 Enter 换列；末列 Enter 不再关闭，而是聚焦「确定」（草稿无效时确定不可聚焦，焦点留列上）；打开焦点仍在 HH，页脚按钮可 Tab/Enter/Space。`ShowNow + NeedConfirm` 按上游立即写值/OnChange 一次/纳秒 0/关闭并丢弃草稿（值等则不回调）；禁用时段下 Now 先 Steps 对齐再做禁用对齐；任一可见列无可用候选时 Now 不写、不回调、不关闭（对齐上游提交失败不关面板）。默认模式（不传 NeedConfirm）保持旧「点分钟/秒即提交关闭」。
+- **禁用时段**：Steps 候选之后应用；负数/超范围/重复忽略；禁用项可见置灰（AccessDisabled）、不可点、键盘 ↑↓/Home/End 跳过；回调不缓存，显示/交互时重读；`disabledMinutes` 收当前草稿/对齐后小时；`disabledSeconds` 收 `(hour, minute)` 且仅在 `ShowSecond` 开启时生效（未开秒列回调被忽略，保留旧秒/纳秒）；`disabledHours` 无参。当前值落禁用时段：保留选中显示（AccessSelected=true 且 Disabled）但不可选；NeedConfirm 下「确定」Disabled；默认模式点可用项会先向下对齐到合法组合再写，对齐不出合法组合则本次点击不写、不回调、不关闭；整列禁用仍全量置灰，键盘无目标，NeedConfirm 确定 Disabled。`TimeInputDisabled*` nil 等价未传。
+- 新 `ant/uiux_timeinput_more_test.go` **20 个顶层 / 38 个 t.Run 子测**；改动前基线采集并断言默认关闭整图 `a8ecad11`（标准）/`01fa84de`（紧凑）、默认面板 `2398f4e5`/`d0d802d6`、ShowNow 面板 `e579b057`/`093f284d` 均不变；nil 禁用回调与默认面板逐字节相同；`go test ./ant -run TimeInput`、`TestTimeInputMore -count=3`、完整 `ant`、lint 0/check 通过。未做：12h、hideDisabledOptions、DatePicker disabledDate/showTime/needConfirm。
+
+## 341. Round 267 续 3：移动 Slider 双柄、图标与 PageUp/PageDown 修复（2026-12-29）
+
+### 341.1 API 与双柄契约
+
+- 对照上游 antd-mobile 5.43.0 `slider/{slider.js,slider.d.ts,thumb.js,marks.js,ticks.js,slider.css}`。新增 `SliderPair(low, high *ui.Signal[float64], opts ...SliderOption)`（避开已有 `SliderRange(lo,hi)` 取值区间 Option；任一信号 nil panic，负 Step panic；共用全部 SliderOption）与 `SliderIcon(svg string) SliderOption`。`Slider` 旧签名与 `SliderRange` 未改。
+- **值模型（硬钳制，区别于上游 sort 交换）**：交互写值恒满足 `lo ≤ low ≤ high ≤ hi`；低柄上限=高柄显示值、高柄下限=低柄显示值；marks 吸附后仍以硬钳制为准（贴对侧值时可能写非 mark 值，godoc 写明）。程序 Set 不吸附、不交换/改写另一信号、不回调，两信号原样保留（可越界/交叉）；显示时每柄夹到 `[lo,hi]`，填充/ticks/marks 激活区间取显示值排序后的 `min..max`；ARIA Now 读各自信号原值。退化区间不 panic，不画填充、两柄画左端、交互写 lo。
+- **指针**：每 thumb 命中盒 32×29（28×28 圆，中心 `rootX+14+(rootW-28)*f, rootY+14.5`）；轨道按下先算目标值（marks→最近 mark，等距取较大；无 marks→step 吸附），再按 `|target-low| > |target-high|` 选高柄否则低柄（等距→低柄，与上游严格 `>`一致）；按下即按位置写选中柄并实时拖动。`low==high` 重合时先不写值，首次水平移动方向解锁（右→高柄、左→低柄），点击不动取上层高柄不写值；近邻命中重叠取离按下点更近者，正中点等距→低柄；轨道点击重合等距→低柄。
+- **回调**：OnChange 仅被写信号实际变化时一次（同手势多次变化各一次）；OnAfterChange 每个主指针手势释放恰一次（低/高柄、轨道、重合点击；值未变也一次），PointerCancel/键盘/程序 Set 不调用。已知 MyGo `FingerCancel` 在 Cancel 前补发 PointerMove(0,0) 可能改值（现有单柄同样），但 OnAfterChange 不触发。
+- **键盘/ARIA**：根为 plain Box；两 thumb 各独立 `RoleSlider`（各自 Range(lo,hi,ownSignal)、Step>0 时设置、共用 AriaLabel、Tab 低→高、Now 各随信号、未禁用可 Focusable、禁用 Disabled+Focusable(false)）。当前聚焦柄：←/↓ 减、→/↑ 加、PageDown/PageUp 大跳（区间 1/10，step>0 对齐 step 且至少一步，step<=0 用区间 1/10）、Home/End 到本柄允许界（低柄 lo/high、高柄 low/hi），最后夹到对侧值；无 marks 按 step 吸附（step=0 连续、方向步长区间/100）；有 marks 时同单柄规则（当前非 mark 先跳最近 mark 等距取较大、Home/End 首末、Page 取方向上首个越过 cur±large 的 mark，超过则方向末 mark，无方向候选仍返回 true 消费按键）；修饰键/Space/Enter 不处理，键盘不触发 OnAfter。
+- **单柄 marks Page 键修复（R10-02 P2）**：`Slider` marks 路径 OnKey 补 `KeyPageUp/KeyPageDown`，共用 `sliderLargeStep` + `sliderPageMarkIndex`，无方向候选仍 return true 消费；禁用/修饰键返回 false；无 marks 仍走 `ui.SliderBase` 原 Page 行为。godoc 不再声称完全沿用 SliderBase 键盘模型，明确 Page 规则与 Step 用于 Page 对齐。
+- **视觉/Popover/Icon**：轨道几何/阴影/气泡几何同单柄；填充仅 `[low,high]`；ticks/marks 激活为闭区间 `[low,high]`（交叉值取显示 min..max）；高柄后画在上；mark 高度 29→50；禁用填充/激活刻度叠白 0.6、marks/图标 0.4、阴影 0.06。非 resident 只画当前按下/拖动柄气泡（重合未解锁先按高柄）；resident 两柄各自常驻（重合/近邻可重叠、高在上、不去重/不错位）；文本取各柄显示值经 PopoverFormat、位置随柄并夹边；释放/Cancel 隐藏；键盘/程序 Set 不显示；禁用+resident 仍显示、非 resident 禁用不显示；无 timer。`SliderIcon` 用 `parseSVG` + `p.Icon` 以 16×16 居中画在 28×28 白圆内，色=fillColor（受 FillColor 覆盖），禁用 alpha .4；单柄普通/单柄 marks/Pair 两柄都生效；空串/非法回退默认三竖条且与旧图逐字节一致。
+
+### 341.2 测试与边界
+
+- 新 `ant-mobile/uiux_slider_range_test.go` **14 个顶层 / 24 个 t.Run 子测**；旧单柄默认 4 组整图 SHA 与改前一致：plain+ticks `9d70459f576893653babce4c44384a48430cb1ee7069dc053f3cd1524f3bb3ec`、marks `144adfd24ee6ca0da246fe6060ba660268834af8e22f8776be5e65a8ded0cbfc`、marks+ticks+fill `2266344b32c8c982514b3307aed5682d660c453dcb19f2aaffd7d6fbad0509c6`、marks+resident `4b08e9a20525897c0a5d46ee9698b6074f63dd7adbb99e94c429d507e62c8343`。`go test ./ant-mobile -run Slider`、`-run TestUIUXMobileSlider -count=2`、完整 `ant-mobile`、lint 0/check 通过；旧测试全过。
+- 未做：Stepper/Rate 未动；`SliderIcon` 仅 SVG 字符串（不支持 ReactNode）；`SliderPair` 用两个信号而非上游 tuple/sort 交换语义（硬钳制为本地契约）；无拖动阈值（与本地单柄一致）；RTL 未额外镜像测试；`FingerCancel` 框架行为已注明。
+
+## 342. Round 267 续 4：移动 ImageUploader 剩余能力与 maxCount=0 修复（2026-12-29）
+
+### 342.1 API 与语义
+
+- 对照上游 `image-uploader/{image-uploader.d.ts,image-uploader.js,image-uploader.css}` 与 `.audit/r266/audit-round11.md` §2.2。**修复** `ImageUploaderMaxCount(n<=0)`：上游 0 表示不限，本地原在 0 时永不放行；现 `maxCount<=0` 不限（仍显示添加格、可追加任意张、永不调 OnCountExceed），默认 9 与正数上限不变。
+- 新增 6 个 Option：`ImageUploaderOnCountExceed(fn func(exceed int))`、`ImageUploaderDisableUpload(b bool)`、`ImageUploaderBeforeAdd(fn func(item ImageUploadItem) bool)`、`ImageUploaderOnDelete(fn func(item ImageUploadItem) bool)`、`ImageUploaderRenderItem(fn func(index int, item ImageUploadItem) ui.Element)`、`ImageUploaderUploadContent(fn func() ui.Element)`。
+- **source 回调顺序**：`DisableUpload` 丢弃 → 构造候选 `{ID:url, URL:url, Uploading:false, Failed:false}` → `BeforeAdd` → 重新 `items.Peek()` → 上限检查/`OnCountExceed` → `items.Set` → `OnChange`。
+  - `OnCountExceed(exceed)`：`exceed = len(current)+1-maxCount`（≥1；恰满迟到一张为 1；外部已超上限时报告全部超出张数，如 4 张 + 1、maxCount=2 → 3）；每个超限 URL 各一次；不改 items、不调 OnChange/OnRemove；不超限/unlimited/BeforeAdd 拒绝/DisableUpload 不触发。
+  - `BeforeAdd` 在上限检查之前：满额时返回 false 不误报超限；返回 true 才走 OnCountExceed；回调为候选副本；回调内可读 `items.Peek()`（加入前快照）并可 `items.Set`，组件返回后重新 Peek（回调内 Set 的 pre 与候选 new 都保留，OnChange 收到两格）。`OnChange` 仅在通过过滤与上限并写入后一次。
+  - `OnDelete`：仅同步否决，保持本地“删除只通知、不替应用摘除 items”的旧模型。`false` 直接返回（不改 items、不调 OnRemove/OnChange）；`true`/未传 → 旧路径仅通知 `OnRemove`（组件不删 items、不新增组件内 OnChange）；顺序固定 `OnDelete → OnRemove`，每次点击/Enter/Space 激活各一次，item 为当前值副本；`Deletable(false)`/预览/重试/上传遮罩命中不调用；上传中删除角标仍可触发；DisableUpload 不影响删除；应用在 OnRemove 内自行 `items.Set` 仍可用。
+  - `DisableUpload(true)`：添加格保留原位 80×80、RoleButton/朗读名不变，`Disabled=true`、`Focusable=false`、Tab 跳过、读屏 Disabled、禁用透明度淡化；不绑定 OnClick；已选预览/重试/删除不变；`ShowUpload(false)` 不渲染；`MaxCount(0)` 下添加格仍禁用。
+  - `RenderItem`：只替换最内层默认 Image（自定义有效元素被施加 80×80 宽高并置于裁剪格内）；失败红边、删除角标、预览/重试/上传遮罩、按钮边界/焦点/读屏树、交互层优先命中均保留；零值 Element/nil 回退默认 Image；items 增删/重排/状态变化会重新调用，传入当前 0 基 index 与 item 副本；自定义 ButtonBase 也抢不走预览/删除点击。
+  - `UploadContent`：替换添加格内默认 IconAddOutline；外层按钮 Role/朗读名/命中/点击 Source/禁用由组件负责；零值/nil 回退默认图标；禁用时随按钮淡化且点击无效；仅视觉内容。
+
+### 342.2 测试与边界
+
+- 新 `ant-mobile/uiux_imageuploader_remaining_test.go` **16 个顶层 / 25 个 t.Run 子测**（42 条 PASS）：默认像素不变、maxCount 0/负数不限与默认/正数仍限、OnCountExceed 迟到/一次一张/超限值/不超限不调/不 OnChange、DisableUpload 仅禁添加（已选预览/重试/删除；读屏/Tab）、BeforeAdd 拒绝/允许/迟到顺序/重入 Set、OnDelete 否决/放行顺序/键盘/上传中/Deletable、RenderItem 替换/保留动作/零值回退/响应式、UploadContent。
+- 旧默认整图 hash 对照真 HEAD：3 格 `0xe94bedcddb6302ef`、空列表 `0x5394f279d9ba48d5` 一致；上传器相关 36 个顶层测试全过；隔离 HEAD + 两文件完整 `ant-mobile` 62.474s、lint 0、check 通过；最终工作区完整测试通过。
+- 未做/边界：`onUploadQueueChange`、`showFailed`、`accept/multiple/capture`、Promise 回调、File/队列模型（本地 Uploading/Failed 由应用信号驱动、source 仅回 URL）；`DisableUpload` 为“添加格可见但禁用”（上游只省略 input）；`RenderItem` 为替换最内层图片而非整体包裹；`UploadContent` 仅视觉内容。
+
+## 343. Round 267 续 5：移动 Calendar 日期格渲染、顶底插槽与确认文案（2026-12-29）
+
+### 343.1 API 与语义
+
+- 对照上游 `calendar/{calendar.d.ts,calendar.js,calendar.css}`、`calendar-picker-view/{calendar-picker-view.d.ts,calendar-picker-view.js,calendar-picker-view.css}`。新增 `CalendarCellRender(fn func(origin ui.Element, day time.Time) ui.Element) CalendarOption`（仅 Calendar/CalendarRange；Picker 四入口忽略且不调用）、`CalendarRenderTop(fn func(day time.Time) ui.Element)`、`CalendarRenderBottom(fn func(day time.Time) ui.Element)`（仅 CalendarPickerView/CalendarPickerViewRange/CalendarPicker/CalendarPickerRange；普通 Calendar/Range 忽略）、`CalendarConfirmText(text string)`（仅 CalendarPicker/CalendarPickerRange；空串/未传回退 `locOr(loc().CalendarConfirm, DefaultLocale().CalendarConfirm)`；PickerView 无确认按钮、Calendar 忽略）。
+- **CellRender**：顺序 `CalendarRenderDate → CalendarRenderLabel → CalendarCellRender`；`origin` 是这两步完成后的日期内容列（日期数字槽 + 标签/默认 12 DIP 占位）。外层选中底/4 DIP 圆角/今日/禁用色/点击/区间/键盘/禁用/RoleButton/AccessSelected/ISO 或自定义朗读名不变。包裹用 `origin.ReparentTo(container)`；返回 origin 本身不改内容；返回全新节点完全替换；返回零值回退 origin（回调内直接创建但未返回的孤儿节点随临时 arena 移除）；RenderDate 零值先回退默认日号再进 CellRender。每格一次（31 天单月 31 次，Calendar 42 格；Picker 仅月内日不含占位格）。
+- **RenderTop/RenderBottom**：固定 14 DIP 高槽、填满格宽、居中、继承状态色（选中 `TextLightSolid`/禁用 `Light`/普通 `Weak`）与字号 1 档（9 DIP），`Overflow Clip` 夹取；Top 默认文案「今日/开始/结束/开始/结束」、Bottom 默认空 14 DIP 占位；`nil` 保持旧默认，非 nil 后逐格替换默认文案/占槽，返回零值隐藏该槽不占高（日期数字因 Justify Center 上下移约 7 DIP，Top/Bottom 同时隐藏回到对称中心）；日期格 55 DIP、行距和滚动列不变；Picker 的 Top→RenderDate→Bottom 每格各一次（含 31/42 口径）；点击选日/区间/键盘/ARIA/跳月/草稿状态不变；`CalendarConfirmText` 普通分支与 `CalendarShouldDisableDate` 的 Dynamic 分支共用解析文案，全宽/位置/主色/点击写回/回调/关闭/Disabled 校验不变，CalendarPickerRange 同步生效。
+- 兼容边界：`CalendarConfirmText` 不产生 PickerView 确认按钮；自定义顶/底槽固定 14 DIP 并裁剪，不任意扩展高度；自定义节点应作纯视觉，内嵌交互节点按 MyGo 命中优先截获（不冒泡到日期格），禁用格沿用外层无点击/焦点/键盘；`CalendarHeaderTitle` 节点化/title:false 不做；不新增 Locale。
+
+### 343.2 测试与边界
+
+- 新 `ant-mobile/uiux_calendar_picker_slots_test.go` **14 个顶层 / 21 个 t.Run 子测**：六入口默认 vs 显式 nil/空串新选项整图逐字节一致；CellRender 42 格/日期归一/Location/包裹 RenderDate+RenderLabel/点击/区间两端与中间/禁用不可点不可聚焦/键盘跳过/ARIA/零值回退/完整替换/顺序/Picker 忽略；RenderTop/Bottom 调用次数与日期/状态色/默认文案替换/单槽零值隐藏/位置不重叠/320 宽/30 DIP 高裁剪/日期格与行距/点击选日区间/Picker 两入口组合；ConfirmText 覆盖/空串回退/自定义 Locale 空值回退/无谓词与谓词分支/单日区间禁用校验/不适用入口忽略/组合三回调顺序。
+- 六个默认入口整图 SHA-256 与改前逐字节相同：Calendar `1a3f2030a1c159ebb6c7d96329780fdeaa1d704f6124a00cbf957be5b25a43e0`、Range `6bfa7efa2b396f8531ea2dfcc6ba124199fb7c954fb9422d7ad76f13e6149f49`、PickerView `b6f0b081fbf258c20ef0d67ff17b5f3465af3dc87c43681fa5a7bb1daeb41cc9`、PickerViewRange `c55ce995f5e3b799a419d06b4281b6956bdec7428b880e48ddbfc0753616b670`、Picker `46ae355699fc2d3b9c6800b9c7e033ea07d2dc785cfe0a60752afe56be08eb3a`、PickerRange `f8f03077e548c6f8887b9581b021843359c70e8298845e8bed5a4c2867065af3`。`go test ./ant-mobile -run Calendar`、`-count=3`、完整 `ant-mobile`、lint 0/check 通过；旧 Calendar 测试全过。
+- 未做/边界：可选 `CalendarHeaderTitle` 节点化/`title:false` 未做；CellRender 不作用于 Picker 四入口；ConfirmText 不产生 PickerView 按钮；Top/Bottom 不作用于普通 Calendar（均按上游能力边界，回调不调用并测试）；顶/底槽固定 14 DIP 裁剪；自定义节点交互命中限制已 godoc 提醒。
+
+## 344. Round 267 续 6：Round 10 对抗复查与修复（2026-12-29）
+
+- 只读 `review-round10-changes` 报告 `.audit/r266/review-round10.md`：**无 P1**，2 项 P2 + 1 项 P3；其余 FormInstance/Tree/Table/移动 Form/Calendar/Popup/Upload/golden/API/sample 逐项核对未发现新缺陷（含 Slider 轻扫重开 `swipeConsumed` 探针、36 张 golden、apidiff 无输出）。
+- **R10-01【P2】Table 筛选关闭后抢外部焦点**：原 `tableFilterTrigger` 关闭后下一帧仅排除文本/可选文本/overlay 焦点，排序表头/分页等普通 ButtonBase 焦点不满足任一条件而被强制拉回漏斗（探针：打开筛选→点排序表头，焦点=`筛选 部门` 而非 `部门`，Space 会重开筛选）。MyGo 无公开 focused-id，使用 `ctx.Root().FocusWithin()` 判“窗口根内仍有存活控件获焦”并改用 `ui.AfterFrame`（等分页 `Dynamic` 重建的页码在 beforeLayout 回焦完成后判定，`Post` 过早会误判为焦点 0）。修复后：`open`、`btn.Focused()`、文本/可选文本/overlay 焦点或 `ctx.Root().FocusWithin()` 任一成立均不 `btn.Focus()`；仅焦点确实为 0 才回焦漏斗。新增 `TestTableFilterClosingKeepsExternalFocus`（8 个 t.Run）：排序表头保焦且排序生效、分页下一页保焦且翻页生效、重建后页码 2 保焦、空白点击回焦漏斗、另一列漏斗焦点归自己、面板内选项焦点留面板、Tab 离开后 Esc 保焦、Esc/确定仍回漏斗；未修前 4 项失败，修复后全部通过，旧回焦测试也通过。仅改 `ant/table.go` + `ant/uiux_table_filter_ellipsis_test.go`；默认像素/golden 0（0 API 变化）。
+- **R10-02【P2】Slider marks 模式 PageUp/PageDown 回归**：已并入 §341.1 的 Slider 修复（单柄 marks 路径补 Page 键、步长/方向/端点/功能消费与禁用规则；新测试在 `uiux_slider_range_test.go`）。
+- **R10-03【P3】台账子测数字**：§332 原写“17 个顶层 + 7 子测”，实际为 17 个顶层 + 10 个 `t.Run`；已更正为“17 个顶层 + 10 子测（Round 10 复查更正：原记 7 子测）”。
+- 未修 P3（保留 backlog/文档）：AlertOnClick 隔离与上游冒泡差异、Sidebar hover 焦点策略差异、`FormInstance.ValidateFields` 中止/通过均 nil 歧义、DatePicker filter 默认窗口不从 filter 允许年份扩窗；`ctx.Root().FocusWithin()` 保守规则（有任意焦点即不回焦）与同一帧关闭多个筛选面板不保证最后漏斗获焦写入 Table 修复边界/测试说明。
+
+## 345. Round 267 最终验证、示例接线、分工与后续建议（2026-12-29）
+
+- 全量 `go test ./... -count=1 -timeout 480s`：**全部通过**（ant 34.910s、ant-mobile 51.295s、samples 46.700s、samples/mobile 3.801s、docs/tutorial 50.413s、gallery 9.392s、gallery-mobile 3.840s、habit-mobile 12.312s、tools/docsite 19.270s，其余包均 ok）。静态门禁：`gofmt -l`（含 habit-mobile）空；`go vet ./...` 无输出；`internal/check` 通过；`git diff --check` 空；`golangci-lint run --allow-parallel-runners ./...` **0 issues**；tokens 6 文件最新；docsite 示例覆盖/统计通过（147 构造 / 105 页 / 389 示例不变）。
+- 视觉：桌面 `TestControlScreenshots` 1556 张中仅 4 张 `extra-01-{light,dark}-{standard,compact}.png` 按预期变化（TreeDemo 新展示 showLine 连线、± 方框、blockNode、文件夹 TreeNode.Icon、文件 TreeLeafIcon 与既有勾选态）；其余 1552 张逐字节不变；更新 4 张后重跑 PASS（14.846s），目视确认连线/图标/复选框/胶囊正常。移动端 36 张固定 golden 全部不变且 PASS（0.647s）；未新增/修改移动 PNG。
+- 示例接线：`samples/extrademo/demo.go::TreeDemo` 加 `TreeShowLine()`、`TreeBlockNode()`、`TreeSwitcherIcon(nil)`、`TreeLeafIcon(ant.File)`，src/theme 节点 `Icon: ant.Folder`；`samples/input/demo.go::PickerDemo` TimeInput 加 `TimeInputNeedConfirm()`、`TimeInputDisabledHours`（禁 0–6）、`TimeInputDisabledMinutes`（14 点禁 0/10/20）、`TimeInputDisabledSeconds`（14:30 禁 1/2/3；初始 14:30:00 仍合法）；`samples/mobile/demos_official.go::SliderOfficial` 音量加 `SliderIcon(IconAudioOutline)` 并新增 `SliderPair` 价格区间示例（20–70、0–100、step5、ticks、marks{0,50,100}、`SliderAriaLabel("价格区间")`）；`samples/mobile/demos_extra.go::CalendarPickerDemo` 加 `CalendarRenderTop(nil)`/`CalendarRenderBottom(nil)`/`CalendarConfirmText("")`，CalendarPickerViewDemo 加 Top/Bottom nil，ImageUploaderDemo 加 `OnCountExceed(nil)`/`DisableUpload(false)`/`BeforeAdd(nil)`/`OnDelete(nil)`/`RenderItem(nil)`/`UploadContent(nil)`；`samples/mobile/demos_more.go::CalendarDemo` 加 `CalendarCellRender(nil)`。`samples/mobile` 全过（Slider 官方页旧拖拽/键盘/按钮断言仍通过）。
+- API 基线：`api/ant.txt`（468682 bytes）新增 `TreeShowLine`/`TreeSwitcherIcon`/`TreeBlockNode`/`TreeLeafIcon`、`TreeNode.Icon`、`TimeInputNeedConfirm`/`TimeInputDisabledHours`/`TimeInputDisabledMinutes`/`TimeInputDisabledSeconds`（Table 焦点修复无导出变化）；`api/ant-mobile.txt`（621461 bytes）新增 `SliderPair`/`SliderIcon`、ImageUploader 6 个 Option（OnCountExceed/DisableUpload/BeforeAdd/OnDelete/RenderItem/UploadContent）、Calendar 4 个 Option（CellRender/RenderTop/RenderBottom/ConfirmText）；`api/internal.txt` 未动。两个基线已用固定版本 apidiff 重生并复跑不带 `-w` 无输出。
+- 子智能体分工：Round 11 共 8 个（6 实现/修复 + 2 只读）全部 inactive —— 只读 `audit-round10-gaps`（`.audit/r266/audit-round11.md`）、`review-round10-changes`（`.audit/r266/review-round10.md`）；实现 `fix-desktop-tree-extra`（§339）、`fix-desktop-timeinput-more`（§340）、`fix-mobile-slider-range`（§341，含 R10-02）、`fix-mobile-uploader-rest`（§342）、`fix-mobile-calendar-picker-slots`（§343）、`fix-table-filter-focus`（§344 R10-01）。Lead 负责选型/契约裁决、ImageUploader 删除模型确认、台账 P3 更正、示例接线、Tree 示例 golden 更新、API 基线/全仓门禁/台账；临时探针已清理（工作区无 zz/tmp）。
+- 拆分提交（每任务一提交并推送 `origin/main`）：桌面 Tree 外观扩展；桌面 TimeInput 草稿确认/禁用时段；Table 筛选回焦修复；移动 Slider 双柄/图标/Page 键；移动 ImageUploader 剩余；移动 Calendar 插槽/确认文案；示例接线+Tree 4 张 golden；API 基线；本台账文档（含 §332 子测计数更正）。整体目标继续保持 active。
+- 下一轮优先 backlog：①桌面 Table fixed 固定列（审计判定大改，需独立 owner/分阶段：全列确定宽度+横向 ScrollView/Sticky cell 背景阴影+选择/树形/筛选/虚拟/空态/焦点读屏与 golden；API 建议 `TableFixedKind`/`TableFixedLeft/Right`）；②桌面 Form 第二包（需 getter+setter 值模型：initialValues/normalize/setFieldValue(s)，onBlur validateTrigger 当前无法观察子控件 blur，异步另设计）；③桌面 DateInput/DateRangePicker 能力面（长线）；④桌面 Tree `draggable`、checkable TreeSelect；⑤移动 Stepper `allowEmpty`/`stringMode`（同 `numeric.go`，需值模型决策）；⑥移动 Form validateTrigger/dependencies/异步/LabelContent；⑦移动 ImageUploader `onUploadQueueChange`/`showFailed`/`accept/multiple/capture`（队列/宿主边界）；⑧移动 Slider 拖动阈值/RTL 镜像/ReactNode icon；⑨移动 Calendar `title` 节点化/顶底槽可变高度；⑩TimeInput `hideDisabledOptions`/12h；DatePicker tillNow/mouseWheel；Upload customRequest/showUploadList 对象；Tree checkbox ARIA 需 MyGo 放宽 `RoleTreeItem`；⑪真实读屏/触屏/高对比/RTL 人工验收；复查 P3 未修项（AlertOnClick、Sidebar hover 焦点、ValidateFields 中止/通过、DatePicker filter 窗口）与 MyGo/上游低收益边界（Tooltip 离场 100ms、Tree 子树高度、PullToRefresh 阶段文案、PageView/Swiper 过冲、Notification 共享容器）继续保留。
