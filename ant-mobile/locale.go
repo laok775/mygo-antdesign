@@ -104,6 +104,13 @@ type Locale struct {
 	CalendarEnd         string
 	CalendarStartAndEnd string
 	CalendarToday       string
+	// Form 同步 Rules 校验的默认文案（FormRule.Message 为空时使用）：必填
+	// 失败、正则不匹配 / 正则无效、字符数不足 / 超出（格式串 fmt：%d = 限制
+	// 字符数，按 rune 计）。
+	FormRequired     string
+	FormPattern      string
+	FormMinLenFormat string
+	FormMaxLenFormat string
 }
 
 // DefaultLocale 返回简体中文默认文案（真源；控件代码经 installedLocale()
@@ -174,6 +181,10 @@ func DefaultLocale() *Locale {
 		CalendarEnd:              "结束",
 		CalendarStartAndEnd:      "开始/结束",
 		CalendarToday:            "今日",
+		FormRequired:             "必填",
+		FormPattern:              "格式不正确",
+		FormMinLenFormat:         "至少 %d 个字符",
+		FormMaxLenFormat:         "最多 %d 个字符",
 	}
 }
 
