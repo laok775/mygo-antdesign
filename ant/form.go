@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -36,6 +37,20 @@ func Form(fn func(), opts ...FormOption) ui.Element {
 		if o != nil {
 			o(cfg)
 		}
+	}
+	// 仅当 FormController 选中了非 nil 实例时创建本次构建的校验绑定：绑定
+	// 在此处安装，FormItem 构建时向它注册字段；Form 所在作用域清理（隐藏 /
+	// 重建替换 / 窗口关闭）时按绑定身份自动解绑。未绑定时 FormItem 走旧路径。
+	if inst := cfg.instance; inst != nil {
+		b := &formInstanceBinding{
+			onFinish:         cfg.onFinish,
+			onFinishFailed:   cfg.onFinishFailed,
+			onValidateFailed: cfg.onValidateFailed,
+			byLabel:          map[string]*formField{},
+		}
+		cfg.val = b
+		inst.bind(b)
+		ui.OnCleanup(func() { inst.unbind(b) })
 	}
 	formLayoutsPush(cfg)
 	defer formLayoutsPop()
@@ -81,6 +96,14 @@ type formConfig struct {
 	// FormItem 没有 name 字段，故用 label 作键；同一 Form 内重复 label 的字段共享
 	// touched。整个 Form 被重建时随新的 formConfig 重置（等同表单状态重置）。
 	touched map[string]*ui.Signal[bool]
+	// instance 是 FormController 选中的控制器（同一 Form 多个选项最后生效）；
+	// val 是该次构建的校验绑定，仅 instance != nil 时创建，nil 时 FormItem
+	// 完全不注册、不创建额外信号，旧表单行为与像素保持不变。
+	instance         *FormInstance
+	onFinish         func()
+	onFinishFailed   func()
+	onValidateFailed func(errors []string)
+	val              *formInstanceBinding
 }
 
 // FormLayout 设置表单布局（antd layout）：FormLayoutVertical（默认）/
@@ -90,6 +113,663 @@ func FormLayout(l FormLayoutKind) FormOption { return func(c *formConfig) { c.la
 // FormLabelWidth 水平布局时标签列的宽度（主题单位数，默认 24）。
 func FormLabelWidth(units float32) FormOption {
 	return func(c *formConfig) { c.labelWidth = units }
+}
+
+// FormOnFinish 提交成功回调：仅由 FormInstance.Submit 在本次提交的全部字段
+// 规则通过时调用一次。没有可校验规则（空 Form、字段无 FormItemValue，或
+// Value 但没有 Required/Rules/Depends）的旧表单 Submit 直接成功并调用本
+// 回调；静态 FormItemErrorText 不拦截提交。FormInstance.ValidateFields /
+// ValidateField 不调用本回调。需要同时用 FormController(非 nil) 绑定控制器
+// ——桌面 Form 没有内置提交按钮，本回调自身不会触发提交。
+func FormOnFinish(fn func()) FormOption { return func(c *formConfig) { c.onFinish = fn } }
+
+// FormOnFinishFailed 提交失败回调：FormInstance.Submit 校验到至少一个字段
+// 失败时调用一次（同一次提交只调用一次），此时不调用 FormOnFinish。
+// ValidateFields / ValidateField 的显式校验不调用本回调。回调在不持有控制器
+// 内部锁时调用，可重入任意 FormInstance 方法（见 FormInstance）。
+func FormOnFinishFailed(fn func()) FormOption {
+	return func(c *formConfig) { c.onFinishFailed = fn }
+}
+
+// FormOnValidateFailed 可选的校验失败明细回调：与 FormOnFinishFailed 在同一
+// 次失败提交中各调用一次，先调用本回调、再调用 FormOnFinishFailed。参数按
+// 字段注册顺序列出本次提交每个失败字段的首条错误文案（通过字段不出现），
+// 是本次评估的独立副本，修改它不影响控制器快照。无字段失败（无规则表单、
+// 空 Form）或显式 ValidateFields / ValidateField 时不调用。
+func FormOnValidateFailed(fn func(errors []string)) FormOption {
+	return func(c *formConfig) { c.onValidateFailed = fn }
+}
+
+// FormInstance 是桌面 Form 的可编程校验与提交控制器，对齐 antd FormInstance
+// （form/hooks/useForm.d.ts）在本地同步字符串规则范围内可表达的子集：
+// ValidateFields / Submit / GetFieldError / GetFieldsError / ResetFields，以及
+// 本地扩展的 ValidateField（按字段名寻址的单字段校验）。不提供
+// setFieldValue / setFieldsValue / getFieldsValue / initialValues 等值读写
+// 接口，也不做异步校验、validateTrigger=onBlur、validateFirst、normalize 或
+// 非字符串类型。
+//
+// 字段键：桌面 FormItem 没有 name 属性，沿用既有 touched 的约定，以
+// FormItem 的 label 作为字段键；同一 Form 内应保持 label 唯一。重复 label 时
+// 两个 FormItem 共享同一个字段槽位（同一 touched、同一 Reset 静音、在失败
+// 列表与 GetFieldsError 中只出现一次、顺序按该 label 第一次注册的位置）：
+// 控制器校验与控制器规则错误的显示都归属后构建（最后注册）的那次 FormItem
+// （其 Required / Rules / Depends / Value 生效），较早那次 FormItem 只保留
+// 自己的 onChange 实时校验，不显示控制器错误，其清理也不会移除较新注册。
+//
+// 值：仍由应用侧持有；每次校验都重新调用 FormItemValue 闭包读取当前值（可
+// 读多个信号，不缓存），值变化不会自动触发控制器校验——控制器只在显式
+// ValidateFields / ValidateField / Submit 时写规则错误快照。FormItem 原有的
+// onChange 实时校验（touched 后按值变化刷新界面）保持不变。
+//
+// 绑定与生命周期：
+//   - 通过 FormController(inst) 在 Form 构建时绑定；同一 Form 多个控制器选项
+//     以最后一个为准（最后一项为 nil 即不绑定）；同一实例绑定多个 Form 时
+//     后构建者生效，控制器方法只操作最近构建的那个 Form。
+//   - 零值 FormInstance 与 NewFormInstance() 均可用；内含互斥锁，开始使用后
+//     不要复制。nil *FormInstance 的所有方法都是安全空操作（返回 nil / "" /
+//     不做任何事），FormController(nil) 不产生绑定。
+//   - Form 所在作用域清理（ui.Show 隐藏、ui.Dynamic 重建替换、窗口销毁等）时
+//     构建时注册的 ui.OnCleanup 按绑定身份自动解绑：仅当实例当前仍是该次
+//     构建时清空绑定，较旧 Form 的清理不会清掉后构建的绑定；当前绑定卸载后
+//     控制器变为未绑定，不回退到较早仍存活的 Form。重新显示/重建并重新绑定
+//     后恢复可用。解绑后的绑定立即失效：控制器方法不再写旧快照/旧信号、不再
+//     调用其 Value / FormRule.Check / Depends / 提交回调；ValidateFields 返回
+//     nil、ValidateField 返回 ""、GetFieldError 返回 ""、GetFieldsError 返回
+//     nil、Submit / ResetFields 无操作。
+//   - 未绑定、已卸载或未传 FormController 时，所有方法都是安全空操作。未传
+//     FormController 或传 nil 时 Form 的像素、touched/onChange 实时校验与旧版
+//     完全一致（不创建控制器信号、不注册字段）。
+//
+// 校验范围与顺序：只校验当前处于活动注册状态的字段（被 ui.Show 隐藏、
+// Dynamic/主题重建后尚未重新注册的字段不算），按 label 首次注册顺序逐个
+// 评估全部字段，不短路；每个字段取第一条失败文案，顺序沿用 FormItem 既有
+// 即时校验：FormItemRequired（去首尾空白后为空，文案为 Locale.FormRequired）
+// → FormItemRules 声明顺序（FormRule.validate：Required 同样 trim，然后
+// MinLen/MaxLen/Pattern/Check，Message 覆盖默认文案）→ FormItemDepends。
+// 多个依赖读取失败时仍按既有即时校验行为处理。没有 FormItemValue 的字段
+// 沿用旧语义：Required 只显示星号，Rules / Depends 不执行、Value 不存在，
+// 控制器不判它失败；带 Value 但没有 Required/Rules/Depends 的字段同样不调用
+// Value、永不失败。因此空 Form 与没有任何可校验规则的旧表单 Submit 直接
+// 成功并调用 FormOnFinish。静态 FormItemErrorText 的显示优先级最高（见
+// FormItemErrorText），但只影响显示与 Invalid/Description，不计入控制器规则
+// 错误、不拦截 Submit，也不被 ResetFields 清除。
+//
+// 并发与重入：Value、FormRule.Check、Depends 取值函数与 dependFn，以及
+// FormOnFinish / FormOnFinishFailed / FormOnValidateFailed 全部在不持有控制器
+// 内部锁时调用，可同步重入任意 FormInstance 方法（ValidateFields /
+// ValidateField / Submit / ResetFields / GetFieldError / GetFieldsError），
+// 不会自死锁；回调内再次 Submit 是普通嵌套调用，无内部防抖，无限递归由应用
+// 回调自行终止，有限层嵌套每次都完整评估并各按本调用结果触发回调。每次
+// 校验、提交的校验阶段与 ResetFields 在开始时分配单调递增的操作序号；评估
+// 在锁外完成后按字段比较序号，只有比该字段已接受写入更新的序号才写入该
+// 字段快照：较晚开始的操作（例如 Value/Check/Depends 内重入的 ResetFields、
+// ValidateFields、ValidateField、Submit）不会被较早开始却较晚结束的评估
+// 覆盖；ResetFields 以新序号清空尚未被更新序号覆盖的字段；ValidateField
+// 只写目标字段，与其它字段互不覆盖。ValidateFields 的返回值、ValidateField
+// 的返回值与 Submit 的成败/回调都来自本次调用自己的评估结果（即使随后被
+// 更新序号的操作覆盖也不改写）。规则错误信号不持锁串行发布（同一绑定同一
+// 时刻只有一个发布者，发布期间快照被并发/重入更新时继续发布到最新快照），
+// 在信号发布中被触发的 reactive 订阅者（如 ui.Dynamic）重入控制器也不会
+// 自死锁。
+//
+// 线程：与点击提交的同步路径一致，Value / 规则 / 信号发布 / 回调在调用线程
+// 同步执行。规则错误与 Reset 静音信号属于窗口线程，从其它协程调用并需要
+// 即时刷新界面时，请按 MyGo 约定经该窗口的 Context.Post 投递到窗口线程。
+type FormInstance struct {
+	mu      sync.Mutex
+	binding *formInstanceBinding
+}
+
+// NewFormInstance 返回一个尚未绑定的 FormInstance；零值同样可用。
+func NewFormInstance() *FormInstance { return &FormInstance{} }
+
+// FormController 把 inst 绑定为 Form 的校验与提交控制器（语义见
+// FormInstance）：绑定在 Form 构建时安装，同一 Form 多次传本选项时以最后
+// 一项为准，FormController(nil) 解除先前选项且不 panic。未传本选项或传 nil
+// 时 Form 保持旧行为（不创建控制器信号、不注册字段）。
+func FormController(inst *FormInstance) FormOption {
+	return func(c *formConfig) { c.instance = inst }
+}
+
+// formFieldReg 是某次 FormItem 构建的注册身份（每次构建新分配）：active
+// 指向它时控制器的并发/重入提交才允许写该字段，旧构建的清理按身份移除，
+// 不会误删后构建的注册。
+type formFieldReg struct {
+	eval        func(still func() bool) (string, bool)
+	validatable bool
+	// active 报告本次注册当前是否仍是该 label 的活动注册（重复 label 时仅最后
+	// 注册的 FormItem 显示控制器规则错误；重建/移除时旧注册立即失效）。
+	active atomic.Bool
+}
+
+// formField 是同一 Form 内一个 label 的持久字段槽位（首次注册时创建，Form
+// 存活期间保留，FormItem 重建复用）：errSig 承载控制器规则错误（供 FormItem
+// 的 errMemo 订阅），muted 在 ResetFields 后暂时静音 onChange 实时校验显示。
+// snapshot / lastSeq / mutePending 由 formInstanceBinding.mu 保护。
+type formField struct {
+	label       string
+	errSig      *ui.Signal[string]
+	muted       *ui.Signal[bool]
+	active      *formFieldReg
+	snapshot    string
+	lastSeq     uint64
+	mutePending bool
+}
+
+// formFieldEntry 是一次控制器操作开始时捕获的活动字段（label、注册身份、
+// 可校验性与求值函数）；评估在锁外进行，写回时要求槽位仍注册同一身份。
+type formFieldEntry struct {
+	label       string
+	reg         *formFieldReg
+	validatable bool
+	eval        func(still func() bool) (string, bool)
+}
+
+// formFieldPublish 是发布循环的一次信号快照（见 drainPublish）。
+type formFieldPublish struct {
+	err   *ui.Signal[string]
+	val   string
+	muted *ui.Signal[bool]
+}
+
+// formInstanceBinding 是一次 Form 构建安装到 FormInstance 的校验状态：字段
+// 槽位表（按 label 首次注册顺序）、提交回调与错误快照。closed 在解绑前
+// 置位，让在途评估/提交立即发现失效。mu 只在内存快照/发布协调时短暂持有，
+// 绝不在调用用户 Value / 规则 / 回调或设置信号时持有。
+type formInstanceBinding struct {
+	closed           atomic.Bool
+	onFinish         func()
+	onFinishFailed   func()
+	onValidateFailed func(errors []string)
+
+	mu         sync.RWMutex
+	fields     []*formField
+	byLabel    map[string]*formField
+	nextSeq    uint64
+	revision   uint64
+	publishing bool
+}
+
+// bind 安装最新一次构建的绑定；后绑定覆盖先绑定（见 FormInstance）。
+func (inst *FormInstance) bind(b *formInstanceBinding) {
+	if inst == nil || b == nil {
+		return
+	}
+	inst.mu.Lock()
+	inst.binding = b
+	inst.mu.Unlock()
+}
+
+// unbind 在 Form 作用域清理时按绑定身份解绑：先关闭本次构建的绑定（让在途
+// 评估/提交立即发现失效），再仅在实例当前绑定仍是它时置 nil——较旧 Form 的
+// 清理不会误清后构建的新绑定。
+func (inst *FormInstance) unbind(b *formInstanceBinding) {
+	if inst == nil || b == nil {
+		return
+	}
+	b.closed.Store(true)
+	inst.mu.Lock()
+	if inst.binding == b {
+		inst.binding = nil
+	}
+	inst.mu.Unlock()
+}
+
+// currentBinding 返回当前绑定的校验状态；未绑定或 nil 实例返回 nil。
+func (inst *FormInstance) currentBinding() *formInstanceBinding {
+	if inst == nil {
+		return nil
+	}
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	return inst.binding
+}
+
+// usable 报告该绑定是否仍可用于一次控制器操作：未清理且仍是实例当前目标。
+// 绑定被重绑到别的 Form 后，旧绑定不再可用。
+func (b *formInstanceBinding) usable(owner *FormInstance) bool {
+	if b == nil || b.closed.Load() {
+		return false
+	}
+	return owner.currentBinding() == b
+}
+
+// allocSeq 分配本次操作序号（调用开始时）。序号只增不减，是重入/并发提交时
+// 「较晚开始者胜出」的依据。
+func (b *formInstanceBinding) allocSeq() uint64 {
+	b.mu.Lock()
+	b.nextSeq++
+	seq := b.nextSeq
+	b.mu.Unlock()
+	return seq
+}
+
+// register 在 FormItem 构建时注册（或刷新）一个 label 的活动字段：首次出现的
+// label 追加新槽位（创建 errSig / muted 信号），再次注册（Dynamic/主题重建、
+// 重复 label）复用槽位并替换 active 身份。返回槽位与本次注册身份；绑定已
+// 失效时返回 nil。
+func (b *formInstanceBinding) register(label string, eval func(still func() bool) (string, bool)) (*formField, *formFieldReg) {
+	if b == nil || b.closed.Load() {
+		return nil, nil
+	}
+	validatable := eval != nil
+	reg := &formFieldReg{eval: eval, validatable: validatable}
+	b.mu.Lock()
+	f := b.byLabel[label]
+	if f == nil {
+		f = &formField{
+			label:  label,
+			errSig: ui.NewSignal(""),
+			muted:  ui.NewSignal(false),
+		}
+		b.byLabel[label] = f
+		b.fields = append(b.fields, f)
+		if b.closed.Load() {
+			b.mu.Unlock()
+			return nil, nil
+		}
+	}
+	if old := f.active; old != nil {
+		old.active.Store(false)
+	}
+	reg.active.Store(true)
+	f.active = reg
+	b.mu.Unlock()
+	return f, reg
+}
+
+// unregister 按注册身份移除 FormItem 清理对应的活动字段：仅当槽位的 active
+// 仍是本次构建的注册身份时才移除（被后构建的 FormItem 覆盖时不误删）。
+func (b *formInstanceBinding) unregister(label string, reg *formFieldReg) {
+	if b == nil || reg == nil {
+		return
+	}
+	b.mu.Lock()
+	if f := b.byLabel[label]; f != nil && f.active == reg {
+		f.active = nil
+		reg.active.Store(false)
+	}
+	b.mu.Unlock()
+}
+
+// markChangedLocked 在已持有 b.mu 写锁、错误快照被接受后递增 revision，并
+// 返回调用方是否应成为唯一信号发布者。已有发布者时由它循环发布到最新快照，
+// 新提交者直接返回（不在锁内/发布中等待，避免重入自锁）。
+func (b *formInstanceBinding) markChangedLocked() bool {
+	b.revision++
+	if b.publishing {
+		return false
+	}
+	b.publishing = true
+	return true
+}
+
+// stopPublishing 在发布因绑定失效中止时释放发布者标记。
+func (b *formInstanceBinding) stopPublishing() {
+	b.mu.Lock()
+	b.publishing = false
+	b.mu.Unlock()
+}
+
+// drainPublish 串行发布每个字段的规则错误与 Reset 静音到最新快照：不持有
+// b.mu 调用 Signal.Set（订阅者的 reactive 回调可能同步执行并可重入控制器），
+// 发布前取 revision，发布后若快照又被更新则继续循环，直到信号与快照一致。
+// 绑定已清理时立即停止，不再写旧信号。
+func (b *formInstanceBinding) drainPublish() {
+	for {
+		if b.closed.Load() {
+			b.stopPublishing()
+			return
+		}
+		b.mu.Lock()
+		rev := b.revision
+		pubs := make([]formFieldPublish, 0, len(b.fields))
+		for _, f := range b.fields {
+			p := formFieldPublish{err: f.errSig, val: f.snapshot}
+			// ResetFields 设置的静音只发布一次：watcher 之后把 muted 清回
+			// false 时，后续无关提交的发布循环不能把它重新置 true。
+			if f.mutePending {
+				p.muted = f.muted
+				f.mutePending = false
+			}
+			pubs = append(pubs, p)
+		}
+		b.mu.Unlock()
+		for _, p := range pubs {
+			if b.closed.Load() {
+				b.stopPublishing()
+				return
+			}
+			// 先静音、再写错误：Reset 后从规则错误回到空时不会先闪一帧
+			// onChange 实时错误；普通校验两者次序无影响。
+			if p.muted != nil {
+				p.muted.Set(true)
+			}
+			if p.err != nil {
+				p.err.Set(p.val)
+			}
+		}
+		b.mu.Lock()
+		if b.revision == rev {
+			b.publishing = false
+			b.mu.Unlock()
+			return
+		}
+		b.mu.Unlock()
+	}
+}
+
+// mutate 在绑定锁内提交一次状态写入并（若快照/静音有变化）串行发布信号。
+// 锁序固定为 inst.mu -> b.mu，不跨用户回调；write 只能做内存快照写入，不得
+// 调用用户代码或设置信号。绑定已失效（卸载/重绑）时返回 live=false 且不写。
+func (b *formInstanceBinding) mutate(owner *FormInstance, write func() []*formField) ([]*formField, bool) {
+	owner.mu.Lock()
+	if owner.binding != b || b.closed.Load() {
+		owner.mu.Unlock()
+		return nil, false
+	}
+	b.mu.Lock()
+	updated := write()
+	drain := false
+	if len(updated) > 0 {
+		drain = b.markChangedLocked()
+	}
+	b.mu.Unlock()
+	owner.mu.Unlock()
+	if drain {
+		b.drainPublish()
+	}
+	return updated, true
+}
+
+// entries 捕获当前活动字段（按首次注册顺序）供一次操作评估；同时做一次
+// still 检查，绑定已失效时 ok=false。
+func (b *formInstanceBinding) entries(still func() bool) ([]formFieldEntry, bool) {
+	if still != nil && !still() {
+		return nil, false
+	}
+	b.mu.RLock()
+	out := make([]formFieldEntry, 0, len(b.fields))
+	for _, f := range b.fields {
+		if f.active == nil {
+			continue
+		}
+		out = append(out, formFieldEntry{
+			label:       f.label,
+			reg:         f.active,
+			validatable: f.active.validatable,
+			eval:        f.active.eval,
+		})
+	}
+	b.mu.RUnlock()
+	return out, true
+}
+
+// purgeInactiveLocked 清除已不再活动（隐藏/被移除）字段的陈旧错误快照并排队
+// 清信号；在每次校验/提交写回时调用。较旧的评估不会写回已移除的字段。
+func (b *formInstanceBinding) purgeInactiveLocked(seq uint64, updated *[]*formField) {
+	for _, f := range b.fields {
+		if f.active != nil || f.snapshot == "" {
+			continue
+		}
+		f.snapshot = ""
+		if seq > f.lastSeq {
+			f.lastSeq = seq
+		}
+		*updated = append(*updated, f)
+	}
+}
+
+// evaluateAll 在锁外按字段顺序计算所有活动字段的错误（不短路）：不可校验的
+// 字段不调用 Value，结果 ""。failed 只含失败字段的首条文案（按顺序）。
+// still 非 nil 时在每次调用用户 Value / 规则 / Depends 前后检查绑定是否仍
+// 有效；失效立即返回 ok=false，不再调用剩余用户回调。
+func (b *formInstanceBinding) evaluateAll(still func() bool, entries []formFieldEntry) (msgs, failed []string, ok bool) {
+	msgs = make([]string, len(entries))
+	for i, e := range entries {
+		if !e.validatable || e.eval == nil {
+			continue
+		}
+		if still != nil && !still() {
+			return nil, nil, false
+		}
+		msg, evalOK := e.eval(still)
+		if !evalOK || (still != nil && !still()) {
+			return nil, nil, false
+		}
+		msgs[i] = msg
+		if msg != "" {
+			failed = append(failed, msg)
+		}
+	}
+	return msgs, failed, true
+}
+
+// commitAll 按操作序号提交全部捕获字段（msgs 长度 = entries 数）。只有槽位
+// 仍注册同一身份且序号比该字段 lastSeq 更新的才被接受；同时清理非活动字段
+// 的陈旧快照。返回被接受的（快照有变化的）槽位与绑定是否仍有效。
+func (b *formInstanceBinding) commitAll(owner *FormInstance, seq uint64, entries []formFieldEntry, msgs []string) ([]*formField, bool) {
+	return b.mutate(owner, func() []*formField {
+		var updated []*formField
+		for i, e := range entries {
+			f := b.byLabel[e.label]
+			if f == nil || f.active != e.reg || seq <= f.lastSeq {
+				continue
+			}
+			if f.snapshot != msgs[i] {
+				updated = append(updated, f)
+			}
+			f.snapshot = msgs[i]
+			f.lastSeq = seq
+		}
+		b.purgeInactiveLocked(seq, &updated)
+		return updated
+	})
+}
+
+// commitOne 只按操作序号提交一项（ValidateField）：不影响其它项，也不受
+// 其它字段更新序号影响；同时清理非活动字段的陈旧快照。
+func (b *formInstanceBinding) commitOne(owner *FormInstance, seq uint64, label string, reg *formFieldReg, msg string) ([]*formField, bool) {
+	return b.mutate(owner, func() []*formField {
+		var updated []*formField
+		if f := b.byLabel[label]; f != nil && f.active == reg && seq > f.lastSeq {
+			if f.snapshot != msg {
+				updated = append(updated, f)
+			}
+			f.snapshot = msg
+			f.lastSeq = seq
+		}
+		b.purgeInactiveLocked(seq, &updated)
+		return updated
+	})
+}
+
+// ValidateFields 对当前所有活动注册字段无视 touched 评估 Required / Rules /
+// Depends 并写回规则错误：写回控制器规则错误信号，界面据此刷新错误文案、
+// Invalid / 错误描边与 Description / RoleAlert 读屏；无 FormItemValue 或没有
+// Required/Rules/Depends 的字段不调用 Value、不会失败。返回按字段首次注册
+// 顺序排列的失败字段首条错误文案；全部通过、空 Form、未绑定或 nil 实例返回
+// nil。本方法不调用 FormOnFinish / FormOnFinishFailed / FormOnValidateFailed；
+// 需要统一提交与失败回调请用 Submit。未触碰字段的失败同样显示。
+func (inst *FormInstance) ValidateFields() []string {
+	b := inst.currentBinding()
+	if b == nil || b.closed.Load() {
+		return nil
+	}
+	seq := b.allocSeq()
+	still := func() bool { return b.usable(inst) }
+	if !still() {
+		return nil
+	}
+	entries, ok := b.entries(still)
+	if !ok {
+		return nil
+	}
+	msgs, failed, ok := b.evaluateAll(still, entries)
+	if !ok {
+		return nil
+	}
+	if _, live := b.commitAll(inst, seq, entries, msgs); !live {
+		return nil
+	}
+	if len(failed) == 0 {
+		return nil
+	}
+	return failed
+}
+
+// Submit 是完整提交路径：同步校验全部当前活动字段（不短路、无视 touched、每
+// 字段首条错误）。全部通过（包括空 Form 或无任何可校验规则）时清空规则错误
+// 并调用 FormOnFinish 一次；至少一个字段失败时写回全部错误，先调用
+// FormOnValidateFailed（若设，参数为本字段序的失败文案副本）再调用
+// FormOnFinishFailed（若设）各一次，不调用 FormOnFinish。静态
+// FormItemErrorText 不拦截提交。回调在不持有控制器锁时调用，可重入任意
+// FormInstance 方法；若回调使绑定失效（卸载/重绑），旧绑定后续回调不再
+// 调用。未绑定、已卸载或 nil 实例为安全空操作。
+func (inst *FormInstance) Submit() {
+	b := inst.currentBinding()
+	if b == nil || b.closed.Load() {
+		return
+	}
+	seq := b.allocSeq()
+	still := func() bool { return b.usable(inst) }
+	if !still() {
+		return
+	}
+	entries, ok := b.entries(still)
+	if !ok {
+		return
+	}
+	msgs, failed, ok := b.evaluateAll(still, entries)
+	if !ok {
+		return
+	}
+	if _, live := b.commitAll(inst, seq, entries, msgs); !live {
+		return
+	}
+	if len(failed) > 0 {
+		if still() && b.onValidateFailed != nil {
+			b.onValidateFailed(append([]string(nil), failed...))
+		}
+		if still() && b.onFinishFailed != nil {
+			b.onFinishFailed()
+		}
+		return
+	}
+	if still() && b.onFinish != nil {
+		b.onFinish()
+	}
+}
+
+// GetFieldError 返回 label 对应活动字段当前保存的控制器规则错误文案：未提交
+// / 未校验 / 已被 ResetFields 或通过校验清空后为 ""；外部静态
+// FormItemErrorText 不计入（即使界面正优先显示静态错误）；label 不存在、字段
+// 当前被隐藏/移除或实例未绑定均为 ""。只改应用侧值而未再次校验时保留上次
+// 规则错误快照（界面 onChange 实时校验可能已先变化，见 FormItemValue）。
+func (inst *FormInstance) GetFieldError(label string) string {
+	b := inst.currentBinding()
+	if b == nil || b.closed.Load() {
+		return ""
+	}
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	f := b.byLabel[label]
+	if f == nil || f.active == nil {
+		return ""
+	}
+	return f.snapshot
+}
+
+// GetFieldsError 返回当前所有活动注册字段的规则错误快照副本
+// （map[label]error）；无错字段的值为 ""，被隐藏/移除的字段不在其中，重复
+// label 只出现一次。修改返回的 map 不影响控制器状态。未绑定、已卸载或 nil
+// 实例返回 nil；已绑定但没有活动字段时返回非 nil 的空 map。
+func (inst *FormInstance) GetFieldsError() map[string]string {
+	b := inst.currentBinding()
+	if b == nil || b.closed.Load() {
+		return nil
+	}
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	out := make(map[string]string, len(b.fields))
+	for _, f := range b.fields {
+		if f.active == nil {
+			continue
+		}
+		out[f.label] = f.snapshot
+	}
+	return out
+}
+
+// ResetFields 清空控制器规则错误（所有字段的快照与界面规则错误显示；包括当前
+// 隐藏字段的陈旧快照），并让字段显示回到「未触碰」状态：已 touched 的字段
+// 在 Reset 后不再显示 onChange 实时规则错误，直到下一次值变化或显式校验 /
+// 提交重新计算。不重置应用侧信号值、不修改 FormItemErrorText 静态错误（它
+// 仍按最高优先级显示）、不调用 FormOnFinish / FormOnFinishFailed /
+// FormOnValidateFailed。下一次 ValidateFields / ValidateField / Submit 重新
+// 调用 Value 计算。未绑定、已卸载或 nil 实例为安全空操作。
+func (inst *FormInstance) ResetFields() {
+	b := inst.currentBinding()
+	if b == nil || b.closed.Load() {
+		return
+	}
+	seq := b.allocSeq()
+	_, _ = b.mutate(inst, func() []*formField {
+		var updated []*formField
+		for _, f := range b.fields {
+			if seq <= f.lastSeq {
+				continue
+			}
+			f.lastSeq = seq
+			changed := false
+			if f.snapshot != "" {
+				f.snapshot = ""
+				changed = true
+			}
+			if !f.mutePending && f.muted != nil {
+				f.mutePending = true
+				changed = true
+			}
+			if changed {
+				updated = append(updated, f)
+			}
+		}
+		return updated
+	})
+}
+
+// ValidateField 是本地扩展的单字段显式校验：只校验 label 对应的当前活动字段
+// 并写回该字段规则错误，不影响其它字段的错误（并发/重入时其它字段的写入
+// 也不影响它）；返回该字段首条失败文案，通过、无 FormItemValue / 无可校验
+// 规则、label 不存在或当前隐藏、未绑定、已卸载或 nil 实例均返回 ""。不调用
+// FormOnFinish / FormOnFinishFailed / FormOnValidateFailed。
+func (inst *FormInstance) ValidateField(label string) string {
+	b := inst.currentBinding()
+	if b == nil || b.closed.Load() {
+		return ""
+	}
+	b.mu.RLock()
+	f := b.byLabel[label]
+	if f == nil || f.active == nil || !f.active.validatable || f.active.eval == nil {
+		b.mu.RUnlock()
+		return ""
+	}
+	reg := f.active
+	eval := reg.eval
+	b.mu.RUnlock()
+	seq := b.allocSeq()
+	still := func() bool { return b.usable(inst) }
+	if !still() {
+		return ""
+	}
+	msg, ok := eval(still)
+	if !ok || !still() {
+		return ""
+	}
+	if _, live := b.commitOne(inst, seq, label, reg, msg); !live {
+		return ""
+	}
+	return msg
 }
 
 // formLayouts 表单布局栈：FormItem 在构建期间读取栈顶配置。与
@@ -160,42 +840,60 @@ type FormRule struct {
 
 // validate 返回错误文案；通过时为空串。
 func (r FormRule) validate(v string) string {
-	msg := r.Message
+	msg, _ := r.validateStop(v, nil)
+	return msg
+}
+
+// validateStop 是 validate 的可中止版本：still 非 nil 时在调用用户 Check 前后
+// 检查绑定是否仍有效，失效返回 ok=false（不再调用该 Check，结果作废）。内置
+// 规则（Required / MinLen / MaxLen / Pattern）不调用用户代码，结果与 validate
+// 完全一致。
+func (r FormRule) validateStop(v string, still func() bool) (msg string, ok bool) {
+	msg = r.Message
 	s := strings.TrimSpace(v)
 	if r.Required && s == "" {
 		if msg == "" {
 			msg = loc().FormRequired
 		}
-		return msg
+		return msg, true
 	}
 	if s == "" {
-		return ""
+		return "", true
 	}
 	if r.MinLen > 0 && utf8.RuneCountInString(s) < r.MinLen {
 		if msg == "" {
 			msg = sprintf(loc().FormMinLenFormat, r.MinLen)
 		}
-		return msg
+		return msg, true
 	}
 	if r.MaxLen > 0 && utf8.RuneCountInString(s) > r.MaxLen {
 		if msg == "" {
 			msg = sprintf(loc().FormMaxLenFormat, r.MaxLen)
 		}
-		return msg
+		return msg, true
 	}
 	if r.Pattern != nil && !r.Pattern.MatchString(s) {
 		if msg == "" {
 			msg = loc().FormPattern
 		}
-		return msg
+		return msg, true
 	}
-	if r.Check != nil && !r.Check(s) {
-		if msg == "" {
-			msg = loc().FormCheck
+	if r.Check != nil {
+		if still != nil && !still() {
+			return "", false
 		}
-		return msg
+		pass := r.Check(s)
+		if still != nil && !still() {
+			return "", false
+		}
+		if !pass {
+			if msg == "" {
+				msg = loc().FormCheck
+			}
+			return msg, true
+		}
 	}
-	return ""
+	return "", true
 }
 
 // FormItemRequired 显示必填标记「*」（antd required，红色）。同时提供
@@ -203,6 +901,8 @@ func (r FormRule) validate(v string) string {
 // required 属于 rules）。校验时机同 antd 默认 validateTrigger="onChange"：
 // 字段首次值变化（touched）之后才显示必填 / Rules / Depends 错误；未触碰的
 // 空字段只显示星号、不报错。没有 FormItemValue 时只显示星号。
+// FormController 绑定的 FormInstance 在 ValidateFields / ValidateField /
+// Submit 时无视 touched 重新评估本必填（仍需 FormItemValue）。
 func FormItemRequired() FormItemOption {
 	return func(c *formItemConfig) { c.required = true }
 }
@@ -215,6 +915,9 @@ func FormItemHelp(s string) FormItemOption {
 // FormItemErrorText 控件下方的错误文字（antd validateStatus="error"）。
 // 优先级最高：设置了它时 FormItemRules 的失败文案与「必填」默认文案都不
 // 再显示（值为空且 Required 时同样被本选项覆盖）。
+// 控制器视角：静态错误只影响显示优先级与控件 Invalid / Description /
+// RoleAlert，不计入 FormInstance.GetFieldError / GetFieldsError 的规则错误
+// 快照、不参与 Submit 失败判定（不会拦截提交），ResetFields 也不清除它。
 func FormItemErrorText(s string) FormItemOption {
 	return func(c *formItemConfig) { c.err = s }
 }
@@ -225,6 +928,9 @@ func FormItemErrorText(s string) FormItemOption {
 // validateTrigger="onChange"：首次值变化（键入 / 选择 / 清空 / 写入）之前
 // 不跑必填 / Rules / Depends、不显示错误；首次值变化置 touched 后每变化一次
 // 即时重算。静态 FormItemErrorText（validateStatus="error"）仍立即显示。
+// 绑定 FormController 后，FormInstance.ValidateFields / ValidateField /
+// Submit 还会在每次校验时无视 touched（即使被 ResetFields 静音）重新调用本
+// 函数读取当前值，不缓存；可组合多个信号（如两个信号拼接）。
 //
 //	ant.FormItem("邮箱", func() { ant.TextInput(email) },
 //	    ant.FormItemRequired(),
@@ -237,7 +943,9 @@ func FormItemValue(get func() string) FormItemOption {
 // FormItemRules 值变化校验规则（按顺序取第一条失败文案，替代 help 显示；
 // 随 FormItemValue 读取的信号刷新；首次值变化前不显示，见 FormItemValue）。
 // 需同时提供 FormItemValue 提供当前值，否则规则不执行（仅 Required 星号
-// 的必填校验不受此限制）。
+// 的必填校验不受此限制）。绑定 FormController 后，FormInstance 的显式校验 /
+// 提交也会按声明顺序逐条评估（Required → MinLen/MaxLen → Pattern → Check，
+// 取第一条失败；含 FormRule.Message 覆盖默认文案）并写回规则错误快照。
 func FormItemRules(rules ...FormRule) FormItemOption {
 	return func(c *formItemConfig) { c.rules = append(c.rules, rules...) }
 }
@@ -245,7 +953,9 @@ func FormItemRules(rules ...FormRule) FormItemOption {
 // FormItemDepends 跨字段校验（antd dependencies + validator）：deps 为
 // 「字段名 → 取值函数」，fn 在当前值与依赖值下返回错误文案（空串通过）。
 // 在必填与 Rules 之后执行，适合「结束日期 ≥ 开始日期」「两次密码一致」
-// 这类联动判定。需同时提供 FormItemValue 提供当前值，否则不执行：
+// 这类联动判定。需同时提供 FormItemValue 提供当前值，否则不执行。绑定
+// FormController 后，FormInstance 的显式校验 / 提交同样在必填与 Rules 全
+// 通过后读取 deps 并调用 fn（每次重新读取，不缓存）：
 //
 //	ant.FormItem("结束日期", func() { ant.TextInput(end) },
 //	    ant.FormItemValue(end.Get),
@@ -261,12 +971,87 @@ func FormItemDepends(deps map[string]func() string, fn func(cur string, deps map
 	return func(c *formItemConfig) { c.depends, c.dependFn = deps, fn }
 }
 
+// formItemValidatable 报告该字段存在控制器可评估的校验：必须有 FormItemValue，
+// 且配置了 FormItemRequired / FormItemRules / FormItemDepends（有 dependFn）。
+// 没有 Value 时沿用旧即时校验语义（Required 只显示星号，Rules/Depends 不执行）。
+func formItemValidatable(cfg *formItemConfig) bool {
+	if cfg.value == nil {
+		return false
+	}
+	return cfg.required || len(cfg.rules) > 0 || (len(cfg.depends) > 0 && cfg.dependFn != nil)
+}
+
+// formItemEval 按 FormItem 既有即时校验顺序计算一次字段错误：Required（trim
+// 后为空）→ Rules 声明顺序（FormRule.validateStop，取第一条失败）→ Depends。
+// 没有 FormItemValue 或没有可校验规则时返回 ""；通过返回 "", true。still 非
+// nil（控制器显式校验/提交）时在每次调用用户 Value / Check / Depends 函数前后
+// 检查绑定是否仍有效，失效返回 ok=false，调用方丢弃本次结果。
+func formItemEval(cfg *formItemConfig, still func() bool) (string, bool) {
+	if cfg.value == nil {
+		return "", true
+	}
+	if still != nil && !still() {
+		return "", false
+	}
+	v := cfg.value()
+	if still != nil && !still() {
+		return "", false
+	}
+	if cfg.required && strings.TrimSpace(v) == "" {
+		return loc().FormRequired, true
+	}
+	for _, r := range cfg.rules {
+		var msg string
+		if still == nil {
+			// 即时（onChange）路径沿用原 validate，行为与旧版逐字一致。
+			msg = r.validate(v)
+		} else {
+			var ok bool
+			msg, ok = r.validateStop(v, still)
+			if !ok {
+				return "", false
+			}
+		}
+		if msg != "" {
+			return msg, true
+		}
+	}
+	if len(cfg.depends) > 0 && cfg.dependFn != nil {
+		deps := make(map[string]string, len(cfg.depends))
+		for k, get := range cfg.depends {
+			if still != nil && !still() {
+				return "", false
+			}
+			deps[k] = get()
+			if still != nil && !still() {
+				return "", false
+			}
+		}
+		if still != nil && !still() {
+			return "", false
+		}
+		msg := cfg.dependFn(v, deps)
+		if still != nil && !still() {
+			return "", false
+		}
+		return msg, true
+	}
+	return "", true
+}
+
 // FormItem 表单项（antd Form.Item，纵向布局）：标签（+ 红色必填星号）+
 // 控件（+ 帮助/错误文字），项间距 24px。标签是内部控件的可访问名并支持点击
 // 聚焦（控件显式传 AriaLabel 时读屏名以 AriaLabel 为准，标签点击仍聚焦）；
 // 帮助 / 当前错误经 Description 动态关联到控件，错误文案为 role=alert 的
 // live region；控件在校验失败时带 Invalid 状态与错误描边。水平布局的标签后
 // 默认显示「:」（antd Form.colon 默认 true，仅 horizontal 生效）：
+//
+// Form 用 FormController 绑定了 FormInstance 时，FormItem 构建时还会把
+// label、必填 / Rules / Depends 求值与该字段的规则错误信号注册到本次 Form
+// 构建的校验绑定；ValidateFields / ValidateField / Submit 写回的规则错误会
+// 无视 touched 强制显示并更新 Invalid / Description / RoleAlert；ResetFields
+// 清掉规则错误并让显示回到未触碰态；ui.Dynamic / 主题重建会按注册身份刷新
+// 注册。未绑定控制器时不注册、不创建控制器信号。
 //
 //	ant.FormItem("用户名", func() { ant.TextInput(name) })
 func FormItem(label string, fn func(), opts ...FormItemOption) ui.Element {
@@ -287,6 +1072,27 @@ func FormItem(label string, fn func(), opts ...FormItemOption) ui.Element {
 	}
 	if fc == nil {
 		fc = currentForm()
+	}
+
+	// 控制器绑定（fc.val != nil，仅当 Form 用 FormController 绑定了非 nil 实例）
+	// 时把本字段注册到本次构建的绑定：label 作字段键，注册给出求值闭包；同一
+	// label 再次构建（Dynamic/主题重建、重复 label）复用同一槽位并替换活动
+	// 身份，旧构建的 ui.OnCleanup 按注册身份移除，不会误删较新的注册。没有
+	// 控制器时完全不注册、不创建控制器信号，旧表单路径保持不变。
+	var slot *formField
+	var fieldReg *formFieldReg
+	if fc.val != nil {
+		if formItemValidatable(cfg) {
+			slot, fieldReg = fc.val.register(label, func(still func() bool) (string, bool) {
+				return formItemEval(cfg, still)
+			})
+		} else {
+			slot, fieldReg = fc.val.register(label, nil)
+		}
+		if fieldReg != nil {
+			b := fc.val
+			ui.OnCleanup(func() { b.unregister(label, fieldReg) })
+		}
 	}
 
 	// 校验时机对齐 antd 6.7.2 的默认 validateTrigger="onChange"：固定显示文案
@@ -312,6 +1118,12 @@ func FormItem(label string, fn func(), opts ...FormItemOption) ui.Element {
 				return
 			}
 			touched.Set(true)
+			// ResetFields 的静音在下一次真实值变化时解除（恢复 onChange 实时
+			// 校验）；muted 是响应式信号，已触碰字段即使 touched 仍是 true 也会
+			// 因它变化而重新计算错误。
+			if slot != nil {
+				slot.muted.Set(false)
+			}
 		})
 	}
 
@@ -320,33 +1132,27 @@ func FormItem(label string, fn func(), opts ...FormItemOption) ui.Element {
 	// 不再每帧轮询）；错误优先于帮助文字。FormItemRequired 的星号同时也是
 	// 「必填」校验（对齐 antd：required 是 rules 的一项，只显示星号不校验会
 	// 让「标了必填却放行空值」），但同样要等 touched。
+	//
+	// 控制器（FormInstance.ValidateFields / ValidateField / Submit）写回的
+	// 规则错误保存在槽位的 errSig 信号里：未触碰（或 ResetFields 静音后）的
+	// 字段显示该规则错误（无视 touched，强制显示）；正常实时校验生效时
+	// （touched 且未静音）优先显示本次实时求值结果，值改好后旧规则错误不再
+	// 挡住显示；随后再次校验/提交会清掉快照。静态 FormItemErrorText 始终最高。
 	errOf := func() string {
 		if cfg.err != "" {
 			return cfg.err
 		}
-		if cfg.value == nil || touched == nil || !touched.Get() {
-			return ""
-		}
-		v := cfg.value()
-		errText := ""
-		if cfg.required && strings.TrimSpace(v) == "" {
-			errText = loc().FormRequired
-		}
-		if errText == "" {
-			for _, r := range cfg.rules {
-				if msg := r.validate(v); msg != "" {
-					errText = msg
-					break
-				}
+		ruleErr, muted := "", false
+		if slot != nil {
+			muted = slot.muted.Get()
+			if fieldReg == nil || fieldReg.active.Load() {
+				ruleErr = slot.errSig.Get()
 			}
 		}
-		if errText == "" && len(cfg.depends) > 0 && cfg.dependFn != nil {
-			deps := make(map[string]string, len(cfg.depends))
-			for k, get := range cfg.depends {
-				deps[k] = get()
-			}
-			errText = cfg.dependFn(v, deps)
+		if cfg.value == nil || touched == nil || !touched.Get() || muted {
+			return ruleErr
 		}
+		errText, _ := formItemEval(cfg, nil)
 		return errText
 	}
 	// errMemo 只在提供了 FormItemValue 时创建：memo 跟随取值 / 依赖函数读到的
