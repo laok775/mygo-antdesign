@@ -7014,3 +7014,94 @@
 - 子智能体与 Lead 分工：`fix-mobile-datepicker-range`（§291）、`fix-mobile-navbar-back`（§292）、`fix-mobile-card-slots`（§293）、`fix-mobile-check-radio-rich`（§294）、`fix-mobile-tabs-autoscroll`（§295）、`fix-desktop-popconfirm-hover`（§296）在互不重叠文件实现并各自补回归；Lead 完成示例接线、API 基线、golden 核对、全仓集成、静态门禁与台账。全部子智能体 inactive；临时 probe（如 `zz_probe_test.go`）已清理，工作区仅保留 6 个正式新测试文件，无未跟踪临时文件。
 - 拆分提交（每任务一提交并推送 `origin/main`）：DatePicker 范围/精度；NavBar 自定义返回区；Card 节点槽位；Checkbox/Radio 富标签；Tabs autoScroll；Popconfirm hover；示例接线；API 基线；本台账文档。
 - 仍保留 backlog（整体 goal active）：Tree 子树展开高度 200ms / Tooltip 离开 100ms（受 MyGo 上游能力边界）、Notification 共享容器过渡（低收益）、Popup `afterShow/afterClose/destroyOnClose`、DatePicker `hour/minute/second` 精度、week/quarter、`filter`/`tillNow`/`renderLabel`、Picker `renderLabel/mouseWheel`、Form 校验引擎与 rules、Tabs `direction`、List Item 节点化 Title、PullToRefresh 阶段文案/headHeight、Stepper allowEmpty/stringMode、Popconfirm `OnCancel/OnClose` 回调、Card `headerStyle/bodyStyle/className`、组级 Checkbox/Radio 富标签与嵌套控件读屏可达性、PageView/Swiper 过冲与真实触摸；以及真实读屏/触屏/高对比/RTL 人工验收。整体目标继续保持 active。
+
+## 298. Round 262 续 1：ant-mobile Picker / DatePicker 自定义标签渲染（2026-12-28，goal round 6）
+
+### 298.1 对照与实现
+
+- 承接 `.audit/r257/audit-mobile-props.md` 第 2/4 节 `renderLabel` 边界：上游 `picker/picker.d.ts:28` 的 `renderLabel?: (item: PickerColumnItem) => ReactNode`（PickerView 共用）、`picker-view/picker-view.d.ts:10-24` 的 `PickerColumnItem`；`date-picker-view/date-picker-view.d.ts:6` 的 `RenderLabel = (type, data, {selected}) => ReactNode` 及 `date-picker.d.ts:18`、`date-picker-view.d.ts:16` 的 `renderLabel`。旧本地滚轮只画 `ui.Text(items[idx])`，不能展示“1 月/周一/+86”等自定义文本/图标。
+- `ant-mobile/wheel.go` 增加可选标签 builder 槽位，保留旧 `pickerWheelFillLabeled`/`pickerWheelWith` 签名（Cascade 旧路径不变）；`ant-mobile/picker.go` 新增两个 Option：`PickerRenderLabel(fn func(column int, option string) ui.Element) PickerOption`（Picker 与 PickerView 共用；column 0 起始列索引，option 为原始选项字符串，也是值与 ARIA 当前值）、`DatePickerRenderLabel(fn func(kind DatePickerPrecisionKind, value int) ui.Element) DatePickerOption`（DatePicker 与 DatePickerView 共用；kind 为 Year/Month/Day，value 为数值年/月/日）。未传/nil/回调返回零值 `ui.Element{}` 均逐项回退旧 `ui.Text` 路径；builder 初始构建每项调用一次，选中/拖动不重建标签。
+- 标签槽替代原文本：继承 `tok.Text`、`tok.FontSize8`（16）与行高；固定 34 DIP 行高、列宽内裁剪，短标签居中、长标签单行裁切；自定义槽用可继承的 `NoWrap(true)`（子 Text 可显式 `NoWrap(false)` 覆盖，自定义 `SingleLine(true)` 仍可省略），旧字符串路径仍 SingleLine 像素不变。加载态不调用 builder；ARIA 仍用原始数字/选项值，范围/精度/回调/按钮文案不变。上游差异已写入 godoc：本地 Picker 选项只有字符串（无 label/value/key 模型），故传 `(column, raw option)` 而非完整 PickerColumnItem；日期只传 `(kind, value)`，不传 `selected`/`'now'`，不因选中态重建。
+
+### 298.2 实测、测试与边界
+
+- 实测：Picker 多列 builder 初始共调用 8 次（含图标/前缀/后缀/不同列），点击自定义标签/整行/拖动/Home-End 后草稿与确认值正确，ARIA 当前值仍为原始 option；PickerView 两列调用 4 次不随选中重建。DatePicker 严格范围 `2026-03-15..2026-04-10` 初值 `2026-03-17 09:15:30`：builder 年 `[2026]`、月 `[3,4]`、日 `[15..31]`；点「4 月」日夹到 10，点「8 日」确认输出 `2026-04-08 09:15:30`；只改选中日不重建标签。Year 精度只调用年列，Month 年+月，未知 `hour` 仍回退 Day 三列。Picker/PickerView/DatePicker/DatePickerView 的未传 vs nil vs 零值 Element 四组整图逐像素一致；逐项混合回退通过；行距 34 DIP、超高节点被裁剪、超长标签不侵入邻列；无样式节点继承字号/文字色/行高，显式主色+18px 生效。
+- 新增 `ant-mobile/uiux_picker_render_label_test.go`；`go test ./ant-mobile -run 'TestUIUXMobile(Picker|DatePicker).*RenderLabel' -count=1`、`-run 'Picker|DatePicker|Cascade'` 与完整 `go test ./ant-mobile -count=1` PASS；默认旧路径/像素/golden 不变。
+- 边界：未做 `mouseWheel`、Cascade/CascadePicker `renderLabel`、hour/minute/second/week/quarter 精度、`tillNow`/`'now'` 标签、`selected` 回调参数、Picker 独立 label/value/key 数据模型；未测真实滚轮触摸/读屏；整体 goal active。
+
+## 299. Round 262 续 2：ant-mobile Popup / Dialog afterShow 与 afterClose 生命周期（2026-12-28，goal round 6）
+
+### 299.1 对照与实现
+
+- 承接 `.audit/r257/audit-mobile-props.md` 入榜外第 2 条与 §290 边界：上游 `popup-base-props.d.ts` 有 `afterShow/afterClose/bodyStyle/destroyOnClose/forceRender/...`；`popup.js:40-55` 的 `onRest` 在 react-spring 结束、未 unmount 时按 visible 调 `afterShow`/`afterClose`（`unmountedRef` 守卫）。旧本地 Popup 只有手动 alive/shown/rows 状态机，无生命周期回调；Dialog 仅有内部回收钩子。
+- `ant-mobile/popup.go` 新增 `PopupAfterShow(func()) PopupOption`、`PopupAfterClose(func()) PopupOption`；`ant-mobile/dialog.go` 新增 `DialogAfterShow(func()) DialogOption`、`DialogAfterClose(func()) DialogOption`。均默认 nil、无参运行期回调，nil 时不注册 Watch/AfterFrame、不请求帧。
+- 时机：afterShow 只在 `open` false→true 真实跃迁后，等**遮罩 + 弹层体/居中卡片**的 `Element.Transitioning()` 均静止再调用（AfterFrame 提供 ReduceMotion/首帧无 Enter 的“连续两帧无动效”兜底）；实测 Bottom `open→afterShow = 626ms`、CenterPopup `402ms`，回调时 `Animating()==false`、`open==true`、`Timers()==0`、`FrameRequested()==false`。afterClose 在 `open` true→false 且内容行已建出时置 pending，退场 ghost 的 `OnCleanup`（rows==0、`alive=false`）用 `c.After(0)` 投递一次；实测 Bottom 626ms、Center 386ms。初始 `open=true` 不播放入场（本地原语义）故**不调用 afterShow**（与上游 spring 初值=目标、onRest 不启动一致）；初始 false 两者均不调。`PopupOnClose` 仍是交互动作立即触发、外部 Set(false) 不触发，但 afterClose 覆盖所有关闭来源。
+- 快速/重入：open 在 shown/rows 前又关（从未显示）两回调均不调；入场未停稳就关闭会取消 afterShow、退场停稳后 afterClose 仍恰一次；关闭后 50ms 重开取消旧 afterClose、afterShow 再调一次；afterShow 内 Set(false)、afterClose 内 Set(true) 重入测试通过；打开中/入场中/退场中卸载不迟到调用、不 panic、无残留 timer/帧。Dialog 受控路径复用 CenterPopup afterShow/退场 ghost afterClose，与 DialogOnClose/DialogOnCancel/内部回收链互不覆盖（内部字段改名 `reclaim`）；命令式 DialogAlert/DialogConfirm 保持既有立即回收（afterClose 在 close 后下一拍补投：`confirm → close → afterClose`），DialogClear 对命令式弹窗仍直接移除且不调 afterClose（godoc 写明）。
+
+### 299.2 测试与边界
+
+- 新增 `ant-mobile/uiux_popup_lifecycle_test.go`（11 个顶层测试 + 子测）：afterShow 帧中间不调/停稳后恰一次、afterClose 退场中间不调/ghost 结束恰一次，外部 Set(false)/遮罩/关闭图标/Esc/轻扫/Dialog 确认与取消/DialogClear 路径，初始 open true/false，快速开关/重开/回调重入/卸载清理，Bottom 与 CenterPopup，Dialog 透传与命令式顺序。`go test ./ant-mobile -run 'Popup|Dialog|ActionSheet|Modal|Picker|Cascade' -count=1` 与完整 `go test ./ant-mobile -count=1` PASS；旧 mask/motion/close/dialog 测试与 golden 不变。
+- 边界：未新增 `destroyOnClose`、`forceRender`、`bodyStyle/bodyClassName/maskStyle/maskClassName`、`disableBodyScroll/getContainer/stopPropagation/onClick`；Modal 未加 afterShow/afterClose，ActionSheet/Picker/Cascade 未额外暴露（内部仍共用 Popup 状态机）；命令式 Dialog 不播退场动画、其 afterClose 是回收后下一拍；未测真实触摸/读屏；整体 goal active。
+
+## 300. Round 262 续 3：ant-mobile FormItem 右侧 Extra 与 Arrow 槽位（2026-12-28，goal round 6）
+
+### 300.1 对照与实现
+
+- 承接 `.audit/r257/audit-mobile-props.md` 第 1 节：上游 `form-item.d.ts:11-24`/`form-item.js:96-114` 把 FormItem 映射到 List.Item 的 `extra`/`description`/`arrow`/`clickable` 等；旧本地 FormItemConfig 只有 Label/Required/Invalid/InvalidSignal/InvalidText/Help/Child。
+- `ant-mobile/form.go` 的 `FormItemConfig` 追加 5 个零值安全字段：`Extra string`（右附加文案，弱色 15px、行高 1.5、左 padding 12px、Shrink(0)、最大宽度为右槽区 70%、SingleLine 截断）、`ExtraContent func()`（任意节点，非 nil 优先于 Extra、忽略字符串；同槽位但不强制截断；非 nil 空闭包仍占槽位）、`Arrow bool`（单独 true 显示默认箭头，不使整行可点击/不赋按钮语义）、`ArrowIcon string`（SVG 源码，非空即显示并替换默认 IconRightOutline，无效回落默认）、`ArrowContent func()`（自定义箭头节点，非 nil 即显示并优先于 ArrowIcon/默认；左 padding 4px、不强制尺寸颜色）。优先级：ExtraContent > Extra；ArrowContent > 有效 ArrowIcon > 默认；显示条件 `Arrow || ArrowIcon != "" || ArrowContent != nil`。未新增 Clickable/OnClick/HideArrow/全局 Disabled，保持 FormItem 不可整行点击，避免与 Child 输入交互冲突。
+- 布局：零值旧路径不新增任何包裹层；有槽位时在 label 后建立右槽区（Grow/Shrink/MinWidth0），内部 `main`（Grow/Shrink/MinWidth0，上下 12px）+ extra + arrow；水平/垂直布局均适用，垂直 label/Child/Help 仍 X=16；extra 70% 上限相对“label 之后的右槽区”，避免横向固定 label 宽 127.6px 时窄宽溢出。旧 Label/Required/Invalid/InvalidSignal/InvalidText/Help/Child、作用域/ARIA、FormVertical、FormFooter/FormFooterSubmit 提交全部保持；错误/帮助仍位于 Child 下方主列内左对齐。
+
+### 300.2 实测、测试与边界
+
+- 实测 Light390：水平 label X=16、输入列 X=143.6、无槽右缘 378；`Extra:"查看"` 无箭头右缘 378，带 Arrow 时 extra 右缘 355（差 23=4px padding + 19px icon）；extra+arrow 下输入右缘 313 与 extra 左缘相接不重叠。垂直 Switch 富 extra 右缘 378、带 Arrow 355；320 窄宽+长 extra/长 label/长 ExtraContent/缺 label 均不溢出；长 Extra 单行截断、长 ExtraContent 可换行、长 Label 按列/主列换行。Arrow base→true 差异 bbox `(364,17)-(373,33)` 含精确 Light #cccccc；默认箭头与 `ArrowIcon: IconRightOutline`/`ArrowContent` 同图标逐像素一致；无效 SVG 回落默认。旧 FormDemo/FormSubmit/错误/帮助/禁用/只读/InvalidSignal/旧式 FormFooter 与测试内旧实现整图逐像素一致。
+- 交互：ExtraContent 内 Switch/Button 点击只触发自身、不提交/不聚焦 Child；输入可聚焦键入并更新信号；Child 禁用不影响 ExtraContent；旧式 FormFooter 无 OnClick 提交按钮不被 ExtraContent 内无回调按钮误触；ExtraContent 内 RoleSwitch/RoleButton 可聚焦；行本体不包成 RoleButton/RoleLink，Label/Help/Invalid 读屏关联不变。InvalidSignal false→true 动态切换正常。
+- 新增 `ant-mobile/uiux_form_extras_test.go` 7 个顶层测试；`go test ./ant-mobile -run 'Form' -count=1` 与完整 `go test ./ant-mobile -count=1` PASS；旧 Form/golden 零变化。
+- 边界：未做 rules/校验引擎、Name/initialValues、Dependencies、HelpIcon/Popover、HasFeedback、Description 节点、RequiredMarkStyle、Layout/childElementPosition、Form 级 Disabled/Hidden、行 Clickable/OnClick/HideArrow；ArrowIcon 只收 SVG；ArrowContent 非 nil 空闭包仍占 4px 槽位；整体 goal active。
+
+## 301. Round 262 续 4：ant-mobile CheckboxGroup / RadioGroup 逐项富标签（2026-12-28，goal round 6）
+
+### 301.1 对照与实现
+
+- 承接 §294 边界与上游 `checkbox/group.d.ts`/`radio/group.d.ts`（group children 为 ReactNode；本地组以 []string 驱动、可用组选项桥接）：`ant-mobile/checkbox.go` 新增 `CheckboxGroupLabelContent(fn func(index int, label string) ui.Element) CheckboxGroupOption`；`ant-mobile/radio.go` 新增 `RadioGroupLabelContent(fn func(index int, label string) ui.Element) RadioGroupOption` 与 `type RadioGroupOption = RadioOption`（保持既有 `RadioDisabled/OnChange/OnClick/Block/Icon/LabelContent` 等可直接传组）。回调带索引与对应 items 字符串；每项生成 `func() ui.Element { return cfg.labelContent(idx, items[idx]) }` 复用上轮 `checkRow` labelContent 路径；初始每项只调用一次（3 项=3 次），点击/选中不重建。
+- 未传/nil/回调返回零值 `ui.Element{}` 回退旧 `ui.Text(items[idx])` 整图逐像素一致；`RadioGroupLabelContent` 仅对 RadioGroup/RadioGroupHorizontal 生效，对独立 Radio 忽略（godoc 写明；单 Radio 用 RadioLabelContent）；其非 nil 优先于共享 `RadioLabelContent`，返回零值则回退旧文本。`items[i]` 仍是 `RoleCheckBox`/`RoleRadio` 的 AccessNamed 名，不被富节点文字/Badge 数字替换；组 AriaLabel/RoleGroup/RoleRadioGroup 保持。横向 RadioGroup 仅在组富标签 Option 非 nil 时启用根 `Width(Fill)+Wrap(true)`，修复“一长一短”富标签时短项被 flex 收缩到接近零宽（Badge W=0）的问题；默认旧文本横排布局不变。禁用（逐项/DisabledAll/Shared RadioDisabled）仍 40% 淡化、拦截点击/键盘/焦点/Tab/禁用行内控件；嵌套 Button 点击只触发自身不切组、不触发 OnChange/OnClick，但 MyGo RoleCheckBox/RoleRadio 子树 presentational，嵌套 Button 不单独进读屏树（godoc/测试锁定）。
+
+### 301.2 测试与边界
+
+- 新增 `ant-mobile/uiux_check_group_rich_test.go`（7 个顶层测试、15 个子测）：Checkbox/Radio 组横/纵逐项不同 Icon+Text+Badge、点击标签/Badge 切换与 OnChange 一次、Space/Enter/Tab/禁用、零值/nil 回退旧文本整图与 Bounds 一致、AccessNamed 原名、AriaLabel 组名、长标签/Block/横向 Wrap 不裁切、嵌套 Button 不误触与读屏边界。`go test ./ant-mobile -run 'CheckboxGroup|RadioGroup|Checkbox|Radio|Check' -count=1` 与完整 `go test ./ant-mobile -count=1` PASS；既有组/A11y/golden 不变。
+- 边界：Checkbox/Radio/Group 没有 ReadOnly；RadioGroup 只有共享 RadioDisabled(bool)，无逐项禁用切片；组方向键导航仍未做（既有行为：方向键不改选中）；RadioGroupOption 为类型别名（新增导出）；嵌套读屏 presentational 限制同 §294；未测真实触摸/读屏；整体 goal active。
+
+## 302. Round 262 续 5：桌面 Popconfirm `OnCancel` 与 `OnOpenChange` 回调（2026-12-28，goal round 6）
+
+### 302.1 对照与实现
+
+- 上游 `.audit/antd-6.7.2/package/es/popconfirm/index.d.ts` 暴露 `onCancel`/`onOpenChange`（无 `onClose`）；`index.js:53-69` 的 `settingOpen(nextOpen)` 同步 `setOpen` + `onOpenChange(nextOpen)`；取消 wrapper 是 `settingOpen(false)` 后再 `onCancelProp`；确认经 Overlay ActionButton 先 `onConfirmProp` 再 `close`（`settingOpen(false)`）。本地旧 Popconfirm 只有 OnConfirm/OnTriggerClick/Danger/Title/OkText/CancelText。
+- `ant/overlay.go` 新增 `PopconfirmOnCancel(func()) PopconfirmOption` 与 `PopconfirmOnOpenChange(func(open bool)) PopconfirmOption`（默认 nil；nil 不注册 Watch、不改变既有行为；未加非上游 OnClose）。顺序：取消按钮 `open.Set(false)`（触发 OnOpenChange(false)）→ OnCancel；因 MyGo OnClick 在 reactive.Handle 批处理，onCancel 非 nil 时调用 `ui.Flush()` 确保关闭 Watch（含 hover 定时器/所有权清理、浮层关闭）先执行再 OnCancel；OnCancel 为 nil 时维持原路径不额外 Flush。确认：OnConfirm → open.Set(false) → OnOpenChange(false)。打开（点击/指针 release/Enter/Space/OnTriggerClick/PopconfirmHover 100ms 悬停）→ OnOpenChange(true) 一次；Esc/点击外部/hover 离开自动关闭 → OnOpenChange(false) 一次；初始化 false→false 不调用；Signal 等值写入不唤醒，重复 Set(false) 不重复；点击确认/取消只产生一次 close，不叠加外部关闭。组件卸载不伪造 OnOpenChange(false)，pending enter/close timer 由 OnCleanup 清理；回调内写应用信号、visible.Set(false) 卸载容器均不递归/不 panic。
+
+### 302.2 实测、测试与边界
+
+- 新增 `ant/uiux_popconfirm_callbacks_test.go`（约 1131 行、6 个测试函数）：nil 默认旧行为、打开/关闭多路径（stop/toggle 抑制、pointer 按下不开而释放开、Enter/Space、OnTriggerClick）、取消/确认事件顺序（`["open","cancel","close"]` 改为上游 `["open","close","cancel"]`；确认 `["open","confirm","close"]`）、hover 多路径、回调内写信号重入、关闭回调卸载容器与 timer 清理。`go test ./ant -run 'TestUIUXPopconfirmCallbacks' -count=5`、`-run 'Popconfirm|Popover|Tooltip'`、完整 `go test ./ant -count=1` PASS；`golangci-lint ./ant/...` 0 issues；golden/示例零变化（OverlayDemo Popconfirm 加 `PopconfirmOnCancel(nil)`/`PopconfirmOnOpenChange(nil)` 覆盖 API，未设非 nil）。
+- 边界：固定 hover 100ms 无自定义 delay；未做 `PopconfirmShowCancel`/`PopconfirmIcon`/`PopconfirmDisabled`/完整 `OkType`/`onPopupClick`/ok-cancelButtonProps（见 `.audit/r262/audit-residual.md` 第 4 项，下一轮小改）；无 OnClose；`ui.Flush()` 仅 OnCancel 非 nil 路径引入（需保持当前行为回归）；未测 Dark/Compact/RTL；整体 goal active。
+
+## 303. Round 262 续 6：桌面 Wave quick 缓动修正与多环叠加（2026-12-28，goal round 6）
+
+### 303.1 审查依据与实现
+
+- 来自 `.audit/r262/audit-residual.md` §1/§2（只读复查当前 HEAD 时发现的 P1/P2；直接命中用户“点击一下周围一圈边框动画”的精致感要求）：(1) 上游 `_util/wave/style.js:29-31` 的 `wave-quick` 是 `motionDurationSlow motionEaseInOut`（`theme/themes/seed.js:46` = cubic-bezier(0.645,0.045,0.355,1)）；旧 `ant/wave.go` quick 分支用 `internal.EaseInOutCSS`（cubic-bezier(0.42,0,0.58,1)），300ms 前段偏快/后段偏慢；现有测试只测 96ms 有环/300ms 无环端点未覆盖曲线。(2) 上游 `useWave.js:31-43` 仅同帧 rAF 去抖；跨帧每次有效点击新建独立 `.ant-wave`（`WaveEffect.js:117-135`），旧环继续淡出；旧本地 `clickWave` 只有单份 `pending/active/since/color`，二次点击覆盖旧环重播。
+- `ant/wave.go`：quick 分支改 `internal.EaseAntdInOut`（普通 400ms/2s 仍 `EaseOutCirc`，半径 6px、opacity 0.2、只画环外、ReduceMotion、键盘等不变）；`clickWave` 改多环模型 `rings []waveRing{since,color,box,radii}`：每次跨帧有效点击在下一帧追加一条独立环，起点/状态色/目标盒/圆角固定在该环上（避免 Steps 重建或再次点击时旧环跳盒）；同帧多次 `start()` 仍由 `pending` 合并为一环（对应 rAF 去抖，颜色按该帧最后一次状态色）；上限 `waveMaxRings=8` 超限丢最旧（FIFO）；每帧按各自 `now-since` 过滤到期环（普通 400ms 扩散+2s 淡出，quick 两段 300ms），旧环按第一次点击期限、新环按第二次；逐环 `ShadowRadii` 独立源 alpha 混合；无环立即返回、不请求 `AnimationFrame`；ReduceMotion 消费 pending、清空 rings、不绘制/不请求帧。`ant/checkbox.go` 陈旧注释同步改 `EaseAntdInOut`；`ant/uiux_wave_test.go` 注释同步。
+
+### 303.2 实测、测试与基线
+
+- Quick 逐帧实测（Checkbox Light，环色 HoverColor(Accent)=64,150,255，环外 1px 反推 alphaByte）：128/160/176/192/208/240ms 外扩 2/4/4/5/5/6px，实测 alphaByte **33.52/19.89/13.63/9.43/5.23/1.59**，与 antd 理论 34.21/20.06/13.77/9.15/5.90/2.06 在 ±1.5 内；旧实现实测 31.93/22.50(外扩3)/17.27/13.63(外扩4)/9.43/4.20，6 个采样帧全失败（旧测试端点掩盖差异）；修复后新测 128/176/208/240ms 外扩±1px、alpha±1.5 且更接近 antd 理论，旧实现 RED。
+- 多环实测：Button 双环（第二击当帧）`single=5px, double=5px, 整图 diff=0`（旧第二击当帧外扩变 0、差 1010px）；160ms 外扩 single=6/double=6，外圈 d=3..6 两者均 `-18`（旧环原位保留）、内圈 d=1,2 `single=-18 → double=-50`（新环叠加）；第一击 +2000ms single 不请求帧而 double 仍请求，+2144ms 两者均停且整图与 hover 基线 diff=0。Radio quick 第二击当帧外扩 3px、160ms 4px、224ms 6px（diff364），304ms 第一环到期后第二环仍 4px 并请求帧，第二环+300ms 后恢复无帧。三连 quick（环龄 224/112/0ms）第三击当帧 6px、240ms diff376，全部到期后恢复无帧。旧实现三组均 RED（二击外扩 0 等）。
+- 新增 `ant/uiux_wave_polish_test.go` 4 个测试（QuickEasing、StackButton、StackQuickRadio、StackTripleQuick）；`go test ./ant -run 'UIUXClickWave|Wave' -count=1` 与完整 `go test ./ant -count=1` PASS；`golangci-lint ./ant/...` 0 issues。逐示例 golden：**4 张 `feedback-34-{light,dark}-{standard,compact}.png` 更新**——该示例 golden 步骤连续两次点击「推进上传状态」再等 300ms，旧单环被第二击重置、新多环两环并存，差异仅第一按钮区域 bbox `(10,10,138,54)`/紧凑 `(6,6,120,42)`（1608/1860 像素），属对齐 antd 的预期变化；其余 1552 张不变。移动端 16 张不变。
+- 边界：同帧多次触发仍合并一环（无自动化白盒测试，Tester 每次推进帧）；`waveMaxRings=8` 通过多击到期无泄漏验证而非暴露长度断言；未做自定义 `triggerType`/ConfigProvider.wave.disabled/showEffect/isVisible 过滤（无全局 Config 体系）；Wave 覆盖核对无遗漏（Button/Checkbox/Radio/Switch/Steps/Tag/FloatButton；Segmented 上游本无 Wave；Checkbox 只勾选后播、Radio.Button 400ms/2s、3px focus ring/offset1 等均非缺口）；整体 goal active。
+
+## 304. Round 262 最终验证、审查结论与后续（2026-12-28）
+
+- 全量 `go test ./... -count=1 -timeout 480s`：**全部通过**（ant 28.306s、ant-mobile 49.547s、samples 46.668s、samples/mobile 7.285s、docs/tutorial 60.009s、gallery 9.382s、gallery-mobile 10.289s、habit-mobile 12.826s、tools/docsite 21.312s、tools/pages 11.077s，其余包均 ok）。全量前曾跑 `TestControlScreenshots`：先暴露 feedback-34 4 张预期 Wave 叠加变化，更新后复跑 16.436s PASS；集成清理掉 2 个未使用的旧 wheel 包装函数（`pickerWheelsRow`/`datePickerWheels`，已由 labeled 版本统一调用）与 1 处测试 De Morgan 条件后 lint 0，目标回归再通过。
+- 静态/门禁：`gofmt -l` 空；`go vet ./...` 无输出；`internal/check` 通过；`git diff --check` 无输出；`golangci-lint run ./...` **0 issues**；`tools/tokens` 最新；`tools/docsite` 统计/覆盖检查通过（147 构造 / 105 页 / 389 示例不变）。
+- API 基线：`api/ant.txt` 新增 `PopconfirmOnCancel`、`PopconfirmOnOpenChange`；`api/ant-mobile.txt` 已重生，新增 8 个兼容 Option/函数（`PickerRenderLabel`、`DatePickerRenderLabel`、`PopupAfterShow`、`PopupAfterClose`、`DialogAfterShow`、`DialogAfterClose`、`CheckboxGroupLabelContent`、`RadioGroupLabelContent`）+ 类型别名 `RadioGroupOption` + `FormItemConfig` 的 5 个新字段（Extra/ExtraContent/Arrow/ArrowIcon/ArrowContent）；`api/internal.txt` 未动。重生后不带 `-w` 的 apidiff 对两包无输出（无 Incompatible）。`ant/wave.go` 仅内部模型/曲线，无导出变化。
+- 视觉基线：**4 张更新 + 1552 张不变**（全部为 §303 Wave 叠加 feedback-34）；移动端 16 张固定 golden 不变；gallery/gallery-mobile/samples/mobile 全过。示例接线（nil/默认回退不改旧画面）：桌面 `samples/feedback/demo.go` OverlayDemo Popconfirm 增加 `PopconfirmOnCancel(nil)`、`PopconfirmOnOpenChange(nil)`；移动端 `demos.go` DialogDemo 加 `DialogAfterShow(nil)`/`DialogAfterClose(nil)`、DatePickerDemo 加 `DatePickerRenderLabel(nil)`、PopupDemo 加 `PopupAfterShow(nil)`/`PopupAfterClose(nil)`；`demos_more.go` SwitchCheck RadioGroup 加 `RadioGroupLabelContent(nil)`、PickerViewDemo/PickerDemo 加 `PickerRenderLabel(nil)`；`demos_official.go` CheckboxOfficial 加 `CheckboxGroupLabelContent(nil)`。
+- 子智能体与 Lead 分工：`fix-mobile-picker-render-label`（§298）、`fix-mobile-popup-lifecycle`（§299）、`fix-mobile-form-extras`（§300）、`fix-mobile-check-group-rich`（§301）、`fix-desktop-popconfirm-callbacks`（§302）、`fix-desktop-wave-polish`（§303）为 6 个实现子智能体；`audit-round6-residual` 只读复查产出 `.audit/r262/audit-residual.md`（gitignored，Wave P1/P2 与后续清单来源）；Lead 完成示例接线、API 基线、golden 重渲染/核对、全仓集成、静态门禁与台账。全部子智能体 inactive；无临时 probe 残留（工作区仅 6 个正式新测试文件）。
+- 只读复查结论（`.audit/r262/audit-residual.md` top）：P1 Wave quick 曲线与 P2 Wave 叠加已于 §303 关闭；**下一批最高价值**：①桌面 Collapse 项级 `Extra/ShowArrow/Collapsible` 与 `expandIconPlacement/Bordered/DestroyOnHidden`（默认 destroyOnHidden=false 内容保活，约 200 行，视觉/交互收益中高）；②桌面 Popconfirm 剩余 props（showCancel/icon/disabled/完整 okType/onPopupClick，小-中改，等 overlay.go 本轮合并后可做）；③ant-mobile Form 校验引擎/rules/FormInstance（大改，独立轮次，先 API 设计）；④DatePicker hour/minute/second 时间精度（中等，可复用现列模型；week/quarter/filter/tillNow 另开）；⑤Popup `destroyOnClose/forceRender` 与默认内容保活（中偏大）；⑥Stepper `allowEmpty`/`stringMode`（API 形状需决策，P3）；⑦Tabs direction、ListItem Title 节点、Sidebar inlineCollapsed/Tree checkable（大改另立项）。另确认 Wave 覆盖/Checkbox 仅勾选播/Radio.Button/3px 焦点环 offset1/ReduceMotion 等均非缺口，Tooltip leave 100ms、Tree 高度、PullToRefresh 阶段、PageView/Swiper 过冲、Notification 共享容器仍为上游/低收益边界；Notification、Shadow、箭头、Tabs 等已关闭项不重复。
+- 拆分提交（每任务一提交并推送 `origin/main`）：Picker 自定义标签；Popup 生命周期；FormItem Extra/Arrow；Checkbox/Radio 组富标签；Popconfirm 回调；Wave quick+叠加（含 4 张 golden）；示例接线；API 基线；本台账文档。整体目标继续保持 active。
