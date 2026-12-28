@@ -214,6 +214,7 @@ type popconfirmConfig struct {
 	showIcon          bool
 	icon              string
 	disabled          bool
+	disabledSignal    *ui.Signal[bool]
 	okType            ButtonVariantKind
 	open              *ui.Signal[bool]
 	okButtonProps     []ControlOption
@@ -422,14 +423,57 @@ func PopconfirmCancelButtonProps(opts ...ControlOption) PopconfirmOption {
 // Set(false) 仍写信号并关闭（各触发一次 OnOpenChange(false)）。禁用 + 受控的关闭
 // 不经过内部 toggleOpen，因此不违反「禁用时内部入口不打开」。
 //
-// 本选项是构建期静态值（v2 只构建一次视图）：同一已挂载实例不能在打开后原地
-// 变为 disabled，也不提供动态 disabled 信号。若应用用 ui.Show/ui.Dynamic 在已打开
-// 后条件重建为 PopconfirmDisabled(true) 的新实例，旧实例随子树卸载、其已打开气泡
-// 随之关闭并清理悬停 timer，新实例从 open=false（或受控信号当前值）起步；不支持
-// 「对同一实例动态切换 disabled」。PopconfirmDisabled(false) 或未设置时一切旧行为
-// 逐像素不变。只对 Popconfirm 生效；nil 跳过。
+// 本选项是构建期静态值（v2 只构建一次视图），同一已挂载实例不能在打开后原地把
+// 静态值变为 true；需要运行时切换请用 PopconfirmDisabledSignal（有效禁用 = 静态
+// true OR 信号当前 true，静态 true 始终优先、信号无法解除）。若应用改用
+// ui.Show/ui.Dynamic 在已打开后条件重建为 PopconfirmDisabled(true) 的新实例，
+// 旧实例随子树卸载、其已打开气泡随之关闭并清理悬停 timer，新实例从 open=false
+// （或受控信号当前值）起步。PopconfirmDisabled(false) 或未设置时一切旧行为逐像素
+// 不变。只对 Popconfirm 生效；nil 跳过。
 func PopconfirmDisabled(b bool) PopconfirmOption {
 	return func(c *popconfirmConfig) { c.disabled = b }
+}
+
+// PopconfirmDisabledSignal 用信号动态控制确认气泡的禁用（有效禁用 = 静态
+// PopconfirmDisabled(true) OR 本信号当前 true；nil 等价未传）。与静态
+// PopconfirmDisabled 一样只拦开合与内部关闭，不置灰、不把触发器变成 MyGo 禁用、
+// 不改其大小/布局/ARIA/焦点，也不吞触发器自身的 OnClick/OnPointer/OnKey：触发器
+// 仍可聚焦、可点击、可悬停，自带回调照常执行（见 PopconfirmDisabled）。信号只在
+// 事件、hover 定时器与开合镜像实际发生时读取（不缓存构建期值），因此 true→false
+// 立即恢复所有入口；选项顺序无关，nil/零值安全，未传或传 nil 时旧行为、画面与
+// 回调时序逐字节不变（回归测试见 uiux_popconfirm_disabled_signal_test.go）。
+//
+// 禁用期间的行为与静态等价：
+//   - 打开入口全部被拦：指针释放/点击、辅助技术 OnClick、Enter/Space、
+//     PopconfirmOnTriggerClick 的开合部分、PopconfirmHover 的 100ms 悬停进入都不
+//     写 open、不触发 OnOpenChange(true)/OnConfirm/OnCancel；OnTriggerClick 的附带
+//     回调仍执行（只拦开合，不吞）。
+//   - PopconfirmHover：禁用期间不建新 timer；已有的 pending enter 被取消（不会延迟
+//     幽灵打开），pending close 被取消（不会延迟关闭）；信号转 false 时按当前指针
+//     位置重新评估——仍在锚点/面板内且未打开则重新计 100ms 进入，已由悬停打开且
+//     指针在外部则重新计 100ms 离开；点击/键盘打开的不会被离开误关（同旧规则）。
+//   - 已打开（点击/键盘/悬停/受控初值或外部 Set 打开）时信号变 true：**不关闭**气泡、
+//     不改写 open、不触发任何 OnOpenChange/OnConfirm/OnCancel（对齐上游 antd
+//     disabled 只拦内部 onInternalOpenChange，不强制关；也与静态 disabled + 受控
+//     open 的既有语义一致）。期间 Esc、外部点击、hover 离开自动关闭等内部 dismiss
+//     被拦截（气泡保持、焦点不丢）；触发器点击不开合；确认/取消按钮仍可关闭气泡
+//     （写到 open=false，按原有顺序各回调一次，同静态 disabled + 受控 open），
+//     受控 open 的外部 Set(false) 也仍关闭，外部 Set(true)/初值 true 仍显示。信号
+//     true 本身从不隐式关闭气泡，所以不会因为切换信号而误发 OnOpenChange(false)。
+//   - 信号变回 false（且静态未禁用）后所有入口与关闭路径恢复：点击/Enter/Space、
+//     hover 进入、Esc/外部点击关闭、受控 dismiss 写回 open 均照旧；已打开的气泡
+//     不会仅因信号恢复而关闭（悬停所有且指针在外时按 100ms 离开规则关闭）。
+//
+// 与 PopconfirmOpen 组合：受控外部 Set(true) 在禁用时仍显示（上游 disabled 不拦受控
+// 展示）；禁用期间受控 Esc/外部点击被镜像拦截、保持打开；信号恢复 false 后下一次
+// Esc/外部点击会把受控信号写为 false 并触发一次 OnOpenChange(false)。与
+// PopconfirmOkButtonProps/PopconfirmCancelButtonProps 的组合互不影响：按钮自身的
+// Disabled/Loading/ButtonLoadingSignal 照旧只作用于对应按钮，disabled 信号不会越过
+// 按钮级 props 的禁用/加载守卫，也不会替代它们。动态 disabled 只影响 Popconfirm；
+// 静态 PopconfirmDisabled 仍是构建期快照，两者互不改写。不要把同一个信号同时用作
+// PopconfirmOpen（同一信号同时表示「禁用」与「打开」会自相矛盾，行为未定义）。
+func PopconfirmDisabledSignal(sig *ui.Signal[bool]) PopconfirmOption {
+	return func(c *popconfirmConfig) { c.disabledSignal = sig }
 }
 
 // PopconfirmHover 为 Popconfirm 开启 antd trigger="hover" 的 100ms 悬停生命
@@ -450,8 +494,10 @@ func PopconfirmDisabled(b bool) PopconfirmOption {
 // 原有的指针释放、Enter/Space、PopconfirmOnTriggerClick 与触发器自己的 OnClick
 // 路径（本地触发器仍需可聚焦、可键盘操作）。因此 hover 模式下点击锚点仍按本地
 // toggle 开合：悬停打开后点击锚点会收起。进入/离开延迟固定 100ms，不提供自定义。
-// 与 PopconfirmDisabled(true) 同用时不会安装悬停生命周期（不建 enter/close
-// timer、不打开气泡）。
+// 与 PopconfirmDisabled(true) 或 PopconfirmDisabledSignal 当前 true 同用时，悬停
+// 期间不建 enter/close timer、不打开气泡；动态信号转 false 后（静态未禁用）若指针
+// 仍停留在锚点/面板内会重新计 100ms 进入，否则等待下一次进入。禁用打开中的气泡
+// 不会被悬停离开关闭；恢复后按 hoverOwned 与当前指针位置重新评估离开关闭。
 func PopconfirmHover() PopconfirmOption {
 	return func(c *popconfirmConfig) { c.hover = true }
 }
@@ -483,7 +529,8 @@ func PopconfirmHover() PopconfirmOption {
 // 悬停进入延迟内外部 Set(true) 会取消待打开的 enter 定时器；外部 Set(false) 关闭
 // 会取消 pending close 并清所有权。重复 Set(false)（值未变化）不会唤醒信号，所以
 // 不会撤销已排队的 enter 定时器（MyGo Signal 等值写入不唤醒的既有语义）。
-// 动态切换 PopconfirmDisabled 仍不支持，见 PopconfirmDisabled。
+// 与 PopconfirmDisabledSignal 组合时禁用期间 Esc/外部点击不会改写受控信号；
+// 恢复后照旧写回并回调。动态切换静态 PopconfirmDisabled 仍不支持，见该选项。
 func PopconfirmOpen(open *ui.Signal[bool]) PopconfirmOption {
 	return func(c *popconfirmConfig) { c.open = open }
 }
@@ -516,6 +563,8 @@ func PopconfirmOpen(open *ui.Signal[bool]) PopconfirmOption {
 // PopconfirmOkButtonProps/PopconfirmCancelButtonProps 为对应按钮叠加 Button 选项
 // （如 Disabled/Loading/ButtonLoadingSignal/Size/AriaLabel/OnClick），
 // PopconfirmOpen(sig) 接管受控开合，
+// PopconfirmDisabledSignal(sig) 动态控制禁用开合（静态 PopconfirmDisabled 仍是
+// 构建期值，两者 OR 生效），
 // PopconfirmDisabled(true) 只禁用确认气泡开合（触发器不加 MyGo 禁用、不置灰、
 // 仍可聚焦/点击，自身 OnClick 与 PopconfirmOnTriggerClick 的回调照常执行，见
 // PopconfirmDisabled）。它们都是加法式选项：不传时默认画面、几何与回调完全
@@ -560,20 +609,38 @@ func Popconfirm(message string, trigger func() ui.Element,
 		anchor = ui.Row()
 		anchor.Children(func() { trig = trigger() })
 	})
+	// disabledNow 在实际事件/定时器/Watch 时读取：静态 PopconfirmDisabled(true)
+	// 与 PopconfirmDisabledSignal 当前 true 任一为真即禁用（静态 true 始终禁，信号
+	// 无法解除）；Peek 不产生订阅，动态切换即时生效。
+	disabledNow := func() bool {
+		return cfg.disabled || (cfg.disabledSignal != nil && cfg.disabledSignal.Peek())
+	}
 	// PopconfirmDisabled 只拦气泡开合（上游只拦 onInternalOpenChange），
 	// 绝不对 anchor 调 Disabled(true)：触发器保持原外观、可聚焦、自带回调照常。
 	toggleOpen := func() {
-		if cfg.disabled {
+		if disabledNow() {
 			return
 		}
 		open.Set(!open.Peek())
 	}
 	var hover *hoverLifecycle
-	if cfg.hover && !cfg.disabled {
+	if cfg.hover {
 		// cancelOnOpen：hover 进入延迟内被点击/键盘/外部打开时立即撤销 pending
 		// enter；关闭时也清掉 close 定时器，避免与点击路径叠 timer。
+		// 生命周期始终安装（含初始禁用）：change()/定时器回调按 disabledNow 即时
+		// 判断，禁用时不建 timer、不打开；动态信号转 false 时重新评估指针状态。
 		hover = newHoverLifecycle(c, open, true)
+		hover.disabled = disabledNow
 		anchor.OnHover(hover.anchor)
+		if cfg.disabledSignal != nil {
+			// 信号变化时重算 hover：转 true 取消 pending enter/close（不延迟幽灵
+			// 打开、不延迟关闭）；转 false 按当前指针位置重新计时进入/离开。
+			ui.Watch(cfg.disabledSignal.Get, func(on, prev bool) {
+				if on != prev {
+					hover.change()
+				}
+			})
+		}
 	}
 	if cfg.onTriggerClick {
 		// 显式 opt-in：MyGo 的 OnClick 单槽同时承担鼠标、键盘与 AccessPress。
@@ -621,24 +688,35 @@ func Popconfirm(message string, trigger func() ui.Element,
 		})
 	}
 
-	// view 是交给 PopoverBase 的展示信号。普通路径与受控/内部 open 是同一个
-	// 信号（外部 Set 与内部交互直接互相可见）。PopconfirmDisabled(true) 只拦
-	// 内部 onInternalOpenChange：上游不拦受控 open 的展示，也不让 Esc/外部点击/
-	// 触发器点击改变受控值；而 PopoverBase 的 dismiss 会直接写它的开合信号，
-	// 因此禁用 + 受控时用独立镜像承接展示，阻止 dismiss 的 false 传播（先于
-	// showLayer 的 Watch 注册：镜像 Watch 把展示态恢复为 true，使 MyGo 的
-	// refusable held 语义保留原浮层，不重建丢焦点）；确认/取消仍写受控信号。
+	// view 是交给 PopoverBase 的展示信号。未使用禁用能力时 view 就是 open 本身
+	// （外部 Set 与内部交互直接互相可见）。一旦存在静态禁用（受控）或动态禁用
+	// 信号，就用独立镜像承接展示：PopoverBase 的 dismiss 写 view=false 时，先看
+	// disabledNow——禁用且 open 仍为 true 则把展示态恢复为 true（对齐上游 disabled
+	// 只拦内部 onInternalOpenChange：不拦受控展示、Esc/外部点击/触发器点击不改变
+	// 受控值，先于 showLayer 的 Watch 注册借用 MyGo refusable held 保留原浮层/焦点）；
+	// 未禁用则把 false 写回 open（内部/受控开合真实跃迁、清理 hover 并回调一次）。
+	// 确认/取消、点击、hover 与外部 Set 都仍写 open，经镜像 Watch 同步到 view。
 	view := open
-	if cfg.open != nil && cfg.disabled {
+	if (cfg.open != nil && cfg.disabled) || cfg.disabledSignal != nil {
 		view = ui.NewSignal(open.Peek())
+		syncing := false
 		ui.Watch(open.Get, func(on, prev bool) {
 			if on != prev || view.Peek() != on {
+				syncing = true
 				view.Set(on)
+				syncing = false
 			}
 		})
 		ui.Watch(view.Get, func(on, _ bool) {
-			if !on && cfg.disabled && open.Peek() {
+			if syncing || on {
+				return
+			}
+			if disabledNow() && open.Peek() {
 				view.Set(true)
+				return
+			}
+			if open.Peek() {
+				open.Set(false)
 			}
 		})
 	}
@@ -827,6 +905,7 @@ const hoverTriggerDelay = 100 * time.Millisecond
 type hoverLifecycle struct {
 	c                      *ui.Context
 	open                   *ui.Signal[bool]
+	disabled               func() bool
 	anchorHover            bool
 	panelHover             bool
 	hoverOwned             bool
@@ -870,6 +949,10 @@ func (h *hoverLifecycle) cancelClose() {
 	}
 }
 
+// blocked reports whether opening/closing by hover is disabled now. PopoverHover
+// leaves disabled nil; Popconfirm sets it from its static/dynamic disabled state.
+func (h *hoverLifecycle) blocked() bool { return h.disabled != nil && h.disabled() }
+
 // anchor 记录指针是否在锚点（含其子元素）内；panel 记录是否在面板内。
 func (h *hoverLifecycle) anchor(in bool) {
 	h.anchorHover = in
@@ -882,6 +965,14 @@ func (h *hoverLifecycle) panel(in bool) {
 }
 
 func (h *hoverLifecycle) change() {
+	if h.blocked() {
+		// 禁用期间不发起新开、不自动关闭：取消两端的 pending 定时器，但保留
+		// anchorHover/panelHover/hoverOwned；信号恢复 false 时由外部再次调用
+		// change()，按当前指针与打开状态重新计时进入/离开。
+		h.cancelEnter()
+		h.cancelClose()
+		return
+	}
 	if h.anchorHover || h.panelHover {
 		h.cancelClose()
 		if h.open.Peek() || h.enterTimer != nil {
@@ -889,6 +980,9 @@ func (h *hoverLifecycle) change() {
 		}
 		h.enterTimer = h.c.After(hoverTriggerDelay, func() {
 			h.enterTimer = nil
+			if h.blocked() {
+				return
+			}
 			if (h.anchorHover || h.panelHover) && !h.open.Peek() {
 				h.hoverOwned = true
 				h.open.Set(true)
@@ -903,6 +997,9 @@ func (h *hoverLifecycle) change() {
 	}
 	h.closeTimer = h.c.After(hoverTriggerDelay, func() {
 		h.closeTimer = nil
+		if h.blocked() {
+			return
+		}
 		if !h.anchorHover && !h.panelHover && h.hoverOwned {
 			h.hoverOwned = false
 			h.open.Set(false)
