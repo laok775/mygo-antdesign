@@ -416,6 +416,15 @@ func Statistic(title string, value float64, opts ...StatisticOption) ui.Element 
 type DescriptionItem struct {
 	Label string
 	Value string
+	// ValueContent 自定义值节点（antd Descriptions.Item 的 children ReactNode）：
+	// 在行构建与 Dynamic、主题等重建时调用，返回有效 ui.Element 时替换该条目的
+	// Value 文本；有效节点即视为有内容，Value 可为空，Value 仍保留作回退。nil 或
+	// 返回零值 Element 时逐字节回落旧 ui.Text(Value) 路径（Value 为空时保持旧
+	// 空值布局）。不向返回节点注入颜色、字号、宽度或单行样式，不加
+	// Description / LabelledBy / Role；读屏名、焦点停靠与交互由节点自身及调用方
+	// 负责（节点文本与角色按 MyGo 自然进入可达树），值槽包装只约束宽度防窄窗
+	// 溢出。闭包在每次构建时重新调用，不缓存节点身份。
+	ValueContent func() ui.Element
 }
 
 // DescriptionsOption 定制 Descriptions。
@@ -477,6 +486,36 @@ func descriptionsLabel(label string, t *ui.Theme, bordered, colon bool) ui.Eleme
 	return ui.Text(text).Style(style.TextColor(col), style.FontSize(t.FontSize))
 }
 
+// descriptionsValueSlot 尝试在当前值槽里放入条目的自定义值节点：ValueContent
+// 为 nil、返回零值 Element 或节点无法挂入值槽时返回 false，并移除临时槽（连同
+// 闭包内构建的节点），调用方按旧 ui.Text(it.Value) 路径构建；成功时留下一个
+// 自适应宽度的值槽包装并返回 true。
+//
+// grow 用于非边框水平布局：包装在标签后的 Row 里占满剩余宽度；其余布局的既有
+// 值槽已给出完整宽度，包装按 Width(Fill) 约束子节点。包装用 Align(Start) 而非
+// 默认 Stretch，不把调用方的 Tag / Button 拉满整槽，长文本仍按槽宽换行；不向
+// 自定义节点注入颜色 / 字号 / 单行等样式。
+func descriptionsValueSlot(it DescriptionItem, grow bool) bool {
+	if it.ValueContent == nil {
+		return false
+	}
+	var slot ui.Element
+	if grow {
+		slot = ui.Box().Style(style.Grow(1), style.MinWidth(style.Px(0)), style.Align(style.Start))
+	} else {
+		slot = ui.Box().Style(style.Width(style.Fill), style.MinWidth(style.Px(0)), style.Align(style.Start))
+	}
+	var custom ui.Element
+	slot.Children(func() {
+		custom = it.ValueContent()
+	})
+	if custom.Valid() && custom.ReparentTo(slot) {
+		return true
+	}
+	slot.Remove()
+	return false
+}
+
 // descriptionsVerticalGrid 按 antd layout="vertical" 构建网格：每个条目独占一列
 // 并显式放进两条相邻网格行（label 在上、content 在下，列号由条目索引决定），
 // 因此同一行所有列的 label 行高 / content 行高一致，长文案换行不会让相邻列的
@@ -502,6 +541,9 @@ func descriptionsVerticalGrid(items []DescriptionItem, cfg *descriptionsConfig, 
 				})
 				val := ui.Box().Style(style.ColumnStart(col), style.RowStart(contentRow), style.MinWidth(style.Px(0)), style.Padding(t.Space(4), t.Space(6)), style.BorderWidth(0, 1, 1, 0), style.BorderColor(internal.SplitColor(t)))
 				val.Children(func() {
+					if descriptionsValueSlot(it, false) {
+						return
+					}
 					ui.Text(it.Value).Style(style.TextColor(style.Palette.Text), style.FontSize(t.FontSize))
 				})
 				continue
@@ -514,6 +556,9 @@ func descriptionsVerticalGrid(items []DescriptionItem, cfg *descriptionsConfig, 
 			})
 			val := ui.Box().Style(style.ColumnStart(col), style.RowStart(contentRow), style.MinWidth(style.Px(0)))
 			val.Children(func() {
+				if descriptionsValueSlot(it, false) {
+					return
+				}
 				ui.Text(it.Value).Style(style.TextColor(style.Palette.Text), style.FontSize(t.FontSize))
 			})
 		}
@@ -579,6 +624,9 @@ func Descriptions(items []DescriptionItem, opts ...DescriptionsOption) ui.Elemen
 						})
 						val := ui.Box().Style(style.Grow(1), style.Padding(t.Space(4), t.Space(6)), style.BorderWidth(1), style.BorderWidth(0, 1, 1, 0), style.BorderColor(internal.SplitColor(t)))
 						val.Children(func() {
+							if descriptionsValueSlot(it, false) {
+								return
+							}
 							ui.Text(it.Value).Style(style.TextColor(style.Palette.Text), style.FontSize(t.FontSize))
 						})
 					})
@@ -591,6 +639,9 @@ func Descriptions(items []DescriptionItem, opts ...DescriptionsOption) ui.Elemen
 				cell := ui.Row().Style(style.Gap(t.Space(2)), style.Align(style.Baseline), style.MinWidth(style.Px(0)))
 				cell.Children(func() {
 					descriptionsLabel(it.Label, t, false, cfg.colon).Style(style.NoShrink(true))
+					if descriptionsValueSlot(it, true) {
+						return
+					}
 					ui.Text(it.Value).Style(style.Grow(1), style.TextColor(style.Palette.Text), style.FontSize(t.FontSize))
 				})
 			}
