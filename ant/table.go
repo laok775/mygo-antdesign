@@ -2793,6 +2793,29 @@ func tableFilterTreeAllState(m *tableFilterTreeModel, set *ui.Set[string]) (chec
 	return false, true
 }
 
+// tableFilterTreeVisibleIndex 返回 target 在当前展开集合下的可见行下标（0 起，
+// 只统计可见节点，与 Tree 的前序展示顺序一致）。target 为空或被折叠隐藏时
+// 返回 false；调用方回退到首可见行，对齐 Tree 的 activeKey 回退规则。
+func tableFilterTreeVisibleIndex(m *tableFilterTreeModel, expanded *ui.Set[string], target string) (int, bool) {
+	idx := 0
+	var walk func([]TreeNode) (int, bool)
+	walk = func(ns []TreeNode) (int, bool) {
+		for _, n := range ns {
+			if target != "" && n.Key == target {
+				return idx, true
+			}
+			idx++
+			if len(n.Children) > 0 && expanded.Has(n.Key) {
+				if got, ok := walk(n.Children); ok {
+					return got, true
+				}
+			}
+		}
+		return 0, false
+	}
+	return walk(m.nodes)
+}
+
 // tableNormalizeFilterValues 把一组筛选值规范化为：去重、按 Filters 声明顺序
 // 排列；不在 Filters 中的值（来自受控 FilteredValues）保留在末尾，顺序沿用
 // 输入。这样 OnFilterChange 的 values 稳定可比较，受控值也不会被丢弃。
@@ -3099,11 +3122,15 @@ func tableFilterPanel(t *ui.Theme, col TableColumn, colIdx int, open *ui.Signal[
 	treeMode := tableFilterIsTree(col)
 	var treeModel *tableFilterTreeModel
 	var treeChecked, treeExpanded *ui.Set[string]
+	var treeSel *ui.Signal[string]
 	if treeMode {
 		treeModel = tableFilterTreeBuild(col.Filters)
 		treeChecked = ui.NewSet[string]()
 		// 对齐上游 FilterDropdown tree 的 defaultExpandAll：每次打开默认全展开。
 		treeExpanded = ui.NewSet[string](treeModel.branchKeys...)
+		// 活动行观察信号：Tree 的键盘/点击选择会写回 TreeSelected；监听它把
+		// 当前活动行滚入树视口（与勾选是两套独立状态）。
+		treeSel = ui.NewSignal("")
 	}
 	var query *ui.Signal[string]
 	if search {
@@ -3347,11 +3374,11 @@ func tableFilterPanel(t *ui.Theme, col TableColumn, colIdx int, open *ui.Signal[
 						return false
 					})
 					treeAllRow.AutoFocus()
-					// 树区固定高度视口，长树/深层缩进在内部滚动，不撑出面板。
-					treeBox := ui.Box().Style(
+					// 树区固定高度视口，长树/深层缩进在内部滚动，不撑出面板；
+					// 使用 ScrollView（与扁平面板一致）承载滚动语义。
+					treeBox := ui.ScrollView().Style(
 						style.Width(style.Fill),
 						style.MaxHeight(t.Space(66)),
-						style.Overflow(style.Scroll),
 					)
 					treeBox.Children(func() {
 						treeHost = Tree(treeModel.nodes,
@@ -3359,8 +3386,28 @@ func tableFilterPanel(t *ui.Theme, col TableColumn, colIdx int, open *ui.Signal[
 							TreeChecked(treeChecked),
 							TreeExpanded(treeExpanded),
 							TreeOnCheck(treeOnCheck),
+							TreeSelected(treeSel),
 							treeCheckRowClick(),
 						)
+						// 键盘 ↑↓/Home/End 只移动 List 的活动/选中行，不会让外层
+						// ScrollView 自动滚动。TreeSelected 写回后按当前展开集合
+						// 计算可见行下标（固定行高），用公开 Element.Reveal 把该
+						// 行矩形滚入最近树视口；折叠隐藏旧活动行时回退首可见行。
+						ui.Watch(treeSel.Get, func(v, _ string) {
+							if !treeHost.Valid() {
+								return
+							}
+							b := treeHost.Bounds()
+							if b.W <= 0 || b.H <= 0 {
+								return
+							}
+							idx, ok := tableFilterTreeVisibleIndex(treeModel, treeExpanded, v)
+							if !ok {
+								idx = 0
+							}
+							rowH := treeRowHeight(t, internal.SizeMiddle)
+							treeHost.Reveal(ui.Rect{X: 0, Y: float32(idx) * rowH, W: b.W, H: rowH})
+						})
 					})
 				})
 			}

@@ -1217,6 +1217,252 @@ func TestTableFilterTreeLongDeepScrollAndNarrow(t *testing.T) {
 	}
 }
 
+// tftLongNarrowTester 构造 320×460 窄窗下的 22 节点长树（5 层深链 + 16 叶）
+// 表，供键盘自动 reveal 回归复用。
+func tftLongNarrowTester(t *testing.T, events *[]string) *ui.Tester {
+	t.Helper()
+	cols := []ant.TableColumn{
+		{Title: "部门", ID: "dept", Width: 140, FilterMode: ant.TableFilterModeTree, Filters: tftLongFilters(),
+			OnFilterChange: func(id string, vals []string) {
+				if events != nil {
+					*events = append(*events, id+"|"+strings.Join(vals, ","))
+				}
+			}},
+		{Title: "姓名", Width: 100},
+	}
+	rows := [][]string{{"d0", "甲"}, {"p16", "乙"}}
+	tt := ui.NewTester(func() {
+		ant.Apply(ant.Light())
+		ui.Column().Style(style.Width(style.Fill), style.Padding(16)).Children(func() {
+			ant.Table(cols, rows)
+		})
+	}, 320, 460)
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	tt.Frame()
+	return tt
+}
+
+func tftRectIntersect(a, b ui.Rect) ui.Rect {
+	x0, y0 := max(a.X, b.X), max(a.Y, b.Y)
+	x1, y1 := min(a.X+a.W, b.X+b.W), min(a.Y+a.H, b.Y+b.H)
+	if x1 <= x0 || y1 <= y0 {
+		return ui.Rect{}
+	}
+	return ui.Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+}
+
+// tftTreeViewport 返回实际树视口：优先 RoleScroll（树区 ScrollView）的 bounds，
+// 并与 popup 求交，确保断言的是弹层内可见区域而非整页。
+func tftTreeViewport(t *testing.T, tt *ui.Tester) ui.Rect {
+	t.Helper()
+	popup := tfMustAccess(t, tt, ui.RolePopup, tfPopupTitle())
+	tree := tfMustAccess(t, tt, ui.RoleTree, "")
+	view := tree.Bounds
+	if scroll, ok := tt.AccessByRole(ui.RoleScroll, ""); ok && scroll.Bounds.W > 0 && scroll.Bounds.H > 0 {
+		view = scroll.Bounds
+	}
+	got := tftRectIntersect(view, popup.Bounds)
+	if got.W <= 0 || got.H <= 0 {
+		t.Fatalf("树视口无可见几何: tree=%+v popup=%+v", tree.Bounds, popup.Bounds)
+	}
+	return got
+}
+
+// tftRowVisibleInTree 断言活动行的真实 Access bounds 非零，且完整落在树区/弹层
+// 可见交点内；返回实际行矩形（供焦点环/复选框像素断言复用）。
+func tftRowVisibleInTree(t *testing.T, tt *ui.Tester, name, what string) ui.Rect {
+	t.Helper()
+	row := tcbRow(t, tt, name)
+	view := tftTreeViewport(t, tt)
+	if row.W <= 0 || row.H <= 0 {
+		t.Errorf("%s: 行 %q 应有非零可见几何，实际 %+v（树视口=%+v）", what, name, row, view)
+		return row
+	}
+	if row.X < view.X-0.5 || row.Y < view.Y-0.5 ||
+		row.X+row.W > view.X+view.W+0.5 || row.Y+row.H > view.Y+view.H+0.5 {
+		t.Errorf("%s: 行 %q 未完整落在树视口/popup 内: row=%+v view=%+v", what, name, row, view)
+	}
+	return row
+}
+
+// tftAssertLongActive 断言当前活动/选中行唯一且为 want，并且为树视口内可见的
+// 非零几何行；返回该行矩形。
+func tftAssertLongActive(t *testing.T, tt *ui.Tester, want, what string) ui.Rect {
+	t.Helper()
+	if got := tftSelectedTreeItems(tt); !slices.Equal(got, []string{want}) {
+		t.Fatalf("%s: 活动/选中行=%v，want [%s]", what, got, want)
+	}
+	return tftRowVisibleInTree(t, tt, want, what)
+}
+
+// tftAssertActiveRing 断言活动行周围有 Tree 键盘焦点环像素（亮色 ring token）；
+// 行位于视口底部时只统计图像内可见的环像素。
+func tftAssertActiveRing(t *testing.T, tt *ui.Tester, row ui.Rect, what string) {
+	t.Helper()
+	region := ui.Rect{X: row.X, Y: row.Y - 6, W: row.W, H: row.H + 12}
+	if n := tftCountPixels(tt.Image(), region, 0x91caff); n == 0 {
+		t.Errorf("%s: 活动行 %+v 周围未找到焦点环像素（region=%+v）", what, row, region)
+	}
+}
+
+// TestTableFilterTreeLongTreeKeyboardReveal 回归 R21-02：22 节点限高滚动长树，
+// Tab 进树后键盘移动活动行必须自动滚入树视口/popup；End/Home/连续 ↓↑/折叠后
+// 均可看到活动行（非零几何且在视口内）并保留焦点环；Space/Enter 勾选末项并
+// 确定过滤正确；滚轮仍可独立滚动且不改变选中。
+func TestTableFilterTreeLongTreeKeyboardReveal(t *testing.T) {
+	t.Run("endSpaceEnterAndConfirm", func(t *testing.T) {
+		var events []string
+		tt := tftLongNarrowTester(t, &events)
+		defer tt.Close()
+		tftOpen(t, tt)
+		view := tftTreeViewport(t, tt)
+		before := tcbRow(t, tt, "项16")
+		if before.W > 0 && before.H > 0 && before.Y >= view.Y-0.5 && before.Y+before.H <= view.Y+view.H+0.5 {
+			t.Fatalf("准备：项16 初始应在滚动区外，实际 %+v view=%+v", before, view)
+		}
+		tt.Key(0, ui.KeyTab)
+		tt.Frame()
+		if !tftTreeFocused(tt) {
+			t.Fatalf("Tab 后应聚焦树: %q", tfFocusedName(tt))
+		}
+		tt.Key(0, ui.KeyEnd)
+		tt.Frame()
+		tt.Frame()
+		tt.Advance(220 * time.Millisecond)
+		tt.Frame()
+		row := tftAssertLongActive(t, tt, "项16", "End 后")
+		if !tftRowFocused(tt, "项16") && !tftTreeFocused(tt) {
+			t.Errorf("End 后活动行/树应持有焦点: rowFocused=%v treeFocused=%v",
+				tftRowFocused(tt, "项16"), tftTreeFocused(tt))
+		}
+		tftAssertActiveRing(t, tt, row, "End 后")
+		t.Logf("End 后活动行 项16=%+v 树视口=%+v", row, view)
+		// Space 勾选末项：真实可见复选框在缩进深度 1 的位置变为 on。
+		tt.Key(0, ui.KeySpace)
+		tt.Frame()
+		tt.Frame()
+		tftAssertAll(t, tt, false, true, "Space 勾选项16")
+		box := tcbCheckRect(row, 1)
+		tcbRest(tt)
+		tcbAssertFace(t, tt, box, "on")
+		// Enter 取消，Space 再勾选；活动行保持可见且仍是 项16。
+		tt.Key(0, ui.KeyEnter)
+		tt.Frame()
+		tt.Frame()
+		tftAssertAll(t, tt, false, false, "Enter 取消项16")
+		tt.Key(0, ui.KeySpace)
+		tt.Frame()
+		tt.Frame()
+		tftAssertAll(t, tt, false, true, "Space 再勾选项16")
+		row2 := tftAssertLongActive(t, tt, "项16", "勾选后")
+		if row2.Y < view.Y-0.5 || row2.Y+row2.H > view.Y+view.H+0.5 {
+			t.Errorf("勾选后活动行应仍可见: row=%+v view=%+v", row2, view)
+		}
+		tfClickConfirm(t, tt)
+		if !slices.Equal(events, []string{"dept|p16"}) {
+			t.Fatalf("键盘勾选项16 确定回调=%v，want [dept|p16]", events)
+		}
+		tfHasRow(t, tt, []string{"乙"}, true)
+		tfHasRow(t, tt, []string{"甲"}, false)
+	})
+
+	t.Run("continuousDownUpHomeWheelAndCollapse", func(t *testing.T) {
+		var events []string
+		tt := tftLongNarrowTester(t, &events)
+		defer tt.Close()
+		tftOpen(t, tt)
+		view := tftTreeViewport(t, tt)
+		tt.Key(0, ui.KeyTab)
+		tt.Frame()
+		tt.Key(0, ui.KeyHome)
+		tt.Frame()
+		tt.Frame()
+		top := tftAssertLongActive(t, tt, "层0", "Home 首行")
+		if top.Y-view.Y > 1.5 {
+			t.Errorf("Home 应把首行滚到树视口顶部: row=%+v view=%+v", top, view)
+		}
+		names := []string{"层0", "层1", "层2", "层3", "层4", "批量"}
+		for i := 1; i <= 16; i++ {
+			names = append(names, fmt.Sprintf("项%02d", i))
+		}
+		if len(names) != 22 {
+			t.Fatalf("测试数据长树应为 22 节点: %d", len(names))
+		}
+		// 连续 21 次 ↓：每次活动行都必须非零几何且完整滚入视口；最后到 项16。
+		for i := 1; i < len(names); i++ {
+			tt.Key(0, ui.KeyDown)
+			tt.Frame()
+			tt.Frame()
+			tftAssertLongActive(t, tt, names[i], "连续↓到 "+names[i])
+		}
+		bottom := tftRowVisibleInTree(t, tt, "项16", "连续↓末项")
+		tftAssertActiveRing(t, tt, bottom, "连续↓末项")
+		t.Logf("连续21次↓后 项16=%+v 树视口=%+v", bottom, view)
+		// ↑ 逐步回退：到视口上缘外时自动向上滚。
+		for i := len(names) - 2; i >= len(names)-11; i-- {
+			tt.Key(0, ui.KeyUp)
+			tt.Frame()
+			tt.Frame()
+			tftAssertLongActive(t, tt, names[i], "连续↑到 "+names[i])
+		}
+		// Home 回滚到首行顶部。
+		tt.Key(0, ui.KeyHome)
+		tt.Frame()
+		tt.Frame()
+		top = tftAssertLongActive(t, tt, "层0", "↑ 后 Home")
+		if top.Y-view.Y > 1.5 {
+			t.Errorf("Home 应把首行滚回树视口顶部: row=%+v view=%+v", top, view)
+		}
+		// 滚轮独立工作：向下能到末项，向上能回首行；不改变当前选中行。
+		point := ui.Point{X: view.X + view.W/2, Y: view.Y + min(view.H/2, 40)}
+		tt.Scroll(point, 0, 400)
+		tt.Frame()
+		tt.Frame()
+		tftRowVisibleInTree(t, tt, "项16", "滚轮向下末项")
+		if got := tftSelectedTreeItems(tt); !slices.Equal(got, []string{"层0"}) {
+			t.Errorf("滚轮不应改变选中行: %v", got)
+		}
+		tt.Scroll(point, 0, -400)
+		tt.Frame()
+		tt.Frame()
+		first := tftRowVisibleInTree(t, tt, "层0", "滚轮向上首行")
+		if first.Y-view.Y > 1.5 {
+			t.Errorf("滚轮向上应回到首行顶部: row=%+v view=%+v", first, view)
+		}
+		// 折叠层0后活动行/焦点仍可见；↓ 进入新的可见后继（批量）。
+		tt.Key(0, ui.KeyLeft)
+		tt.Frame()
+		tt.Frame()
+		if got := tftVisibleTreeItems(tt); len(got) != 18 {
+			t.Fatalf("Left 折叠层0 后可见节点应 18 个: %v", got)
+		}
+		tftAssertLongActive(t, tt, "层0", "Left 折叠层0")
+		tt.Key(0, ui.KeyDown)
+		tt.Frame()
+		tt.Frame()
+		tftAssertLongActive(t, tt, "批量", "折叠后↓")
+		// 再 Home 回首可见行，Right 展开后 ↓ 进入层1，均可见。
+		tt.Key(0, ui.KeyHome)
+		tt.Frame()
+		tt.Frame()
+		tftAssertLongActive(t, tt, "层0", "折叠后 Home")
+		tt.Key(0, ui.KeyRight)
+		tt.Frame()
+		tt.Frame()
+		if got := tftVisibleTreeItems(tt); len(got) != 22 {
+			t.Fatalf("Right 重新展开层0 后可见节点应 22 个: %v", got)
+		}
+		tt.Key(0, ui.KeyDown)
+		tt.Frame()
+		tt.Frame()
+		tftAssertLongActive(t, tt, "层1", "Right 后↓")
+		if len(events) != 0 {
+			t.Errorf("未确定前键盘/滚轮操作不应回调: %v", events)
+		}
+	})
+}
+
 // TestTableFilterTreeRTLBuildAndRuntime：构建期 RTL 与运行时 SetDirection：
 // 面板/全选/树在 RTL 下仍可操作（全选、点行、提交完整集），运行时切换方向后
 // 打开/操作树筛选不丢节点、回调与行结果正确。
