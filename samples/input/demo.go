@@ -57,7 +57,7 @@ func Demo() samples.WidgetDemo {
 			},
 			{
 				Title:       "表单",
-				Description: "纵向标签 + 必填星号 + 错误文字。",
+				Description: "纵向标签 + 必填星号 + 非必填字段的可选文案（FormRequiredMarkOptional）+ 错误文字。",
 				Code:        samples.Extract(demoSrc, "form"),
 				View:        FormDemo,
 			},
@@ -553,7 +553,8 @@ func FormDemo() {
 				// 常驻说明：即使静态错误覆盖了 help，extra 仍显示在错误下方。
 				ant.FormItemExtra("仅用于登录与找回密码，不会公开显示"),
 				ant.FormItemValueBinding(func() string { return email.Get() }, email.Set))
-		}, ant.FormController(form), ant.FormOnFinish(nil),
+		}, ant.FormRequiredMark(ant.FormRequiredMarkOptional),
+			ant.FormController(form), ant.FormOnFinish(nil),
 			ant.FormOnFinishFailed(nil), ant.FormOnValidateFailed(nil))
 		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 			ant.Button("填入示例", ant.OnClick(func() {
