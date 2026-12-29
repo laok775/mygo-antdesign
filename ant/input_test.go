@@ -24,6 +24,44 @@ func TestInputRendersAndTypes(t *testing.T) {
 	}
 }
 
+func TestInputPlaceholderColor(t *testing.T) {
+	// 只给占位文字指定红色，检查实际绘制的内层输入框。
+	for _, tc := range []struct {
+		name    string
+		build   func(...ant.ControlOption)
+		wantRed bool
+	}{
+		{"TextInput", func(o ...ant.ControlOption) { ant.TextInput(ui.NewSignal(""), o...) }, true},
+		{"PasswordInput", func(o ...ant.ControlOption) { ant.PasswordInput(ui.NewSignal(""), o...) }, true},
+		{"SearchInput", func(o ...ant.ControlOption) { ant.SearchInput(ui.NewSignal(""), o...) }, true},
+		{"TextArea", func(o ...ant.ControlOption) { ant.TextArea(ui.NewSignal(""), o...) }, true},
+		{"NumberInput", func(o ...ant.ControlOption) { ant.NumberInput(ui.NewSignal(1.0), o...) }, true},
+		{"Disabled", func(o ...ant.ControlOption) { ant.TextInput(ui.NewSignal(""), append(o, ant.Disabled(true))...) }, false},
+		{"Filled", func(o ...ant.ControlOption) { ant.TextInput(ui.NewSignal("value"), o...) }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tt := ui.NewTester(func() {
+				ant.Apply(ant.Light())
+				tc.build(ant.AriaLabel("probe"), ant.Placeholder("hint"), ant.PlaceholderColor(s.RGB(204, 0, 0)))
+			}, 320, 120)
+			defer tt.Close()
+			tt.Frame()
+			if tc.name == "NumberInput" {
+				// 数字信号始终有值，聚焦后清空编辑缓冲才会显示占位符。
+				if err := tt.Focus("probe"); err != nil {
+					t.Fatal(err)
+				}
+				tt.Key(ui.Cmd, ui.KeyA)
+				tt.Key(0, ui.KeyBackspace)
+				tt.Frame()
+			}
+			if got := countRedPixels(tt.Image()) > 0; got != tc.wantRed {
+				t.Errorf("显示自定义占位色 = %v, want %v", got, tc.wantRed)
+			}
+		})
+	}
+}
+
 func TestInputOnChangedAndOnSubmit(t *testing.T) {
 	changed, submitted := 0, 0
 	v := ui.NewSignal("")

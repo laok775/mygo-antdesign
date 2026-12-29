@@ -444,6 +444,7 @@ func Basic() {
 	col.Children(func() {
 		ant.TextInput(name,
 			ant.Placeholder("请输入姓名"),
+			// 可用 ant.PlaceholderColor(c.Theme().TextMuted) 提高占位提示的对比度。
 			ant.AriaLabel("姓名"))
 		ant.TextInput(name, ant.Disabled(true), ant.Placeholder("禁用状态"))
 	})
