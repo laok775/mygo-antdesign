@@ -1798,3 +1798,221 @@ func TestFormItemTooltipRound18Regressions(t *testing.T) {
 		}
 	})
 }
+
+// ftxNaturalWidth 用独立 ui.Row + SingleLine 文本测自然宽度，作为 R19-01 实绘
+// label/可选文案宽度的对照（不经过 Form labelRow 的列宽估算）。
+func ftxNaturalWidth(t *testing.T, density ant.Density, text string) float32 {
+	t.Helper()
+	tok := ant.Light(ant.WithDensity(density))
+	tt := ui.NewTester(func() {
+		ant.Apply(tok)
+		ui.Column().Style(s.Padding(16), s.Width(s.Fill)).Children(func() {
+			ui.Row().Children(func() {
+				ui.Text(text).Style(s.FontSize(tok.FontSize), s.SingleLine(true))
+			})
+		})
+	}, 1000, 100)
+	defer tt.Close()
+	tt.Frame()
+	r, ok := tt.Find(text)
+	if !ok {
+		t.Fatalf("自然宽对照未找到文本 %q", text)
+	}
+	return r.W
+}
+
+func ftxWithOptionalLocale(t *testing.T, optional string, fn func()) {
+	t.Helper()
+	if optional == "" {
+		fn()
+		return
+	}
+	l := ant.DefaultLocale()
+	l.FormOptional = optional
+	ant.SetLocale(l)
+	defer ant.SetLocale(ant.DefaultLocale())
+	fn()
+}
+
+// Round 19 复查 R19-01：保守 ASCII 上界 + 65% 上限下的收缩优先级回归。
+func TestFormItemTooltipWideGlyphAndCustomOptionalLayout(t *testing.T) {
+	ant.SetLocale(ant.DefaultLocale())
+	defer ant.SetLocale(ant.DefaultLocale())
+	for _, dc := range []struct {
+		name    string
+		density ant.Density
+		font    float32
+	}{{"Standard", "", 14}, {"Compact", ant.Compact, 13}} {
+		t.Run(dc.name+"/WideGlyphLabelsMatchNaturalWidth", func(t *testing.T) {
+			labels := []string{
+				"WWWWWWWW", "MMMMMMMMMM", "@@@@@@@@@@", "字段WWW", "Shipping WWW",
+				"Shipping Address", "12345678901234567890", "URL / API Key", "Amount (USD)", "mixed W@%&",
+			}
+			tt := frmMount(t, 700, 860, dc.density, func() {
+				for i := range labels {
+					label := labels[i]
+					sig := ui.NewSignal("x")
+					ant.FormItem(label, func() {
+						ant.TextInput(sig, ant.Placeholder("宽字输入-"+label))
+					}, ant.FormItemTooltip("宽字说明"))
+				}
+			}, ant.FormLayout(ant.FormLayoutHorizontal))
+			defer tt.Close()
+			inputX := float32(-1)
+			for _, label := range labels {
+				nat := ftxNaturalWidth(t, dc.density, label)
+				lab := frmFind(t, tt, label)
+				if lab.W < nat-0.5 {
+					t.Fatalf("%s %q 实绘宽 %.2f < 自然宽 %.2f（截断）", dc.name, label, lab.W, nat)
+				}
+				if lab.W > nat+1 {
+					t.Fatalf("%s %q 实绘宽 %.2f 不应超过自然宽 %.2f 太多", dc.name, label, lab.W, nat)
+				}
+				btn := ftxButton(t, tt, label+" 字段说明")
+				if btn.Bounds.W < dc.font || btn.Bounds.H < dc.font {
+					t.Fatalf("%s %q 图标盒应完整（>=%.1f）: %+v", dc.name, label, dc.font, btn.Bounds)
+				}
+				if btn.Bounds.X < lab.X+lab.W-0.5 || fexOverlap(btn.Bounds, lab) {
+					t.Fatalf("%s %q 图标应在完整 label 之后且不重叠: label=%+v btn=%+v", dc.name, label, lab, btn.Bounds)
+				}
+				input := frmInputByPlaceholder(t, tt, "宽字输入-"+label)
+				if fexOverlap(btn.Bounds, input.Bounds) || input.Bounds.X < btn.Bounds.X+btn.Bounds.W-0.5 {
+					t.Fatalf("%s %q 图标不应与输入控件重叠: btn=%+v input=%+v", dc.name, label, btn.Bounds, input.Bounds)
+				}
+				if inputX < 0 {
+					inputX = input.Bounds.X
+				} else if fexAbsFloat(input.Bounds.X-inputX) > 0.5 {
+					t.Fatalf("%s 宽字形/混合各行控件列起点应统一对齐: 首行X=%.2f %q.X=%.2f", dc.name, inputX, label, input.Bounds.X)
+				}
+			}
+			// 冒号/图标/输入列不重叠（所有行图标/冒号列相同，取首行同基准）。
+			colon := frmFind(t, tt, ":")
+			firstBtn := ftxButton(t, tt, labels[0]+" 字段说明")
+			firstInput := frmInputByPlaceholder(t, tt, "宽字输入-"+labels[0])
+			if colon.X < firstBtn.Bounds.X+firstBtn.Bounds.W-0.5 || fexOverlap(colon, firstBtn.Bounds) ||
+				colon.X+colon.W > firstInput.Bounds.X+0.5 || fexOverlap(colon, firstInput.Bounds) {
+				t.Fatalf("%s 冒号应在图标后且不越过 label 行进入输入控件: icon=%+v colon=%+v input=%+v", dc.name, firstBtn.Bounds, colon, firstInput.Bounds)
+			}
+		})
+
+		t.Run(dc.name+"/CustomOptionalShortLabels", func(t *testing.T) {
+			cases := []struct {
+				label, optional string
+			}{
+				{"ID", "OPTIONAL (WWW)"},
+				{"ID", "WWW OPTIONAL"},
+				{"ID", "WWWWWWWW"},
+				{"姓名", "WWWWWWWW"},
+				{"姓名", "WWWWWWWWWWWWWW"},
+			}
+			for _, tc := range cases {
+				t.Run(tc.optional+"/"+tc.label, func(t *testing.T) {
+					ftxWithOptionalLocale(t, tc.optional, func() {
+						nl := ftxNaturalWidth(t, dc.density, tc.label)
+						no := ftxNaturalWidth(t, dc.density, tc.optional)
+						sig := ui.NewSignal("x")
+						tt := frmMount(t, 700, 260, dc.density, func() {
+							ant.FormItem(tc.label, func() {
+								ant.TextInput(sig, ant.Placeholder("自定义可选输入"))
+							}, ant.FormItemTooltip("说明"))
+						}, ant.FormLayout(ant.FormLayoutHorizontal), ant.FormRequiredMark(ant.FormRequiredMarkOptional))
+						defer tt.Close()
+						lab, opt := frmFind(t, tt, tc.label), frmFind(t, tt, tc.optional)
+						if lab.X <= 0 && lab.W <= 0 {
+							t.Fatalf("%s 短 label 不应被压到零宽: %+v", dc.name, lab)
+						}
+						if lab.W < nl-0.5 {
+							t.Fatalf("%s label %q 应完整可见（自然 %.2f）: %+v", dc.name, tc.label, nl, lab)
+						}
+						if opt.W < no-0.5 {
+							t.Fatalf("%s 自定义可选文案 %q 应完整可见（自然 %.2f）: %+v", dc.name, tc.optional, no, opt)
+						}
+						btn := ftxButton(t, tt, tc.label+" 字段说明")
+						colon := frmFind(t, tt, ":")
+						input := frmInputByPlaceholder(t, tt, "自定义可选输入")
+						if !(lab.X+lab.W <= opt.X+0.5 && opt.X+opt.W <= btn.Bounds.X+0.5 && btn.Bounds.X+btn.Bounds.W <= colon.X+0.5) {
+							t.Fatalf("%s 顺序应 label→可选→icon→冒号: label=%+v opt=%+v btn=%+v colon=%+v", dc.name, lab, opt, btn.Bounds, colon)
+						}
+						if colon.X+colon.W > input.Bounds.X+0.5 || fexOverlap(colon, input.Bounds) || fexOverlap(btn.Bounds, input.Bounds) || fexOverlap(opt, btn.Bounds) {
+							t.Fatalf("%s 冒号右缘应≤输入左缘且互不重叠: opt=%+v btn=%+v colon=%+v input=%+v", dc.name, opt, btn.Bounds, colon, input.Bounds)
+						}
+						if btn.Bounds.W < dc.font || btn.Bounds.H < dc.font {
+							t.Fatalf("%s 图标盒应完整: %+v", dc.name, btn.Bounds)
+						}
+						if frmAccessContains(tt, tc.optional) {
+							t.Fatalf("%s 可选文案应视觉-only: %+v", dc.name, tt.AccessAll())
+						}
+					})
+				})
+			}
+		})
+
+		t.Run(dc.name+"/Narrow320CapShrinksOptionalNotLabel", func(t *testing.T) {
+			ftxWithOptionalLocale(t, "WWWWWWWWWWWWWW", func() {
+				nl := ftxNaturalWidth(t, dc.density, "姓名")
+				no := ftxNaturalWidth(t, dc.density, "WWWWWWWWWWWWWW")
+				sig := ui.NewSignal("x")
+				tt := frmMount(t, 320, 260, dc.density, func() {
+					ant.FormItem("姓名", func() {
+						ant.TextInput(sig, ant.Placeholder("窄窗可选输入"))
+					}, ant.FormItemTooltip("说明"))
+				}, ant.FormLayout(ant.FormLayoutHorizontal), ant.FormRequiredMark(ant.FormRequiredMarkOptional))
+				defer tt.Close()
+				lab, opt := frmFind(t, tt, "姓名"), frmFind(t, tt, "WWWWWWWWWWWWWW")
+				btn := ftxButton(t, tt, "姓名 字段说明")
+				colon := frmFind(t, tt, ":")
+				input := frmInputByPlaceholder(t, tt, "窄窗可选输入")
+				if lab.W < nl-0.5 {
+					t.Fatalf("%s 320 上限下应先裁可选文案，label %q 仍应完整: label=%+v nat=%.2f", dc.name, "姓名", lab, nl)
+				}
+				if opt.W <= 0 || opt.W >= no-0.5 {
+					t.Fatalf("%s 320 超长可选文案应显著收缩但仍可见: opt=%+v nat=%.2f", dc.name, opt, no)
+				}
+				if btn.Bounds.W < dc.font || btn.Bounds.H < dc.font {
+					t.Fatalf("%s 320 下图标盒不得被裁: %+v", dc.name, btn.Bounds)
+				}
+				if colon.X+colon.W > input.Bounds.X+0.5 || fexOverlap(colon, input.Bounds) || fexOverlap(colon, btn.Bounds) {
+					t.Fatalf("%s 320 下冒号右缘≤输入左缘、不重叠: btn=%+v colon=%+v input=%+v", dc.name, btn.Bounds, colon, input.Bounds)
+				}
+				for name, r := range map[string]ui.Rect{"label": lab, "opt": opt, "btn": btn.Bounds, "colon": colon, "input": input.Bounds} {
+					if r.X < -0.5 || r.X+r.W > 320.5 {
+						t.Fatalf("%s 320 %s 越出窗口: %+v", dc.name, name, r)
+					}
+				}
+				if fexOverlap(lab, opt) || fexOverlap(opt, btn.Bounds) || fexOverlap(btn.Bounds, input.Bounds) || fexOverlap(opt, input.Bounds) || fexOverlap(lab, btn.Bounds) {
+					t.Fatalf("%s 320 收缩后各子项不应重叠: label=%+v opt=%+v btn=%+v input=%+v", dc.name, lab, opt, btn.Bounds, input.Bounds)
+				}
+			})
+		})
+
+		t.Run(dc.name+"/Narrow320LongWideLabelClipsOnly", func(t *testing.T) {
+			label := "WWWWWWWWWWWWWWWWWWWW"
+			nat := ftxNaturalWidth(t, dc.density, label)
+			sig := ui.NewSignal("x")
+			tt := frmMount(t, 320, 260, dc.density, func() {
+				ant.FormItem(label, func() {
+					ant.TextInput(sig, ant.Placeholder("窄窗长字输入"))
+				}, ant.FormItemTooltip("说明"))
+			}, ant.FormLayout(ant.FormLayoutHorizontal))
+			defer tt.Close()
+			lab := frmFind(t, tt, label)
+			btn := ftxButton(t, tt, label+" 字段说明")
+			colon := frmFind(t, tt, ":")
+			input := frmInputByPlaceholder(t, tt, "窄窗长字输入")
+			if lab.W <= 0 || lab.W >= nat-0.5 {
+				t.Fatalf("%s 320 65%% 上限下超长宽字形 label 应只裁剪且保持可见非零: lab=%+v nat=%.2f", dc.name, lab, nat)
+			}
+			if btn.Bounds.W < dc.font || btn.Bounds.H < dc.font {
+				t.Fatalf("%s 320 超长 label 下图标盒不得被裁: %+v", dc.name, btn.Bounds)
+			}
+			if colon.X+colon.W > input.Bounds.X+0.5 || fexOverlap(colon, input.Bounds) || fexOverlap(btn.Bounds, colon) || fexOverlap(lab, btn.Bounds) {
+				t.Fatalf("%s 320 长 label 下只裁 label、固定子项不重叠: label=%+v btn=%+v colon=%+v input=%+v", dc.name, lab, btn.Bounds, colon, input.Bounds)
+			}
+			for name, r := range map[string]ui.Rect{"label": lab, "btn": btn.Bounds, "colon": colon, "input": input.Bounds} {
+				if r.X < -0.5 || r.X+r.W > 320.5 {
+					t.Fatalf("%s 320 %s 越出窗口: %+v", dc.name, name, r)
+				}
+			}
+		})
+	}
+}

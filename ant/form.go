@@ -2,6 +2,7 @@ package ant
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -98,6 +99,11 @@ type formConfig struct {
 	layout       FormLayoutKind
 	labelWidth   float32 // 标签列宽（主题单位），水平布局时生效
 	requiredMark FormRequiredMarkKind
+	// validateMessages 是 FormValidateMessages 在本 Form 构建期拷贝的平铺模板
+	// 快照（nil 表示未设置）。只在 FormItem 求值错误文案时读取；不改 Locale、
+	// 不产生节点/布局。FormItem 构建时把该快照记入未导出的 formItemConfig，
+	// Dynamic/主题重建沿用；整 Form 重建随新 Form Option。
+	validateMessages map[string]string
 	// labelColNeed / labelColAdaptive 只用于水平布局的富标签（FormItemTooltip
 	// 或 Optional 可选文案）：记录本 Form 各 labelRow 为完整显示星号、label、
 	// 可选文案、图标与冒号所需的最大 DIP 宽度；有任一富标签时才启用统一列宽，
@@ -143,7 +149,7 @@ func FormLayout(l FormLayoutKind) FormOption { return func(c *formConfig) { c.la
 // FormLabelWidth 水平布局时标签列的宽度（主题单位数，默认 24）。默认
 // Asterisk 且无 tooltip 的表单严格按此定宽（旧像素不变）；带 tooltip 或
 // Optional 可选文案的富标签会以本表实际需要（含可选文案/图标/星号/冒号与
-// 间距估算）统一扩宽，上限行宽 65%，此下限/基础宽度仍生效。
+// 间距的保守上界估算）统一扩宽，上限行宽 65%，此下限/基础宽度仍生效。
 func FormLabelWidth(units float32) FormOption {
 	return func(c *formConfig) { c.labelWidth = units }
 }
@@ -195,12 +201,18 @@ const (
 //
 // 水平布局（FormLayoutHorizontal）：只要本 Form 有 tooltip 或 Optional 可选
 // 文案这类富标签，label 列统一按本表最宽所需宽度（星号+label+可选文案+图标+
-// 冒号及间距的估算）扩宽，控件列起点在各字段间仍对齐；上限为表单行宽的 65%，
-// 超长 label 或窄窗时 label 文本单行省略/裁剪，星号、图标、冒号与控件列不
-// 重叠、不溢出。默认 Asterisk 且无 tooltip 的旧表单不进入自适应，保持旧
-// 固定 FormLabelWidth 与像素。纵向/行内不固定宽度，长 label 由父宽约束裁剪。
-// 自定义 Locale.FormOptional 文案按 rune 估算预留宽度。桌面 FormItem 没有
-// 自定义 label/LabelContent 节点，也不提供自定义 requiredMark renderer。
+// 冒号及间距的保守上界估算）扩宽，控件列起点在各字段间仍对齐；上限为表单行宽
+// 的 65%。估算规则：CJK/全角 1em，非空格 ASCII 1.08em（覆盖 W/M/@/%/& 等
+// 宽字形；长英文/标点会比真实宽略宽），空格 0.3em；不依赖精确字体度量。
+// 若估算需要超过 65% 上限或极窄窗仍不足：可选文案先单行收缩/省略，label 以
+// 很小的 shrink 权重保持完整并至少保留约半个字号宽度（非空 label 不会被压到
+// 0）；固定星号/图标/冒号不收缩、不越过 label 行右缘，也不与输入控件重叠；
+// 超长 label 只做单行裁剪、不换行不算坏控件列。默认 Asterisk 且无 tooltip 的
+// 旧表单不进入自适应，保持旧固定 FormLabelWidth 与像素；空 label 不设最小宽，
+// 不留占位。纵向/行内不固定宽度，长 label 由父宽约束裁剪。自定义
+// Locale.FormOptional／FormItemTooltip 文案同样按保守上界预留宽度。桌面
+// FormItem 没有自定义 label/LabelContent 节点，也不提供自定义 requiredMark
+// renderer。
 func FormRequiredMark(kind FormRequiredMarkKind) FormOption {
 	return func(c *formConfig) { c.requiredMark = normalizeFormRequiredMark(kind) }
 }
@@ -210,6 +222,76 @@ func normalizeFormRequiredMark(kind FormRequiredMarkKind) FormRequiredMarkKind {
 		return kind
 	}
 	return FormRequiredMarkAsterisk
+}
+
+// FormValidateMessages 设置本次 Form 构建期使用的校验错误文案模板
+// （antd Form validateMessages 的平铺点号键轻量等价物）。只影响错误字符串的
+// 生成，不改变任何校验规则、触发时机、必填判定、Invalid/RoleAlert/Description
+// 逻辑或控件节点/布局；不新增 Locale 字段，也不解析既有 Locale 字段里的 ${}。
+//
+// 支持 5 个平铺点号键（其他键忽略；map 中的键和值均为字符串，无嵌套对象）：
+//
+//	required     FormItemRequired() 空值，或任一 FormRule{Required:true} 空值
+//	             （trim 后为空；按规则顺序首个失败时）。可用 ${label}。
+//	string.min   FormRule.MinLen 不满足（值非空时按 rune 数比较）。${label}、${min}。
+//	string.max   FormRule.MaxLen 不满足（值非空时按 rune 数比较）。${label}、${max}。
+//	pattern      FormRule.Pattern 不匹配。${label}、${pattern}。
+//	default      FormRule.Check 返回 false 的通用失败。${label}。这是本地对
+//	             「自定义校验失败」的泛化键，不是上游 async-validator 的 JS
+//	             LogicError（本地无异常/类型体系，也没有 validateFirst）。
+//
+// 变量替换只做 ${name} 文本替换（不再次 fmt 格式化、不执行表达式）：
+//   - ${label}：传给 FormItem 的 label 字符串；空串或仅空白的 label 保持空串，
+//     不回退字段名；不是 AriaLabel、FormItemRequired、视觉可选文案或 tooltip
+//     文案；重复 label 的多个字段使用同一 label 字符串。
+//   - ${min}/${max}：规则 MinLen/MaxLen 的十进制 int（仅对应模板键可用；无该
+//     限制时该变量视为未知）。
+//   - ${pattern}："/" + FormRule.Pattern.String() + "/"（与上游 JS RegExp 的
+//     字符串化 /.../ 对齐）；Go regexp 的内联 flags（如 (?i)）会原样出现在
+//     源串内，不存在独立 JS flags 字段。
+//   - 未知变量（如 ${foo}、${}、${label.x}）原样保留；不学上游把未知变量替换
+//     成 "undefined"。FormRule.Message 可展开 ${label} 及该规则实际设置的
+//     ${min}/${max}/${pattern}（未设置的视为未知、原样保留）。
+//
+// 单条失败文案的优先级：
+//  1. 非空 FormRule.Message（原样非空即优先；也展开上述已知变量；不含 ${...}
+//     的旧 Message 逐字节不变。含字面 ${已知变量名} 的旧 Message 会按上游行为
+//     展开，这是本选项/变量契约带来的变化）。
+//  2. 对应 FormValidateMessages 模板：strings.TrimSpace(tpl)=="" 视为未设置并
+//     回退 Locale；非空模板保留传入的首尾空白，只替换变量。
+//  3. 既有 Locale 文案（FormRequired / FormMinLenFormat / FormMaxLenFormat /
+//     FormPattern / FormCheck，原样格式化，不解析 ${...}）。
+//
+// FormItemRequired() 没有 rule.Message：空值失败走 required 模板 → Locale.
+// FormRequired；cfg.required 仍先于 FormRule 评估（保持旧语义）。FormItemDepends
+// 的 DependValidate 返回值原样显示/返回，不套模板；静态 FormItemErrorText 仍是
+// 显示层最高优先，不套模板、不改评估结果、错误快照或 Submit 判定。
+//
+// 全路径（onChange 实时、onBlur、控制器 ValidateField/ValidateFields/Submit、
+// GetFieldError(s)、失败回调 errors、即时错误显示与 RoleAlert 文本、Dynamic/
+// 主题重建）共用同一评估结果，不存在第二条模板路径；先命中的规则决定模板键。
+// 校验规则顺序仍为 Required → 空值跳过 → MinLen → MaxLen → Pattern → Check。
+//
+// 选项语义：Form 级，只作用于本次 formConfig，不写全局、不影响其它 Form。
+// 应用 Option 时拷贝 map（调用方之后修改原 map 不影响本 Form）；多次调用按
+// 顺序最后者生效；nil 或空 map（len==0）清除此前设置，视为未设置；全空值/纯
+// 空白模板等同于未设置并回退旧 Locale。未传/nil/空 map 时错误文案、节点、像素、
+// Tab、Access、Invalid/RoleAlert/Description 与旧版逐字节一致；新选项本身不
+// 生成任何节点或布局。Dynamic/主题重建沿用所在 Form 的模板快照，整个 Form
+// 重建随新 Option。错误文案只影响显示与控制器字符串快照，不改值/提交/Reset
+// 时机，也不支持数组/组合规则、异步校验、嵌套对象模板、消息函数或 JS LogicError。
+func FormValidateMessages(messages map[string]string) FormOption {
+	return func(c *formConfig) {
+		if len(messages) == 0 {
+			c.validateMessages = nil
+			return
+		}
+		cp := make(map[string]string, len(messages))
+		for k, v := range messages {
+			cp[k] = v
+		}
+		c.validateMessages = cp
+	}
 }
 
 // FormValidateTriggerOnBlur 把本次 Form 构建的所有 FormItem 的默认校验触发切换
@@ -1469,9 +1551,13 @@ func currentForm() *formConfig {
 }
 
 // formTextEstimateDIP 估算 label 行文本在主题字号下的自然宽度（DIP），只用于
-// 水平富标签的列宽预留：CJK/全角字符按一个字号宽，ASCII 按约 0.62 字号宽
-// （星号/冒号/普通英文），空格更窄。宁可略宽也不截断；真实最终宽度由 MyGo
-// 文本布局决定，测试以 tt.Find 的可见矩形校验。
+// 水平富标签的列宽预留。它是保守上界而不是精确字体度量：CJK/全角字符按
+// 1em，非空格 ASCII 统一按 1.08em（MyGo 默认字体实测 W≈1.018em、@≈1.03em、
+// M≈0.977em；大写字重的小写/数字/标点也一并按上界留余量），空格/制表按 0.3em。
+// 1.08em 让 W/M/@/%/& 等宽字形与混排不会因估算不足被截断；代价是长英文/标点
+// 列宽会比真实宽略宽。若 65% 行宽上限或极窄窗仍不足，由 labelRow 的收缩优先级
+// （可选文案先省略、再裁剪 label，固定子项不溢出）处理；真实最终宽度由 MyGo
+// 文本布局决定，测试以 tt.Find 的可见矩形对照独立 Row 自然宽。
 func formTextEstimateDIP(text string, t *ui.Theme) float32 {
 	var w float32
 	for _, r := range text {
@@ -1479,7 +1565,7 @@ func formTextEstimateDIP(text string, t *ui.Theme) float32 {
 		case r == ' ' || r == '\t':
 			w += t.FontSize * 0.3
 		case r < 0x2E80:
-			w += t.FontSize * 0.62
+			w += t.FontSize * 1.08
 		default:
 			w += t.FontSize
 		}
@@ -1553,6 +1639,13 @@ type formItemConfig struct {
 	// （不渲染图标/Tab 停靠/节点、不改读屏/像素）；非空白同时作为图标按钮的
 	// Description 与深色提示气泡文本。重复传本选项最后调用者生效（空串清除）。
 	tooltip string
+	// validateLabel / validateMessages 是 FormItem 构建时从参数与所在 formConfig
+	// 取的校验文案快照（仅同一文件内求值使用）：label 空/纯空白归一为空串；
+	// validateMessages 是 Form 级模板 map 的只读引用（Form Option 应用时已拷贝，
+	// 整个 Form 重建会换新 config）。未设置时 validateMessages 为 nil，旧路径
+	// 的默认 Locale 文案/旧 Message 不变。
+	validateLabel    string
+	validateMessages map[string]string
 }
 
 // FormRule 一条校验规则（antd Form rules 的轻量模型）：各字段可组合，
@@ -1571,45 +1664,175 @@ type FormRule struct {
 	Message string
 }
 
-// validate 返回错误文案；通过时为空串。
+// formRuleFailure 标识 FormRule.validateStopWith 本次命中的失败种类，用于选择
+// FormValidateMessages 模板键与回退 Locale 文案（规则顺序仍由 validateStopWith
+// 固定为 Required→MinLen→MaxLen→Pattern→Check）。
+type formRuleFailure uint8
+
+const (
+	formRuleFailureNone formRuleFailure = iota
+	formRuleFailureRequired
+	formRuleFailureMin
+	formRuleFailureMax
+	formRuleFailurePattern
+	formRuleFailureCheck
+)
+
+func (k formRuleFailure) templateKey() string {
+	switch k {
+	case formRuleFailureRequired:
+		return "required"
+	case formRuleFailureMin:
+		return "string.min"
+	case formRuleFailureMax:
+		return "string.max"
+	case formRuleFailurePattern:
+		return "pattern"
+	case formRuleFailureCheck:
+		return "default"
+	}
+	return ""
+}
+
+// formValidateContext 是单次 FormItem 求值的文案上下文：label 为空/纯空白时
+// 归一为空串；messages 是 Form 级模板只读快照（nil/空 map 表示未设置）。
+type formValidateContext struct {
+	label    string
+	messages map[string]string
+}
+
+// formValidateVarPattern 对齐上游 replaceMessage 的 /\$\{\w+\}/g：只识别
+// ${标识符}；其他 ${...}（含 ${}、${a.b}）或未知标识符原样保留。
+var formValidateVarPattern = regexp.MustCompile(`\$\{(\w+)\}`)
+
+// formExpandValidateTemplate 只做 ${name} 文本替换（已知变量替换为值，未知变量
+// 保留原 token）；不 fmt、不递归展开替换结果。没有 ${ 的旧 Message 快速原样。
+func formExpandValidateTemplate(tpl string, vars map[string]string) string {
+	if !strings.Contains(tpl, "${") {
+		return tpl
+	}
+	return formValidateVarPattern.ReplaceAllStringFunc(tpl, func(tok string) string {
+		name := tok[2 : len(tok)-1]
+		if v, ok := vars[name]; ok {
+			return v
+		}
+		return tok
+	})
+}
+
+// formRuleLocaleMessage 是未命中 Message/模板时的旧 Locale 文案（不解析 ${}）：
+// 与重构前 validateStop 逐字一致。
+func (r FormRule) formRuleLocaleMessage(kind formRuleFailure) string {
+	switch kind {
+	case formRuleFailureRequired:
+		return loc().FormRequired
+	case formRuleFailureMin:
+		return sprintf(loc().FormMinLenFormat, r.MinLen)
+	case formRuleFailureMax:
+		return sprintf(loc().FormMaxLenFormat, r.MaxLen)
+	case formRuleFailurePattern:
+		return loc().FormPattern
+	case formRuleFailureCheck:
+		return loc().FormCheck
+	}
+	return ""
+}
+
+// formRuleTemplateMessage 取对应模板键（仅 TrimSpace 为空视为未设置并回退；
+// 非空模板保留首尾空白）并替换该键允许的变量：required/default → label；
+// string.min → label/min；string.max → label/max；pattern → label/pattern。
+func (r FormRule) formRuleTemplateMessage(kind formRuleFailure, vc *formValidateContext) (string, bool) {
+	if vc == nil {
+		return "", false
+	}
+	key := kind.templateKey()
+	if key == "" {
+		return "", false
+	}
+	tpl, ok := vc.messages[key]
+	if !ok || strings.TrimSpace(tpl) == "" {
+		return "", false
+	}
+	vars := map[string]string{"label": vc.label}
+	switch kind {
+	case formRuleFailureMin:
+		vars["min"] = strconv.Itoa(r.MinLen)
+	case formRuleFailureMax:
+		vars["max"] = strconv.Itoa(r.MaxLen)
+	case formRuleFailurePattern:
+		if r.Pattern != nil {
+			vars["pattern"] = "/" + r.Pattern.String() + "/"
+		}
+	}
+	return formExpandValidateTemplate(tpl, vars), true
+}
+
+// formRuleFailureMessage 返回单条规则失败的最终文案：非空 Message（展开该规则
+// 实际提供的已知变量）→ 对应模板 → 旧 Locale。vc == nil 用于旧 validate /
+// validateStop 兼容包装：Message 原样、不插值，且只回退 Locale（与重构前一致）。
+func (r FormRule) formRuleFailureMessage(kind formRuleFailure, vc *formValidateContext) string {
+	if vc == nil {
+		if r.Message != "" {
+			return r.Message
+		}
+		return r.formRuleLocaleMessage(kind)
+	}
+	if r.Message != "" {
+		vars := map[string]string{"label": vc.label}
+		// Message 可展开该规则实际提供的 MinLen/MaxLen/Pattern（未设置的不定义，
+		// 按未知变量原样保留）；模板键仍只暴露各自表格列出的变量。
+		if r.MinLen > 0 {
+			vars["min"] = strconv.Itoa(r.MinLen)
+		}
+		if r.MaxLen > 0 {
+			vars["max"] = strconv.Itoa(r.MaxLen)
+		}
+		if r.Pattern != nil {
+			vars["pattern"] = "/" + r.Pattern.String() + "/"
+		}
+		return formExpandValidateTemplate(r.Message, vars)
+	}
+	if msg, ok := r.formRuleTemplateMessage(kind, vc); ok {
+		return msg
+	}
+	return r.formRuleLocaleMessage(kind)
+}
+
+// validate 返回错误文案；通过时为空串。兼容旧内部调用包装：不带 label/模板
+// 上下文，Message 原样、回退 Locale，与重构前后一致；FormItem 求值统一走
+// validateStopWith 携带模板快照。
 func (r FormRule) validate(v string) string {
-	msg, _ := r.validateStop(v, nil)
+	msg, _ := r.validateStopWith(v, nil, nil)
 	return msg
 }
 
-// validateStop 是 validate 的可中止版本：still 非 nil 时在调用用户 Check 前后
-// 检查绑定是否仍有效，失效返回 ok=false（不再调用该 Check，结果作废）。内置
-// 规则（Required / MinLen / MaxLen / Pattern）不调用用户代码，结果与 validate
-// 完全一致。
+// validateStop 是 validate 的可中止兼容包装（无 label/模板）：still 非 nil 时
+// 在调用用户 Check 前后检查绑定是否仍有效，失效返回 ok=false（不再调用该
+// Check，结果作废）。FormItem 统一使用带 formValidateContext 的 validateStopWith。
 func (r FormRule) validateStop(v string, still func() bool) (msg string, ok bool) {
-	msg = r.Message
+	return r.validateStopWith(v, still, nil)
+}
+
+// validateStopWith 是 validateStop 的完整求值：规则顺序仍为 Required → 空值跳过
+// → MinLen → MaxLen → Pattern → Check，首个失败按 formRuleFailureMessage 生成
+// 最终文案（Message → 模板 → Locale）。vc 为 nil 时退化为旧行为逐字一致。
+func (r FormRule) validateStopWith(v string, still func() bool, vc *formValidateContext) (msg string, ok bool) {
 	s := strings.TrimSpace(v)
 	if r.Required && s == "" {
-		if msg == "" {
-			msg = loc().FormRequired
-		}
-		return msg, true
+		return r.formRuleFailureMessage(formRuleFailureRequired, vc), true
 	}
 	if s == "" {
 		return "", true
 	}
-	if r.MinLen > 0 && utf8.RuneCountInString(s) < r.MinLen {
-		if msg == "" {
-			msg = sprintf(loc().FormMinLenFormat, r.MinLen)
-		}
-		return msg, true
+	n := utf8.RuneCountInString(s)
+	if r.MinLen > 0 && n < r.MinLen {
+		return r.formRuleFailureMessage(formRuleFailureMin, vc), true
 	}
-	if r.MaxLen > 0 && utf8.RuneCountInString(s) > r.MaxLen {
-		if msg == "" {
-			msg = sprintf(loc().FormMaxLenFormat, r.MaxLen)
-		}
-		return msg, true
+	if r.MaxLen > 0 && n > r.MaxLen {
+		return r.formRuleFailureMessage(formRuleFailureMax, vc), true
 	}
 	if r.Pattern != nil && !r.Pattern.MatchString(s) {
-		if msg == "" {
-			msg = loc().FormPattern
-		}
-		return msg, true
+		return r.formRuleFailureMessage(formRuleFailurePattern, vc), true
 	}
 	if r.Check != nil {
 		if still != nil && !still() {
@@ -1620,10 +1843,7 @@ func (r FormRule) validateStop(v string, still func() bool) (msg string, ok bool
 			return "", false
 		}
 		if !pass {
-			if msg == "" {
-				msg = loc().FormCheck
-			}
-			return msg, true
+			return r.formRuleFailureMessage(formRuleFailureCheck, vc), true
 		}
 	}
 	return "", true
@@ -1714,13 +1934,16 @@ func FormItemExtra(s string) FormItemOption {
 // 桌面 FormItem 没有自定义 label 内容选项，icon 固定在 label 文本之后、冒号之前。
 //
 // 水平布局（FormLayoutHorizontal）的标签列：带 tooltip 的字段与同 Form 的
-// Optional 可选文案字段共用按本表最宽需要计算的富标签列宽（估算星号+label+
-// 可选文案+图标+冒号与间距，上限为表单行宽 65%），控件列起点仍逐字段对齐；
-// 6 字「常用收货地址」、带必填星号、紧凑档、带可选文案等均完整显示 label，
-// 不与图标/冒号/控件重叠。默认 Asterisk 且无 tooltip 的旧表单不进入自适应，
-// 保持旧固定 FormLabelWidth 与像素。超长 label 在 65% 上限/窄窗下单行裁剪
-// （不换行、不溢出），纵向/行内同样由父宽裁剪；空 label 不显示可选文案但仍
-// 可显示图标。
+// Optional 可选文案字段共用按本表最宽需要计算的富标签列宽（保守上界估算：
+// CJK/全角 1em、非空格 ASCII 1.08em、空格 0.3em；上限为表单行宽 65%），控件
+// 列起点仍逐字段对齐；6 字「常用收货地址」、W/M/@ 等宽字形、带必填星号、
+// 紧凑档、带可选文案等均完整显示 label，不与图标/冒号/控件重叠（长英文可能
+// 比真实宽略宽）。默认 Asterisk 且无 tooltip 的旧表单不进入自适应，保持旧固定
+// FormLabelWidth 与像素。若 65% 上限/极窄窗/超长自定义 Locale 文案仍不足：
+// 可选文案先单行收缩/省略；label 以很小的 shrink 权重保持完整并至少约半个
+// 字号宽（非空 label 不会被压到 0），仍不足才单行裁剪；固定星号/图标/冒号
+// 不收缩、不越过 label 行右缘、不与输入控件重叠；不换行、不溢出。纵向/行内
+// 同样由父宽裁剪；空 label 不显示可选文案但仍可显示图标。
 //
 // 交互路线（本地桌面）：MyGo ui.TooltipBase 直接挂在可聚焦图标按钮上，深色
 // 反色气泡/圆角箭头/100ms 缩放淡入与 ant.Tooltip 相同；不使用 ant.Tooltip 的
@@ -2092,20 +2315,31 @@ func formItemEval(cfg *formItemConfig, still func() bool) (string, bool) {
 	if !ok {
 		return "", false
 	}
+	vc := &formValidateContext{label: cfg.validateLabel, messages: cfg.validateMessages}
 	if cfg.required && strings.TrimSpace(v) == "" {
-		return loc().FormRequired, true
+		// FormItemRequired 没有 rule.Message：required 模板 → Locale.FormRequired。
+		// 仍先于 FormRule 求值，保持旧语义。
+		return (FormRule{}).formRuleFailureMessage(formRuleFailureRequired, vc), true
 	}
 	for _, r := range cfg.rules {
+		// 非空且不含 ${ 的旧 Message 永远优先于模板，直接走兼容包装（r.validate /
+		// r.validateStop），既保持旧路径逐字不变也保留包装供内部回退；其余情况
+		// （空 Message 走模板/Locale，或 Message 需变量插值）统一走带上下文的
+		// 求值入口，onChange/onBlur/控制器共用同一结果。
 		var msg string
-		if still == nil {
-			// 即时（onChange）路径沿用原 validate，行为与旧版逐字一致。
-			msg = r.validate(v)
-		} else {
-			var ok bool
-			msg, ok = r.validateStop(v, still)
-			if !ok {
-				return "", false
+		var ok bool
+		if r.Message != "" && !strings.Contains(r.Message, "${") {
+			if still == nil {
+				msg = r.validate(v)
+				ok = true
+			} else {
+				msg, ok = r.validateStop(v, still)
 			}
+		} else {
+			msg, ok = r.validateStopWith(v, still, vc)
+		}
+		if !ok {
+			return "", false
 		}
 		if msg != "" {
 			return msg, true
@@ -2169,6 +2403,12 @@ func FormItem(label string, fn func(), opts ...FormItemOption) ui.Element {
 			o(cfg)
 		}
 	}
+	// 校验文案变量 ${label} 取 FormItem 的 label 参数；空/仅空白归一为空串，
+	// 不回退字段名/AriaLabel/视觉可选文案。快照在本次构建固定。
+	cfg.validateLabel = label
+	if strings.TrimSpace(cfg.validateLabel) == "" {
+		cfg.validateLabel = ""
+	}
 	t := ui.Untrack(c.Theme)
 
 	// 当前表单配置在 touched / 校验之前取好：touched 存在 Form 级配置里，
@@ -2179,6 +2419,11 @@ func FormItem(label string, fn func(), opts ...FormItemOption) ui.Element {
 	}
 	if fc == nil {
 		fc = currentForm()
+	}
+	// 校验文案模板快照来自本次 Form 构建的 formConfig（FormValidateMessages
+	// Option 应用时已拷贝 map；Dynamic/主题重建复用同一 fc；整 Form 重建新 map）。
+	if fc != nil {
+		cfg.validateMessages = fc.validateMessages
 	}
 
 	// 本 FormItem 的局部校验触发模式：默认继承所在 Form 的 Form 级开关；
@@ -2464,7 +2709,10 @@ func FormItem(label string, fn func(), opts ...FormItemOption) ui.Element {
 			// 只读旧 labelWidth 定宽；富标签（tooltip 或 Optional 文案）时启用
 			// 自适应：按本表各 label 行实际需要的最大 DIP 宽度统一列宽（控件
 			// 列起点仍对齐），上限为表单行宽 65%，避免窄窗挤出控件/图标。
-			// 需要宽度用近似文本度量预留，覆盖星号/可选文案/图标/冒号与间距。
+			// 需要宽度用保守上界估算：CJK/全角 1em、非空格 ASCII 1.08em、空格
+			// 0.3em，覆盖星号/可选文案/图标/冒号与间距；长英文可能略宽于真实。
+			// 65% 上限/极窄窗不足时由下方子项收缩优先级处理：可选文案先省略，
+			// label 尽量完整但至少保留约半个字号，固定图标/星号/冒号不收缩。
 			var need float32
 			kids := 0
 			if showRequiredStar {
@@ -2516,14 +2764,24 @@ func FormItem(label string, fn func(), opts ...FormItemOption) ui.Element {
 				}
 				ui.Text("*").Style(starAttrs...)
 			}
-			labelText = ui.Text(label).Style(s.TextColor(s.Palette.Text), s.FontSize(t.FontSize), s.SingleLine(true))
+			labelAttrs := []s.Attr{s.TextColor(s.Palette.Text), s.FontSize(t.FontSize), s.SingleLine(true)}
+			if fc.layout == FormLayoutHorizontal && reserve && strings.TrimSpace(label) != "" {
+				// 富标签行宽度不足时：可选文案先收缩/省略；label 以很小的
+				// shrink 权重尽量保持完整，但至少保留半个字号宽度，避免被
+				// 固定子项压到 0。空 label 不设 MinWidth，避免留下可见占位。
+				labelAttrs = append(labelAttrs, s.Shrink(0.001), s.MinWidth(t.Space(2)))
+			}
+			labelText = ui.Text(label).Style(labelAttrs...)
 			if showOptionalText {
 				// Lead 裁决的本地顺序：label → 可选文案 → tooltip 图标 → 冒号；
 				// 与 label 同字号/行高、弱色、左侧由 Row Gap(t.Space(1)) 提供。
 				// AccessHidden 视觉-only，不污染控件可访问名/Description。
 				optAttrs := []s.Attr{s.TextColor(internal.TextTertiary(t)), s.FontSize(t.FontSize), s.SingleLine(true)}
 				if fc.layout == FormLayoutHorizontal {
-					optAttrs = append(optAttrs, s.Shrink(0))
+					// 可选文案在极窄/超长模板下允许单行收缩/省略（Shrink(1)+
+					// MinWidth(0)），优先让 label 保持完整；固定图标/星号/冒号
+					// 仍 Shrink(0)，不会溢出 label 行压到右侧控件列。
+					optAttrs = append(optAttrs, s.Shrink(1), s.MinWidth(0))
 				}
 				ui.Text(optionalText).Style(optAttrs...).AccessHidden(true)
 			}
