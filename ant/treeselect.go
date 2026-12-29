@@ -364,9 +364,13 @@ func TreeSelectTreeSwitcherIcon(fn func(expanded bool) ui.Element) ControlOption
 //     node 为原始 TreeNode；返回 true 保留节点）；空查询不调用函数、直接全树。
 //   - 过滤递归保留命中节点及其全部祖先；父节点命中时带其全部子树（不再过滤
 //     后代）；子节点命中只保留命中后代。命中路径上的分支会自动临时展开，原有用
-//     户展开状态保留；清除查询/关闭后临时展开收起（命中/选中路径仍需的除外）。
-//     过滤无命中时浮层显示 Locale.NoMatches「无匹配项」，不静默空白；查询自动
-//     高亮树前序第一个命中节点，无命中时无高亮。
+//     户展开状态保留；用户折叠自动展开分支后立即视为用户展开状态，该归属让渡
+//     给用户：之后再展开的分支清空查询/关闭时不会作为自动展开收起。未被用户
+//     折叠的自动展开在清除查询/关闭后收起（命中/选中路径仍需的除外）。清除
+//     查询后可见键按“过滤结果 + 当前 expanded”计算，用户折叠立即生效；若当前
+//     高亮被折叠隐藏，优先改高亮已选且仍可见的节点，否则清空高亮（不会自动
+//     挑一个祖先/首行提交）。过滤无命中时浮层显示 Locale.NoMatches「无匹配项」，
+//     不静默空白；输入查询后自动高亮树前序第一个命中节点，无命中时无高亮。
 //   - 清空查询文本（退格/删除）只恢复完整树与可导航高亮，不改变 selected；关闭
 //     浮层时输入恢复显示当前真值、高亮回到选中项、查询过滤状态复位。再次打开
 //     （或程序 selected.Set 后）恢复完整树与选中路径。程序 selected.Set 在关闭
@@ -374,10 +378,13 @@ func TreeSelectTreeSwitcherIcon(fn func(expanded bool) ui.Element) ControlOption
 //     完整树（不遗留旧查询）。
 //
 // 键盘与提交（输入框聚焦时）：
-//   - ↑/↓/Home/End 在当前过滤视图的可见树行间移动高亮（↑↓ 到端不环绕；无命中
-//     时无操作）；关闭态按 ↓/↑/Home/End 会打开浮层并定位首/末可见行；关闭态
+//   - ↑/↓/Home/End 在当前过滤视图的**可见**树行（过滤结果 + 当前 expanded）间
+//     移动高亮（↑↓ 到端不环绕；无命中时无操作）；高亮被手工折叠清空后按 ↓/Home
+//     落到首个可见行、↑/End 落到末个可见行，再次展开后导航照常。关闭态按
+//     ↓/↑/Home/End 会打开浮层并定位首/末可见行；关闭态
 //     Enter 打开浮层浏览，打开态 Enter 只提交当前高亮命中并关闭——无命中/无
-//     高亮不提交、不关闭、不把输入文本写回。Enter/点击提交的 key 已选时只关闭、
+//     可见高亮不提交、不关闭、不把输入文本写回（用户折叠把当前高亮隐藏时，
+//     不按 Enter 提交隐藏节点）。Enter/点击提交的 key 已选时只关闭、
 //     不回调；不同则写 selected 并恰一次 OnChange。点击行提交并关闭（包括点击
 //     已高亮/已选行）；点击 switcher 只展开折叠、不提交；Esc、点击外部、再次点
 //     击触发器/输入框都关闭并恢复真值，不改值不回调（从树内点回输入框时该次
@@ -883,17 +890,6 @@ func treeSelectAncestorKeys(nodes []TreeNode, key string) []string {
 	return find(nodes, nil)
 }
 
-// treeSelectPreorderKeys 按树前序收集 Key。
-func treeSelectPreorderKeys(nodes []TreeNode, out []string) []string {
-	for _, n := range nodes {
-		out = append(out, treeSelectNodeKey(n))
-		if len(n.Children) > 0 {
-			out = treeSelectPreorderKeys(n.Children, out)
-		}
-	}
-	return out
-}
-
 // treeSelectVisibleKeys 返回当前展开集合下可见的树行 Key（树前序）。
 func treeSelectVisibleKeys(nodes []TreeNode, expanded *ui.Set[string]) []string {
 	var out []string
@@ -964,9 +960,11 @@ func treeSelectSearch(selected *ui.Signal[string], nodes []TreeNode, cfg *contro
 	internalSel, internalSelVal := false, ""
 	querySync := false
 	queryFirst, selectedFirst, treeFirst := true, true, true
+	expandedFirst := true
 	keyNav := false
 	justFocused := false
 	var keyTimer func()
+	var relocateTimer func()
 	hoverStash := ""
 	var inp *ui.TextInputElement
 	label := loc().SelectSearchLabel
@@ -1009,6 +1007,12 @@ func treeSelectSearch(selected *ui.Signal[string], nodes []TreeNode, cfg *contro
 			keyTimer = nil
 		}
 	}
+	cancelRelocate := func() {
+		if relocateTimer != nil {
+			relocateTimer()
+			relocateTimer = nil
+		}
+	}
 	clearPathAuto := func() {
 		for k := range pathAuto {
 			if !searchAuto[k] {
@@ -1019,10 +1023,12 @@ func treeSelectSearch(selected *ui.Signal[string], nodes []TreeNode, cfg *contro
 	}
 	clearSearchAuto := func() {
 		for k := range searchAuto {
+			// 先让渡归属再改集合：expanded 的 watcher 可能被这次删除唤醒，只有
+			// searchAuto 中已不存在的键才表示用户手工折叠。
+			delete(searchAuto, k)
 			if !pathAuto[k] {
 				expanded.Delete(k)
 			}
-			delete(searchAuto, k)
 		}
 	}
 	clearAllAuto := func() {
@@ -1048,7 +1054,9 @@ func treeSelectSearch(selected *ui.Signal[string], nodes []TreeNode, cfg *contro
 		}
 	}
 	// syncSearchAuto 临时展开过滤结果中所有带子节点的分支（命中路径 + 父命中
-	// 的全子树）。只记下自己新增的 Key；用户原展开/选中路径展开的不记。
+	// 的全子树）。只记下自己新增的 Key；用户原展开/选中路径展开的不记。用户
+	// 之后手工折叠会用 expanded watcher 把这枚 Key 从 searchAuto 让渡出去，之后
+	// 即使再展开也算用户自己的展开，清空查询/关闭不收起。
 	syncSearchAuto := func(branches []string) {
 		clearSearchAuto()
 		for _, k := range branches {
@@ -1056,8 +1064,8 @@ func treeSelectSearch(selected *ui.Signal[string], nodes []TreeNode, cfg *contro
 				continue
 			}
 			if !expanded.PeekHas(k) {
-				expanded.Add(k)
 				searchAuto[k] = true
+				expanded.Add(k)
 			}
 		}
 	}
@@ -1068,11 +1076,12 @@ func treeSelectSearch(selected *ui.Signal[string], nodes []TreeNode, cfg *contro
 		return strings.TrimSpace(query.Peek())
 	}
 	// currentVisibleKeys 给出当前过滤/展开语境下可导航/可提交的 Key：活动查询
-	// 非空时为过滤结果全量前序（命中路径已全部展开）；否则为当前展开下可见行。
+	// 非空时为“过滤结果中当前展开可见”的行（初始 syncSearchAuto 会自动展开全部
+	// 命中分支，但用户之后手工折叠立即生效）；否则为整棵当前展开下可见行。
 	currentVisibleKeys := func() []string {
 		if q := activeQPeek(); q != "" {
 			filtered, _, _ := treeSelectFilterNodes(nodes, q, prop, fn)
-			return treeSelectPreorderKeys(filtered, nil)
+			return treeSelectVisibleKeys(filtered, expanded)
 		}
 		return treeSelectVisibleKeys(nodes, expanded)
 	}
@@ -1087,6 +1096,55 @@ func treeSelectSearch(selected *ui.Signal[string], nodes []TreeNode, cfg *contro
 			setTreeSelSilent("")
 		}
 	}
+	// expanded：Tree 的展开集合由本控件持有但由 Tree 直接切换（switcher 点击、
+	// 树内 ←/→）。每次集合变化：
+	//   - 把用户手工折叠掉的自动展开键从 searchAuto 让渡出去（见 clearSearchAuto/
+	//     syncSearchAuto 的归属约定）；
+	//   - 浮层打开时若当前高亮已落在隐藏键或不在新可见行中，立即清空；若有已选
+	//     且仍可见的项，稍后重定位到它（不自动挑祖先/首行，避免折叠后按 Enter
+	//     误提交一个用户没点过的祖先；↓/Home/End 会从空高亮移到当前可见行）。
+	//     已选也不可见时保持无高亮，Enter 因只提交可见高亮而不生效。
+	//     “稍后”是因为 Tree 的 switcher 点击先用 switcherPick 把 List 的同一次
+	//     选择还原回旧值（80ms 窗口），当场写高亮会被它撤销；100ms 后（等窗口
+	//     过去）再按当前可见键/已选值重定位并重新同步 List，保证高亮真的可见、
+	//     不出现“信号有高亮但无 Selected 行”。重定位前的空高亮期间 Enter 安全
+	//     不提交。
+	ui.WatchFunc(func() []string { return expanded.Keys() }, func(_, _ []string) {
+		if expandedFirst {
+			expandedFirst = false
+			return
+		}
+		cancelRelocate()
+		for k := range searchAuto {
+			if !expanded.PeekHas(k) {
+				delete(searchAuto, k)
+			}
+		}
+		if !open.Peek() {
+			return
+		}
+		keys := currentVisibleKeys()
+		if cur := treeSel.Peek(); cur != "" && treeSelectKeysContain(keys, cur) {
+			return
+		}
+		setTreeSelSilent("")
+		if sel := selected.Peek(); sel != "" && treeSelectKeysContain(keys, sel) {
+			relocateTimer = c.After(100*time.Millisecond, func() {
+				relocateTimer = nil
+				if !open.Peek() {
+					return
+				}
+				keys := currentVisibleKeys()
+				if cur := treeSel.Peek(); cur != "" && treeSelectKeysContain(keys, cur) {
+					return
+				}
+				if s := selected.Peek(); s != "" && treeSelectKeysContain(keys, s) {
+					setTreeSelSilent(s)
+				}
+			})
+			return
+		}
+	}, nil)
 	onUserQuery := func(v string) {
 		clearSearchAuto()
 		q := strings.TrimSpace(v)
@@ -1229,6 +1287,7 @@ func treeSelectSearch(selected *ui.Signal[string], nodes []TreeNode, cfg *contro
 			return
 		}
 		cancelKeyNav()
+		cancelRelocate()
 		clearAllAuto()
 		typed.Set(false)
 		hoverStash = ""

@@ -1389,3 +1389,331 @@ func TestUIUXTreeSelectSearchTreeFocusKeyboard(t *testing.T) {
 		t.Errorf("树内 Enter 提交后输入 Value=%q，未恢复显示后端组", got)
 	}
 }
+
+// ---- 20. 搜索中手工折叠：可见键、高亮重定位、隐藏项不可提交；展开归属 ----
+
+// tssSelectedName 返回当前无障碍树中 Selected 的 TreeItem 名字，没有高亮时为空。
+func tssSelectedName(tt *ui.Tester) string {
+	for _, a := range tt.AccessAll() {
+		if a.Role == ui.RoleTreeItem && a.Selected {
+			return a.Name
+		}
+	}
+	return ""
+}
+
+// tssClickSwitcher 点击指定可见树行的 switcher（行左侧 12px 命中区），并等动画
+// 稳定；只切换展开，不选中/提交。
+func tssClickSwitcher(t *testing.T, tt *ui.Tester, name string) {
+	t.Helper()
+	row := tcbRow(t, tt, name)
+	tcbClickAt(tt, ui.Point{X: row.X + 12, Y: row.Y + row.H/2})
+	uiuxSelSettle(tt)
+}
+
+// tssFocusInputKeepingOpen 从树内点回输入框：首次点击只归还焦点并保持浮层打开
+// （输入已聚焦后再点才关闭），供随后继续键入/用输入框键盘导航。
+func tssFocusInputKeepingOpen(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	tcbClickAt(tt, tssCombo(t, tt).Bounds.Center())
+	uiuxSelSettle(tt)
+	if !tssPopupOpen(tt) {
+		t.Fatal("从树点回输入框后浮层不应关闭")
+	}
+}
+
+// TestUIUXTreeSelectSearchCollapseVisibility 覆盖 R15-01：活动查询下用户手工
+// 折叠自动展开的分支后，导航候选与 Enter 提交只认“过滤结果 + 当前展开”的可见
+// 行；被折叠隐藏的高亮立即重定位（已选且可见优先，否则清空），Enter 不会提交
+// 隐藏项，方向键只在当前可见行移动，再次展开/鼠标点击/清空查询均正常。
+func TestUIUXTreeSelectSearchCollapseVisibility(t *testing.T) {
+	t.Run("collapse-then-enter-noop", func(t *testing.T) {
+		sel := ui.NewSignal("")
+		fired := 0
+		tt := tssTester(t, sel, tcbNodes(), ant.OnChange(func() { fired++ }))
+		defer tt.Close()
+		tssOpen(t, tt)
+		tt.Type("组")
+		tcbReplay(tt)
+		if got := tssSelectedName(tt); got != "前端组" {
+			t.Fatalf("查询“组”后首命中高亮=%q，want 前端组", got)
+		}
+		// 折叠自动展开的 rd：fe/be 均不可见，当前高亮 fe 被隐藏 → 无高亮。
+		tssClickSwitcher(t, tt, "研发中心")
+		if tscHasRow(tt, "前端组") || tscHasRow(tt, "后端组") || !tscHasRow(tt, "研发中心") {
+			t.Fatalf("折叠 rd 后可见行应只剩研发中心：%+v", tt.AccessAll())
+		}
+		if got := tssSelectedName(tt); got != "" {
+			t.Errorf("折叠隐藏高亮 fe 后应清空高亮，仍有 Selected=%q", got)
+		}
+		if sel.Peek() != "" || fired != 0 || !tssPopupOpen(tt) {
+			t.Errorf("折叠分支不应提交/关闭：sel=%q fired=%d open=%v", sel.Peek(), fired, tssPopupOpen(tt))
+		}
+		// 点回输入框（只归还焦点、不关闭）后直接 Enter：无可见高亮，不提交、不关闭、
+		// 不触发 OnChange，也不得提交隐藏的 fe/be。
+		tssFocusInputKeepingOpen(t, tt)
+		if got := tssSelectedName(tt); got != "" {
+			t.Errorf("点回输入框后不应重新高亮隐藏行，Selected=%q", got)
+		}
+		tt.Key(0, ui.KeyEnter)
+		uiuxSelSettle(tt)
+		if sel.Peek() != "" || fired != 0 {
+			t.Errorf("折叠后 Enter 提交了隐藏节点：sel=%q fired=%d", sel.Peek(), fired)
+		}
+		if !tssPopupOpen(tt) {
+			t.Error("折叠后无可见高亮时 Enter 不应关闭浮层")
+		}
+		if got := tssInputValue(t, tt); got != "组" {
+			t.Errorf("折叠后 Enter 不应把输入写回/清空：Value=%q，want 组", got)
+		}
+		if tscHasRow(tt, "前端组") || tscHasRow(tt, "后端组") {
+			t.Error("折叠后 Enter 不应重新展开被折叠分支")
+		}
+	})
+
+	t.Run("collapse-nav-visible-and-reexpand", func(t *testing.T) {
+		sel := ui.NewSignal("")
+		fired := 0
+		tt := tssTester(t, sel, tcbNodes(), ant.OnChange(func() { fired++ }))
+		defer tt.Close()
+		tssOpen(t, tt)
+		tt.Type("组")
+		tcbReplay(tt)
+		tssClickSwitcher(t, tt, "研发中心")
+		tssFocusInputKeepingOpen(t, tt)
+		if got := tssSelectedName(tt); got != "" {
+			t.Fatalf("折叠隐藏 fe 后高亮应为空，got %q", got)
+		}
+		// 仅剩 rd 可见：↓ 从空高亮落到首个可见行 rd；再按 ↓/Home/End/↑ 都只能
+		// 停在 rd，绝不出现隐藏的 fe/be 被 Selected。
+		for i, key := range []ui.Key{ui.KeyDown, ui.KeyDown, ui.KeyHome, ui.KeyEnd, ui.KeyUp} {
+			tt.Key(0, key)
+			tcbReplay(tt)
+			if got := tssSelectedName(tt); got != "研发中心" {
+				t.Errorf("折叠后导航步骤 %d（%v）高亮=%q，want 当前唯一可见行 研发中心", i+1, key, got)
+			}
+			if sel.Peek() != "" || fired != 0 {
+				t.Errorf("折叠后导航改了值/回调：sel=%q fired=%d", sel.Peek(), fired)
+			}
+		}
+		// 手工再次展开 rd：fe/be 重新可见且浮层保持打开，不提交不回调。
+		tssClickSwitcher(t, tt, "研发中心")
+		if !tscHasRow(tt, "前端组") || !tscHasRow(tt, "后端组") {
+			t.Fatal("再次点 switcher 未重新展开 rd")
+		}
+		if sel.Peek() != "" || fired != 0 || !tssPopupOpen(tt) {
+			t.Errorf("再次展开不应提交/关闭：sel=%q fired=%d open=%v", sel.Peek(), fired, tssPopupOpen(tt))
+		}
+		tssFocusInputKeepingOpen(t, tt)
+		// 展开后导航恢复且只落在可见行：Home→rd、↓→fe、End→be、Home→rd、↑→rd。
+		for i, step := range []struct {
+			key  ui.Key
+			want string
+		}{
+			{ui.KeyHome, "研发中心"},
+			{ui.KeyDown, "前端组"},
+			{ui.KeyEnd, "后端组"},
+			{ui.KeyHome, "研发中心"},
+			{ui.KeyUp, "研发中心"},
+		} {
+			tt.Key(0, step.key)
+			tcbReplay(tt)
+			if got := tssSelectedName(tt); got != step.want {
+				t.Errorf("再次展开后导航步骤 %d（%v）高亮=%q，want %s", i+1, step.key, got, step.want)
+			}
+			if sel.Peek() != "" || fired != 0 {
+				t.Errorf("再次展开后导航改了值/回调：sel=%q fired=%d", sel.Peek(), fired)
+			}
+		}
+		// 再次展开后 ↓ 到可见 fe，Enter 正常提交可见行。
+		tt.Key(0, ui.KeyDown)
+		tcbReplay(tt)
+		if got := tssSelectedName(tt); got != "前端组" {
+			t.Fatalf("再次展开后 ↓ 高亮=%q，want 前端组", got)
+		}
+		tt.Key(0, ui.KeyEnter)
+		uiuxSelSettle(tt)
+		if sel.Peek() != "fe" || fired != 1 || tssPopupOpen(tt) {
+			t.Errorf("再次展开后 Enter 提交可见 fe：sel=%q fired=%d open=%v，want fe/1/false", sel.Peek(), fired, tssPopupOpen(tt))
+		}
+	})
+
+	t.Run("three-level-collapse-root-no-grandchild", func(t *testing.T) {
+		nodes := []ant.TreeNode{
+			{Label: "根A", Key: "a", Children: []ant.TreeNode{
+				{Label: "子B", Key: "b", Children: []ant.TreeNode{
+					{Label: "孙C", Key: "c"},
+					{Label: "孙D", Key: "d"},
+				}},
+			}},
+		}
+		sel := ui.NewSignal("")
+		fired := 0
+		tt := tssTester(t, sel, nodes, ant.OnChange(func() { fired++ }))
+		defer tt.Close()
+		tssOpen(t, tt)
+		tt.Type("孙")
+		tcbReplay(tt)
+		for _, name := range []string{"根A", "子B", "孙C", "孙D"} {
+			if !tscHasRow(tt, name) {
+				t.Fatalf("查询“孙”初始应自动展开显示 %s", name)
+			}
+		}
+		if got := tssSelectedName(tt); got != "孙C" {
+			t.Fatalf("查询“孙”首命中高亮=%q，want 孙C", got)
+		}
+		// 折叠根 a：子/孙层全部隐藏，高亮孙C 被隐藏 → 清空。
+		tssClickSwitcher(t, tt, "根A")
+		for _, name := range []string{"子B", "孙C", "孙D"} {
+			if tscHasRow(tt, name) {
+				t.Fatalf("折叠根A 后不应再可见 %s", name)
+			}
+		}
+		if got := tssSelectedName(tt); got != "" {
+			t.Errorf("折叠根后隐藏的孙C 仍高亮：%q", got)
+		}
+		tssFocusInputKeepingOpen(t, tt)
+		// Enter：无可见高亮，不提交孙层、不关闭、不回调。
+		tt.Key(0, ui.KeyEnter)
+		uiuxSelSettle(tt)
+		if sel.Peek() != "" || fired != 0 || !tssPopupOpen(tt) {
+			t.Errorf("三层树折叠根后 Enter 提交了隐藏孙层：sel=%q fired=%d open=%v", sel.Peek(), fired, tssPopupOpen(tt))
+		}
+		// 方向键只认当前唯一可见行根A（不落到隐藏的孙C/孙D）。
+		for i, key := range []ui.Key{ui.KeyDown, ui.KeyDown, ui.KeyHome, ui.KeyEnd, ui.KeyUp} {
+			tt.Key(0, key)
+			tcbReplay(tt)
+			if got := tssSelectedName(tt); got != "根A" {
+				t.Errorf("三层折叠后导航步骤 %d（%v）高亮=%q，want 根A", i+1, key, got)
+			}
+			if sel.Peek() != "" || fired != 0 {
+				t.Errorf("三层折叠后导航改了值/回调：sel=%q fired=%d", sel.Peek(), fired)
+			}
+		}
+		// 再 Enter 只能提交当前可见的根A，绝不提交隐藏孙层 c/d。
+		tt.Key(0, ui.KeyEnter)
+		uiuxSelSettle(tt)
+		if sel.Peek() != "a" || fired != 1 || tssPopupOpen(tt) {
+			t.Errorf("三层树折叠根后 Enter 应只提交可见根A：sel=%q fired=%d open=%v", sel.Peek(), fired, tssPopupOpen(tt))
+		}
+		if got := tssInputValue(t, tt); got != "根A" {
+			t.Errorf("提交根A 后输入 Value=%q，want 根A", got)
+		}
+	})
+
+	t.Run("mouse-click-visible-after-collapse", func(t *testing.T) {
+		sel := ui.NewSignal("")
+		fired := 0
+		tt := tssTester(t, sel, tcbNodes(), ant.OnChange(func() { fired++ }))
+		defer tt.Close()
+		tssOpen(t, tt)
+		tt.Type("组")
+		tcbReplay(tt)
+		tssClickSwitcher(t, tt, "研发中心")
+		if got := tssSelectedName(tt); got != "" {
+			t.Fatalf("折叠隐藏 fe 后高亮应为空，got %q", got)
+		}
+		// 鼠标点击折叠后仍可见的研发中心行：正常提交并关闭浮层。
+		tcbClickAt(tt, tcbRow(t, tt, "研发中心").Center())
+		uiuxSelSettle(tt)
+		if sel.Peek() != "rd" || fired != 1 {
+			t.Errorf("鼠标点击折叠后可见行 rd：sel=%q fired=%d，want rd/1", sel.Peek(), fired)
+		}
+		if tssPopupOpen(tt) {
+			t.Error("鼠标点击折叠后可见行提交后浮层未关闭")
+		}
+		if got := tssInputValue(t, tt); got != "研发中心" {
+			t.Errorf("鼠标提交 rd 后输入 Value=%q，want 研发中心", got)
+		}
+	})
+
+	t.Run("selected-visible-fallback", func(t *testing.T) {
+		nodes := []ant.TreeNode{
+			{Label: "研发中心", Key: "rd", Children: []ant.TreeNode{
+				{Label: "前端组", Key: "fe"},
+				{Label: "后端组", Key: "be"},
+			}},
+			{Label: "产品组", Key: "pm"},
+		}
+		sel := ui.NewSignal("pm")
+		fired := 0
+		tt := tssTester(t, sel, nodes, ant.OnChange(func() { fired++ }))
+		defer tt.Close()
+		tssOpen(t, tt)
+		tt.Type("组")
+		tcbReplay(tt)
+		// 查询“组”保留 rd 子树与产品组本身，首命中高亮 fe；已选 pm 仍可见。
+		if got := tssSelectedName(tt); got != "前端组" {
+			t.Fatalf("查询“组”后首命中高亮=%q，want 前端组", got)
+		}
+		// 折叠 rd 使 fe/be 隐藏：优先重定位到已选且仍可见的 pm，而非清空/祖先。
+		tssClickSwitcher(t, tt, "研发中心")
+		if tscHasRow(tt, "前端组") || tscHasRow(tt, "后端组") || !tscHasRow(tt, "产品组") {
+			t.Fatalf("折叠 rd 后可见行应只剩研发中心/产品组：%+v", tt.AccessAll())
+		}
+		if got := tssSelectedName(tt); got != "产品组" {
+			t.Errorf("折叠隐藏 fe 后高亮应回退到已选且可见的产品组，got %q", got)
+		}
+		if sel.Peek() != "pm" || fired != 0 || !tssPopupOpen(tt) {
+			t.Errorf("折叠重定位不应改值/回调/关闭：sel=%q fired=%d open=%v", sel.Peek(), fired, tssPopupOpen(tt))
+		}
+		// 再点回输入框并 Enter：高亮已选 pm 只关闭、不重复 OnChange。
+		tssFocusInputKeepingOpen(t, tt)
+		if got := tssSelectedName(tt); got != "产品组" {
+			t.Fatalf("点回输入框后高亮=%q，want 已选可见产品组", got)
+		}
+		tt.Key(0, ui.KeyEnter)
+		uiuxSelSettle(tt)
+		if sel.Peek() != "pm" || fired != 0 || tssPopupOpen(tt) {
+			t.Errorf("已选可见项回退后 Enter：sel=%q fired=%d open=%v，want pm/0/false", sel.Peek(), fired, tssPopupOpen(tt))
+		}
+	})
+
+	t.Run("manual-reexpand-kept-after-clear-query", func(t *testing.T) {
+		sel := ui.NewSignal("")
+		fired := 0
+		tt := tssTester(t, sel, tcbNodes(), ant.OnChange(func() { fired++ }))
+		defer tt.Close()
+		tssOpen(t, tt)
+		tt.Type("组")
+		tcbReplay(tt)
+		if !tscHasRow(tt, "前端组") || !tscHasRow(tt, "后端组") {
+			t.Fatal("查询“组”初始应自动展开 rd 显示子行")
+		}
+		// 搜索自动展开 rd → 用户手工折叠 → 用户再次手工展开：归属让渡给用户。
+		tssClickSwitcher(t, tt, "研发中心")
+		if tscHasRow(tt, "前端组") {
+			t.Fatal("第一次点 switcher 应折叠自动展开的 rd")
+		}
+		tssClickSwitcher(t, tt, "研发中心")
+		if !tscHasRow(tt, "前端组") || !tscHasRow(tt, "后端组") {
+			t.Fatal("第二次点 switcher 应手工重新展开 rd")
+		}
+		// 点回输入框并退格清空 query：完整树恢复，且用户手工再展开的 rd 保持展开。
+		tssFocusInputKeepingOpen(t, tt)
+		tssBackspace(t, tt, "组")
+		if got := tssInputValue(t, tt); got != "" {
+			t.Errorf("退格清空 query 后输入 Value=%q，want 空", got)
+		}
+		for _, name := range []string{"研发中心", "前端组", "后端组", "产品部"} {
+			if !tscHasRow(tt, name) {
+				t.Errorf("清空 query 后全树缺少 %s（手工再展开的 rd 不应被当自动展开收起）", name)
+			}
+		}
+		if sel.Peek() != "" || fired != 0 || !tssPopupOpen(tt) {
+			t.Errorf("清空 query 不应改值/回调/关闭：sel=%q fired=%d open=%v", sel.Peek(), fired, tssPopupOpen(tt))
+		}
+		// 关闭后重开：手工再展开的 rd 跨关闭保留（不再属于 searchAuto）。
+		tt.Key(0, ui.KeyEscape)
+		uiuxSelSettle(tt)
+		tssOpen(t, tt)
+		for _, name := range []string{"研发中心", "前端组", "后端组", "产品部"} {
+			if !tscHasRow(tt, name) {
+				t.Errorf("关闭重开后完整树缺少 %s（手工再展开的 rd 应保留）", name)
+			}
+		}
+		if sel.Peek() != "" || fired != 0 {
+			t.Errorf("清空/关闭/重开改了值/回调：sel=%q fired=%d", sel.Peek(), fired)
+		}
+	})
+}
