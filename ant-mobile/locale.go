@@ -132,6 +132,12 @@ type Locale struct {
 	// （默认「字段帮助」）。空字段经 locOr 回退 DefaultLocale。
 	FormLabelHelpFormat string
 	FormLabelHelp       string
+	// FormOptional 移动 Form requiredMarkStyle=text-optional 时，非必填字段
+	// label 后显示的括注内容（默认「选填」，渲染为 "(选填)"）。FormRequired
+	// （现有「必填」）用于 text-required 的 "(必填)"；两者互相独立。空串经
+	// locOr 回退 DefaultLocale，避免自定义 Locale 漏填时显示空标记，也不用
+	// 英文默认污染中文。
+	FormOptional string
 }
 
 // DefaultLocale 返回简体中文默认文案（真源；控件代码经 installedLocale()
@@ -216,6 +222,7 @@ func DefaultLocale() *Locale {
 		ImageUploaderRetryFormat:   "重试第 %d 张图片上传",
 		FormLabelHelpFormat:        "%s 字段帮助",
 		FormLabelHelp:              "字段帮助",
+		FormOptional:               "选填",
 	}
 }
 

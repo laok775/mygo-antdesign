@@ -39,8 +39,13 @@ import (
 type FormItemConfig struct {
 	// Label 左侧标签（水平布局作 prefix，垂直布局作标题）。
 	Label string
-	// Required 必填标记（label 前红色星号）。只控制星号显示，不参与 Rules
-	// 校验；规则必填请用 FormRule.Required（两者可同时设置）。
+	// Required 必填标记开关（对应 antd-mobile FormItem 的 required）。只控制
+	// label 位置的必填标记显示，具体形态由 Form 级 FormRequiredMarkStyle 决定：
+	// 默认 Asterisk 在 label 前显示红色星号；TextRequired 仅在 Required=true
+	// 时于 label 后显示 "(必填)"；TextOptional 仅在 Required=false 时于 label
+	// 后显示 "(选填)"；None 不显示任何标记。无论哪种标记样式，本字段都不参与
+	// Rules / Dependencies / DependValidate 校验（规则必填仍请用
+	// FormRule.Required，两者可同时设置）；也不会从 Rules.Required 自动推导。
 	Required bool
 	// Invalid 错误态（输入高亮 + 错误文案红字）。
 	Invalid bool
@@ -185,8 +190,11 @@ type FormItemConfig struct {
 	// LabelContent 只做渲染层替换：不改变 Rules / Dependencies / DependValidate /
 	// FormInstance 校验、错误快照、ResetFields、成功提交与
 	// Invalid/InvalidSignal/Help/Errors/Warnings 的优先级和布局；不涉及
-	// validateTrigger/initialValues/normalize 或非字符串值。闭包在每次 FormItem
-	// 构建/动态或主题重建时各调用一次。
+	// validateTrigger/initialValues/normalize 或非字符串值。FormRequiredMarkStyle
+	// 的标记仍按 FormItemConfig.Required 独立渲染：Asterisk 红星在自定义视觉前，
+	// text-required / text-optional 括注在自定义视觉后（见 FormRequiredMarkStyle），
+	// LabelHelp 再后；自定义节点不会替换或抑制标记。闭包在每次 FormItem 构建/
+	// 动态或主题重建时各调用一次。
 	LabelContent func() ui.Element
 	// Dependencies 依赖字段的 Label 列表（同步提交模型的跨字段依赖子集），
 	// 仅在 DependValidate 非 nil 时生效；DependValidate 为 nil 时完全忽略本
@@ -299,14 +307,15 @@ type FormRule struct {
 type FormOption func(*formConfig)
 
 type formConfig struct {
-	header           string
-	footer           func()
-	footerSubmit     func(submit func())
-	onSubmit         func()
-	onFinishFailed   func()
-	onValidateFailed func(errors []string)
-	vertical         bool
-	instance         *FormInstance
+	header            string
+	footer            func()
+	footerSubmit      func(submit func())
+	onSubmit          func()
+	onFinishFailed    func()
+	onValidateFailed  func(errors []string)
+	vertical          bool
+	instance          *FormInstance
+	requiredMarkStyle FormRequiredMarkKind
 }
 
 // FormHeader 表单头文案。
@@ -369,6 +378,69 @@ func FormOnValidateFailed(fn func(errors []string)) FormOption {
 // FormVertical 垂直布局（label 在控件上方，15px + 4px 下边距；默认水平
 // 布局 label 在左侧作 prefix，宽 6.8em）。
 func FormVertical(b bool) FormOption { return func(c *formConfig) { c.vertical = b } }
+
+// FormRequiredMarkKind 移动 Form 的必填标记视觉样式（对齐 antd-mobile Form
+// 的 requiredMarkStyle）。只影响 label 位置的装饰标记；四态完全按
+// FormItemConfig.Required 布尔值映射（它只控制标记显示，不参与校验，也不读
+// Rules.Required）。默认零值为 FormRequiredMarkAsterisk，保持旧星号与旧像素。
+type FormRequiredMarkKind int
+
+const (
+	// FormRequiredMarkAsterisk 默认零值：Required=true 时在 label 前显示红色
+	// 星号（Danger 色、绝对定位 left -0.6em，与旧 formItemLabel 一致）；
+	// Required=false 不显示。与未传 FormRequiredMarkStyle 的旧实现逐像素一致。
+	FormRequiredMarkAsterisk FormRequiredMarkKind = iota
+	// FormRequiredMarkTextRequired 仅在 Required=true 时，在 label 视觉内容后
+	// 显示括注 "(必填)"（括号与 Locale 的 FormRequired，即 "("+文本+")"）；
+	// Weak 色、与 label 同字号/行高、左间距 tok.Space(1)（默认 4px）。Required
+	// 为 false 或 Rules.Required 不参与此项判定（只看 FormItemConfig.Required）。
+	FormRequiredMarkTextRequired
+	// FormRequiredMarkTextOptional 仅在 Required=false 时，在 label 视觉内容后
+	// 显示括注 "(选填)"（括号与 Locale 的 FormOptional）；样式同 TextRequired。
+	// Required=true 时不显示任何标记（对齐上游 text-optional 只给非必填）。
+	FormRequiredMarkTextOptional
+	// FormRequiredMarkNone 不显示任何必填标记（无星号、无文字）；Required 仍
+	// 只作为字段属性保留，不参与校验。
+	FormRequiredMarkNone
+)
+
+// normalizeFormRequiredMarkKind 把未知/非法 kind 归一为默认 Asterisk；合法值
+// 原样返回。仅供本次 Form 构建的配置读取使用，不写全局状态。
+func normalizeFormRequiredMarkKind(kind FormRequiredMarkKind) FormRequiredMarkKind {
+	switch kind {
+	case FormRequiredMarkAsterisk, FormRequiredMarkTextRequired,
+		FormRequiredMarkTextOptional, FormRequiredMarkNone:
+		return kind
+	default:
+		return FormRequiredMarkAsterisk
+	}
+}
+
+// FormRequiredMarkStyle 设置本次 Form 构建的必填标记样式（对齐 antd-mobile
+// Form 的 requiredMarkStyle；仅移动端）。默认零值 FormRequiredMarkAsterisk
+// 保持旧红色星号与旧整图像素；TextRequired / TextOptional 在 label 视觉内容
+// 后追加 Locale 括注（"(必填)"/"(选填)"，Weak 色、左间距 tok.Space(1)）；
+// None 去掉标记。四态只看 FormItemConfig.Required：Required 只控制标记显示，
+// 不参与 Rules/Dependencies/DependValidate 校验（规则必填仍用
+// FormRule.Required）。
+//
+// 选项只影响本次 Form 构建，不写全局主题/Locale；多个 FormRequiredMarkStyle
+// 选项最后调用者生效，nil 选项被跳过，未知/非法 kind 回落到
+// FormRequiredMarkAsterisk。标记文本在 label 盒内 AccessHidden，不并入
+// LabelledBy/读屏字段名；Help 按钮始终位于 label+标记之后（上游 label,
+// requiredMark, help）。空 Label 且没有有效 LabelContent 时不单独渲染标记
+// （与旧 asterisk 无 label 盒一致），LabelHelp 仍按旧空 Label 窄 prefix；空
+// Label + 有效 LabelContent 时标记与自定义视觉共存。文字标记在 label 槽内可
+// 折行：短 label 与标记同行；长 label / 窄窗 240、320 下先让 label 文本在槽内
+// 折行，放不下时文字标记换到下一行（保留 4px 起始间距）且自身 Shrink(0) 保持
+// 完整宽度；整盒 MaxWidth(Fill) 留在固定 label 槽/主列内，不改变控件列宽，
+// 标记不裁切/不撑破/不与 Help 重叠，Help 仍在整体后 4px 并垂直居中。详见
+// formItemLabelTextMarkVisual 注释。默认无标记变化不触 golden。
+func FormRequiredMarkStyle(kind FormRequiredMarkKind) FormOption {
+	return func(c *formConfig) {
+		c.requiredMarkStyle = normalizeFormRequiredMarkKind(kind)
+	}
+}
 
 // FormInstance 是 Form 的可编程校验控制器，对齐 antd-mobile FormInstance 在
 // 本地同步字符串校验范围内可表达的字段子集：ValidateFields、Submit、
@@ -1030,6 +1102,11 @@ func formRulesErrorStop(rules []FormRule, value string, still func() bool) (stri
 // 读取当前规则错误；同一实例后构建者生效（见 FormInstance）。Form 所在作用域
 // 清理（隐藏/重建/窗口销毁）时按绑定身份自动从实例解绑；同一表单 footer 的
 // 提交闭包始终持有本次构建的绑定，不因控制器被重绑而失效。
+//
+// FormRequiredMarkStyle 控制本次构建 label 位置的必填标记样式（默认星号；
+// text-required/text-optional/none）；只按 FormItemConfig.Required 决定标记
+// 显示，不改 Rules/Dependencies/DependValidate 校验、提交、错误快照或控件列。
+// 未知 kind 回落星号；只读本次 Form 配置，不写全局。
 func Form(items []FormItemConfig, opts ...FormOption) ui.Element {
 	cfg := formConfig{}
 	for _, o := range opts {
@@ -1043,6 +1120,7 @@ func Form(items []FormItemConfig, opts ...FormOption) ui.Element {
 		tok = fallbackToken
 	}
 	font15 := tok.FontSize7
+	requiredMark := normalizeFormRequiredMarkKind(cfg.requiredMarkStyle)
 
 	// 仅给参与校验的项（Rules 非空或 DependValidate 非 nil）创建内部规则错误
 	// 信号；两者皆无的旧路径不创建额外信号，渲染与提交均与旧实现一致。
@@ -1099,7 +1177,7 @@ func Form(items []FormItemConfig, opts ...FormOption) ui.Element {
 			)
 			body.Children(func() {
 				for i := range items {
-					formItem(&items[i], tok, cfg.vertical, i > 0, ruleErrs[i])
+					formItem(&items[i], tok, cfg.vertical, i > 0, ruleErrs[i], requiredMark)
 				}
 			})
 		}
@@ -1510,23 +1588,128 @@ func formItemLabel(text string, required bool, fontSize float32, tok *MobileToke
 	return box
 }
 
+// formItemRequiredMarkText 返回 text-required / text-optional 在当前项
+// FormItemConfig.Required 下应显示的括注文本（含括号）；asterisk/none 或该态
+// 不显示时返回 ""。只看 Required，不读 Rules.Required；FormRequired /
+// FormOptional 空串经 locOr 回退 DefaultLocale（中文默认，不用英文兜底）。
+func formItemRequiredMarkText(item *FormItemConfig, requiredMark FormRequiredMarkKind) string {
+	switch requiredMark {
+	case FormRequiredMarkTextRequired:
+		if !item.Required {
+			return ""
+		}
+		l, def := installedLocale(), DefaultLocale()
+		return "(" + locOr(l.FormRequired, def.FormRequired) + ")"
+	case FormRequiredMarkTextOptional:
+		if item.Required {
+			return ""
+		}
+		l, def := installedLocale(), DefaultLocale()
+		return "(" + locOr(l.FormOptional, def.FormOptional) + ")"
+	default:
+		return ""
+	}
+}
+
+// formItemLabelTextMarkVisual 渲染 text-required / text-optional 的视觉盒：
+// label 内容（旧文本或有效 LabelContent）在前，括注文本在后，二者在同一
+// 可换行 Row 中（Weak 色、同字号/行高、标记左间距 tok.Space(1)）。标记文本
+// AccessHidden，不进入 LabelledBy 名称。窄窗/长 label 时 Row 折行（Wrap），
+// label 体可收缩折行、标记 Shrink(0) 保持完整，不横向裁切标记；整个盒受父
+// label 槽 MaxWidth(Fill) 约束，横向布局留在 6.8em 列内、垂直布局留在主列内，
+// 不撑破窗口/控件列。Label 为空且无效 LabelContent 时无 label 体、不追加
+// 标记，由调用方移除空盒。放不下时 Row 将标记换到下一行（标记的
+// MarginStart tok.Space(1) 在行首保留缩进），不横向裁切标记。Help 按钮由
+// formItemLabelRow 放在整个视觉盒之后。
+func formItemLabelTextMarkVisual(item *FormItemConfig, fontSize float32, tok *MobileToken, markText string) (ui.Element, ui.Element, bool) {
+	box := ui.Row().Style(
+		s.Position(s.Relative),
+		s.TextColor(tok.TextSecondary),
+		s.FontSize(fontSize),
+		s.LineHeight(1.5),
+		s.AlignSelf(s.Start),
+		s.MaxWidth(s.Fill),
+		s.Wrap(true),
+	)
+	if item.Label != "" {
+		box.Label(item.Label).AccessHidden(true)
+	} else {
+		box.AccessHidden(true)
+	}
+	usedCustom := false
+	box.Children(func() {
+		if item.LabelContent != nil {
+			slot := ui.Box().Style(
+				s.TextColor(tok.TextSecondary),
+				s.FontSize(fontSize),
+				s.LineHeight(1.5),
+				s.MinWidth(0),
+				s.MaxWidth(s.Fill),
+				s.Shrink(1),
+				s.Overflow(s.ClipX),
+			)
+			var built ui.Element
+			slot.Children(func() { built = item.LabelContent() })
+			if built.Valid() {
+				usedCustom = true
+			} else {
+				slot.Remove()
+			}
+		}
+		if !usedCustom && item.Label != "" {
+			ui.Text(item.Label).Style(
+				s.TextColor(tok.TextSecondary),
+				s.FontSize(fontSize),
+				s.LineHeight(1.5),
+				s.Shrink(1),
+				s.MinWidth(0),
+			)
+		}
+		if usedCustom || item.Label != "" {
+			ui.Text(markText).Style(
+				s.TextColor(tok.Weak),
+				s.FontSize(fontSize),
+				s.LineHeight(1.5),
+				s.MarginStart(tok.Space(1)),
+				s.Shrink(0),
+			).AccessHidden(true)
+		}
+	})
+	if !usedCustom && item.Label == "" {
+		return box, ui.Element{}, false
+	}
+	anchor := ui.Element{}
+	if item.Label != "" {
+		anchor = box
+	}
+	return box, anchor, true
+}
+
 // formItemLabelVisual 渲染 label 位置的视觉盒：LabelContent 非 nil 时在旧
 // label 盒内尝试自定义节点；返回有效 Element 时替换旧 Label 文本，否则（或
 // 未设置时）回退旧 formItemLabel 文本路径。返回视觉盒、作为 LabelledBy 锚点
 // 的盒子（仅 Label 非空时非零）以及是否存在可显示的 label 内容。
 //
-// 自定义路径沿用旧盒的定位/字号/行高/TextSecondary 色与 Required 星号结构，
-// 并在盒内以 MinWidth(0)+MaxWidth(Fill)+ClipX 的自适应槽包裹节点，使长内容
-// 只占已有 label 槽宽度。Label 仍写入盒的 Label 并 AccessHidden(true)，作为
-// LabelledBy 名称；自定义节点因此不单独进入读屏树。Label 为空时同样
-// AccessHidden(true) 但不设置 Label，调用方不把该盒作为 LabelledBy 锚点
-// （与旧空 Label 一样不宣称可访问名）。
-func formItemLabelVisual(item *FormItemConfig, fontSize float32, tok *MobileToken) (ui.Element, ui.Element, bool) {
+// requiredMark 为本次 Form 构建的标记样式（已归一）：Asterisk 且 Required 时
+// 保留旧盒前红星；None 与 text-* 不显示标记的场景沿用旧盒但无星号；
+// text-required / text-optional 显示括注时改走 formItemLabelTextMarkVisual
+// （label 内容 + Weak 括注的换行 Row）。自定义路径沿用旧盒的定位/字号/行高/
+// TextSecondary 色与星号结构，并在盒内以 MinWidth(0)+MaxWidth(Fill)+ClipX 的
+// 自适应槽包裹节点，使长内容只占已有 label 槽宽度。Label 仍写入盒的 Label
+// 并 AccessHidden(true)，作为 LabelledBy 名称；自定义节点与标记文本因此不
+// 单独进入读屏树。Label 为空时同样 AccessHidden(true) 但不设置 Label，调用方
+// 不把该盒作为 LabelledBy 锚点（与旧空 Label 一样不宣称可访问名）。
+func formItemLabelVisual(item *FormItemConfig, fontSize float32, tok *MobileToken, requiredMark FormRequiredMarkKind) (ui.Element, ui.Element, bool) {
+	requiredMark = normalizeFormRequiredMarkKind(requiredMark)
+	if markText := formItemRequiredMarkText(item, requiredMark); markText != "" {
+		return formItemLabelTextMarkVisual(item, fontSize, tok, markText)
+	}
+	star := requiredMark == FormRequiredMarkAsterisk && item.Required
 	if item.LabelContent == nil {
 		if item.Label == "" {
 			return ui.Element{}, ui.Element{}, false
 		}
-		box := formItemLabel(item.Label, item.Required, fontSize, tok)
+		box := formItemLabel(item.Label, star, fontSize, tok)
 		return box, box, true
 	}
 	box := ui.Box().Style(
@@ -1543,7 +1726,7 @@ func formItemLabelVisual(item *FormItemConfig, fontSize float32, tok *MobileToke
 	}
 	usedCustom := false
 	box.Children(func() {
-		if item.Required {
+		if star {
 			ui.Text("*").Style(
 				s.Position(s.Absolute),
 				s.Left(-fontSize*0.6),
@@ -1613,17 +1796,17 @@ func formItemLabelHelpName(label string) string {
 // formItemLabelRow 渲染 label 视觉节点与 LabelHelp 对应的帮助图标按钮（仅在
 // LabelHelp 非空时由 formItem 使用）。返回整行、作为 LabelledBy 目标的纯
 // label 元素与是否存在可显示的 label 内容；label 为空且自定义节点无效时不
-// 构造 label 视觉盒，第二个返回值为零值 Element。label 视觉盒保持旧
-// formItemLabel 的结构（星号绝对定位仍以它为参照），自定义节点只替换盒内
-// 文本；帮助按钮是独立 sibling：不进入 AccessHidden 的 label 盒，读屏可单独
-// 到达，也不会改变控件名称/描述（LabelledBy 仍取 label 盒的 Label）。
-func formItemLabelRow(item *FormItemConfig, text string, fontSize float32, tok *MobileToken, c *ui.Context) (ui.Element, ui.Element, bool) {
+// 构造 label 视觉盒，第二个返回值为零值 Element。label 视觉盒按 requiredMark
+// 渲染（星号/文字括注/无；文字括注在 label 内容之后），Help 按钮始终是整盒
+// 之后的独立 sibling：不进入 AccessHidden 的 label 盒，读屏可单独到达，也
+// 不会改变控件名称/描述（LabelledBy 仍取 label 盒的 Label）。
+func formItemLabelRow(item *FormItemConfig, text string, fontSize float32, tok *MobileToken, c *ui.Context, requiredMark FormRequiredMarkKind) (ui.Element, ui.Element, bool) {
 	row := ui.Row().Style(s.AlignSelf(s.Start))
 	var labelEl ui.Element
 	hasLabel := false
 	row.Children(func() {
 		if text != "" || item.LabelContent != nil {
-			visual, anchor, has := formItemLabelVisual(item, fontSize, tok)
+			visual, anchor, has := formItemLabelVisual(item, fontSize, tok, requiredMark)
 			if has {
 				hasLabel = true
 				labelEl = anchor
@@ -1831,8 +2014,9 @@ func formItemArrow(item *FormItemConfig, tok *MobileToken) {
 
 // formItem 渲染一行表单项（label 列 + 控件列，或垂直布局的 label + 控件）。
 // ruleErr 仅在该项参与校验（Rules 非空或 DependValidate 非 nil）时非 nil，
-// 是本项的内部规则错误信号。
-func formItem(item *FormItemConfig, tok *MobileToken, vertical bool, withTopBorder bool, ruleErr *ui.Signal[string]) {
+// 是本项的内部规则错误信号。requiredMark 为本次 Form 构建归一后的必填标记
+// 样式，只影响 label 装饰；Required 仍不参与校验。
+func formItem(item *FormItemConfig, tok *MobileToken, vertical bool, withTopBorder bool, ruleErr *ui.Signal[string], requiredMark FormRequiredMarkKind) {
 	c := ui.Current()
 	font17, font13, font15 := tok.FontSize9, tok.FontSizeMain, tok.FontSize7
 	row := ui.Box().Style(
@@ -1865,9 +2049,9 @@ func formItem(item *FormItemConfig, tok *MobileToken, vertical bool, withTopBord
 						// LabelHelp 非空：label 行（视觉节点 + 独立帮助按钮）。无
 						// 可显示 label 内容时只渲染帮助图标，prefix 收窄为图标
 						// 宽度 + 右内边距 12px（保持旧空 Label 路径）。
-						_, labelEl, hasLabel = formItemLabelRow(item, item.Label, font17, tok, c)
+						_, labelEl, hasLabel = formItemLabelRow(item, item.Label, font17, tok, c, requiredMark)
 					case item.Label != "" || item.LabelContent != nil:
-						visual, anchor, has := formItemLabelVisual(item, font17, tok)
+						visual, anchor, has := formItemLabelVisual(item, font17, tok, requiredMark)
 						hasLabel = has
 						if has {
 							labelEl = anchor
@@ -1896,13 +2080,13 @@ func formItem(item *FormItemConfig, tok *MobileToken, vertical bool, withTopBord
 						switch {
 						case item.LabelHelp != "":
 							// 垂直布局标题行：label 视觉节点 + 帮助按钮，行下边距 4px。
-							labelRow, rowLabel, hasLabel := formItemLabelRow(item, item.Label, font15, tok, c)
+							labelRow, rowLabel, hasLabel := formItemLabelRow(item, item.Label, font15, tok, c, requiredMark)
 							labelRow.Style(s.MarginBottom(dip4))
 							if hasLabel {
 								labelEl = rowLabel
 							}
 						case item.Label != "" || item.LabelContent != nil:
-							visual, anchor, has := formItemLabelVisual(item, font15, tok)
+							visual, anchor, has := formItemLabelVisual(item, font15, tok, requiredMark)
 							if has {
 								visual.Style(s.MarginBottom(dip4))
 								labelEl = anchor
