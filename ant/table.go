@@ -139,8 +139,9 @@ type TableColumn struct {
 	// 固定在逻辑终点（LTR 物理右侧 / RTL 物理左侧），TableFixedNone（零值）
 	// 不固定，其余非法字符串按不固定处理。仅非虚拟表格生效：与
 	// TableVirtualHeightDIP（>0）同用时忽略固定与 TableScrollXDIP，回退旧
-	// 路径（不启用固定/横向滚动、不 panic）；树形 TableExpandable 支持固定与
-	// 横向滚动（见下）。
+	// 虚拟路径（不启用固定/横向滚动、不 panic）；但 TableVirtualHeightDIP +
+	// 仅 TableScrollXDIP（无任何 Fixed）支持虚拟横向滚动（见 TableScrollXDIP）。
+	// 树形 TableExpandable 支持固定与横向滚动（见下）。
 	//
 	// 方向：LTR 与 RTL（无论是构建时为 RightToLeft，还是运行时
 	// SetDirection 切换）都完整支持，无需重建。固定格使用逻辑 Sticky inset
@@ -190,10 +191,24 @@ type tableConfig struct {
 	scrollX float32
 }
 
+// tableVirtualRowProbe 是虚拟横向滚动路径最近构建的一行元素：sel 为行首
+// 选择框（若启用多选），cells 按列序对应各数据格。MyGo 的 RowWidth/ScrollWith
+// 只让表头随行横滚，表头内的 Tab 焦点不在 List 子树里，无法触发 List 自带的
+// revealX；因此表头控件获得焦点时，用这些当前在视口内的行格作为代理调用
+// ScrollIntoView，让 List 把对应列横向滚入可见区（同列格与表头格同宽）。
+// 只保留最近少量构建行，按几何是否仍落在 List 垂直视口内挑选有效代理。
+type tableVirtualRowProbe struct {
+	sel   ui.Element
+	cells []ui.Element
+}
+
+const tableVirtualRowProbeKeep = 32
+
 // TableSummary 汇总行（antd Table.Summary）：在数据行之后渲染一条容器底色、
 // 底边的行，内容由回调自绘，常用于合计/平均值。与固定列/TableScrollXDIP
 // 同用时汇总行随横向内容一起滚动，不固定在视口（不 sticky）；列宽模型中
-// 汇总行占满内容区宽。
+// 汇总行随内容流（非虚拟占满内容区宽；虚拟+仅 ScrollX 时在 List 外常驻并借
+// List.ScrollWith 随行横移，不随 List 纵向滚动）。固定 Summary 仍 defer。
 func TableSummary(fn func()) TableOption {
 	return func(c *tableConfig) { c.summary = fn }
 }
@@ -276,28 +291,50 @@ func TableOnPageChange(fn func(page int)) TableOption {
 // 空态/TableRender/Ellipsis 与 LTR/RTL（构建期与运行时 SetDirection）沿用现有
 // 虚拟列表行语义。
 //
-// 虚拟模式用 MyGo 1.0 原生 ui.List 实现。虚拟滚动（dip > 0）与
-// TableColumn.Fixed / TableScrollXDIP 同用时仍忽略固定与横向内容宽模型，回退
-// 旧路径（不启用固定列、不建横向滚动容器、不 panic；虚拟高度+Fixed 仍 defer），
-// 见 Table 的固定列说明。TableExpandable 与 TableVirtualHeightDIP 同用保留现有
-// 树形虚拟行构建（现状锁）；固定 Summary/嵌套纵向滚动中的固定列仍 defer。
+// 虚拟模式用 MyGo 1.0 原生 ui.List 实现。虚拟滚动可单独搭配 TableScrollXDIP
+// （不配任何 Fixed）：仍只构建可见行、只约束主体高度，并接入 TableScrollXDIP
+// 的内容宽模型——List.RowWidth 设内容流宽（列区 + 选择列 + 展开列），表头与
+// TableSummary 经 List.ScrollWith 随行横滚，横向滚轮/Shift 滚轮可滚、超过 MaxX
+// 夹住；无固定列/固定阴影/Sticky。表头（排序/筛选/全选）的 Tab 焦点用当前可见
+// 行同列格代理 ScrollIntoView 横向 reveal，行内控件由 List 原生 revealX/reveal
+// 处理；排序/筛选/分页/空态/TableRender/Ellipsis/多选/RTL 沿用虚拟行能力。
+//
+// 虚拟滚动与任一合法 TableColumn.Fixed 同用（含同时传 ScrollX）仍忽略固定与
+// ScrollX、回退旧虚拟路径（不 panic；虚拟固定列因 MyGo 无公开 pin API 仍 defer）。
+// TableExpandable 与 TableVirtualHeightDIP 同用保留现有树形虚拟行构建，与仅
+// ScrollX 同用也支持（展开列计入内容流）；树形+虚拟+Fixed 仍回退。固定 Summary、
+// 嵌套纵向滚动中的固定列仍 defer。
 func TableVirtualHeightDIP(dip float32) TableOption {
 	return func(c *tableConfig) { c.virtualH = dip }
 }
 
 // TableScrollXDIP 横向滚动的内容区目标宽度（裸 DIP，主题 DIP 数值；<=0、
-// NaN 或 +Inf 视为未传，回到旧布局）。只作用于非虚拟表格：与
-// TableVirtualHeightDIP（>0）同用时忽略本选项（走旧路径，不建横向滚动）；
-// 树形 TableExpandable 支持本选项与固定列（展开列另计，见下）。LTR 与 RTL
-// （构建期或运行时 SetDirection）都生效；RTL 下
-// TrackScroll 的 X 仍是从逻辑起点（物理右侧）算起的量，X 增大时内容向右
-// 移动（逻辑起点侧列从右侧滚出，逻辑终点侧列从左侧进入）。
+// NaN 或 +Inf 视为未传，回到旧布局）。树形 TableExpandable 支持本选项与固定列
+// （展开列另计，见下）。LTR 与 RTL（构建期或运行时 SetDirection）都生效；
+// RTL 下非虚拟 TrackScroll 的 X / 虚拟 List.ScrollX 的偏移均是从逻辑起点
+// （物理右侧）算起的量，X 增大时内容向右移动（逻辑起点侧列从右侧滚出，逻辑
+// 终点侧列从左侧进入）。
+//
+// 非虚拟表：单独传本选项或配合 Fixed 启用内容宽模型与单个横向滚动容器；
+// 虚拟表（TableVirtualHeightDIP>0）：
+//   - 不配任何 Fixed 时支持「虚拟 + 仅 ScrollX 横向滚动」：仍走 ui.List 只构建
+//     可见行，List.RowWidth 设内容流宽（列区 + 选择列 + 展开列），表头与可选
+//     TableSummary 经 List.ScrollWith 随行横滚（表头自身 Overflow(Clip)）。
+//     横向滚轮/Shift 滚轮滚动，超过 MaxX 夹住；无固定列/固定阴影/Sticky。
+//     列宽模型与下方相同（显式 Width 保留、0 宽列分内容宽剩余、默认最小宽
+//     t.Space(30)）；表头（排序/筛选/全选）Tab 焦点借可见行同列格代理
+//     ScrollIntoView 让 List 横向 reveal，行内 checkbox/展开/TableRender 后代
+//     由 List 原生 revealX/reveal 露出。空态仍按视口居中。
+//   - 与任一合法 Fixed（含 Fixed + ScrollX + 虚拟）同用时仍忽略固定与 ScrollX，
+//     回退旧虚拟路径（无横向滚动、不 panic；固定列 pin API 未公开，虚拟固定列
+//     仍 defer）。
 //
 // 单独传 TableScrollXDIP（不配 Fixed）也会建立横向内容宽模型：表格内容
-// 至少为 dip 宽，超出视口时横向可滚（容器边缘按滚动位置显示轻阴影），
-// 空态仍按视口居中；不是仅搭建而无行为的空底座。
+// 至少为 dip 宽，超出视口时横向可滚（非虚拟表容器边缘按滚动位置显示轻阴影；
+// 虚拟+仅 ScrollX 无固定列阴影），空态仍按视口居中；不是仅搭建而无行为的空底座。
 //
-// 传了任一合法 Fixed 或合法 TableScrollXDIP 时（fixedMode），列宽模型变为：
+// 传了任一合法 Fixed 或合法 TableScrollXDIP 时（非虚拟 fixedMode，或虚拟+仅
+// ScrollX 的 contentWidthMode），列宽模型变为：
 // 显式 Width > 0 的列保持该宽；Width <= 0 的列不再 Grow 填视口，而是获得
 // 确定的内容宽。默认单列最小宽为 t.Space(30)（标准密度约 120 DIP，随主题
 // 密度缩放）。列区内容宽 contentW := max(dip, sumExplicit + zeroCount*默认最小宽)；
@@ -311,7 +348,11 @@ func TableVirtualHeightDIP(dip float32) TableOption {
 // （宽 t.Space(8)）同样计入行/内容总宽；dip 仍只约束列区域。有任一起点固定列
 // 时展开列随起点固定，仅终点固定或仅本选项时展开列随内容滚。
 //
-// 起点/终点固定区总宽由各自列宽累加：起点固定（TableFixedLeft，含随起点
+// 上述列宽模型对虚拟+仅 ScrollX 同样适用；其横向可滚量 = 内容流宽 - List
+// 视口宽（RowWidth 只设下限：内容不足视口时按视口宽铺满且不横滚）。
+//
+// 以下固定列 Sticky/阴影/固定区焦点补偿仅适用于非虚拟 fixedMode；虚拟+仅
+// ScrollX 无固定列。起点/终点固定区总宽由各自列宽累加：起点固定（TableFixedLeft，含随起点
 // 固定的选择列与树形展开列）贴视口逻辑起点（LTR 左 / RTL 右），终点固定
 // （TableFixedRight）贴视口逻辑终点（LTR 右 / RTL 左），中间列滚动。若两侧
 // 固定总宽接近或超过视口宽，固定格仍按各自偏移贴边显示、不会 panic，但可能相互覆盖或压住中间列，此挤压情形
@@ -335,7 +376,8 @@ func TableScrollXDIP(dip float32) TableOption {
 // `*ui.Set[int]`（`ui.NewSet[int]()` 创建），按行下标记录：普通单击替换选择
 // （只选中该行），Cmd / Shift + 单击切换该行。与 TableSelectionOf 同传时以
 // 后者为准。与 TableVirtualHeightDIP 同用时只构建可见行，选中仍按原始行下标
-// 保存在 Set 中，滚动不丢；表头全选/半选基于完整 rows（过滤时为命中集）：
+// 保存在 Set 中，纵向与虚拟横向滚动都不丢；表头全选/半选基于完整 rows（过滤
+// 时为命中集）：
 //
 //	chosen := ui.NewSet[int]()
 //	ant.Table(cols, rows, ant.TableSelection(chosen))
@@ -347,8 +389,8 @@ func TableSelection(sel *ui.Set[int]) TableOption {
 // （antd rowSelection + rowKey 语义）：数据行数变化时选中集不会错位。
 // **仅限 TableOf**（由它注入每行的 Key）；误配到 Table 时构建期 panic。
 // 与 TableSelection 同传时以本选项为准（TableSelection 被忽略）。与
-// TableVirtualHeightDIP 同用时同样只构建可见行；Key 稳定，滚动/过滤/排序/
-// 分页不丢已选，外部 Set 跨滚动保留。
+// TableVirtualHeightDIP 同用时同样只构建可见行；Key 稳定，纵向/虚拟横向滚动、
+// 过滤/排序/分页不丢已选，外部 Set 跨滚动保留。
 func TableSelectionOf(sel *ui.Set[string]) TableOption {
 	return func(c *tableConfig) { c.keySel = sel }
 }
@@ -383,13 +425,14 @@ func TableOnSortClear(fn func(col string)) TableOption {
 // getSortData：每层兄弟独立按当前排序键稳定排列并递归 children，按父→子
 // 深度优先前序显示；父与子不互相比较，父始终在自己的后代之前，子树整块
 // 随根分页（排序不会重置当前页或把后代拆到下一页）。与 TableColumn.Fixed /
-// TableScrollXDIP 同用也支持固定列/横向滚动（仅非虚拟表；与
-// TableVirtualHeightDIP>0 同用时仍回退旧树形路径）：有任一起点固定列时展开列
-// 随逻辑起点固定（逻辑顺序：选择列 → 展开列 → 起点固定数据列），表头占位格
-// 与正文展开格使用不透明底并跟整行 hover/选中；仅终点固定列或仅 ScrollX 时
-// 展开列随内容滚动。展开箭头在非固定展开列内获得焦点时走固定区焦点补偿。
-// 树缩进仍在首数据列内。RTL（构建期/运行时 SetDirection）完整支持，列序与
-// 展开列由 Row 反排镜像。
+// TableScrollXDIP 同用也支持固定列/横向滚动（固定列仅非虚拟表；与
+// TableVirtualHeightDIP>0 同用时：仅 ScrollX 无 Fixed 支持虚拟横向滚动，展开
+// 列宽计入内容流并随行横滚；含任一 Fixed 仍回退旧树形虚拟路径）：有任一起点
+// 固定列时展开列随逻辑起点固定（逻辑顺序：选择列 → 展开列 → 起点固定数据列），
+// 表头占位格与正文展开格使用不透明底并跟整行 hover/选中；仅终点固定列或仅
+// ScrollX 时展开列随内容滚动。展开箭头在非固定展开列内获得焦点时走固定区
+// 焦点补偿（虚拟+仅 ScrollX 时由 List 原生 reveal 处理）。树缩进仍在首数据
+// 列内。RTL（构建期/运行时 SetDirection）完整支持，列序与展开列由 Row 反排镜像。
 func TableExpandable(children func(row int) []int, expanded *ui.Set[int]) TableOption {
 	return func(c *tableConfig) { c.expand = children; c.expandSet = expanded }
 }
@@ -423,8 +466,10 @@ func TableExpandable(children func(row int) []int, expanded *ui.Set[int]) TableO
 // 数据内容。树形数据用 TableExpandable。
 //
 // 固定列（阶段 A/B1/C1，仅非虚拟表；树形 TableExpandable 已支持）：传 TableColumn.Fixed
-// （TableFixedLeft / TableFixedRight）或 TableScrollXDIP 时启用横向内容宽
-// 模型与单个横向滚动容器，表头、正文与 TableSummary 共用同一横向偏移。
+// （TableFixedLeft / TableFixedRight）时启用横向内容宽模型与单个横向滚动容器；
+// 非虚拟表仅传 TableScrollXDIP 也启用同一内容宽模型/横向容器（无固定列），表头、
+// 正文与 TableSummary 共用同一横向偏移。虚拟表仅传 TableScrollXDIP 走下方
+// “虚拟滚动+仅 ScrollX”路径（无固定列/固定阴影）。
 // 方向是逻辑语义：TableFixedLeft 固定在逻辑起点（LTR 左 / RTL 右），
 // TableFixedRight 固定在逻辑终点（LTR 右 / RTL 左），中间列横向滚动；固定列
 // 只听合法 left/right（其余字符串按不固定）。LTR 与 RTL 构建期都生效，运行时
@@ -481,14 +526,23 @@ func TableExpandable(children func(row int) []int, expanded *ui.Set[int]) TableO
 // 与普通多选一致；选中集由调用方 Set 按原始行下标/TableOf Key 保存，行滚出
 // 可见区后选中仍在 Set；表头全选/半选/取消仍基于完整 rows（有过滤时为全部
 // 过滤命中集，非仅当前可见行）。排序/筛选/分页/空态/TableRender/Ellipsis 与
-// RTL（构建期/运行时 SetDirection）沿用现有虚拟列表行语义。虚拟高度与 Fixed /
-// TableScrollXDIP 同用仍回退旧路径（虚拟固定列 defer）；TableExpandable 与
-// virtual 同用保留现有树形虚拟行构建；固定 Summary、嵌套纵向滚动固定列 defer。
+// RTL（构建期/运行时 SetDirection）沿用现有虚拟列表行语义。
 //
-// 边界：仅 TableVirtualHeightDIP > 0 与 Fixed / TableScrollXDIP 同用时回退旧
-// 路径（不启用固定/横向滚动、不 panic；RTL 下同样回退；虚拟高度+Fixed 仍
-// defer）。TableExpandable 已不再回退：树形固定列/展开列/横向滚动由上述模型
-// 支持（RTL 树形同样支持）；树形+虚拟高度+Fixed 仍回退旧路径。起点/终点
+// 虚拟 + 仅 TableScrollXDIP（不配任何 Fixed）：仍只构建可见行，另接入内容宽
+// 模型——List.RowWidth 设内容流宽（列区 + 选择列 + 展开列），表头/可选 Summary
+// 经 List.ScrollWith 随行横滚；横向滚轮/Shift 滚轮可滚、超过 MaxX 夹住，无固定
+// 列/固定阴影/Sticky。表头（排序/筛选/全选）的 Tab 焦点用当前可见行同列格代理
+// ScrollIntoView 触发 List 的横向 reveal；行列内控件由 List 原生 reveal 露出。
+// 列宽模型/排序/筛选/分页/空态/TableRender/Ellipsis/多选/展开/RTL 均沿用。
+// 虚拟高度与任一合法 Fixed 同用（含同时 ScrollX）仍回退旧虚拟路径（虚拟固定列
+// defer）；TableExpandable 与 virtual 同用保留现有树形虚拟行构建；固定 Summary、
+// 嵌套纵向滚动固定列 defer。
+//
+// 边界：TableVirtualHeightDIP > 0 与任一合法 Fixed 同用（含同时 ScrollX）时仍
+// 回退旧虚拟路径（不启用固定/横向滚动、不 panic；RTL 下同样回退；虚拟固定列
+// 仍 defer）；仅 ScrollX（无 Fixed）的虚拟横向滚动已支持。TableExpandable 已不再
+// 回退：非虚拟树形固定列/展开列/横向滚动由上述模型支持（RTL 树形同样支持）；树形+
+// 虚拟+仅 ScrollX 走虚拟横向滚动，树形+虚拟+Fixed 仍回退旧路径。起点/终点
 // 固定区总宽接近或超过视口时固定格仍按各自偏移贴边、不 panic，但可能相互
 // 覆盖或压住中间列，不承诺与 antd 的挤压表现一致。焦点补偿的边界：
 // TableRender 只按整格补偿，格宽超过可见带时只对齐逻辑起点缘（LTR 左 /
@@ -567,11 +621,12 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 	if cfg.bordered {
 		frame = internal.BorderSecondary(t)
 	}
-	// 固定列（阶段 A/B1/C1，见 Table godoc）：仅非虚拟表；TableScrollXDIP 或
-	// 任一合法 Fixed 触发内容宽模型；树形 TableExpandable 现已纳入（展开列
-	// 随起点固定）。仅 virtualH>0 仍回退旧路径；RTL
-	// （构建期与运行时 Direction 切换）由 MyGo 的逻辑 Sticky / Row 重排 /
-	// TrackScroll 方向语义原生支持，不再禁用 fixedMode。
+	// 固定列（阶段 A/B1/C1，见 Table godoc）：仅非虚拟表；非虚拟表传任一合法
+	// Fixed 或 TableScrollXDIP 触发 fixedMode 内容宽模型；虚拟+仅 ScrollX（无
+	// Fixed）走 contentWidthMode（无固定列/Sticky/阴影）；virtualH>0 且含任一
+	// Fixed 仍回退旧虚拟路径。树形 TableExpandable 已纳入固定/横向内容宽模型
+	//（展开列随起点固定或随内容滚）。RTL（构建期与运行时 Direction 切换）由
+	// MyGo 的逻辑 Sticky / Row 重排 / TrackScroll 方向语义原生支持。
 	hasFixed, hasStartFixed := false, false
 	for i := range columns {
 		switch columns[i].Fixed {
@@ -582,6 +637,13 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 		}
 	}
 	fixedMode := (hasFixed || cfg.scrollX > 0) && cfg.virtualH <= 0
+	// virtualScrollX：虚拟行 + 仅 TableScrollXDIP（无任何 Fixed）。此时仍走
+	// 虚拟 ui.List，但借用其 RowWidth/ScrollWith 实现横向滚动；Fixed 存在时
+	// （即使同时传了 ScrollX）继续回退旧虚拟路径（固定列仍 defer）。
+	virtualScrollX := cfg.virtualH > 0 && !hasFixed && cfg.scrollX > 0
+	// contentWidthMode：所有横向内容宽模型（非虚拟 Fixed/ScrollX，以及本轮
+	// 虚拟+仅 ScrollX）。固定列相关的偏移/Sticky/阴影仍只在 fixedMode 下建。
+	contentWidthMode := fixedMode || virtualScrollX
 	selW := float32(0)
 	if multi {
 		selW = t.Space(8)
@@ -593,7 +655,7 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 		expW = t.Space(8)
 	}
 	var (
-		fixedColW       []float32 // fixedMode 下每列确定宽度
+		fixedColW       []float32 // contentWidthMode 下每列确定宽度
 		fixedStartOff   []float32 // fixedMode 下起点固定列的 Sticky InsetStart；-1 未固定
 		fixedEndOff     []float32 // 同上，Sticky InsetEnd
 		fixedStartTotal float32   // 起点固定区总宽（含随起点固定的选择列/展开列）
@@ -607,7 +669,7 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 		shadowStartOn   bool // 起点阴影（X>0：有被起点固定区盖住的内容）
 		shadowEndOn     bool // 终点阴影（MaxX-X>0：还有内容可向终点方向滚）
 	)
-	if fixedMode {
+	if contentWidthMode {
 		fixedScroll = ui.NewScrollState()
 		fixedColW = make([]float32, len(columns))
 		fixedStartOff = make([]float32, len(columns))
@@ -729,6 +791,80 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 			_ = ui.Current().Direction()
 			if el.FocusWithin() {
 				revealFocus(el)
+			}
+		})
+	}
+
+	// 虚拟横向滚动（仅 ScrollX）专用的表头焦点可见性：header 是 List 的
+	// 兄弟节点，Tab 进入其内部 Sortable 表头/筛选漏斗时 MyGo 不会把 List 的
+	// 横滚一起 reveal；用当前可见行的同列格作代理 ScrollIntoView（List 自带
+	// revealX 会横向滚到该列），再靠 ScrollWith 带 header。表头自身不加 Tab
+	// 停靠、不改 selection。行列内控件（checkbox/展开/TableRender 后代）仍由
+	// List 原生 revealX/reveal 自动处理。
+	var (
+		virtualScrollHeader ui.Element
+		virtualScrollList   ui.Element
+		virtualRowProbes    []tableVirtualRowProbe
+		virtualRowProbeNext int
+	)
+	virtualCellProxy := func(sel bool, col int) ui.Element {
+		lb := virtualScrollList.Bounds()
+		if lb.W <= 0 || lb.H <= 0 {
+			return ui.Element{}
+		}
+		pick := func(p tableVirtualRowProbe) ui.Element {
+			if sel {
+				return p.sel
+			}
+			if col >= 0 && col < len(p.cells) {
+				return p.cells[col]
+			}
+			return ui.Element{}
+		}
+		// 优先选完整落在 List 垂直视口内的行格，避免仅为了横向 reveal 而
+		// 顺带把半截行纵向滚动；没有完整行时才接受与视口相交的行。
+		for pass := 0; pass < 2; pass++ {
+			for _, p := range virtualRowProbes {
+				el := pick(p)
+				if !el.Valid() {
+					continue
+				}
+				b := el.Bounds()
+				if b.W <= 0 || b.H <= 0 {
+					continue
+				}
+				if pass == 0 {
+					if b.Y < lb.Y-0.5 || b.Y+b.H > lb.Y+lb.H+0.5 {
+						continue
+					}
+				} else if b.Y+b.H <= lb.Y || b.Y >= lb.Y+lb.H {
+					continue
+				}
+				return el
+			}
+		}
+		return ui.Element{}
+	}
+	revealHeaderOnFocus := func(el ui.Element, col int) {
+		if !virtualScrollX || !el.Valid() {
+			return
+		}
+		reveal := func() {
+			if proxy := virtualCellProxy(col < 0, col); proxy.Valid() {
+				proxy.ScrollIntoView(ui.ScrollIntoViewOptions{})
+			}
+		}
+		el.OnFocus(func(in bool) {
+			if in {
+				reveal()
+			}
+		})
+		// 运行时 SetDirection 后焦点仍在表头时按新方向重新露出（Effect 只在
+		// 方向信号或 FocusWithin 变化时重跑，不做每帧轮询）。
+		ui.Effect(func() {
+			_ = ui.Current().Direction()
+			if el.FocusWithin() {
+				reveal()
 			}
 		})
 	}
@@ -1050,7 +1186,11 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 	// buildCells 构建一行的单元格（表头共用的列定义、尺寸、边框与对齐）。
 	// sortedCol 为当前排序列下标（-1 表示无）：antd 给已排序列的数据格铺
 	// bodySortBg（colorFillAlterSolid），便于横向扫读。
-	buildCells := func(idx int, rowEl ui.Element, sortedCol int) {
+	buildCells := func(idx int, rowEl ui.Element, sortedCol int, selProbe ui.Element) {
+		var rowCells []ui.Element
+		if virtualScrollX {
+			rowCells = make([]ui.Element, len(columns))
+		}
 		rowEl.Children(func() {
 			if cfg.expand != nil {
 				// 展开列（antd tree data 的行首 expand icon 列）：只有分支行放
@@ -1220,7 +1360,7 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 					}
 				}
 				if cfg.bordered {
-					if fixedMode {
+					if contentWidthMode {
 						// 固定列表格用逻辑终点缘竖线（border-inline-end）：LTR 在
 						// 物理右缘、RTL 在物理左缘，方向由 MyGo 逻辑边解析（运行时
 						// SetDirection 自动换边）；末逻辑列不画，外框由 table 承担。
@@ -1232,8 +1372,9 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 						cellStyle = append(cellStyle, style.BorderWidth(0, 0, 0, 1), style.BorderColor(frame))
 					}
 				}
-				if fixedMode {
-					// fixedMode 下表头/正文每格同一确定宽度；不再 Grow 分摊。
+				if contentWidthMode {
+					// 横向内容宽模式（固定列 / 仅 ScrollX；含虚拟+仅 ScrollX）
+					// 下表头/正文每格同一确定宽度；不再 Grow 分摊。
 					cellStyle = append(cellStyle, style.Width(fixedColW[col]), style.NoShrink(true))
 				} else if columns[col].Width > 0 {
 					cellStyle = append(cellStyle, style.Width(columns[col].Width))
@@ -1263,6 +1404,9 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 					cellStyle = append(cellStyle, ui.Animate(&ui.Transition{Animation: tableColorMotion, Colors: true}))
 				}
 				cell := ui.Row().Style(cellStyle...)
+				if rowCells != nil {
+					rowCells[col] = cell
+				}
 				// 树形缩进：首列内容前按深度加空白（每级 6 个主题单位 = 24px）。
 				indent := float32(0)
 				if cfg.expand != nil && col == 0 && expandDepth[idx] > 0 {
@@ -1303,6 +1447,14 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 				})
 			}
 		})
+		if rowCells != nil {
+			probe := tableVirtualRowProbe{sel: selProbe, cells: rowCells}
+			if len(virtualRowProbes) < tableVirtualRowProbeKeep {
+				virtualRowProbes = append(virtualRowProbes, probe)
+			}
+			virtualRowProbes[virtualRowProbeNext] = probe
+			virtualRowProbeNext = (virtualRowProbeNext + 1) % tableVirtualRowProbeKeep
+		}
 	}
 
 	// buildMultiRow 给一行挂多选行首复选框（仅切本行、不冒泡到行）与整行点击
@@ -1310,7 +1462,8 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 	// selHas/selToggle/selReplace 与读屏节点，保证非虚拟/虚拟多选行为一致。
 	// 虚拟路径 fixedMode 恒为 false（fixedMode 排除 virtualH>0），因此 selFixed
 	// 分支只会出现在非虚拟固定列路径。
-	buildMultiRow := func(idx int, rowEl ui.Element) {
+	buildMultiRow := func(idx int, rowEl ui.Element) ui.Element {
+		var rowCheckbox ui.Element
 		buildRowCheckbox := func() {
 			// 行首复选框（antd rowSelection 列）：点击只切换本行，
 			// 不触发行点击（MyGo 只把点击派发给最内层可点元素）。
@@ -1320,6 +1473,7 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 				style.Align(style.Center),
 				style.Justify(style.Center),
 			).Group().Label(sprintf(loc().SelectRowFormat, idx+1))
+			rowCheckbox = cb
 			// 行复选框同样是 checkbox 角色并绑定本行选中态；朗读名带
 			// 行号，不能再与表头的「全选」同名。
 			cb.Role(ui.RoleCheckBox).
@@ -1379,6 +1533,7 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 				selReplace(idx)
 			}
 		})
+		return rowCheckbox
 	}
 
 	host := ui.Column().Style(style.Width(style.Fill))
@@ -1416,17 +1571,25 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 					style.BorderColor(internal.BorderSecondary(t)),
 				}
 				if cfg.bordered {
-					if fixedMode {
+					if contentWidthMode {
 						// fixedMode 的表头在横向 scroller 内：四边外框由 table 承担，
 						// 表头若再自画 1px 全边，自身内容会内缩 1px，而 Sticky 偏移
 						// 按滚动容器起点计，会让表头固定格相对正文错位 1px（滚动前
-						// 与滚动后不一致）。这里只保留顶部圆角与已有的底边线。
+						// 与滚动后不一致）。这里只保留顶部圆角与已有的底边线；
+						// 虚拟+仅 ScrollX 同理（表头由 ScrollWith 横移，1px 自边会
+						// 让列与行差 1px）。
 						headerStyle = append(headerStyle, style.Radius(t.Radius, t.Radius, 0, 0))
 					} else {
 						headerStyle = append(headerStyle, style.Radius(t.Radius, t.Radius, 0, 0), style.BorderWidth(1, 1, 1, 1))
 					}
 				}
 				header := ui.Row().Style(headerStyle...)
+				if virtualScrollX {
+					// ScrollWith 只横移表头内容：表头自身保持视口宽，Overflow Clip
+					// 裁掉移出视口的列，滚动量由 List 的 sideScroll 同步写入。
+					header.Style(style.Overflow(style.Clip))
+					virtualScrollHeader = header
+				}
 				header.Children(func() {
 					if multi {
 						buildSelectAll := func() {
@@ -1439,6 +1602,11 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 								style.Align(style.Center),
 								style.Justify(style.Center),
 							).Group().Label(loc().SelectAll)
+							if virtualScrollX {
+								// 表头宽为视口、子项总宽为内容宽；全选按钮不能参与
+								// flex 收缩，否则与同宽行首选择格的列对齐会漂移。
+								hc.Style(style.NoShrink(true))
+							}
 							// 读屏语义：checkbox 角色 + 全选 / 半选状态（ButtonBase 默认是
 							// 普通按钮，Checked/AccessMixed 未绑定时读屏读不到选中态）。
 							hc.Role(ui.RoleCheckBox).
@@ -1450,6 +1618,7 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 							hc.OnClick(func() {
 								selSetAll(!allSelected())
 							})
+							revealHeaderOnFocus(hc, -1)
 						}
 						if selFixed {
 							// 选择列随起点固定（LTR 左 / RTL 右）：整格 Sticky 在
@@ -1550,7 +1719,7 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 							)
 						}
 						if cfg.bordered {
-							if fixedMode {
+							if contentWidthMode {
 								// 与表体一致：逻辑终点缘竖线，方向由 MyGo 逻辑边解析；
 								// 末逻辑列由 table 外框承担。旧路径仍用物理左竖线。
 								if ci < len(columns)-1 {
@@ -1560,7 +1729,7 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 								cellStyle = append(cellStyle, style.BorderWidth(0, 0, 0, 1), style.BorderColor(frame))
 							}
 						}
-						if fixedMode {
+						if contentWidthMode {
 							// fixedMode 下表头每格同一确定宽度（不再 Grow 分摊）。
 							cellStyle = append(cellStyle, style.Width(fixedColW[ci]))
 						} else if col.Width > 0 {
@@ -1583,6 +1752,7 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 								// 固定列覆盖（固定列表头本身 sticky，始终可见）。
 								revealOnFocus(cell, cell)
 							}
+							revealHeaderOnFocus(cell, ci)
 						} else {
 							cell = ui.Row().Style(cellStyle...)
 						}
@@ -1658,6 +1828,7 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 											// 表头格落在固定列之间的可见带内。
 											revealOnFocus(fb, cell)
 										}
+										revealHeaderOnFocus(fb, ci)
 									})
 								} else {
 									titleBox := ui.Row().Style(style.Grow(1), cellJustify(col.Align))
@@ -1708,6 +1879,7 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 									if !sticky {
 										revealOnFocus(fb, cell)
 									}
+									revealHeaderOnFocus(fb, ci)
 								})
 							} else {
 								titleStyle(col.Title)
@@ -1836,12 +2008,21 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 						view = view[start:end]
 					}
 
+					if virtualScrollX {
+						// Dynamic 重跑会重建 List；上一轮的行代理节点已失效，清掉
+						// 以免焦点 reveal 选中旧节点（新行会在构建时重新填满）。
+						virtualRowProbes = virtualRowProbes[:0]
+						virtualRowProbeNext = 0
+					}
+					var virtualList *ui.ListElement[int, int]
 					if cfg.virtualH > 0 {
 						// 限高滚动：用 MyGo 1.0 原生 ui.List 虚拟化（只有可见行被构建）。
 						// 多选/TableSelectionOf 也进入本路径：行首 checkbox、整行点击、
 						// 选中/hover 底色与普通多选行走同一套 buildMultiRow + 选择集；
 						// 未多选时样式序列与旧虚拟路径逐项一致（整图 hash 不变）。
-						ui.List(view, func(idx int) int { return idx }, func(idx int, r ui.ListRow) {
+						// virtualScrollX（仅 ScrollX、无 Fixed）额外把内容宽模型接入
+						// List.RowWidth，并让表头 ScrollWith 跟随 List 的横向偏移。
+						list := ui.List(view, func(idx int) int { return idx }, func(idx int, r ui.ListRow) {
 							var rowEl ui.Element
 							rowStyle := []style.Attr{style.Width(style.Fill)}
 							if multi {
@@ -1870,11 +2051,20 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 							// 最后一行不画分隔线（r.Index() 响应式：虚拟行复用时跟随位置）。
 							rowStyle = append(rowStyle, style.When(func() bool { return r.Index() == len(view)-1 }, style.BorderWidth(0)))
 							rowEl.Style(rowStyle...)
+							var selProbe ui.Element
 							if multi {
-								buildMultiRow(idx, rowEl)
+								selProbe = buildMultiRow(idx, rowEl)
 							}
-							buildCells(idx, rowEl, sortedCol)
+							buildCells(idx, rowEl, sortedCol, selProbe)
 						}).Style(style.Height(cfg.virtualH), style.Width(style.Fill))
+						if virtualScrollX {
+							list.RowWidth(fixedFlowW)
+							if virtualScrollHeader.Valid() {
+								list.ScrollWith(virtualScrollHeader)
+							}
+							virtualScrollList = list.Element
+							virtualList = list
+						}
 					} else {
 						// 数据行：1px 底部分隔线（最后一行不画），选中 / 悬停底色。
 						for r, idx := range view {
@@ -1916,12 +2106,12 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 							if multi {
 								buildMultiRow(idx, rowEl)
 							}
-							buildCells(idx, rowEl, sortedCol)
+							buildCells(idx, rowEl, sortedCol, ui.Element{})
 						}
 					}
 
 					if cfg.summary != nil {
-						row := ui.Row().Style(
+						sumStyle := []style.Attr{
 							style.Width(style.Fill),
 							style.Padding(padV, padH),
 							style.Align(style.Center),
@@ -1930,8 +2120,19 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 							style.BorderWidth(0, 0, 1, 0),
 							style.BorderColor(internal.BorderSecondary(t)),
 							style.Background(style.Palette.Surface),
-						)
+						}
+						if virtualScrollX {
+							// 汇总行在虚拟 List 之外、位于表格底部；MyGo 的
+							// ScrollWith 支持多个元素，这里同样把它挂到 List 的
+							// 横向 sideScroll：自身宽度保持视口、Overflow Clip
+							// 裁切，内容随行横移（不能与 header/行不同步）。
+							sumStyle = append(sumStyle, style.Overflow(style.Clip))
+						}
+						row := ui.Row().Style(sumStyle...)
 						row.Children(cfg.summary)
+						if virtualScrollX && virtualList != nil {
+							virtualList.ScrollWith(row)
+						}
 					}
 				})
 			}
