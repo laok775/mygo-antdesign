@@ -53,6 +53,7 @@ func TestDocsStatsUpToDate(t *testing.T) {
 
 	// README.md 是英文主文档，README.zh-CN.md 是中文补充，两份都要与实际一致。
 	docs := map[string]string{
+		"AGENTS.md":                         read(filepath.Join("..", "..", "AGENTS.md")),
 		"README.md":                         read(filepath.Join("..", "..", "README.md")),
 		"README.zh-CN.md":                   read(filepath.Join("..", "..", "README.zh-CN.md")),
 		"docs/design/07-samples-gallery.md": read(filepath.Join("..", "..", "docs", "design", "07-samples-gallery.md")),
@@ -62,6 +63,9 @@ func TestDocsStatsUpToDate(t *testing.T) {
 		doc, pattern, what string
 		want               int
 	}{
+		{"AGENTS.md", `(\d+) 个控件构造函数`, "控件构造函数", constructors},
+		{"AGENTS.md", `(\d+) 个示例片段`, "示例片段", snippets},
+		{"AGENTS.md", `(\d+) 个控件页`, "控件页", pages},
 		{"README.md", `(\d+) control constructors`, "control constructors", constructors},
 		{"README.md", `(\d+) documented control pages`, "documented control pages", pages},
 		{"README.md", `(\d+) widget pages`, "widget pages", pages},
