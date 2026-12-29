@@ -62,15 +62,39 @@ var tablePagerColorMotion = ui.Animation{Duration: 200 * time.Millisecond, Ease:
 const tableFixedZIndex = 2
 
 // TableFilterItem 是表头筛选面板中的一个选项（antd ColumnFilterItem 的字符串
-// 轻量版）。默认多选复选；所属列 FilterSingle=true 时面板按单选 Radio 渲染。
-// 选中态以 Value 为键。
+// 轻量版）。默认多选复选；所属列 FilterSingle=true 时面板按单选 Radio 渲染；
+// 所属列 FilterMode=TableFilterModeTree 且满足受限激活条件时按 Children 组成
+// 树形多选面板（见 TableColumn.FilterMode）。选中态以 Value 为键。
 type TableFilterItem struct {
 	// Label 是面板中显示（并作为选项朗读名）的文案；留空时回退到 Value。
 	Label string
 	// Value 是传给 OnFilter 的筛选值，也是选中态的比较键。同一列的多个
 	// 选中值之间为 OR（FilterSingle=true 时最多一个选中值）；不同列之间为 AND。
+	// 树形面板（TableColumn.FilterMode=TableFilterModeTree）中空 Value 表示纯
+	// 分组节点：自身不进入选中值集，其后代仍可选。
 	Value string
+	// Children 子筛选项（antd ColumnFilterItem.children）：仅在所属列
+	// FilterMode=TableFilterModeTree 且 len(Filters)>0、!FilterSingle、
+	// !FilterSearch 时生效；其余情况完全忽略（含 FilterSingle/FilterSearch 为
+	// true 或未知/零值 mode），保持旧扁平面板。树形多选下先序前展；同一列树内
+	// Value 须唯一，重复按先序保留首次出现（后续重复节点自身值忽略，其子节点
+	// 仍各自有效）。树内严格单选、搜索、远程、虚拟滚动本轮不支持。
+	Children []TableFilterItem
 }
+
+// TableFilterModeKind 列筛选面板模式（antd column.filterMode）：默认扁平菜单
+// 列表；仅 TableFilterModeTree 在表列满足受限激活条件时把 Filters/Children
+// 渲染为树形多选面板。零值、未知/非法字符串均归一为 TableFilterModeMenu。
+type TableFilterModeKind string
+
+const (
+	// TableFilterModeMenu 默认扁平筛选菜单（antd 'menu'；零值）。
+	TableFilterModeMenu TableFilterModeKind = ""
+	// TableFilterModeTree 树形筛选（antd 'tree'）：仅当列同时满足
+	// FilterMode==TableFilterModeTree、len(Filters)>0、FilterSingle==false、
+	// FilterSearch==false 时生效；否则忽略 Children 完整走旧扁平面板。
+	TableFilterModeTree TableFilterModeKind = "tree"
+)
 
 // TableFixedKind 表格列的固定方向（antd column.fixed）。
 type TableFixedKind string
@@ -109,7 +133,9 @@ type TableColumn struct {
 	// 去重，只保留声明顺序首个条目（Label 取首条）；默认多选面板仍逐条显示
 	// 重复条目（旧行为）。默认面板为多选复选；设 FilterSingle 为 true 时改为
 	// 单选 Radio（见 FilterSingle）。FilterSearch=true 时面板顶部有搜索输入，
-	// 只过滤面板可见选项（见 FilterSearch / FilterSearchFn）。
+	// 只过滤面板可见选项（见 FilterSearch / FilterSearchFn）。FilterMode=
+	// TableFilterModeTree 且满足受限条件时按 Children 组成树形多选（见
+	// FilterMode）；否则 Children 被忽略。
 	Filters []TableFilterItem
 	// OnFilter 判断一行是否命中某个筛选值（antd column.onFilter）：value 为
 	// 已选中的 TableFilterItem.Value，row 为原始行数据（对 TableOf 即 Cells，
@@ -212,6 +238,46 @@ type TableColumn struct {
 	// 不调用本函数、全部显示。仅影响面板可见性，不改变草稿、过滤结果或
 	// OnFilterChange。
 	FilterSearchFn func(input string, item TableFilterItem) bool
+	// FilterMode 筛选面板模式（antd column.filterMode）：默认零值
+	// TableFilterModeMenu（包括未知/非法字符串）走既有扁平菜单/列表。仅
+	// TableFilterModeTree 且 len(Filters)>0、!FilterSingle、!FilterSearch 时
+	// 启用树形多选：按 Filters 树先序前展 Children，顶部显示 Locale.SelectAll
+	// 的三态全选行（RoleCheckBox + Checked/AccessMixed），节点用 TreeCheckable
+	// 三态传导；任一条件不满足（含 FilterSingle/FilterSearch 为 true）则忽略
+	// Children，旧扁平面板节点/行为/像素不变。树内搜索、严格树单选、远程搜索、
+	// 树虚拟滚动、filterOnClose 本轮不支持。默认 false 旧路径零变化。
+	//
+	// 值域与归一化：空 Value 节点为纯分组（自身不入选中值集，后代仍可选）；
+	// Label 留空回退 Value；树内 Value 须唯一，同列重复按先序保留首次出现
+	// （后续重复节点自身值/可勾选性忽略，其子节点仍各自有效；无任何可选后代
+	// 的重复/空分组叶被折叠，不可选树整体显示 Locale.NoMatches 空态）。父节点
+	// 自身有 Value 时勾选父=选中父自身 Value+全部可勾选后代；取消父清整棵
+	// 子树；叶→父全选/半选回推；半选父自身 Value 不入完整 checked 集。
+	// 草稿/确定/受控值都是完整树值集：已知值按树先序补齐全选父与后代（受控
+	// 父键展开为自身+全部可勾选后代，完全选中的父自动包含其 Value），去重；
+	// 不在树值域的未知/未匹配值保留在末尾（输入顺序、去重、面板不显示勾选，
+	// 仍传给 OnFilter/OnFilterChange）。全选行只切换全部可选树值（含可选父/
+	// 后代 Value，不含纯分组/未知尾值）；未知尾值保留到 Reset 或确定。确定
+	// 提交完整归一集一次并回调 OnFilterChange；Reset 只清草稿（含未知尾值）
+	// 不关闭/不回调；Esc/外部/重开丢弃草稿。OnFilter 仍对每个选中 Value 调用
+	// 列内 OR、列间 AND；默认精确比较；父/分组 Value 可能不匹配行，需调用方
+	// 用 OnFilter 自定义处理。
+	//
+	// 键盘/焦点：初始焦点在顶部全选行；Tab 顺序 全选 → 树（单焦点站）→ 重置
+	// （草稿非空时）→ 确定。全选行 Space/Enter 切换、↓ 进入树；树内 ↑↓/Home/
+	// End 移动可见行，Space/Enter 切换当前行勾选（整行点击同 toggle，展开箭头
+	// 只展收，沿用 TreeCheckable/treeCheckRowClick），←/→ 折叠/展开，折叠后
+	// 隐藏行不可聚焦；Tree 初始默认全展开。Esc 关闭并回焦漏斗；确定关闭回焦
+	// 漏斗；Reset 后焦点回全选行（无树可选项时回确定）。树区限高内部滚动。
+	//
+	// 无障碍边界：全选行是可达 RoleCheckBox（Checked/Mixed）；树沿用 Tree /
+	// TreeCheckable 的 RoleTree / RoleTreeItem 与子节点 RoleCheckBox，但 MyGo
+	// v1.0.0-beta.14 把 RoleTreeItem 子节点视为 presentational，因此树内复选框
+	// 的 RoleCheckBox/Checked/AccessMixed/Disabled/Label 不进入平台无障碍树
+	// （只暴露 RoleTree / RoleTreeItem 的 Selected/Expanded/焦点）——这是既有
+	// 登记边界，本轮不修改 Tree、不发明替代 a11y 模型，也不宣称完整读屏复选
+	// 语义；节点视觉状态与回调/提交值仍需测试锁定。
+	FilterMode TableFilterModeKind
 }
 
 // TableOption 定制 Table。
@@ -520,7 +586,12 @@ func TableExpandable(children func(row int) []int, expanded *ui.Set[int]) TableO
 // 大小写子串匹配，FilterSearchFn 可自定义（去首尾空白后的查询作为 input，空
 // 查询不调用）；无匹配显示 Locale.NoMatches；已选隐藏项仍保留并随确定提交；
 // 关闭/重开清空查询，Reset 同时清空查询与草稿；键盘/焦点/Tab 语义见
-// TableColumn.FilterSearch。TableColumn 的新字段都追加在尾部，未键名字面量按
+// TableColumn.FilterSearch。列 FilterMode=TableFilterModeTree 且 len(Filters)>0、
+// !FilterSingle、!FilterSearch 时按 Filters/Children 渲染受限树形多选筛选：
+// 先序前展、空 Value 纯分组、父选全子树、半选回推、顶部 SelectAll 三态全选、
+// 草稿/受控/确定提交完整树值集（未知尾值保留），仅 OnFilter 管线/列内 OR 列间
+// AND 不变；详细值域、重复值、未知值与键盘/焦点/无障碍边界见 TableColumn.FilterMode。
+// TableColumn 的新字段都追加在尾部，未键名字面量按
 // 新字段数补零值。Ellipsis 仅作用于默认文本正文（单行省略，表头与 TableRender 自绘
 // 内容不裁剪）。
 // 分页：传入 TablePageSize(n) 即分页，页码默认由控件自己的 ui.Signal 保存
@@ -685,9 +756,10 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 		} else {
 			vals = filterSignals[colIdx].Get()
 		}
-		if tableFilterIsSingle(columns[colIdx]) {
-			// 单选列把受控多值统一折算为单值；过滤求值、面板初值/勾选、提交
-			// 与 OnFilterChange 都以这里的结果为准。
+		if tableFilterIsSingle(columns[colIdx]) || tableFilterIsTree(columns[colIdx]) {
+			// 单选列把受控多值统一折算为单值；树形列把值/受控父键归一为完整
+			// 树值集（先序、父键展开、未知尾值保留）。过滤求值、面板初值/
+			// 勾选、提交与 OnFilterChange 都以这里的结果为准。
 			return tableNormalizeFilterValues(columns[colIdx], vals)
 		}
 		return vals
@@ -2484,6 +2556,7 @@ type tableFilterTextValue struct {
 	empty        string
 	search       string
 	noMatches    string
+	selectAll    string
 }
 
 func tableFilterText() tableFilterTextValue {
@@ -2503,6 +2576,7 @@ func tableFilterText() tableFilterTextValue {
 		empty:        pick(l.TableFilterEmpty, d.TableFilterEmpty),
 		search:       pick(l.Search, d.Search),
 		noMatches:    pick(l.NoMatches, d.NoMatches),
+		selectAll:    pick(l.SelectAll, d.SelectAll),
 	}
 }
 
@@ -2559,6 +2633,166 @@ func tableFilterSingleItems(filters []TableFilterItem) []TableFilterItem {
 	return out
 }
 
+// tableFilterIsTree 报告该列是否启用树形多选筛选。受限激活：必须
+// FilterMode==TableFilterModeTree 且 Filters 非空，并且未启用 FilterSingle /
+// FilterSearch；任一不满足（含未知/零值 mode）都走旧扁平面板并忽略 Children。
+func tableFilterIsTree(col TableColumn) bool {
+	return col.FilterMode == TableFilterModeTree && len(col.Filters) > 0 && !col.FilterSingle && !col.FilterSearch
+}
+
+// tableFilterTreeModel 是树形筛选面板/归一化共用的静态模型：nodes 为喂给
+// 现有 TreeCheckable 的内部树（Key 为合成唯一键，不使用 Value 作 Key，这样
+// 重复 Value 的子节点仍各有独立 Key）；info 是勾选传导索引；valueKey/keyValue
+// 只收录先序首次出现且 Value 非空的「可勾选节点」；selectableValues/Keys 为
+// 前序可选值域；branchKeys 用于首次默认全展开。
+type tableFilterTreeModel struct {
+	nodes            []TreeNode
+	info             *treeCheckInfo
+	valueKey         map[string]string
+	keyValue         map[string]string
+	selectableValues []string
+	selectableKeys   []string
+	branchKeys       []string
+}
+
+// tableFilterTreeBuild 把 Filters/Children 前序构造成内部树模型：空 Value 为
+// 纯分组；重复 Value 的后续节点自身不进入值域（其子节点仍按各自首次出现
+// 判定）；Leaf 若自身不可选且无任何可选后代则剪枝（纯空分组/重复叶不显示，
+// 无可选树整体空态）；Label 留空沿用 tableFilterItemLabel 回退 Value。
+func tableFilterTreeBuild(filters []TableFilterItem) *tableFilterTreeModel {
+	m := &tableFilterTreeModel{
+		valueKey: map[string]string{},
+		keyValue: map[string]string{},
+	}
+	seen := map[string]bool{}
+	seq := 0
+	var walk func(items []TableFilterItem) []TreeNode
+	walk = func(items []TableFilterItem) []TreeNode {
+		out := make([]TreeNode, 0, len(items))
+		for _, it := range items {
+			key := "\x00ft" + strconv.Itoa(seq)
+			seq++
+			label := tableFilterItemLabel(it)
+			value := it.Value
+			selectable := false
+			if value != "" && !seen[value] {
+				seen[value] = true
+				selectable = true
+				m.valueKey[value] = key
+				m.keyValue[key] = value
+				m.selectableValues = append(m.selectableValues, value)
+				m.selectableKeys = append(m.selectableKeys, key)
+			}
+			kids := walk(it.Children)
+			if !selectable && len(kids) == 0 {
+				// 纯分组叶或无任何可选后代的重复节点：不贡献值也不可勾选，不显示。
+				continue
+			}
+			out = append(out, TreeNode{Label: label, Key: key, Children: kids})
+			if len(kids) > 0 {
+				m.branchKeys = append(m.branchKeys, key)
+			}
+		}
+		return out
+	}
+	m.nodes = walk(filters)
+	m.info = treeCheckIndex(m.nodes, func(n TreeNode) string { return n.Key })
+	return m
+}
+
+// tableFilterTreeUnknownValues 返回 vals 中不属于树可选值域的未知/未匹配值
+// （按输入顺序、去重）。这些值保留在草稿/提交/回调尾部，不显示树勾选，也不
+// 参与全选行三态。
+func tableFilterTreeUnknownValues(m *tableFilterTreeModel, vals []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, v := range vals {
+		if _, known := m.valueKey[v]; known || seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	return out
+}
+
+// tableFilterTreeValuesFromChecked 把 TreeChecked/传导得到的全选内部 Key 按
+// 前序（传入的 checkedKeys 已是前序）折算成可勾选值，忽略纯分组/重复节点 Key。
+func tableFilterTreeValuesFromChecked(m *tableFilterTreeModel, checkedKeys []string) []string {
+	out := make([]string, 0, len(checkedKeys))
+	for _, k := range checkedKeys {
+		if v, ok := m.keyValue[k]; ok {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// tableFilterTreeCheckedValues 把一组值种子按现有 TreeCheckable 非严格传导
+// 归一化为完整树值集：先序遍历全选节点（完全选中的父含自身 Value、半选父
+// 不含），父键自动展开后代，重复去重。未知值不在此函数处理。
+func tableFilterTreeCheckedValues(m *tableFilterTreeModel, vals []string) []string {
+	raw := make(map[string]bool, len(vals))
+	for _, v := range vals {
+		if k, ok := m.valueKey[v]; ok {
+			raw[k] = true
+		}
+	}
+	view := treeCheckFill(m.info, raw)
+	return tableFilterTreeValuesFromChecked(m, view.checkedKeys)
+}
+
+// tableFilterTreeNormalize 返回树形筛选的完整归一集：已知树可勾选值按先序
+// 补齐（父键→自身+全部可选后代；完全选中父自动入集；半选父不入集），未知
+// 尾值按输入顺序去重接在后面。
+func tableFilterTreeNormalize(m *tableFilterTreeModel, vals []string) []string {
+	out := tableFilterTreeCheckedValues(m, vals)
+	out = append(out, tableFilterTreeUnknownValues(m, vals)...)
+	return out
+}
+
+// tableFilterTreeSyncChecked 将 set（TreeChecked 的内部 Key 集合）同步为 vals
+// 归一化后的全选内部 Key，用于面板初始/受控外部同步。
+func tableFilterTreeSyncChecked(m *tableFilterTreeModel, set *ui.Set[string], vals []string) {
+	known := tableFilterTreeCheckedValues(m, vals)
+	keys := make([]string, 0, len(known))
+	for _, v := range known {
+		if k, ok := m.valueKey[v]; ok {
+			keys = append(keys, k)
+		}
+	}
+	set.Replace(keys...)
+}
+
+// tableFilterTreeAllState 由内部 Key 集合推导顶部全选行三态：全部可选树值
+// 已选→checked；部分已选→mixed；未选→均 false。纯分组/重复节点与未知尾值
+// 不计入状态（后者不显示勾选）。
+func tableFilterTreeAllState(m *tableFilterTreeModel, set *ui.Set[string]) (checked, mixed bool) {
+	if len(m.selectableValues) == 0 {
+		return false, false
+	}
+	raw := make(map[string]bool, len(m.info.keys))
+	for _, k := range m.info.keys {
+		if set.Has(k) {
+			raw[k] = true
+		}
+	}
+	view := treeCheckFill(m.info, raw)
+	n := 0
+	for _, k := range view.checkedKeys {
+		if _, ok := m.keyValue[k]; ok {
+			n++
+		}
+	}
+	if n == 0 {
+		return false, false
+	}
+	if n >= len(m.selectableValues) {
+		return true, false
+	}
+	return false, true
+}
+
 // tableNormalizeFilterValues 把一组筛选值规范化为：去重、按 Filters 声明顺序
 // 排列；不在 Filters 中的值（来自受控 FilteredValues）保留在末尾，顺序沿用
 // 输入。这样 OnFilterChange 的 values 稳定可比较，受控值也不会被丢弃。
@@ -2566,6 +2800,10 @@ func tableFilterSingleItems(filters []TableFilterItem) []TableFilterItem {
 // 顺序首个；全部未命中时即输入顺序首个未匹配值（保留既有未匹配值不丢弃策略，
 // 同时满足单选长度 ≤1）。过滤求值、面板草稿、提交与 OnFilterChange 共用本函数。
 func tableNormalizeFilterValues(col TableColumn, vals []string) []string {
+	if tableFilterIsTree(col) {
+		// 树形列：完整树值集（先序、父键展开/全选父补齐）+ 未知尾值。
+		return tableFilterTreeNormalize(tableFilterTreeBuild(col.Filters), vals)
+	}
 	out := make([]string, 0, len(vals))
 	seen := make(map[string]bool, len(vals))
 	for _, it := range col.Filters {
@@ -2858,6 +3096,15 @@ func tableFilterPanel(t *ui.Theme, col TableColumn, colIdx int, open *ui.Signal[
 		items = tableFilterSingleItems(items)
 	}
 	search := col.FilterSearch && len(col.Filters) > 0
+	treeMode := tableFilterIsTree(col)
+	var treeModel *tableFilterTreeModel
+	var treeChecked, treeExpanded *ui.Set[string]
+	if treeMode {
+		treeModel = tableFilterTreeBuild(col.Filters)
+		treeChecked = ui.NewSet[string]()
+		// 对齐上游 FilterDropdown tree 的 defaultExpandAll：每次打开默认全展开。
+		treeExpanded = ui.NewSet[string](treeModel.branchKeys...)
+	}
 	var query *ui.Signal[string]
 	if search {
 		// 查询信号与面板同生命周期：每次打开新建为空，关闭/重开不残留。
@@ -2869,9 +3116,19 @@ func tableFilterPanel(t *ui.Theme, col TableColumn, colIdx int, open *ui.Signal[
 	}
 	panel = internal.PopupPanel(t, panel)
 	panel.Label(lc.title)
-	panel.Style(style.MinWidth(t.Space(30)), style.Overflow(style.Clip))
+	minW := t.Space(30)
+	if treeMode {
+		// 树形多选需要容纳层级缩进：沿用扁平面板的 120 会在第 4 层把复选框/标题
+		// 裁到面板右缘之外（320 窄窗更明显）。树模式最小宽度 224（标准档），
+		// 面板仍由 PopoverBase 在窄窗内钳位/贴边，不越窗；扁平/单选取旧 120。
+		minW = t.Space(56)
+	}
+	panel.Style(style.MinWidth(minW), style.Overflow(style.Clip))
 	// 打开面板时从当前已应用值初始化草稿（受控读 / 内部信号）。
 	draft := ui.NewSignalFunc(tableNormalizeFilterValues(col, applied()), slices.Equal)
+	if treeMode {
+		tableFilterTreeSyncChecked(treeModel, treeChecked, draft.Peek())
+	}
 	if col.FilteredValues != nil {
 		// 受控值在面板打开期间被外部改写时，把草稿同步回当前已应用值（未确认
 		// 的临时勾选丢弃），使勾选态始终来自 FilteredValues（对齐 antd 的
@@ -2879,11 +3136,39 @@ func tableFilterPanel(t *ui.Theme, col TableColumn, colIdx int, open *ui.Signal[
 		ui.WatchFunc(func() []string {
 			return tableNormalizeFilterValues(col, applied())
 		}, func(v, _ []string) {
+			if treeMode {
+				tableFilterTreeSyncChecked(treeModel, treeChecked, v)
+			}
 			draft.Set(tableCloneFilterValues(v))
 		}, slices.Equal)
 	}
 	var searchField, searchInput ui.Element
 	var rowEls []ui.Element
+	var treeAllRow, treeHost, confirmBtn ui.Element
+	toggleTreeAll := func() {
+		all, _ := tableFilterTreeAllState(treeModel, treeChecked)
+		unknown := tableFilterTreeUnknownValues(treeModel, draft.Peek())
+		if all {
+			// 全选→全不选：清全部内部 Key；未知尾值保留在草稿中（不显示树勾选）。
+			treeChecked.Clear()
+			draft.Set(append([]string{}, unknown...))
+			return
+		}
+		// 未全选/半选→全选所有可选树值；纯分组/重复节点不作为 Value，未知尾值保留。
+		treeChecked.Replace(treeModel.selectableKeys...)
+		vals := make([]string, 0, len(treeModel.selectableValues)+len(unknown))
+		vals = append(vals, treeModel.selectableValues...)
+		vals = append(vals, unknown...)
+		draft.Set(vals)
+	}
+	treeOnCheck := func(checkedKeys, _ []string) {
+		if !treeMode {
+			return
+		}
+		vals := tableFilterTreeValuesFromChecked(treeModel, checkedKeys)
+		vals = append(vals, tableFilterTreeUnknownValues(treeModel, draft.Peek())...)
+		draft.Set(vals)
+	}
 	if query != nil {
 		// 关闭（确定/Esc/外部点击）也把查询清空，避免关闭过渡期间极快重开时
 		// 复用旧查询；打开期间查询只由输入框/Reset 修改。
@@ -2993,7 +3278,93 @@ func tableFilterPanel(t *ui.Theme, col TableColumn, colIdx int, open *ui.Signal[
 		return rows
 	}
 	panel.Children(func() {
-		if len(col.Filters) == 0 {
+		if treeMode {
+			if len(treeModel.selectableValues) == 0 {
+				// 整棵树没有任何可选 Value（空树/全空分组/重复叶）：显示现有
+				// Locale.NoMatches 空态；没有全选行/树节点。
+				ui.Text(lc.noMatches).Style(
+					style.Padding(t.Space(3)),
+					style.TextColor(internal.TextTertiary(t)),
+					style.FontSize(t.FontSize),
+					style.SingleLine(true),
+				)
+			} else {
+				list := ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(1)))
+				list.Children(func() {
+					// 顶部全选行：可达三态 RoleCheckBox（树内子复选框受 MyGo
+					// RoleTreeItem presentational 边界不在无障碍树中，见
+					// TableColumn.FilterMode 与 TreeCheckable 说明）。
+					treeAllRow = ui.ButtonBase().Style(
+						style.Width(style.Fill),
+						style.MinHeight(t.Space(8)),
+						style.Padding(t.Space(1.25), t.Space(3)),
+						style.Radius(internal.ControlRadius(t, Small)),
+						style.Gap(t.Space(2)),
+						style.Align(style.Center),
+						style.Justify(style.Start),
+						style.Hover(style.Background(internal.FillTertiary(t))),
+					).Role(ui.RoleCheckBox).Label(lc.selectAll).
+						Checked(func() bool {
+							all, _ := tableFilterTreeAllState(treeModel, treeChecked)
+							return all
+						}).
+						AccessMixed(func() bool {
+							_, mixed := tableFilterTreeAllState(treeModel, treeChecked)
+							return mixed
+						})
+					treeAllRow.Children(func() {
+						tableCheckboxFace(t, func() bool {
+							all, _ := tableFilterTreeAllState(treeModel, treeChecked)
+							return all
+						}, func() bool {
+							_, mixed := tableFilterTreeAllState(treeModel, treeChecked)
+							return mixed
+						})
+						ui.Text(lc.selectAll).Style(
+							style.TextColor(style.Palette.Text),
+							style.FontSize(t.FontSize),
+							style.SingleLine(true),
+							style.Grow(1),
+						).AccessHidden(true)
+					})
+					treeAllRow.OnClick(func() { toggleTreeAll() })
+					treeAllRow.OnKey(func(k ui.KeyEvent) bool {
+						if k.Mods != 0 {
+							return false
+						}
+						switch k.Key {
+						case ui.KeySpace, ui.KeyEnter:
+							if !k.Repeat {
+								toggleTreeAll()
+							}
+							return true
+						case ui.KeyDown:
+							if treeHost.Valid() {
+								treeHost.Focus()
+							}
+							return true
+						}
+						return false
+					})
+					treeAllRow.AutoFocus()
+					// 树区固定高度视口，长树/深层缩进在内部滚动，不撑出面板。
+					treeBox := ui.Box().Style(
+						style.Width(style.Fill),
+						style.MaxHeight(t.Space(66)),
+						style.Overflow(style.Scroll),
+					)
+					treeBox.Children(func() {
+						treeHost = Tree(treeModel.nodes,
+							TreeCheckable(),
+							TreeChecked(treeChecked),
+							TreeExpanded(treeExpanded),
+							TreeOnCheck(treeOnCheck),
+							treeCheckRowClick(),
+						)
+					})
+				})
+			}
+		} else if len(col.Filters) == 0 {
 			ui.Text(lc.empty).Style(
 				style.Padding(t.Space(3)),
 				style.TextColor(internal.TextTertiary(t)),
@@ -3124,6 +3495,11 @@ func tableFilterPanel(t *ui.Theme, col TableColumn, colIdx int, open *ui.Signal[
 				if len(draft.Peek()) > 0 {
 					draft.Set([]string{})
 				}
+				if treeMode {
+					// 树形草稿：清空内部 Key 集合与未知尾值（draft 已置空），
+					// 全选行回到未选；不回调、不关闭，仍需确定才应用。
+					treeChecked.Clear()
+				}
 				if query != nil && query.Peek() != "" {
 					query.Set("")
 				}
@@ -3132,6 +3508,12 @@ func tableFilterPanel(t *ui.Theme, col TableColumn, colIdx int, open *ui.Signal[
 				// 用户可以继续 Tab / ↑↓ 操作，不至于掉出面板。
 				if search {
 					searchInput.Focus()
+				} else if treeMode {
+					if treeAllRow.Valid() {
+						treeAllRow.Focus()
+					} else if confirmBtn.Valid() {
+						confirmBtn.Focus()
+					}
 				} else if len(rowEls) > 0 {
 					rowEls[0].Focus()
 				}
@@ -3139,12 +3521,17 @@ func tableFilterPanel(t *ui.Theme, col TableColumn, colIdx int, open *ui.Signal[
 			reset.Children(func() {
 				ui.Text(lc.reset).Style(style.FontSize(internal.ControlFont(t, Small)), style.SingleLine(true))
 			})
-			Button(lc.confirm, Primary(), Size(Small), OnClick(func() {
+			confirmBtn = Button(lc.confirm, Primary(), Size(Small), OnClick(func() {
 				next := tableNormalizeFilterValues(col, draft.Peek())
 				commit(colIdx, next)
 				open.Set(false)
 			}))
 		})
+		if treeMode && len(treeModel.selectableValues) == 0 && confirmBtn.Valid() {
+			// 空树没有全选行/树焦点站，初始焦点落确定的可用按钮，保持 Esc/
+			// Tab/关闭回焦稳定（Reset 可能因未知尾值草稿而启用，但确定始终可用）。
+			confirmBtn.AutoFocus()
+		}
 	})
 }
 
