@@ -86,6 +86,9 @@ type uploadConfig struct {
 	// 自定义列表行 / 图片卡片文件格包装（antd itemRender 的本地包装式切片）：
 	// nil 不启用；fn 收到已构建的 origin、当前文件与 files 只读快照。
 	itemRender func(origin ui.Element, file UploadFile, files []UploadFile) ui.Element
+	// 文本列表行每文件额外内容（antd showUploadList.extra 的每文件函数形态）：
+	// nil 不启用；fn 在行内容构建时按当前文件调用，返回行内节点。
+	listExtra func(file UploadFile) ui.Element
 }
 
 // UploadPictureCard 图片卡片样式（antd listType="picture-card"）：
@@ -130,8 +133,9 @@ func UploadHint(s string) UploadOption { return func(c *uploadConfig) { c.hint =
 // showDownloadIcon 等逐项配置）；本地不提供对象形式，逐项布尔显隐用
 // UploadShowRemoveIcon / UploadShowPreviewIcon / UploadShowDownloadIcon，自定义
 // 操作图标用 UploadRemoveIcon / UploadPreviewIcon / UploadDownloadIcon；列表行 /
-// 卡片文件格的包装用独立的 UploadItemRender（不做替换式 itemRender）；extra
-// 等对象字段仍不支持。最后一次调用本选项生效。
+// 卡片文件格的包装用独立的 UploadItemRender（不做替换式 itemRender），文本行
+// 每文件额外内容用 UploadListExtra；showUploadList 对象整体等仍未提供。最后
+// 一次调用本选项生效。
 func UploadShowUploadList(b bool) UploadOption {
 	return func(c *uploadConfig) { c.showUploadList = &b }
 }
@@ -365,10 +369,54 @@ func UploadDownloadIcon(svg string) UploadOption {
 // 与上游差异：上游 itemRender 为 React 节点并附 actions 对象（download /
 // preview / remove 回调）与完整 fileList；本地只做包装式，不提供 actions 对象，
 // 不支持替换式 itemRender，fn 只在行构建时调用一次而非每次渲染，files 是只读
-// 值切片快照。UploadShowUploadList 对象形式、extra、customRequest 仍不支持。
-// 最后一次调用本选项生效；传 nil 等同不启用。
+// 值切片快照。UploadShowUploadList 对象形式、customRequest、actions 对象仍不
+// 支持；每文件额外内容用独立的 UploadListExtra（属于 origin 内部行内容，先构建
+// 完整 origin 再由本选项包装，互不改写）。最后一次调用本选项生效；传 nil 等同
+// 不启用。
 func UploadItemRender(fn func(origin ui.Element, file UploadFile, files []UploadFile) ui.Element) UploadOption {
 	return func(c *uploadConfig) { c.itemRender = fn }
+}
+
+// UploadListExtra 为文本文件列表的每个文件行追加额外内容（对应 antd
+// showUploadList.extra 的每文件函数形态；本地独立选项，不提供 showUploadList
+// 对象整体）。
+//
+// fn 仅在文本列表行内容构建时调用，参数是该行当前的 UploadFile：文件首次进入
+// 列表并构建行时调用一次；Status / Percent / Error 等变化使行内容重建时会再次
+// 调用并传入当时的文件（与行内建名称 / 进度 / 错误文案 / 操作按钮的 ForStore +
+// ui.Dynamic 重建一致），因此 extra 可以读取当前状态与进度。行的外层身份、
+// 300ms 入场 / 退场动画、行级 hover 不重建、不重播，Percent 进度补间继续由原
+// 动画驱动。若希望 Percent 更新时不重建自己的节点/保留内部状态，请使用调用方
+// 持有的 Signal / Store 或把状态放在节点之外，不要依赖 extra 节点身份。
+//
+// 仅文本列表行调用：UploadPictureCard 图片卡片不调用、不渲染此内容；
+// UploadShowUploadList(false) 不构建行、不调用；空列表无调用，首次添加或删除
+// 后的新行按实际显示文件调用。UploadDisabled 时行仍显示并照常调用（disabled
+// 只禁用上传入口与内建操作，不替调用方禁用 extra 里的自定义控件）。
+//
+// fn 应在当前行内容作用域内构建并返回一个有效 ui.Element；返回有效节点时控件
+// 将它放在文件名之后、预览 / 下载 / 移除操作按钮之前：Done 行是「名称（可
+// Grow）、extra、操作区」的顺序；UploadUploading / UploadError 行把名称与
+// extra 放在同一名称行，进度条 / 错误文案仍在其下方。extra 是独立节点，不并入
+// 文件名字符串或行的朗读名（除非调用方自己在 extra 内写入文本）；若 extra 内含
+// 可交互控件，它按行内 DOM 顺序位于文件名之后、内建操作按钮之前进入 Tab 顺序，
+// 点击 / Enter / Space 按最内层命中的控件处理，不触发内建预览 / 下载 / 移除 /
+// OnChange（回调由调用方负责，请不要在 extra 中重复内建动作）。返回零值
+// ui.Element（或节点无效）时不建额外节点、不改变旧行布局与像素；fn 为 nil /
+// 未调用本选项时完全不调用、不建任何节点，旧路径零变化。同一选项最后调用生效，
+// 后传 nil 可禁用。
+//
+// 与 UploadItemRender 可共存且互不改写：extra 属于 origin 内部行内容（在名称
+// 之后操作之前），先构建完整 origin（含 extra），再由 UploadItemRender 包装
+// origin；包装层的 ReparentTo / 退场外层不改变 extra 的位置、焦点或回调。
+//
+// 与上游差异：上游 extra 是 showUploadList 对象字段（可为静态 ReactNode 或
+// (file)=>ReactNode），挂在文件名的 span 内并会进入卡片；本地仅提供每文件函数
+// 形态、仅用于文本列表行，额外节点作为行弹性布局中的独立项（仍位于名称后、
+// 操作前）。showUploadList 对象整体、按文件函数形态的 show*Icon、customRequest、
+// actions 对象等仍不支持。
+func UploadListExtra(fn func(file UploadFile) ui.Element) UploadOption {
+	return func(c *uploadConfig) { c.listExtra = fn }
 }
 
 // Upload 上传控件（antd Upload）。files 为文件列表信号（antd fileList），由
@@ -401,6 +449,10 @@ func UploadItemRender(fn func(origin ui.Element, file UploadFile, files []Upload
 // UploadDownloadIcon 可用 SVG 源码替换对应按钮图标（空串/非法 SVG 回落内置
 // Close / Eye / Download），按钮位置、尺寸、朗读名、颜色、焦点与点击/键盘行为
 // 不变；图标只在对应按钮实际显示时生效。
+//
+// 文本列表行可用 UploadListExtra 在每个文件的名字后、操作按钮前追加额外内容
+// （图片卡片不调用 / 不渲染；零值返回回落旧行布局；与 UploadItemRender 包装
+// 可共存、extra 属于 origin 内部）。未传 / nil 时旧画面与像素零变化。
 //
 // 添加前校验、删除前确认与列表显隐：UploadBeforeUpload 在加入前同步否决
 // （false 不加入，经 UploadOnReject 报告）；UploadOnRemove 在删除前同步确认
@@ -930,13 +982,13 @@ func Upload(files *ui.Signal[[]UploadFile], opts ...UploadOption) ui.Element {
 						Icon(File, IconSizeDIP(t.Space(4)), IconColor(iconColor))
 						if f.Status == UploadDone {
 							// 名称占满剩余宽度，操作按钮靠右（antd .ant-upload-list-item-actions）。
-							ui.Text(f.Name).Style(s.FontSize(t.FontSize), s.Grow(1), s.SingleLine(true))
+							uploadListExtraDoneNameLine(t, cfg, f)
 						} else {
 							// 上传中 / 失败：名称下方一行进度条（或错误文案），antd 的
 							// list-item-progress 位置。
 							content := ui.Column().Style(s.Grow(1), s.Gap(t.Space(0.5)), s.Align(s.Start))
 							content.Children(func() {
-								ui.Text(f.Name).Style(s.FontSize(t.FontSize), s.SingleLine(true))
+								uploadListExtraStatusNameLine(t, cfg, f)
 								if f.Status == UploadUploading {
 									pct := clampPercent(f.Percent)
 									bar := ui.Row().Style(
@@ -1165,6 +1217,52 @@ func uploadItemRenderElement(cfg *uploadConfig, origin ui.Element, store *ui.Sto
 		return origin
 	}
 	return outer
+}
+
+// uploadListExtraDoneNameLine 在 Done 列表行构建名称行：未启用 UploadListExtra
+// 时保持旧版直接 Text(Grow) 节点；fn 返回有效节点时用 Grow 的名称行包住
+// 「名称（Grow）+ extra」，extra 位于名称之后、操作区之前；fn 返回零值 / 无效
+// 节点时移除临时名称行并回落旧版直接 Text，保持旧布局与像素。
+func uploadListExtraDoneNameLine(t *ui.Theme, cfg *uploadConfig, f UploadFile) {
+	if cfg.listExtra == nil {
+		ui.Text(f.Name).Style(s.FontSize(t.FontSize), s.Grow(1), s.SingleLine(true))
+		return
+	}
+	nameRow := ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(t.Space(1)))
+	var extra ui.Element
+	nameRow.Children(func() { extra = cfg.listExtra(f) })
+	if extra.Valid() && extra.ID() != nameRow.ID() {
+		nameText := ui.Text(f.Name).Style(s.FontSize(t.FontSize), s.Grow(1), s.SingleLine(true))
+		if nameText.ReparentBefore(nameRow, extra) {
+			return
+		}
+		nameText.Remove()
+	}
+	nameRow.Remove()
+	ui.Text(f.Name).Style(s.FontSize(t.FontSize), s.Grow(1), s.SingleLine(true))
+}
+
+// uploadListExtraStatusNameLine 在 Uploading / Error 列表行的内容列内构建
+// 名称行：未启用 / 零值返回时保持旧版直接名称 Text；有效 extra 时用名称行
+// 包住「名称（Grow）+ extra」，extra 在文件名后、操作按钮前，进度条 / 错误
+// 文案仍由调用方在其下方构建。
+func uploadListExtraStatusNameLine(t *ui.Theme, cfg *uploadConfig, f UploadFile) {
+	if cfg.listExtra == nil {
+		ui.Text(f.Name).Style(s.FontSize(t.FontSize), s.SingleLine(true))
+		return
+	}
+	nameRow := ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space(1)))
+	var extra ui.Element
+	nameRow.Children(func() { extra = cfg.listExtra(f) })
+	if extra.Valid() && extra.ID() != nameRow.ID() {
+		nameText := ui.Text(f.Name).Style(s.FontSize(t.FontSize), s.Grow(1), s.SingleLine(true))
+		if nameText.ReparentBefore(nameRow, extra) {
+			return
+		}
+		nameText.Remove()
+	}
+	nameRow.Remove()
+	ui.Text(f.Name).Style(s.FontSize(t.FontSize), s.SingleLine(true))
 }
 
 // uploadIconAction 构造列表行 / 图片卡片里的图标操作按钮（预览、下载、
