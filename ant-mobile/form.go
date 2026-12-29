@@ -31,9 +31,10 @@ import (
 // （mode=dark、trigger=click），与本地既有描述区 Help 文案是不同语义。
 // LabelContent 只替换 label 位置的视觉节点：Label 仍提供字段名/读屏名与
 // LabelHelp 文案，不改变校验、错误快照、Reset 或提交行为。
-// Dependencies / DependValidate 提供仅在提交/显式校验时同步执行的跨字段
-// 校验：Rules 优先，通过后按 items 顺序读取依赖当前 Value()；不实时校验、
-// 不自动重算，DependValidate 为 nil 时保持旧无依赖路径。
+// Dependencies / DependValidate 提供跨字段校验：默认只在提交/显式校验时同步
+// 执行，FormValidateTriggerOnBlur() 打开时另在本项行根失焦时执行；Rules 优先，
+// 通过后按 items 顺序读取依赖当前 Value()；不做 onChange 实时校验、不自动重算，
+// DependValidate 为 nil 时保持旧无依赖路径。
 
 // FormItemConfig 描述一个表单项。
 type FormItemConfig struct {
@@ -102,14 +103,15 @@ type FormItemConfig struct {
 	// 的零值才能继续编译（Go 要求未键名字面量列出全部字段），后续新增字段
 	// 同样只能追加在末尾。
 	Value func() string
-	// Rules 同步字符串校验规则（见 FormRule），仅在 Form 提交或
+	// Rules 同步字符串校验规则（见 FormRule），默认仅在 Form 提交或
 	// FormInstance.ValidateFields / ValidateField 显式校验时按 items 顺序
-	// 校验，本阶段不做 blur/change 实时校验。nil / 空切片且 DependValidate
-	// 为 nil 表示本项不参与规则校验，走旧表单路径；DependValidate 非 nil 时
-	// 即使 Rules 为空也参与校验（见 DependValidate）。成功提交或成功的显式
-	// 校验会清空本项规则错误；含 Rules 的项即使外部 Invalid / InvalidSignal
-	// 为真也会参与校验（外部 invalid 只影响显示优先级与子控件无障碍状态，
-	// 不拦截提交）。
+	// 校验；所在 Form 传 FormValidateTriggerOnBlur() 时另在本项行根真实失焦时
+	// 校验（初始/聚焦/值变化不校验，细节见该选项）。nil / 空切片且
+	// DependValidate 为 nil 表示本项不参与规则校验，走旧表单路径（也不挂失焦
+	// 校验）；DependValidate 非 nil 时即使 Rules 为空也参与校验（见
+	// DependValidate）。成功提交或成功的显式校验会清空本项规则错误；含 Rules
+	// 的项即使外部 Invalid / InvalidSignal 为真也会参与校验（外部 invalid 只
+	// 影响显示优先级与子控件无障碍状态，不拦截提交）。
 	Rules []FormRule
 	// Errors 反馈错误文案列表（对应 antd-mobile FormItem 的 errors 数组）。
 	// 仅 HasFeedback=true 时在 description 区追加：位于原单条描述之后、
@@ -205,9 +207,10 @@ type FormItemConfig struct {
 	// 的 key 只读取/提交一次；所有 key 都出现在 DependValidate 收到的独立新
 	// map 中（包括缺失值 ""）。
 	//
-	// 读取时机（同步提交/显式校验）：先读本项 Value 一次并按 Rules 评估；Rules
-	// 有失败时立即返回该文案，不读取依赖值、不调用 DependValidate；Rules 通过
-	// 后才按 items 顺序读取每个尚未收集的依赖 key 对应首项的当前 Value() 一次
+	// 读取时机（提交/显式校验；所在 Form 传 FormValidateTriggerOnBlur() 时另含
+	// 本项行根真实失焦）：先读本项 Value 一次并按 Rules 评估；Rules 有失败时
+	// 立即返回该文案，不读取依赖值、不调用 DependValidate；Rules 通过后才按
+	// items 顺序读取每个尚未收集的依赖 key 对应首项的当前 Value() 一次
 	// （依赖项自身有无 Rules/DependValidate 不影响读取，也不递归校验它）。
 	// 所有依赖（包括与本项同名的自身依赖）统一遵循这个「首个匹配项」规则：
 	// 当本项是自己 Label 的首个匹配项时，依赖扫描会再读一次本项 Value()（本项
@@ -238,18 +241,22 @@ type FormItemConfig struct {
 	// DependValidate 失败也不会继续合并 Rules 的错误。评估所有项时不因前面的
 	// 失败短路其余项。
 	//
-	// 触发时机与边界：仅在提交（FormFooter / Submit）或显式校验（ValidateFields /
-	// ValidateField）时同步执行；不做 onChange/onBlur/validateTrigger 实时校验，
-	// 依赖值变化不会自动重校验（下一次提交/校验才读取新值）。ValidateField
-	// 单字段校验同样读取其 Dependencies 当前值。DependValidate 在锁外调用，
-	// 可同步重入 FormInstance 方法（重入/并发/序号语义同 FormInstance，递归
-	// 终止由应用侧负责）；每次调用用户回调（Value、Rules Validator、
-	// DependValidate）前后都检查绑定 still，绑定失效/重绑即停止，不再调用
-	// 剩余依赖 Value 或 DependValidate，也不写失效绑定/调用其回调。
+	// 触发时机与边界：默认仅在提交（FormFooter / Submit）或显式校验
+	// （ValidateFields / ValidateField）时同步执行；所在 Form 传
+	// FormValidateTriggerOnBlur() 时另在本项行根真实失焦时同步执行（初始、聚焦、
+	// 值变化与焦点仅进入浮层时都不执行，见该选项）。不做 onChange 实时校验、
+	// 逐项 validateTrigger 或依赖自动重算：其它字段值变化不会自动重校验本项，
+	// 下一次失焦/提交/显式校验才读取依赖新值。ValidateField 单字段校验同样读取
+	// 其 Dependencies 当前值。DependValidate 在锁外调用，可同步重入 FormInstance
+	// 方法（重入/并发/序号语义同 FormInstance，递归终止由应用侧负责）；每次调用
+	// 用户回调（Value、Rules Validator、DependValidate）前后都检查绑定 still，
+	// 绑定失效/重绑即停止，不再调用剩余依赖 Value 或 DependValidate，也不写失效
+	// 绑定/调用其回调。
 	DependValidate func(value string, deps map[string]string) string
 }
 
-// FormRule 一条同步字符串校验规则。Form 提交时按表单 items 顺序、每项按
+// FormRule 一条同步字符串校验规则。Form 提交/显式校验（以及
+// FormValidateTriggerOnBlur 的失焦校验）时按表单 items 顺序、每项按
 // Rules 切片顺序评估，某项取第一条失败规则的文案作为唯一错误；所有参与
 // 校验的项（Rules 非空或 DependValidate 非 nil）都会被评估（不因前一项失败
 // 而短路），DependValidate 仅在 Rules 通过后调用。
@@ -278,12 +285,13 @@ type FormItemConfig struct {
 // 反馈/帮助第一包（FormItemConfig.Errors / Warnings / HasFeedback /
 // LabelHelp / HelpIcon）与 label 视觉节点（LabelContent，仅替换可见内容，
 // Label 仍为读屏名/字段键）都只是渲染层加法，不参与校验。跨字段同步依赖
-// 校验由 FormItemConfig.Dependencies / DependValidate 提供（只在提交/显式
-// 校验时读取当前 Value()，非实时）；异步校验、初始值（initialValues）、
-// blur/change 实时校验（validateTrigger）、validateFirst、normalize、非字符串
-// 类型、帮助节点内容，以及 setFieldValue / setFieldsValue 等应用侧值写入
-// 接口均未实现。Required 只负责校验，label 前的必填星号仍由
-// FormItemConfig.Required 控制，不会从 Rules 自动推导。
+// 校验由 FormItemConfig.Dependencies / DependValidate 提供（默认只在提交/显式
+// 校验时读取当前 Value()，非实时；FormValidateTriggerOnBlur() 打开时另在本项
+// 行根失焦时读取）；异步校验、初始值（initialValues）、逐项 validateTrigger /
+// onChange 实时校验、validateFirst、normalize、非字符串类型、帮助节点内容，
+// 以及 setFieldValue / setFieldsValue 等应用侧值写入接口均未实现。
+// Required 只负责校验，label 前的必填星号仍由 FormItemConfig.Required 控制，
+// 不会从 Rules 自动推导。
 type FormRule struct {
 	// Required 必填：仅 value == "" 失败（不 trim，纯空格算非空）。
 	Required bool
@@ -307,15 +315,16 @@ type FormRule struct {
 type FormOption func(*formConfig)
 
 type formConfig struct {
-	header            string
-	footer            func()
-	footerSubmit      func(submit func())
-	onSubmit          func()
-	onFinishFailed    func()
-	onValidateFailed  func(errors []string)
-	vertical          bool
-	instance          *FormInstance
-	requiredMarkStyle FormRequiredMarkKind
+	header                string
+	footer                func()
+	footerSubmit          func(submit func())
+	onSubmit              func()
+	onFinishFailed        func()
+	onValidateFailed      func(errors []string)
+	vertical              bool
+	instance              *FormInstance
+	requiredMarkStyle     FormRequiredMarkKind
+	validateTriggerOnBlur bool
 }
 
 // FormHeader 表单头文案。
@@ -442,6 +451,76 @@ func FormRequiredMarkStyle(kind FormRequiredMarkKind) FormOption {
 	}
 }
 
+// FormValidateTriggerOnBlur 把本次 Form 构建切换为失焦校验（对齐 antd
+// validateTrigger="onBlur" 的 Form 级开关；仅移动端本包）：未传（默认）时完全
+// 保持旧行为——不挂 OnFocusLeave、不新增信号/绑定，提交、错误显示与像素均与
+// 旧版一致；传一次即对该 Form 的全部参与校验项（Rules 非空或 DependValidate
+// 非 nil）一致生效，只读本次 Form 构建配置，不写全局主题/Locale/其它 Form。
+// 不提供逐项 trigger 覆盖或 onChange 实时模式。
+//
+// onBlur 模式下：
+//   - 初始构建不校验、不显示规则错误；字段聚焦、键入、选择等值变化只更新应用
+//     值，不即时置错、也不清除已显示的错误。已显示的错误保留到本项下一次失焦
+//     或显式校验/提交/ResetFields。
+//     外部 Invalid / InvalidSignal 仍按旧优先级显示其 InvalidText（不属规则
+//     错误，初始/失焦前后都按旧逻辑显示，失焦只写规则错误信号/快照）。
+//   - 只有字段行根（formItem 返回的整行 Box，含 label、控件、Extra/Arrow 与
+//     反馈区）的 ui.Element.OnFocusLeave，且焦点没有落入打开的浮层（或 Form 本身
+//     在浮层内、焦点仍在另一字段行内）时，才对该行下标项按当前 Value() 同步
+//     评估一次：复用既有 Rules 优先 → 依赖
+//     DependValidate 语义（formItemValidationErrorStop；Rules 失败不读依赖、
+//     不调 DependValidate，Dependencies 按 items 顺序只读首个匹配项 Value()）。
+//     结果按绑定操作序号写回本项 ruleErrs[index] 与错误快照；界面规则错误、
+//     子控件 Invalid/Description、Help 让位、FormInstance.GetField(s)Error 均
+//     沿用旧路径。失焦验证不调用 OnSubmit / OnFinishFailed / OnValidateFailed。
+//   - 焦点在行内移动（Input/TextArea 内、Selector/CheckList 选项间 Tab、label/
+//     Extra、LabelHelp 按钮等）不触发；点击其它字段/按钮/空白、Tab 移出、窗口
+//     失焦都会触发。Disabled 或从未获得焦点的行不会产生 OnFocusLeave。
+//   - 弹层（探针结论）：移动 Popup（Popup 包裹 Picker/DatePicker/任意可聚焦内容，
+//     以及内部用 Popup 的 CalendarPicker/Cascader/ActionSheet/Dialog/Modal）走
+//     MyGo ui.Overlay + Modal 层，不是 anchor 挂接浮层；打开时焦点进入弹层会被
+//     MyGo 报告为行根 OnFocusLeave。这里不用延时或时间窗口：在该回调里检查
+//     ui.Context.FocusInOverlay() 且用 FocusWithin 确认焦点不在本 Form 的另一
+//     字段行内；焦点落在打开的浮层且不在任一字段行内即视为尚未离开字段，本次
+//     不校验（不读 Value、不分配序号、不改错误）；弹层取消/关闭后焦点归还到
+//     行内触发元素，之后再真正移出字段才校验，弹层内改值也只改应用值。因此
+//     Picker/自定义 Popup 字段可以挂失焦校验，打开与在弹层内操作不会过早置错；
+//     行内 Selector/CheckList 不是弹层、焦点仅在行内选项间移动，也不会误触发。
+//     边界与 Form 在浮层内：焦点落入打开的浮层且不在本 Form 任一字段行内时按
+//     「尚未离开」处理，不校验；之后焦点回到本字段再移出、或显式校验/提交后
+//     再失焦才校验（MyGo 公开 API 无法在 OnFocusLeave 中判断浮层锚点归属，这里
+//     不猜测、不延时）。若 Form 本身构建在打开的 Popup/Dialog 等浮层内（此时
+//     FocusInOverlay 恒真），焦点在本 Form 的字段行之间移动仍在另一字段行根内，
+//     视为真实失焦并按行根 OnFocusLeave 校验本项；焦点进入字段打开的嵌套弹层
+//     则不在任何字段行内，仍视为尚未离开而不校验。边界：焦点从字段移到并非
+//     本 Form 字段行的浮层内目标（包括 Form 所在弹层内的空白、弹层底部非字段
+//     按钮，或另一字段的弹层/菜单）同样按「尚未离开」处理，本字段要等下次真实
+//     移出或显式校验/提交才校验；这是「FocusInOverlay + 是否仍在其它字段行
+//     内」判断的可接受边界（不伪造层身份、不延时）。
+//   - 提交（FormFooter 自动绑定、FormFooterSubmit 的 submit、
+//     FormInstance.Submit）与 FormInstance.ValidateFields / ValidateField 仍
+//     立即校验并写回结果，无视是否失焦过；它们与失焦验证共用绑定操作序号，
+//     后开始者胜出：较晚的显式校验/提交覆盖较早失焦结果，较早失焦结果也不会
+//     覆盖更晚开始的 ResetFields/显式校验。ResetFields 用新序号清空全部规则
+//     错误后，本项下一次失焦或显式校验会重新显示。依赖字段值变化不自动重算
+//     本项；只在本次失焦（Rules 通过后）或显式校验时重新读取依赖当前值。
+//     Value 读取次数、Rules 失败跳过依赖/DependValidate 均保持既有契约。
+//   - 重复 Label 的规则错误与快照始终按 items 下标存储：每个重复项的行根失焦
+//     只写自己的 index，互不串台；Dependencies 仍按 items 顺序取首个匹配项。
+//   - Dynamic 重建或主题切换重建整个 Form 时创建新的 ruleErrs 与绑定，规则
+//     错误回到初始空、旧绑定关闭；旧行的迟到失焦回调不写新构建（本轮不保留
+//     旧错误，整 Form 重建归零）。Form 卸载后旧 OnFocusLeave 回调同样因
+//     closed/still 与序号检查不写旧绑定、不再调用剩余 Value/Validator/
+//     DependValidate。Value/Validator/DependValidate 仍在锁外调用，可同步重入
+//     FormInstance 方法；并发/重入序号语义与既有 FormInstance 一致；内部
+//     错误快照与 ruleErrs 发布受既有互斥与串行发布保护，-race 安全。
+//
+// 本轮仅此 Form 级开关：逐项 validateTrigger、onChange 实时校验、异步校验、
+// initialValues、normalize、非字符串值、依赖自动重算均未实现。
+func FormValidateTriggerOnBlur() FormOption {
+	return func(c *formConfig) { c.validateTriggerOnBlur = true }
+}
+
 // FormInstance 是 Form 的可编程校验控制器，对齐 antd-mobile FormInstance 在
 // 本地同步字符串校验范围内可表达的字段子集：ValidateFields、Submit、
 // GetFieldError、GetFieldsError、ResetFields，以及本地扩展的 ValidateField
@@ -449,10 +528,13 @@ func FormRequiredMarkStyle(kind FormRequiredMarkKind) FormOption {
 //
 // 值仍由应用侧持有：每项当前值由 FormItemConfig.Value 闭包读取，本控制器不
 // 提供 setFieldValue / setFieldsValue / getFieldsValue / initialValues 等
-// 应用侧值写入或读取接口，也不做异步校验、blur/change 实时校验、normalize
-// 或非字符串类型。跨字段同步依赖校验由 FormItemConfig.Dependencies /
-// DependValidate 提供：只在提交/显式校验时读取依赖项当前 Value()（DependValidate
-// 非 nil 即视为含规则项），不做实时校验或依赖变化自动重算。
+// 应用侧值写入或读取接口，也不做异步校验、onChange 实时校验、逐项
+// validateTrigger、normalize 或非字符串类型；Form 级失焦校验由
+// FormValidateTriggerOnBlur() 提供（默认关；打开后失焦只写本项规则错误快照，
+// 显式校验/提交/ResetFields 仍立即生效，见该选项）。跨字段同步依赖校验由
+// FormItemConfig.Dependencies / DependValidate 提供：默认只在提交/显式校验时
+// 读取依赖项当前 Value()（DependValidate 非 nil 即视为含规则项），失焦模式下
+// 另在行根失焦时读取，不做 onChange 实时校验或依赖变化自动重算。
 //
 // 零值 FormInstance 可直接使用（NewFormInstance 只是返回 &FormInstance{} 的
 // 便捷构造）；内含互斥锁，开始使用后不要复制。
@@ -734,6 +816,53 @@ func (b *formInstanceBinding) commitOne(owner *FormInstance, seq uint64, index i
 		b.lastSeq[index] = seq
 		return []int{index}
 	})
+}
+
+// validateOnBlur 是 FormValidateTriggerOnBlur 打开时行根 OnFocusLeave 的失焦
+// 校验：index 为本次构建 items 下标（重复 Label 各按 index，不按 Label 合并
+// 或串台）。是否把焦点落入浮层视为尚未离开由调用方（Form 构建时的行根失焦
+// 闭包，见 formBlurFocusInOtherRow）判断；本方法只做绑定有效性检查、分配操作
+// 序号并在锁外按当前 Value() 用 formItemValidationErrorStop 评估本项，仅把结果
+// 写回本项错误快照与 ruleErrs[index]（commitOne 按序号覆盖更早结果，不影响
+// 其它项）。失焦验证不调用提交/失败回调。owner 为 nil 与 Form 自身 footer 提交
+// 同路径：只受本次构建卸载影响，不因控制器重绑到别的 Form 而失效。绑定已清理
+// 或评估中失效时立即中止：不写失效绑定、不再调用剩余用户回调。
+func (b *formInstanceBinding) validateOnBlur(index int) {
+	if b == nil || index < 0 || index >= len(b.items) || index >= len(b.ruleErrs) || b.ruleErrs[index] == nil {
+		return
+	}
+	if !b.usable(nil) {
+		return
+	}
+	seq := b.allocSeq()
+	still := func() bool { return b.usable(nil) }
+	if !still() {
+		return
+	}
+	msg, ok := formItemValidationErrorStop(&b.items[index], b.items, still)
+	if !ok {
+		return
+	}
+	b.commitOne(nil, seq, index, msg)
+}
+
+// formBlurFocusInOtherRow 报告当前键盘焦点是否落在本次 Form 构建的另一字段
+// 行根（rows 中除 index 外）内。用于区分「Form 本身位于打开的浮层（Popup/
+// Dialog 等）内时焦点在本 Form 字段行之间移动」与「焦点进入字段打开的弹层」：
+// 前者当前焦点仍在另一字段行子树内，属于真实失焦、应校验；后者焦点在弹层/浮层
+// 内容中而不在任何字段行内，应视为尚未离开。只看 FocusWithin 的 parent 链（与
+// OnFocusLeave 的 leadsTo 不同，不沿浮层 anchor 追溯），且仅在调用方已确认
+// FocusInOverlay() 为真时按需调用；不在 reactive 跟踪上下文中（readFocus 不订阅）。
+func formBlurFocusInOtherRow(rows []ui.Element, index int) bool {
+	for i := range rows {
+		if i == index || !rows[i].Valid() {
+			continue
+		}
+		if rows[i].FocusWithin() {
+			return true
+		}
+	}
+	return false
 }
 
 // formItemValidationErrorStop 评估单个表单项并返回其唯一错误文案（"" 表示
@@ -1107,6 +1236,15 @@ func formRulesErrorStop(rules []FormRule, value string, still func() bool) (stri
 // text-required/text-optional/none）；只按 FormItemConfig.Required 决定标记
 // 显示，不改 Rules/Dependencies/DependValidate 校验、提交、错误快照或控件列。
 // 未知 kind 回落星号；只读本次 Form 配置，不写全局。
+//
+// FormValidateTriggerOnBlur 把本次构建的参与校验项改为失焦校验（默认不传完全
+// 保持旧行为：不挂 OnFocusLeave、不新增信号，仅提交/显式校验）：初始不校验、
+// 聚焦/改值不即时置错或清错；仅在字段行根真实失焦（焦点未进入打开的浮层；
+// Form 本身在浮层内时焦点仍在另一字段行内也算真实失焦）时按当前 Value() 评估
+// 本项并写回规则错误/快照，弹层字段在弹层关闭回到行内后再移出才校验；提交/
+// ValidateFields/ValidateField 仍立即校验并按既有序号覆盖失焦结果，ResetFields
+// 清错后再失焦/显式校验才恢复显示；Dynamic/主题重建归零、卸载后旧回调不写旧
+// 绑定。完整契约与边界见 FormValidateTriggerOnBlur。
 func Form(items []FormItemConfig, opts ...FormOption) ui.Element {
 	cfg := formConfig{}
 	for _, o := range opts {
@@ -1176,8 +1314,29 @@ func Form(items []FormItemConfig, opts ...FormOption) ui.Element {
 				s.Overflow(s.Clip),
 			)
 			body.Children(func() {
+				rows := make([]ui.Element, len(items))
 				for i := range items {
-					formItem(&items[i], tok, cfg.vertical, i > 0, ruleErrs[i], requiredMark)
+					rows[i] = formItem(&items[i], tok, cfg.vertical, i > 0, ruleErrs[i], requiredMark)
+				}
+				if cfg.validateTriggerOnBlur {
+					for i := range rows {
+						if ruleErrs[i] == nil || !rows[i].Valid() {
+							continue
+						}
+						// 只给参与校验的项挂失焦校验；index 捕获本次循环下标，
+						// 重复 Label 各写自己的 ruleErrs[index]。
+						idx := i
+						rows[i].OnFocusLeave(func() {
+							// 焦点落入打开的浮层（MyGo Modal 浮层不是 anchor 挂接，
+							// 打开字段弹层会过早触发行根 OnFocusLeave）时，先看焦点
+							// 是否其实落在本 Form 的另一字段行内（Form 本身在弹层
+							// 里切换字段 → 真实失焦）；否则视为尚未离开字段，不校验。
+							if c.FocusInOverlay() && !formBlurFocusInOtherRow(rows, idx) {
+								return
+							}
+							b.validateOnBlur(idx)
+						})
+					}
 				}
 			})
 		}
@@ -2012,11 +2171,13 @@ func formItemArrow(item *FormItemConfig, tok *MobileToken) {
 	})
 }
 
-// formItem 渲染一行表单项（label 列 + 控件列，或垂直布局的 label + 控件）。
+// formItem 渲染一行表单项（label 列 + 控件列，或垂直布局的 label + 控件），
+// 并返回整行根 Box（label/控件/Extra/Arrow/反馈区都在其中）。Form 可在该行根
+// 挂 OnFocusLeave 做 FormValidateTriggerOnBlur 的失焦校验。
 // ruleErr 仅在该项参与校验（Rules 非空或 DependValidate 非 nil）时非 nil，
 // 是本项的内部规则错误信号。requiredMark 为本次 Form 构建归一后的必填标记
 // 样式，只影响 label 装饰；Required 仍不参与校验。
-func formItem(item *FormItemConfig, tok *MobileToken, vertical bool, withTopBorder bool, ruleErr *ui.Signal[string], requiredMark FormRequiredMarkKind) {
+func formItem(item *FormItemConfig, tok *MobileToken, vertical bool, withTopBorder bool, ruleErr *ui.Signal[string], requiredMark FormRequiredMarkKind) ui.Element {
 	c := ui.Current()
 	font17, font13, font15 := tok.FontSize9, tok.FontSizeMain, tok.FontSize7
 	row := ui.Box().Style(
@@ -2237,4 +2398,5 @@ func formItem(item *FormItemConfig, tok *MobileToken, vertical bool, withTopBord
 			})
 		})
 	})
+	return row
 }
