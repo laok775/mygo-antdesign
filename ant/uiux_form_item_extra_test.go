@@ -1,8 +1,10 @@
 package ant_test
 
 import (
+	"image"
 	"strings"
 	"testing"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -1521,4 +1523,352 @@ func TestFormItemExtraSubmitAndErrorSnapshotUnaffected(t *testing.T) {
 	if !(help.Y < extra.Y) || fxTextCount(tt, "字段补充") != 1 {
 		t.Fatalf("ResetFields 后 help/extra 顺序不对: help=%+v extra=%+v", help, extra)
 	}
+}
+
+func fexRedPixels(tt *ui.Tester, r ui.Rect) int {
+	im := tt.Image()
+	b := im.Bounds()
+	x0, y0 := int(r.X), int(r.Y)
+	x1, y1 := int(r.X+r.W+0.999), int(r.Y+r.H+0.999)
+	if x0 < b.Min.X {
+		x0 = b.Min.X
+	}
+	if y0 < b.Min.Y {
+		y0 = b.Min.Y
+	}
+	if x1 > b.Max.X {
+		x1 = b.Max.X
+	}
+	if y1 > b.Max.Y {
+		y1 = b.Max.Y
+	}
+	n := 0
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			rr, gg, bb, _ := im.At(x, y).RGBA()
+			r8, g8, b8 := int(rr>>8), int(gg>>8), int(bb>>8)
+			// Danger 红（r 明显高于 g/b）；排除弱说明文字的暖灰（r-g 约 36）。
+			if r8 > g8+70 && r8 > b8+70 && r8 > 110 {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+func fexNeutralDarkPixels(tt *ui.Tester, r ui.Rect) int {
+	im := tt.Image()
+	b := im.Bounds()
+	x0, y0 := int(r.X), int(r.Y)
+	x1, y1 := int(r.X+r.W+0.999), int(r.Y+r.H+0.999)
+	if x0 < b.Min.X {
+		x0 = b.Min.X
+	}
+	if y0 < b.Min.Y {
+		y0 = b.Min.Y
+	}
+	if x1 > b.Max.X {
+		x1 = b.Max.X
+	}
+	if y1 > b.Max.Y {
+		y1 = b.Max.Y
+	}
+	n := 0
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			rr, gg, bb, _ := im.At(x, y).RGBA()
+			r8, g8, b8 := int(rr>>8), int(gg>>8), int(bb>>8)
+			mx, mn := max(r8, g8, b8), min(r8, g8, b8)
+			if mx-mn <= 6 && r8+g8+b8 < 650 {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+func fexCloneImage(im *image.RGBA) *image.RGBA {
+	out := image.NewRGBA(im.Bounds())
+	copy(out.Pix, im.Pix)
+	return out
+}
+
+// fexBandDiff 统计 band 内与参考稳定帧 ref 逐像素不同的数量（任一通道差>3）：
+// 用于证明退场/入场影子确实在过渡帧仍被绘制，而不依赖具体文字颜色（extra 的
+// 暖灰弱色会干扰按颜色计数）。
+func fexBandDiff(im, ref *image.RGBA, r ui.Rect) int {
+	b := im.Bounds()
+	x0, y0 := int(r.X), int(r.Y)
+	x1, y1 := int(r.X+r.W+0.999), int(r.Y+r.H+0.999)
+	if x0 < b.Min.X {
+		x0 = b.Min.X
+	}
+	if y0 < b.Min.Y {
+		y0 = b.Min.Y
+	}
+	if x1 > b.Max.X {
+		x1 = b.Max.X
+	}
+	if y1 > b.Max.Y {
+		y1 = b.Max.Y
+	}
+	n := 0
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			r1, g1, b1, _ := im.At(x, y).RGBA()
+			r2, g2, b2, _ := ref.At(x, y).RGBA()
+			if fexAbsDiff(int(r1>>8)-int(r2>>8)) > 3 || fexAbsDiff(int(g1>>8)-int(g2>>8)) > 3 || fexAbsDiff(int(b1>>8)-int(b2>>8)) > 3 {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+func fexAbsDiff(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+// R17-02 过渡回归：有非空 extra 时 explain Text 仍必须是 ui.Show 的直接孩子，
+// 动态规则错误退场时 100ms Collapse/Opacity/Pose 与无 extra 旧路径一致；extra
+// 作为 Show 外常驻兄弟不随分支重建，其位移轨迹与无 extra 路径下方标记一致。
+func TestFormItemExtraExplainExitMotion(t *testing.T) {
+	motionTester := func(t *testing.T, help string, withExtra bool) (*ui.Tester, *ui.Signal[string]) {
+		t.Helper()
+		sig := ui.NewSignal("x")
+		tt := ui.NewTester(func() {
+			ant.Apply(ant.Light())
+			ui.Column().Style(s.Padding(24), s.Width(600)).Children(func() {
+				ant.Form(func() {
+					opts := []ant.FormItemOption{
+						ant.FormItemValueBinding(sig.Get, sig.Set),
+						ant.FormItemRules(ant.FormRule{Required: true, Message: "字段必填"}),
+					}
+					if help != "" {
+						opts = append(opts, ant.FormItemHelp(help))
+					}
+					if withExtra {
+						opts = append(opts, ant.FormItemExtra("常驻补充"))
+					}
+					ant.FormItem("字段", func() {
+						ant.TextInput(sig, ant.Placeholder("字段输入"))
+					}, opts...)
+				})
+				ui.Text("下方标记")
+			})
+		}, 660, 420)
+		tt.SetLocale("zh-Hans")
+		tt.Frame()
+		return tt, sig
+	}
+	type motionSample struct {
+		y       float32
+		red     int
+		neutral int
+		img     *image.RGBA
+	}
+	takeSample := func(t *testing.T, tt *ui.Tester, below string, band ui.Rect) motionSample {
+		t.Helper()
+		return motionSample{
+			y:       fbuxRect(t, tt, below).Y,
+			red:     fexRedPixels(tt, band),
+			neutral: fexNeutralDarkPixels(tt, band),
+			img:     fexCloneImage(tt.Image()),
+		}
+	}
+
+	t.Run("ErrorOnlyExitMatchesNoExtra", func(t *testing.T) {
+		baseTT, baseSig := motionTester(t, "", false)
+		defer baseTT.Close()
+		extraTT, extraSig := motionTester(t, "", true)
+		defer extraTT.Close()
+
+		// 两边先显示规则错误并停稳，再改成合法值触发 100ms 退场。
+		baseSig.Set("")
+		extraSig.Set("")
+		baseTT.Frame()
+		extraTT.Frame()
+		baseTT.Advance(220 * time.Millisecond)
+		baseTT.Frame()
+		extraTT.Advance(220 * time.Millisecond)
+		extraTT.Frame()
+		baseField := fxField(t, baseTT, "字段")
+		extraField := fxField(t, extraTT, "字段")
+		extraBefore := fbuxRect(t, extraTT, "常驻补充")
+		baseMarkerBefore := fbuxRect(t, baseTT, "下方标记")
+		// 说明区从控件外框底（内文本底 + 内边距）之后开始；避开输入框边框的
+		// Invalid 颜色过渡，只量 explain/extra 文案区域。
+		baseBand := ui.Rect{X: 20, Y: baseField.Bounds.Y + baseField.Bounds.H + 8, W: 560, H: baseMarkerBefore.Y - (baseField.Bounds.Y + baseField.Bounds.H + 8) - 1}
+		extraBand := ui.Rect{X: 20, Y: extraField.Bounds.Y + extraField.Bounds.H + 8, W: 560, H: extraBefore.Y - (extraField.Bounds.Y + extraField.Bounds.H + 8) - 1}
+
+		baseSig.Set("ok")
+		baseTT.Frame()
+		extraSig.Set("ok")
+		extraTT.Frame()
+		if !baseTT.FrameRequested() || !extraTT.FrameRequested() {
+			t.Fatalf("错误退场首帧应请求 100ms 动效帧: noExtra=%v extra=%v", baseTT.FrameRequested(), extraTT.FrameRequested())
+		}
+		base0 := takeSample(t, baseTT, "下方标记", baseBand)
+		extra0 := takeSample(t, extraTT, "常驻补充", extraBand)
+
+		baseTT.Advance(50 * time.Millisecond)
+		extraTT.Advance(50 * time.Millisecond)
+		base50 := takeSample(t, baseTT, "下方标记", baseBand)
+		extra50 := takeSample(t, extraTT, "常驻补充", extraBand)
+
+		baseTT.Advance(50 * time.Millisecond)
+		extraTT.Advance(50 * time.Millisecond)
+		base100 := takeSample(t, baseTT, "下方标记", baseBand)
+		extra100 := takeSample(t, extraTT, "常驻补充", extraBand)
+
+		baseTT.Advance(80 * time.Millisecond)
+		extraTT.Advance(80 * time.Millisecond)
+		baseEnd := takeSample(t, baseTT, "下方标记", baseBand)
+		extraEnd := takeSample(t, extraTT, "常驻补充", extraBand)
+		t.Logf("no-extra y: 0=%.2f 50=%.2f 100=%.2f end=%.2f red=%d/%d/%d/%d neutral=%d/%d/%d/%d diff=%d/%d/%d",
+			base0.y, base50.y, base100.y, baseEnd.y, base0.red, base50.red, base100.red, baseEnd.red,
+			base0.neutral, base50.neutral, base100.neutral, baseEnd.neutral,
+			fexBandDiff(base0.img, baseEnd.img, baseBand), fexBandDiff(base50.img, baseEnd.img, baseBand), fexBandDiff(base100.img, baseEnd.img, baseBand))
+		t.Logf("extra    y: 0=%.2f 50=%.2f 100=%.2f end=%.2f red=%d/%d/%d/%d neutral=%d/%d/%d/%d diff=%d/%d/%d",
+			extra0.y, extra50.y, extra100.y, extraEnd.y, extra0.red, extra50.red, extra100.red, extraEnd.red,
+			extra0.neutral, extra50.neutral, extra100.neutral, extraEnd.neutral,
+			fexBandDiff(extra0.img, extraEnd.img, extraBand), fexBandDiff(extra50.img, extraEnd.img, extraBand), fexBandDiff(extra100.img, extraEnd.img, extraBand))
+
+		// 两路首帧都应看到退场高度/位置仍离最终位置有明显距离（不是瞬移），
+		// 且随后的帧单调向最终位置收起。
+		for name, s := range map[string]struct{ t0, t50, t100, end motionSample }{
+			"noExtra": {base0, base50, base100, baseEnd},
+			"extra":   {extra0, extra50, extra100, extraEnd},
+		} {
+			if !(s.t0.y > s.end.y+5) || !(s.t0.y >= s.t50.y-0.5) || !(s.t50.y >= s.t100.y-0.5) {
+				t.Fatalf("%s 下方/extra 应随退场高度平滑上移并在 0/50/100ms 处于中间态: %+v", name, s)
+			}
+		}
+		// extra 路径的位移轨迹与无 extra 路径的下方标记一致（同一 Show 高度收起）。
+		for name, pair := range map[string][2]motionSample{
+			"t0": {base0, extra0}, "t50": {base50, extra50}, "t100": {base100, extra100}, "end": {baseEnd, extraEnd},
+		} {
+			db, de := pair[0].y-baseEnd.y, pair[1].y-extraEnd.y
+			if fexAbsFloat(de-db) > 3 {
+				t.Fatalf("%s 有 extra 退场高度差 %.2f 应与无 extra 下方标记 %.2f 一致", name, de, db)
+			}
+		}
+		// 退场中的错误节点首帧仍被绘制（相对结束帧有大量像素差，红像素显著高于
+		// 静态残值），100ms 已收尽回到结束帧；无 extra 与有 extra 行为一致。旧
+		// Column 立即移除时首帧相对结束帧像素差为 0。
+		if fexBandDiff(base0.img, baseEnd.img, baseBand) <= 100 || fexBandDiff(extra0.img, extraEnd.img, extraBand) <= 100 {
+			t.Fatalf("错误退场首帧应仍有退场节点: diff noExtra=%d extra=%d",
+				fexBandDiff(base0.img, baseEnd.img, baseBand), fexBandDiff(extra0.img, extraEnd.img, extraBand))
+		}
+		if base0.red <= baseEnd.red+50 || extra0.red <= extraEnd.red+50 {
+			t.Fatalf("错误退场首帧红像素应显著高于结束静态值: noExtra=%d→%d extra=%d→%d",
+				base0.red, baseEnd.red, extra0.red, extraEnd.red)
+		}
+		if fexBandDiff(base100.img, baseEnd.img, baseBand) > 2 || fexBandDiff(extra100.img, extraEnd.img, extraBand) > 2 {
+			t.Fatalf("错误退场 100ms 应已收尽回结束帧: diff noExtra=%d extra=%d",
+				fexBandDiff(base100.img, baseEnd.img, baseBand), fexBandDiff(extra100.img, extraEnd.img, extraBand))
+		}
+		// 全程仍保留常驻 extra（未被包入退场节点/未消失）。
+		if fxTextCount(extraTT, "常驻补充") != 1 {
+			t.Fatalf("错误退场全程 extra 应常驻一次: count=%d", fxTextCount(extraTT, "常驻补充"))
+		}
+	})
+
+	t.Run("HelpSwapExitMatchesNoExtra", func(t *testing.T) {
+		baseTT, baseSig := motionTester(t, "字段帮助", false)
+		defer baseTT.Close()
+		extraTT, extraSig := motionTester(t, "字段帮助", true)
+		defer extraTT.Close()
+
+		// 初始：帮助显示；触发错误后帮助退场、错误入场，帮助 Text 仍须是直接孩子。
+		extraTopBefore := fbuxRect(t, extraTT, "常驻补充").Y
+		baseMarkerBefore := fbuxRect(t, baseTT, "下方标记").Y
+		baseField := fxField(t, baseTT, "字段")
+		extraField := fxField(t, extraTT, "字段")
+		// 避开输入框边框的 Invalid 颜色过渡，只量控件下方 explain 文案区域。
+		baseBand := ui.Rect{X: 20, Y: baseField.Bounds.Y + baseField.Bounds.H + 8, W: 560, H: baseMarkerBefore - (baseField.Bounds.Y + baseField.Bounds.H + 8) - 1}
+		extraBand := ui.Rect{X: 20, Y: extraField.Bounds.Y + extraField.Bounds.H + 8, W: 560, H: extraTopBefore - (extraField.Bounds.Y + extraField.Bounds.H + 8) - 1}
+
+		baseSig.Set("")
+		baseTT.Frame()
+		extraSig.Set("")
+		extraTT.Frame()
+		if !baseTT.FrameRequested() || !extraTT.FrameRequested() {
+			t.Fatalf("错误出现/帮助退场首帧应请求动效帧: noExtra=%v extra=%v", baseTT.FrameRequested(), extraTT.FrameRequested())
+		}
+		if baseTT.HasText("字段帮助") || extraTT.HasText("字段帮助") {
+			t.Fatal("错误出现时 help 应退出可读文本树")
+		}
+		if !baseTT.HasText("字段必填") || !extraTT.HasText("字段必填") {
+			t.Fatal("错误出现时应可读")
+		}
+		base0 := takeSample(t, baseTT, "下方标记", baseBand)
+		extra0 := takeSample(t, extraTT, "常驻补充", extraBand)
+
+		baseTT.Advance(50 * time.Millisecond)
+		extraTT.Advance(50 * time.Millisecond)
+		base50 := takeSample(t, baseTT, "下方标记", baseBand)
+		extra50 := takeSample(t, extraTT, "常驻补充", extraBand)
+
+		baseTT.Advance(50 * time.Millisecond)
+		extraTT.Advance(50 * time.Millisecond)
+		base100 := takeSample(t, baseTT, "下方标记", baseBand)
+		extra100 := takeSample(t, extraTT, "常驻补充", extraBand)
+
+		baseTT.Advance(80 * time.Millisecond)
+		extraTT.Advance(80 * time.Millisecond)
+		baseEnd := takeSample(t, baseTT, "下方标记", baseBand)
+		extraEnd := takeSample(t, extraTT, "常驻补充", extraBand)
+		t.Logf("no-extra swap y: 0=%.2f 50=%.2f 100=%.2f end=%.2f red=%d/%d/%d/%d neutral=%d/%d/%d/%d diff=%d/%d/%d",
+			base0.y, base50.y, base100.y, baseEnd.y, base0.red, base50.red, base100.red, baseEnd.red,
+			base0.neutral, base50.neutral, base100.neutral, baseEnd.neutral,
+			fexBandDiff(base0.img, baseEnd.img, baseBand), fexBandDiff(base50.img, baseEnd.img, baseBand), fexBandDiff(base100.img, baseEnd.img, baseBand))
+		t.Logf("extra    swap y: 0=%.2f 50=%.2f 100=%.2f end=%.2f red=%d/%d/%d/%d neutral=%d/%d/%d/%d diff=%d/%d/%d",
+			extra0.y, extra50.y, extra100.y, extraEnd.y, extra0.red, extra50.red, extra100.red, extraEnd.red,
+			extra0.neutral, extra50.neutral, extra100.neutral, extraEnd.neutral,
+			fexBandDiff(extra0.img, extraEnd.img, extraBand), fexBandDiff(extra50.img, extraEnd.img, extraBand), fexBandDiff(extra100.img, extraEnd.img, extraBand))
+
+		// 帮助退场影子在首帧仍被绘制（相对结束帧有大量像素差、中性灰影子计数
+		// 高于结束静态值），100ms 已收尽回到结束帧；有 extra 与无 extra 一致。旧
+		// Column 立即移除时首帧中性计数就等于结束静态值、像素差仅错误入场部分。
+		for name, s := range map[string]struct{ t0, t50, t100, end motionSample }{
+			"noExtra": {base0, base50, base100, baseEnd},
+			"extra":   {extra0, extra50, extra100, extraEnd},
+		} {
+			band := baseBand
+			if name == "extra" {
+				band = extraBand
+			}
+			if s.t0.neutral <= s.end.neutral+50 {
+				t.Fatalf("%s 帮助退场首帧影子灰像素应显著高于结束静态值: t0=%d end=%d", name, s.t0.neutral, s.end.neutral)
+			}
+			if fexBandDiff(s.t0.img, s.end.img, band) <= fexBandDiff(s.t50.img, s.end.img, band) {
+				t.Fatalf("%s 帮助退场首帧像素差应大于 50ms（帮助影子在退场、错误入场中）: %d vs %d",
+					name, fexBandDiff(s.t0.img, s.end.img, band), fexBandDiff(s.t50.img, s.end.img, band))
+			}
+			if fexBandDiff(s.t100.img, s.end.img, band) > 2 {
+				t.Fatalf("%s 帮助退场/错误入场 100ms 应已落定: diff=%d", name, fexBandDiff(s.t100.img, s.end.img, band))
+			}
+		}
+		// 错误入场在结束帧为红；extra 常驻未消失。
+		if baseEnd.red <= 0 || extraEnd.red <= 0 {
+			t.Fatalf("错误入场落定应有红像素: noExtra=%d extra=%d", baseEnd.red, extraEnd.red)
+		}
+		if fxTextCount(extraTT, "常驻补充") != 1 {
+			t.Fatalf("帮助退场/错误入场后 extra 应仍常驻一次: count=%d", fxTextCount(extraTT, "常驻补充"))
+		}
+		// 位移轨迹（帮助退场+错误入场导致 Show 组高度变化）与无 extra 路径的下方
+		// 标记一致，验证 extra 不在旧 Column 内随分支瞬移。
+		for name, pair := range map[string][2]motionSample{
+			"t0": {base0, extra0}, "t50": {base50, extra50}, "t100": {base100, extra100}, "end": {baseEnd, extraEnd},
+		} {
+			db, de := pair[0].y-baseEnd.y, pair[1].y-extraEnd.y
+			if fexAbsFloat(de-db) > 3 {
+				t.Fatalf("%s 帮助交换时 extra 位移 %.2f 应与无 extra 下方标记 %.2f 一致", name, de, db)
+			}
+		}
+	})
 }

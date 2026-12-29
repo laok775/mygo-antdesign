@@ -1417,6 +1417,10 @@ type formItemConfig struct {
 	// 上多次调用以后调用者为准；不引入数组/组合 trigger。
 	validateTriggerSet  bool
 	validateTriggerBlur bool
+	// tooltip 是 FormItemTooltip 提供的 label 侧提示文案：仅空白视为未设置
+	// （不渲染图标/Tab 停靠/节点、不改读屏/像素）；非空白同时作为图标按钮的
+	// Description 与深色提示气泡文本。重复传本选项最后调用者生效（空串清除）。
+	tooltip string
 }
 
 // FormRule 一条校验规则（antd Form rules 的轻量模型）：各字段可组合，
@@ -1546,15 +1550,134 @@ func FormItemHelp(s string) FormItemOption {
 // 额外裁剪）。重复传 FormItemExtra 按选项调用顺序最后者生效（含用空串清除此前
 // extra）；nil 选项按统一约定忽略；省略/空串时旧行为与像素逐字节不变。
 //
-// extra 是本次 FormItem 构建期静态字符串（不提供 tooltip、图标、自定义 Element、
-// 富文本；FormItemTooltip 本轮不做）：Dynamic/主题重建按重建时 Options 重新读取，
-// 整个 Form 重建随新 FormItem；ResetFields、SetFieldValue(s)、GetFieldValue(s)、
-// 显式校验/touched/muted 只影响错误与帮助，extra 始终显示。纵向/水平/行内布局
-// 都排在控件与 explain 之后、随所在列宽换行；窄窗下长 extra 换行，不溢出/不重叠。
-// extra 不参与校验/提交、不计入 GetFieldError(s)/GetFieldsError、不改变 Submit
-// 判定与回调，也不改变 Form 级与逐项 validateTrigger 的失焦/实时行为。
+// extra 是本次 FormItem 构建期静态字符串（不提供图标、自定义 Element/富文本；
+// label 侧提示由 FormItemTooltip 单独提供，不属于 extra、不进入 Description）：
+// Dynamic/主题重建按重建时 Options 重新读取，整个 Form 重建随新 FormItem；
+// ResetFields、SetFieldValue(s)、GetFieldValue(s)、显式校验/touched/muted 只影响
+// 错误与帮助，extra 始终显示。纵向/水平/行内布局都排在控件与 explain 之后、随
+// 所在列宽换行；窄窗下长 extra 换行，不溢出/不重叠。extra 不参与校验/提交、不
+// 计入 GetFieldError(s)/GetFieldsError、不改变 Submit 判定与回调，也不改变 Form
+// 级与逐项 validateTrigger 的失焦/实时行为。
 func FormItemExtra(s string) FormItemOption {
 	return func(c *formItemConfig) { c.extra = s }
+}
+
+// FormItemTooltip 为 FormItem 标签旁添加独立可聚焦的帮助图标按钮与深色文字
+// 提示（antd Form.Item tooltip 的字符串形态）。text 同时作为提示气泡内容与
+// 图标按钮的读屏 Description；空串/仅空白视为未设置（不渲染按钮，不新增 Tab
+// 停靠/节点/读屏名，旧行为与像素逐字节不变）；重复传本选项按调用顺序最后者
+// 生效（空串清除）；非空白按传入原文显示/朗读，不额外裁剪。
+//
+// 视觉顺序：必填星号 → label 文本 → tooltip 图标按钮 → 水平布局既有冒号
+// （FormLayoutHorizontal 显示「:」；本地 FormLayoutVertical / FormLayoutInline
+// 不显示冒号）。label 为空（""）时仍渲染图标：按钮朗读名回退 Locale.FormTooltip，
+// 不把图标或提示文案当作 label 文本/控件可访问名。图标用内置 QuestionCircle，
+// 尺寸 t.FontSize，弱色 internal.TextTertiary(t)、help 光标；按钮盒 t.Space(4)
+// 随 labelRow 的 t.Space(1) 间距排在 label 后（不写裸色/裸间距），不改变
+// Required 星号、help/extra/error 的顺序与描述。当前桌面 FormItem 没有自定义
+// label 内容选项，icon 固定在 label 文本之后、冒号之前。
+//
+// 交互路线（本地桌面）：MyGo ui.TooltipBase 直接挂在可聚焦图标按钮上，深色
+// 反色气泡/圆角箭头/100ms 缩放淡入与 ant.Tooltip 相同；不使用 ant.Tooltip 的
+// 外层 Row 锚点——探针证实 MyGo 的键盘聚焦提示只查聚焦节点自身、不沿祖先链，
+// 包一层非聚焦 Row 会让 Tab 聚焦按钮时不显示提示（ant.Tooltip 在本地仅悬停能
+// 显示），故直接锚定按钮修复键盘可达。具体语义：
+//   - 指针悬停图标经过主题 TooltipDelay（本库与 antd 对齐 100ms）显示；键盘
+//     Tab 聚焦图标立即显示；Esc 隐藏直到焦点/指针离开；指针离开、焦点移走/
+//     窗口失焦隐藏；按图标只中止当前提示直到离开，不执行按钮业务回调/提交。
+//   - 焦点始终留在图标 RoleButton（不抢焦点/无需归还，Tooltip 图层不进入 Tab
+//     序）；Enter/Space/点击不触发表单提交、校验、值变化或 OnClick（本图标
+//     不挂业务回调）。图标独立可 Tab 到达；不传/空 tooltip 时不新增任何停靠
+//     （Tab 顺序按构建顺序：labelRow 先于控件列构建，若需 icon 在输入控件之后
+//     的 Tab 序请以实际布局/探针为准，默认无 tooltip 表单顺序完全不变）。
+//   - 点击图标不冒泡为 label 点击、不聚焦字段控件；点击 label 文本仍按旧
+//     LabelledBy(labelText) 聚焦控件。若输入控件原本持有焦点，Tab/点击图标会
+//     实际把焦点移出 runEl——此时 Form onBlur 仍按既有 OnFocusLeave 语义在该次
+//     失焦时校验；输入未聚焦时点图标不触发行校验/提交/值变化。Disabled 字段的
+//     图标仍显示并可聚焦/看提示（按钮在 runEl 外，不受控件 Disabled 影响）。
+//
+// 读屏：图标按钮 RoleButton 的名字走 Locale：label 非空时 FormTooltipFormat
+// （fmt %s = label；默认「%s 字段说明」），label 为空时 FormTooltip（默认
+// 「字段说明」）；Locale 空串回退 DefaultLocale 对应字段，不影响其它文案。提示
+// 文案作为按钮自己的 Description（MyGo Tooltip 的提示/描述语义，不新增
+// RoleAlert、不重复播报），不进入 label 文本、不并入控件 LabelledBy/可访问名，
+// 不进入控件 Description/descOf（后者仍只含当前错误/仅无错误时 help/extra）。
+// 提示气泡只在显示时进入可见文本/浮层，不常驻布局。
+//
+// 仅在本次 FormItem 构建期读取：Dynamic/主题重建按重建 Options 重新生成图标/
+// 提示（text 更新/移除无残留），整个 Form 重建随新 FormItem；不参与 Required/
+// Rules/Depends/Submit/Reset/SetFieldValue(s)/GetFieldValue(s)、错误快照、
+// touched/muted 或 Form 级/逐项 validateTrigger。不改 FormItemHelp/FormItemExtra
+// 的文案、顺序与 Description 合并；不提供 Form 级默认 tooltip、自定义 Element
+// 内容或富文本；tooltip 文案不参与校验且不能作为提交/重置文案。
+func FormItemTooltip(text string) FormItemOption {
+	return func(c *formItemConfig) { c.tooltip = text }
+}
+
+// formItemTooltipName 返回 label 后 tooltip 图标按钮的朗读名：label 非空时套
+// Locale.FormTooltipFormat（%s = label），label 为空时用 Locale.FormTooltip；
+// 自定义 Locale 对应字段为空串时回退 DefaultLocale，不影响其它文案。
+func formItemTooltipName(label string) string {
+	l, d := loc(), DefaultLocale()
+	if label != "" {
+		f := l.FormTooltipFormat
+		if f == "" {
+			f = d.FormTooltipFormat
+		}
+		return sprintf(f, label)
+	}
+	s := l.FormTooltip
+	if s == "" {
+		s = d.FormTooltip
+	}
+	return s
+}
+
+// formItemTooltipButton 渲染 label 后的独立可聚焦帮助图标按钮，并把深色 Tooltip
+// 直接挂在按钮上（而非 ant.Tooltip 的非聚焦 Row 外层锚点）：MyGo TooltipBase
+// 的键盘聚焦提示只查聚焦节点自身，直接锚定按钮才能让 Tab 聚焦立即显示、Esc
+// 隐藏且焦点留在按钮、悬停延迟显示、失焦/离开隐藏。外观/圆角箭头/缩放淡入与
+// ant.Tooltip 一致（同一 InverseFill/InverseText、drawPanelArrow、250 最大宽）。
+// 按钮的 RoleButton 名称由调用方按 Locale 传入；TooltipBase 把 text 记为按钮
+// 的 Description（不覆盖 Name），不并入 label/控件名/descOf，不新增 RoleAlert。
+// 不挂 OnClick 业务回调：点击/Enter/Space 只由 TooltipBase 中止提示，不提交/
+// 校验/改值；按钮在 runEl 外，点击不聚焦字段、不冒泡 label 点击。
+func formItemTooltipButton(text, name string, t *ui.Theme) ui.Element {
+	btn := ui.Box().Style(
+		s.Shrink(0),
+		s.AlignSelf(s.Center),
+		s.Width(t.Space(4)),
+		s.Height(t.Space(4)),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+		s.TextColor(internal.TextTertiary(t)),
+		s.Cursor(s.CursorHelp),
+	).Focusable().Role(ui.RoleButton).Label(name)
+	btn.Children(func() {
+		Icon(QuestionCircle, IconSizeDIP(t.FontSize))
+	})
+	bg := internal.InverseFill(t)
+	fg := internal.InverseText(t)
+	ui.TooltipBase(btn, text, func(tip ui.Element) {
+		tip.Style(
+			s.Padding(t.Space(1.5), t.Space(2)),
+			s.Radius(t.Radius),
+			s.Background(bg),
+			s.MinWidth(t.Space(7)),
+			s.MinHeight(t.Space(8)),
+			ui.Animate(&ui.Transition{Animation: internal.MotionZoomFastIn(), ExitEase: internal.EaseInOutCirc, Pose: true, Opacity: true}),
+			s.Enter(s.Opacity(0), s.Pose(s.Transform{Scale: 0.8})),
+			s.Exit(s.Opacity(0), s.Pose(s.Transform{Scale: 0.8})),
+			s.MaxWidth(t.Space(62.5)), // 约 250 DIP 的 Tooltip 默认最大宽，随密度主题单位
+		)
+		tip.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			drawPanelArrow(p, tip, btn, r, bg)
+		})
+		tip.Children(func() {
+			ui.Text(text).Style(s.TextColor(fg), s.FontSize(t.FontSize), s.LineHeight(1.5715))
+		})
+	})
+	return btn
 }
 
 // FormItemErrorText 控件下方的错误文字（antd validateStatus="error"）。
@@ -2138,8 +2261,15 @@ func FormItem(label string, fn func(), opts ...FormItemOption) ui.Element {
 	// 内部控件的可访问名，并让点击标签聚焦控件（对齐 antd Form.Item label
 	// 与 htmlFor 的关联）。
 	var labelText ui.Element
-	labelRow := func() ui.Element {
+	hasTooltip := strings.TrimSpace(cfg.tooltip) != ""
+	// orderFirst 仅用于带 tooltip 的字段：此时先构建控件列（让 Tab 顺序为输入
+	// 控件 → 图标），再用 Order(-1) 让 label 行仍排在最前（视觉不变）。无
+	// tooltip 的旧路径仍先构建 labelRow、不设 Order，默认像素/Tab/树序不变。
+	labelRow := func(orderFirst bool) ui.Element {
 		rowAttrs := []s.Attr{s.Align(s.Center), s.Gap(t.Space(1))}
+		if orderFirst {
+			rowAttrs = append(rowAttrs, s.Order(-1))
+		}
 		if fc.layout == FormLayoutHorizontal {
 			// 水平：标签右对齐、定宽且与控件同高。
 			rowAttrs = append(rowAttrs,
@@ -2156,6 +2286,12 @@ func FormItem(label string, fn func(), opts ...FormItemOption) ui.Element {
 				ui.Text("*").Style(s.TextColor(s.Palette.Danger), s.FontSize(t.FontSize), s.SingleLine(true))
 			}
 			labelText = ui.Text(label).Style(s.TextColor(s.Palette.Text), s.FontSize(t.FontSize), s.SingleLine(true))
+			if hasTooltip {
+				// 独立可聚焦帮助图标：在 label 文本之后、既有冒号之前；空 label
+				// 仍显示（按钮名回退 Locale.FormTooltip）。TooltipBase 直接锚定
+				// 按钮，键盘聚焦可立即提示且焦点留在按钮；不参与控件名/descOf。
+				formItemTooltipButton(cfg.tooltip, formItemTooltipName(label), t)
+			}
 			// antd Form.colon 默认 true，只在 layout=horizontal 生效：标签后显示「:」。
 			if fc.layout == FormLayoutHorizontal {
 				ui.Text(":").Style(s.TextColor(s.Palette.Text), s.FontSize(t.FontSize), s.SingleLine(true))
@@ -2265,7 +2401,20 @@ func FormItem(label string, fn func(), opts ...FormItemOption) ui.Element {
 		}
 
 		extraText := func() {
-			ui.Text(cfg.extra).Style(s.TextColor(internal.TextTertiary(t)), s.FontSize(fontSize))
+			attrs := []s.Attr{s.TextColor(internal.TextTertiary(t)), s.FontSize(fontSize)}
+			if errMemo != nil && cfg.help == "" && cfg.err == "" {
+				// 动态规则项无 help/静态错误时，Show 初始为空但仍是父列的一个
+				// gap 占位；用负上边距抵消这 4px，使 extra 仅紧贴控件下方
+				// t.Space(1)（与未修复前有 extra 的最终画面一致）。错误/帮助
+				// 可见时 margin 归零，extra 位于 explain 之后同一间距。
+				attrs = append(attrs, s.Dynamic(func() s.Attr {
+					if errMemo.Get() != "" {
+						return s.MarginTop(0)
+					}
+					return s.MarginTop(-t.Space(1))
+				}))
+			}
+			ui.Text(cfg.extra).Style(attrs...)
 		}
 		if errMemo == nil {
 			if cfg.err != "" {
@@ -2279,33 +2428,27 @@ func FormItem(label string, fn func(), opts ...FormItemOption) ui.Element {
 		ui.Show(
 			func() bool { return errMemo.Get() != "" },
 			func() {
-				// 错误与 extra 同在一个 gap=t.Space(1) 的列里：控件到本 Show
-				// 组沿用父列 gap，错误到 extra 为同一说明间距；无论错误存在
-				// 与否 extra 始终可见、位置在错误之后。
-				ui.Column().Style(s.Gap(t.Space(1))).Children(func() {
-					ui.Text(errMemo.Get).Style(
-						s.TextColor(s.Palette.Danger), s.FontSize(fontSize),
-						ui.Animate(&ui.Transition{Animation: explainMotion, Opacity: true, Pose: true}),
-						s.Enter(explainHidden()...), s.Exit(explainHidden()...),
-					).Role(ui.RoleAlert)
-					extraText()
-				})
+				// 错误 Text 必须是 Show 的直接孩子：MyGo Show 切分支只让直接孩子
+				// 走 Exit；包在无 Enter/Exit 的 Column 里会随 Column 立即移除，
+				// 导致 explainMotion（100ms 收起/淡出）丢失。extra 是 Show 之后
+				// 父列的常驻兄弟，不随错误/帮助分支切换重建。
+				ui.Text(errMemo.Get).Style(
+					s.TextColor(s.Palette.Danger), s.FontSize(fontSize),
+					ui.Animate(&ui.Transition{Animation: explainMotion, Opacity: true, Pose: true}),
+					s.Enter(explainHidden()...), s.Exit(explainHidden()...),
+				).Role(ui.RoleAlert)
 			},
 			func() {
 				if cfg.help != "" {
-					ui.Column().Style(s.Gap(t.Space(1))).Children(func() {
-						ui.Text(cfg.help).Style(
-							s.TextColor(internal.TextTertiary(t)), s.FontSize(fontSize),
-							ui.Animate(&ui.Transition{Animation: explainMotion, Opacity: true, Pose: true}),
-							s.Enter(explainHidden()...), s.Exit(explainHidden()...),
-						)
-						extraText()
-					})
-					return
+					ui.Text(cfg.help).Style(
+						s.TextColor(internal.TextTertiary(t)), s.FontSize(fontSize),
+						ui.Animate(&ui.Transition{Animation: explainMotion, Opacity: true, Pose: true}),
+						s.Enter(explainHidden()...), s.Exit(explainHidden()...),
+					)
 				}
-				extraText()
 			},
 		)
+		extraText()
 	}
 
 	// 与值实时联动的可访问描述：错误优先，其次帮助，最后常驻 extra（newline 沿用
@@ -2362,13 +2505,26 @@ func FormItem(label string, fn func(), opts ...FormItemOption) ui.Element {
 		// 行内：每个字段是一个自适应宽度的小行，外层 Form 用 Wrap 排列。
 		field := ui.Row().Style(s.Align(s.Center), s.Gap(t.Space(2)))
 		field.Children(func() {
-			labelRow()
+			if !hasTooltip {
+				labelRow(false)
+				ctrl := ui.Column().Style(s.Width(t.Space(40)), s.Gap(t.Space(1)))
+				ctrl.Children(func() {
+					runEl := run()
+					messages()
+					link(runEl)
+				})
+				return
+			}
+			var runEl ui.Element
 			ctrl := ui.Column().Style(s.Width(t.Space(40)), s.Gap(t.Space(1)))
 			ctrl.Children(func() {
-				runEl := run()
+				runEl = run()
 				messages()
-				link(runEl)
 			})
+			labelRow(true)
+			// link 必须在 labelRow 建好 labelText 之后；视觉上 Order(-1) 让 label
+			// 行仍在控件前，Tab 树序为输入控件 → label 后图标。
+			link(runEl)
 		})
 		return field
 	}
@@ -2392,22 +2548,40 @@ func FormItem(label string, fn func(), opts ...FormItemOption) ui.Element {
 		item.Children(func() {
 			row := ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(t.Space(2)))
 			row.Children(func() {
-				labelRow()
+				if !hasTooltip {
+					labelRow(false)
+					right := ui.Column().Style(s.Grow(1), s.Gap(t.Space(1)))
+					right.Children(func() {
+						runEl := run()
+						messages()
+						link(runEl)
+					})
+					return
+				}
+				var runEl ui.Element
 				right := ui.Column().Style(s.Grow(1), s.Gap(t.Space(1)))
 				right.Children(func() {
-					runEl := run()
+					runEl = run()
 					messages()
-					link(runEl)
 				})
+				labelRow(true)
+				link(runEl)
 			})
 		})
 		return item
 	}
 
 	item.Children(func() {
-		labelRow()
+		if !hasTooltip {
+			labelRow(false)
+			runEl := run()
+			messages()
+			link(runEl)
+			return
+		}
 		runEl := run()
 		messages()
+		labelRow(true)
 		link(runEl)
 	})
 	return item

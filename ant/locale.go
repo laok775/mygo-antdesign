@@ -82,6 +82,12 @@ type Locale struct {
 	FormMaxLenFormat string // fmt：%d
 	FormPattern      string
 	FormCheck        string
+	// FormTooltipFormat / FormTooltip 是 FormItemTooltip 的 label 后帮助图标
+	// 按钮朗读名：label 非空时 FormTooltipFormat 以 fmt %s = label 生成（默认
+	// 「%s 字段说明」），label 为空时用 FormTooltip（默认「字段说明」）；
+	// 空串回退 DefaultLocale 的对应字段，不影响其它 Locale 文案/控件。
+	FormTooltipFormat string
+	FormTooltip       string
 	// Pagination 文案。PaginationPerPageFormat 每页条数选项（fmt：%d），
 	// PaginationJumpTo / PaginationPageUnit 快跳输入框前后可见文字
 	// （「跳至 … 页」），PaginationPrev / PaginationNext 箭头朗读名。
@@ -187,6 +193,8 @@ func DefaultLocale() Locale {
 		FormMaxLenFormat:            "最多 %d 个字符",
 		FormPattern:                 "格式不正确",
 		FormCheck:                   "校验未通过",
+		FormTooltipFormat:           "%s 字段说明",
+		FormTooltip:                 "字段说明",
 		PaginationTotalItemsFormat:  "共 %d 条",
 		PaginationTotalPagesFormat:  "共 %d 页",
 		PaginationPerPageFormat:     "%d 条/页",
