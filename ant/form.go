@@ -102,9 +102,16 @@ type formConfig struct {
 	validateTriggerOnBlur bool
 	// blurErrs 仅在 onBlur 模式且字段没有 FormController 槽位时保存最近一次失焦
 	// 校验结果（label→错误信号）。有控制器时结果写入 formInstanceBinding 的共享
-	// 规则错误快照，不使用本表。Dynamic/主题重建复用同一信号；整个 Form 重建时
-	// 随新的 formConfig 重置。
+	// 规则错误快照，不使用本表。无控制器时由 noCtrlBlur 的活动注册门控，错误
+	// 信号只由该 label 最后活动的注册显示（见 formBlurState）。Dynamic/主题重建
+	// 复用同一信号；整个 Form 重建时随新的 formConfig 重置。
 	blurErrs map[string]*ui.Signal[string]
+	// noCtrlBlur 是无控制器 onBlur 路径的活动注册表（R15-03）：按 label 维护按
+	// 构建顺序的存活注册栈，栈顶（最后构建/重建的存活 FormItem）为活动注册。
+	// 仅所在 Form 为 onBlur、本项 onBlur 覆盖或该 label 已有注册时按需创建；纯
+	// onChange 的默认 Form 不创建，旧路径零额外开销。整个 Form 重建时随新
+	// formConfig 重置。
+	noCtrlBlur *formBlurState
 	// instance 是 FormController 选中的控制器（同一 Form 多个选项最后生效）；
 	// val 是该次构建的校验绑定，仅 instance != nil 时创建，nil 时 FormItem
 	// 完全不注册、不创建额外信号，旧表单行为与像素保持不变。
@@ -124,10 +131,12 @@ func FormLabelWidth(units float32) FormOption {
 	return func(c *formConfig) { c.labelWidth = units }
 }
 
-// FormValidateTriggerOnBlur 把本次 Form 构建的所有 FormItem 切换为失焦校验
-// （antd validateTrigger="onBlur" 的 Form 级开关）：未传（默认）时完全保持旧
-// onChange 实时校验与像素；传一次即对整个 Form 生效，本轮无逐 FormItem 覆盖，
-// 也不影响其它 Form / 控件。
+// FormValidateTriggerOnBlur 把本次 Form 构建的所有 FormItem 的默认校验触发切换
+// 为失焦校验（antd validateTrigger="onBlur" 的 Form 级开关）：未传（默认）时
+// 完全保持旧 onChange 实时校验与像素；传一次即成为该 Form 所有 FormItem 的
+// 默认值，不影响其它 Form / 控件。单个 FormItem 可用
+// FormItemValidateTriggerOnBlur() / FormItemValidateTriggerOnChange() 覆盖本
+// Form 级默认（省略时继承；同一项多次调用后调用者胜出）；不做数组/组合 trigger。
 //
 // onBlur 模式下：
 //   - 值变化（键入/选择/SetFieldValue(s)/信号写入）只更新应用值：不置 touched、
@@ -160,20 +169,32 @@ func FormLabelWidth(units float32) FormOption {
 //     需要在下次失焦/显式校验时再读。
 //   - 静态 FormItemErrorText 仍最高优先；GetFieldError(s) 返回最近一次失焦或
 //     显式校验提交的规则错误快照（静态错误不计入）。
-//   - 多个 FormItem 共用同一 label 时共享槽位：失焦验证与显式 ValidateField
-//     一样按 label 校验当前活动（最后注册）的规则/求值器；较早被遮蔽的注册
-//     失焦不会用自己的规则覆盖共享快照，也不显示控制器/快照错误；Dynamic /
-//     主题重建保留共享快照错误，整个 Form 重建后状态归零。
+//   - 多个 FormItem 共用同一 label 时共享槽位/错误信号：失焦验证与显式
+//     ValidateField 一样按 label 校验当前活动（最后注册）的规则/求值器；较早
+//     被遮蔽的注册失焦不会用自己的规则覆盖共享快照，也不显示控制器/快照错误；
+//     共享快照只由最后活动注册显示；Dynamic / 主题重建保留共享快照错误，整个
+//     Form 重建后状态归零。混合逐项 trigger 时各 FormItem 的局部模式只决定自己
+//     的触发/显示路径，共享槽位与「按 label 校验最后活动注册」规则不变（详见
+//     FormItemValidateTriggerOnBlur）。
 //   - 未绑定 FormController 的 Form 也支持 onBlur：失焦结果保存在该 Form 构建
-//     期的 Form 级 label 错误信号中（无 GetFieldError 等控制器接口）；Dynamic
-//     重建保留，整个 Form 重建重置。
+//     期的 Form 级 blurErrs[label] 错误信号中（无 GetFieldError 等控制器接口），
+//     并以无控制器活动注册栈门控：按构建顺序每个 label 最后构建的存活注册为
+//     活动注册；失焦只由活动注册求值并写共享 blurErr，共享错误只由活动注册
+//     显示；活动注册被隐藏/清理时回退到前一个仍存活的注册并清掉旧共享错误（避免
+//     上一注册的规则结果串台），新构建先于旧清理登记故 Dynamic/主题重建保留最近
+//     验证结果、整个 Form 重建后状态归零；若最后活动注册是 onChange 局部模式项，
+//     失焦经共享 touched 触发它自己的实时求值/显示（较早 onBlur 项不显示）；回退
+//     期间又有新注册成为活动项时先清掉回退项写入的共享错误。纯 onChange 的默认
+//     Form 不创建这份注册表，旧路径零额外开销。详见 FormItemValidateTriggerOnBlur。
 //   - 失焦验证/显式校验的 getter、规则 Check、Depends 取值函数与依赖 fn 仍在
 //     不持有控制器内部锁时调用，可同步重入（既有 FormInstance 契约不变）。
 //
 // 未传本选项时 Form 的像素、touched/onChange 实时校验、错误快照与回调与旧版
-// 完全一致。本选项是 Form 构建期选项，只被本次 Form 构建的 FormItem 读取；
-// 不写入任何全局状态，不改变其它 Form/控件。不做逐 FormItem validateTrigger
-// 覆盖、异步校验、initialValues、normalize、validateFirst 或非字符串值。
+// 完全一致。本选项是 Form 构建期选项，只作为本次 Form 构建的 FormItem 在未显式
+// 覆盖 trigger 时的默认值；不写入任何全局状态，不改变其它 Form/控件。逐
+// FormItem 覆盖见 FormItemValidateTriggerOnBlur / FormItemValidateTriggerOnChange；
+// 不做数组/组合 validateTrigger、异步校验、initialValues、normalize、validateFirst
+// （首条失败即停已是本地默认语义）或非字符串值。
 func FormValidateTriggerOnBlur() FormOption {
 	return func(c *formConfig) { c.validateTriggerOnBlur = true }
 }
@@ -208,10 +229,11 @@ func FormOnValidateFailed(fn func(errors []string)) FormOption {
 // 子集：ValidateFields / Submit / GetFieldError / GetFieldsError / ResetFields /
 // GetFieldValue / GetFieldsValue，本地扩展的 ValidateField（按字段名寻址的
 // 单字段校验），以及与 FormItemValueBinding 配对的值写回 SetFieldValue /
-// SetFieldsValue。不提供 initialValues / normalize / 逐 FormItem validateTrigger
-// 覆盖 / validateFirst / 异步校验 / 非字符串类型；校验触发默认是 onChange 实时，
-// 可用 FormValidateTriggerOnBlur() 把本次 Form 切换为 onBlur（见该选项）。值仍由
-// 应用侧持有，读取走每个 FormItem 提供的 getter。
+// SetFieldsValue。不提供 initialValues / normalize / validateFirst / 异步校验 /
+// 非字符串类型；校验触发默认是 onChange 实时，可用 FormValidateTriggerOnBlur()
+// 把本次 Form 切换为 onBlur，单个 FormItem 可用 FormItemValidateTriggerOnBlur() /
+// FormItemValidateTriggerOnChange() 覆盖/反向覆盖（见各选项）。值仍由应用侧持有，
+// 读取走每个 FormItem 提供的 getter。
 //
 // 字段键：桌面 FormItem 没有 name 属性，沿用既有 touched 的约定，以
 // FormItem 的 label 作为字段键；同一 Form 内应保持 label 唯一。重复 label 时
@@ -219,15 +241,21 @@ func FormOnValidateFailed(fn func(errors []string)) FormOption {
 // 列表、GetFieldsError 与 GetFieldsValue 中只出现一次、顺序按该 label 第一次
 // 注册的位置）：
 // 控制器校验与控制器规则错误的显示都归属后构建（最后注册）的那次 FormItem
-// （其 Required / Rules / Depends / Value 生效），较早那次 FormItem 只保留
-// 自己的 onChange 实时校验，不显示控制器错误，其清理也不会移除较新注册。
+// （其 Required / Rules / Depends / Value 生效）；较早那次 FormItem 不显示控制器
+// 错误/共享快照（其自己的局部 trigger 显示按该次构建的 Options 运行），其清理
+// 也不会移除较新注册。
+// 未绑定 FormController 时重复 label 的 onBlur 也按构建顺序维护活动注册栈
+// （最后构建的存活注册为活动）：失焦只由活动注册求值并写共享 blurErr，只有
+// 活动注册显示该错误；活动注册隐藏/清理时回退并清掉旧共享错误，详见
+// FormValidateTriggerOnBlur 与 FormItemValidateTriggerOnBlur。
 //
 // 值：仍由应用侧持有；每次校验都重新调用 FormItemValue / FormItemValueBinding
 // 的 getter 闭包读取当前值（可读多个信号，不缓存），值变化不会自动触发控制器
 // 校验——控制器只在显式 ValidateFields / ValidateField / Submit 时写规则错误
 // 快照。FormItem 默认的 onChange 实时校验（touched 后按值变化刷新界面）保持
-// 不变；使用 FormValidateTriggerOnBlur() 的 Form 改为失焦 / 显式校验才求值并
-// 显示错误快照（见该选项）。
+// 不变；所在 Form 使用 FormValidateTriggerOnBlur()（或本项用
+// FormItemValidateTriggerOnBlur() 覆盖）时改为失焦 / 显式校验才求值并显示错误
+// 快照，FormItemValidateTriggerOnChange() 可反向覆盖回实时路径（见各选项）。
 //
 // 值读取：GetFieldValue / GetFieldsValue 调用当前活动注册的 FormItemValue /
 // FormItemValueBinding getter 读取应用侧当前值（不缓存）；字段寻址与
@@ -356,6 +384,119 @@ type formFieldReg struct {
 	// active 报告本次注册当前是否仍是该 label 的活动注册（重复 label 时仅最后
 	// 注册的 FormItem 显示控制器规则错误；重建/移除时旧注册立即失效）。
 	active atomic.Bool
+}
+
+// formBlurReg 是无控制器 onBlur 路径下一次 FormItem 构建的注册身份（R15-03）。
+// eval 仅在本项可校验（有 getter 且有 Required/Rules/Depends）时非 nil；active
+// 报告它当前是否该 label 的活动注册（供 errOf 决定是否显示共享 blurErr）。
+type formBlurReg struct {
+	eval   func() (string, bool)
+	active atomic.Bool
+}
+
+// formBlurSlot 是同一 label 的无控制器注册栈（按构建顺序追加，新构建在旧构建
+// 清理前登记，因此 Dynamic/Show 重建先压入新身份，旧清理按身份移除不会误删新
+// 注册）。active 是栈顶存活注册；activeFallback 标记它因活动注册被移除而回退
+// 成为活动（下一次新注册会先清掉回退期间写入的共享错误，避免旧规则串台）。
+type formBlurSlot struct {
+	stack          []*formBlurReg
+	active         *formBlurReg
+	activeFallback bool
+}
+
+// formBlurState 是无控制器 onBlur 的活动注册表。所有建/清理与失焦查询都在短暂
+// 持有 mu 的内存操作内完成，不调用用户 getter/规则或写信号；active 标志另由
+// atomic 供 errOf 无锁读取。
+type formBlurState struct {
+	mu    sync.Mutex
+	slots map[string]*formBlurSlot
+}
+
+func newFormBlurState() *formBlurState {
+	return &formBlurState{slots: map[string]*formBlurSlot{}}
+}
+
+// register 压入一次新构建注册并置为活动；旧活动失效。若旧活动是移除后的回退
+// 注册（activeFallback），返回 true 让调用方清掉回退期间写入的共享错误——新
+// 注册不应显示另一个较早注册的规则结果；动态重建直接替换的活动注册则保留最近
+// 验证结果（activeFallback=false，返回 false）。
+func (s *formBlurState) register(label string, reg *formBlurReg) (clearStale bool) {
+	s.mu.Lock()
+	slot := s.slots[label]
+	if slot == nil {
+		slot = &formBlurSlot{}
+		s.slots[label] = slot
+	}
+	clearStale = slot.active != nil && slot.activeFallback
+	if old := slot.active; old != nil {
+		old.active.Store(false)
+	}
+	slot.stack = append(slot.stack, reg)
+	reg.active.Store(true)
+	slot.active = reg
+	slot.activeFallback = false
+	s.mu.Unlock()
+	return clearStale
+}
+
+// unregister 按身份移除一次构建注册：被后构建覆盖的非活动注册直接移除不影响
+// 活动；活动注册被隐藏/清理时回退到栈中前一个仍存活的注册（没有则活动为 nil
+// 并删槽），返回 true 让调用方清掉共享 blurErr，避免上一活动注册的规则错误
+// 显示到回退项上。新注册先于旧清理时旧注册已非活动，不会清掉新注册的快照。
+func (s *formBlurState) unregister(label string, reg *formBlurReg) (activeChanged bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	slot := s.slots[label]
+	if slot == nil {
+		reg.active.Store(false)
+		return false
+	}
+	idx := -1
+	for i, r := range slot.stack {
+		if r == reg {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		reg.active.Store(false)
+		return false
+	}
+	slot.stack = append(slot.stack[:idx], slot.stack[idx+1:]...)
+	reg.active.Store(false)
+	if slot.active != reg {
+		return false
+	}
+	if n := len(slot.stack); n > 0 {
+		slot.active = slot.stack[n-1]
+		slot.active.active.Store(true)
+		slot.activeFallback = true
+	} else {
+		slot.active = nil
+		slot.activeFallback = false
+		delete(s.slots, label)
+	}
+	return true
+}
+
+// active 返回该 label 当前的活动注册（最后构建的存活注册）；未注册/全部隐藏
+// 返回 nil。
+func (s *formBlurState) active(label string) *formBlurReg {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if slot := s.slots[label]; slot != nil {
+		return slot.active
+	}
+	return nil
+}
+
+// has 报告该 label 当前是否有存活的无控制器 onBlur 注册（用于让后构建的
+// onChange 重复项也参与“最后活动注册”排序，与有控制器路径的注册语义一致）。
+func (s *formBlurState) has(label string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	slot := s.slots[label]
+	return slot != nil && len(slot.stack) > 0
 }
 
 // formField 是同一 Form 内一个 label 的持久字段槽位（首次注册时创建，Form
@@ -1264,6 +1405,13 @@ type formItemConfig struct {
 	// deps 为字段名 → 取值函数，dependFn 在当前值与依赖值下返回错误文案。
 	depends  map[string]func() string
 	dependFn func(cur string, deps map[string]string) string
+	// validateTriggerSet / validateTriggerBlur 是 FormItemValidateTriggerOnBlur() /
+	// FormItemValidateTriggerOnChange() 的本项覆盖：validateTriggerSet=false
+	// （默认）表示继承所在 Form 的 validateTriggerOnBlur；true 时按
+	// validateTriggerBlur 使用失焦（true）/实时 onChange（false）。两者在同一项
+	// 上多次调用以后调用者为准；不引入数组/组合 trigger。
+	validateTriggerSet  bool
+	validateTriggerBlur bool
 }
 
 // FormRule 一条校验规则（antd Form rules 的轻量模型）：各字段可组合，
@@ -1349,8 +1497,10 @@ func (r FormRule) validateStop(v string, still func() bool) (msg string, ok bool
 // 时只显示星号。
 // FormController 绑定的 FormInstance 在 ValidateFields / ValidateField /
 // Submit 时无视 touched 重新评估本必填（仍需 getter）。
-// 使用 FormValidateTriggerOnBlur() 的 Form 在失焦（runEl 的 OnFocusLeave）或
-// 显式控制器校验/提交时才按当前值重新评估本必填（见该选项）。
+// 所在 Form 使用 FormValidateTriggerOnBlur()（或本项用
+// FormItemValidateTriggerOnBlur() 覆盖）时，在失焦（runEl 的 OnFocusLeave）或
+// 显式控制器校验/提交时才按当前值重新评估本必填；FormItemValidateTriggerOnChange()
+// 可反向覆盖。
 func FormItemRequired() FormItemOption {
 	return func(c *formItemConfig) { c.required = true }
 }
@@ -1394,9 +1544,10 @@ func FormItemErrorText(s string) FormItemOption {
 // 选项调用顺序以后调用者为准：FormItemValue 会清掉此前绑定的 setter，
 // FormItemValueBinding 会重设 getter 与 setter。get 为 nil 时按旧语义不校验；
 // 本选项传 nil get 同样清除此前 setter（字段变为无值只读，不可读）。
-// 以上为默认 onChange 时机；使用 FormValidateTriggerOnBlur() 的 Form 改为
-// 失焦（runEl 的 OnFocusLeave）或显式控制器校验/提交时才按当前值求值并写
-// 错误快照，值变化不再即时重算/清错（详见该选项）。
+// 以上为默认 onChange 时机；所在 Form 使用 FormValidateTriggerOnBlur()（或本项
+// 用 FormItemValidateTriggerOnBlur() 覆盖）时改为失焦（runEl 的 OnFocusLeave）或
+// 显式控制器校验/提交时才按当前值求值并写错误快照，值变化不再即时重算/清错；
+// FormItemValidateTriggerOnChange() 可反向覆盖回实时路径（详见各选项）。
 func FormItemValue(get func() string) FormItemOption {
 	return func(c *formItemConfig) {
 		c.value = get
@@ -1411,8 +1562,10 @@ func FormItemValue(get func() string) FormItemOption {
 // ValidateFields / ValidateField / Submit 中每次重新调用；set 在 FormItem
 // 构建时随本次注册身份登记到当前 Form 的绑定，FormInstance.SetFieldValue /
 // SetFieldsValue 会调用当前活动注册的 setter。
-// 在 FormValidateTriggerOnBlur() 的 Form 中，get 的求值时机改为失焦或显式
-// 控制器校验/提交（见该选项），值变化不再即时校验/清错。
+// 所在 Form 使用 FormValidateTriggerOnBlur()（或本项用
+// FormItemValidateTriggerOnBlur() 覆盖）时，get 的求值时机改为失焦或显式控制器
+// 校验/提交，值变化不再即时校验/清错；FormItemValidateTriggerOnChange() 可反向
+// 覆盖回实时路径（见各选项）。
 //
 // set 只在本次 FormItem 注册活动期间有效：ui.Dynamic / 主题重建会以新构建的
 // setter 替换旧注册，ui.Show 隐藏、清理或整个 Form 卸载会清除活动注册，旧
@@ -1428,10 +1581,12 @@ func FormItemValue(get func() string) FormItemOption {
 // FormItemValueBinding 后 FormItemValue 会清空 setter；先 FormItemValue 后
 // FormItemValueBinding 会重设 getter 与 setter。
 //
-// 写回只调用 setter，不直接触发校验/提交回调：setter 若写回 get 读取的响应式
-// 信号，现有 ui.Watch(cfg.value) 会置 touched 并触发 onChange 实时校验；若
-// get 非响应式，错误只在后续 ValidateField / ValidateFields / Submit 刷新。
-// 详见 FormInstance.SetFieldValue / SetFieldsValue。
+// 写回只调用 setter，不直接触发校验/提交回调：在默认/本项 onChange 模式下，
+// setter 若写回 get 读取的响应式信号，现有 ui.Watch(cfg.value) 会置 touched 并
+// 触发 onChange 实时校验；若 get 非响应式，错误只在后续 ValidateField /
+// ValidateFields / Submit 刷新。onBlur 模式下（Form 或本项失焦）值变化不即时
+// 校验/清错，快照保持到下一次失焦或显式校验。详见 FormInstance.SetFieldValue /
+// SetFieldsValue。
 //
 //	ant.FormItem("邮箱", func() { ant.TextInput(email) },
 //	    ant.FormItemRequired(),
@@ -1444,6 +1599,83 @@ func FormItemValueBinding(get func() string, set func(string)) FormItemOption {
 	}
 }
 
+// FormItemValidateTriggerOnBlur 让本 FormItem 改用失焦校验（antd Form.Item 的
+// validateTrigger="onBlur" 单项覆盖）：覆盖所在 Form 的 FormValidateTriggerOnBlur()
+// 设置——Form 默认 onChange 时本项改为失焦；Form 已是 onBlur 时与继承行为一致。
+// 省略本项与 FormItemValidateTriggerOnChange 时继承 Form 级设置（默认
+// onChange）。无参开关；与本项同类的 FormItemValidateTriggerOnChange 在同一
+// FormItem 上多次调用时以最后调用者为准；不做数组/组合 trigger。
+//
+// 失焦模式语义与 FormValidateTriggerOnBlur 的单项版本完全一致：值变化不置
+// touched、不清 muted、不即时校验/清错；焦点真正离开本 FormItem 的控件根
+// runEl（含其内部浮层：Select/TreeSelect 下拉与关联 Popover/菜单等）或显式
+// ValidateField / ValidateFields / Submit 时才按当前值求首条错误并写共享
+// 规则错误快照（validateFirst 语义已天然满足：Required → Rules 声明顺序 →
+// Depends，首条失败即停）。错误显示以最近一次验证结果为准：旧失焦错误不盖住
+// 显式成功；显式失败/失焦错误不被聚焦中的值变化清除；ResetFields 后回未触碰/
+// 静音，下一次失焦或显式校验再显示；SetFieldValue(s) 只写值不触发失焦/校验；
+// Depends 只在失焦或显式校验时读依赖当前值（依赖变化不自动重算）；静态
+// FormItemErrorText 仍最高；GetFieldError(s) 读共享快照、GetFieldValue(s) 只读。
+//
+// 有 FormController 时失焦结果写入 label 共享规则错误快照；无 FormController
+// 时写入该 Form 构建期的 Form 级 blurErrs[label] 信号（Dynamic 重建复用，整个
+// Form 重建重置），并由无控制器活动注册栈门控：按构建顺序每个 label 最后构建
+// 的存活注册为活动注册；失焦只由活动注册求值/写共享 blurErr，只有活动注册
+// 显示该错误；活动注册被隐藏/清理时回退到前一个仍存活的注册并清掉旧共享错误
+// （避免上一注册的规则结果串台）；新构建先于旧清理登记，故 Dynamic/主题重建
+// 保留最近验证结果；回退期间又有新注册成为活动项（如隐藏项重新显示）时先清掉
+// 回退项写入的共享错误。重复 label 混合 trigger：字段键仍是 label；有控制器时
+// 失焦验证与显式 ValidateField 一样按 label 当前活动（最后注册）的规则/求值器
+// 校验并写共享快照；无控制器时失焦校验当前活动的注册（若活动项是 onChange 局部
+// 模式，共享 touched 让它的实时路径显示同一求值结果）；较早被遮蔽注册的失焦
+// 不会用自己的规则覆盖共享快照，也不显示共享快照错误；共享快照/错误只由最后
+// 活动注册显示；各 FormItem 自己的 onChange/onBlur 局部模式仍按各自构建期
+// Options 运行（被遮蔽的 onChange 项保留自己的实时校验显示）。
+//
+// 仅在所在 Form 构建期内生效；本项只在本次 FormItem 构建/重建时读取，不影响
+// 其它 FormItem/Form/控件，不写全局状态。未传时完整继承 Form 级开关。
+func FormItemValidateTriggerOnBlur() FormItemOption {
+	return func(c *formItemConfig) {
+		c.validateTriggerSet = true
+		c.validateTriggerBlur = true
+	}
+}
+
+// FormItemValidateTriggerOnChange 让本 FormItem 保持/改用实时 onChange 校验
+// （antd Form.Item 的 validateTrigger="onChange" 单项覆盖）：即使所在 Form 传了
+// FormValidateTriggerOnBlur()，本项也反向覆盖回默认实时路径——值变化经
+// ui.Watch(cfg.value) 置 touched、解除 ResetFields 静音并即时重算/清错，不挂
+// OnFocusLeave 失焦校验；Form 默认 onChange 时与继承行为一致。无参开关；与
+// FormItemValidateTriggerOnBlur 在同一 FormItem 上多次调用时以最后调用者为准；
+// 省略二者=继承 Form；不做数组/组合 trigger；validateFirst 已是本地默认语义
+// （首条失败即停），不另加选项。
+//
+// 覆盖范围：本项只决定本 FormItem 构建期的局部 trigger（Watch、errOf 分支、
+// OnFocusLeave 挂载与 blurErr 分配一致使用局部值），其余既有语义不变——显式
+// ValidateField / ValidateFields / Submit 仍立即求值并写共享快照/回调；静态
+// FormItemErrorText 最高；即时路径下 Depends 随被读信号/依赖值变化由既有
+// errMemo 重算（旧行为），onBlur 项只在失焦/显式时读依赖当前值；SetFieldValue(s)
+// 不改写错误快照（之后由既有 touched/muted 实时路径按值变化响应）；ResetFields
+// 后等下一次值变化或显式校验恢复实时显示；GetFieldError(s) 读共享快照；
+// GetFieldValue(s) 只读。
+//
+// 重复 label 混合 trigger：字段键仍是 label；有 FormController 时控制器显式
+// 校验/失焦验证按 label 当前活动（最后注册）的规则/求值器，共享快照只由最后
+// 活动注册显示；较早被遮蔽的 onBlur 注册失焦不会覆盖共享快照。无控制器时
+// 活动注册栈同样以最后构建的存活注册为活动（见 FormItemValidateTriggerOnBlur）；
+// 若活动项是 onChange 局部模式，较早 onBlur 项的失焦经共享 touched 让本项按
+// 实时路径显示同一求值结果；活动注册被隐藏/清理时回退并清掉旧共享错误。每个
+// FormItem 自己的局部模式按各自构建期 Options 运行；被遮蔽的 onChange 项保留
+// 自己的实时校验显示。仅在所在 Form 构建期内生效；本项只在本次 FormItem
+// 构建/重建时读取，Dynamic/主题重建按重建时 Options 重新计算，不影响其它
+// FormItem/Form/控件。未传时完整继承 Form 级开关。
+func FormItemValidateTriggerOnChange() FormItemOption {
+	return func(c *formItemConfig) {
+		c.validateTriggerSet = true
+		c.validateTriggerBlur = false
+	}
+}
+
 // FormItemRules 值变化校验规则（按顺序取第一条失败文案，替代 help 显示；
 // 随 FormItemValue / FormItemValueBinding 的 getter 读取的信号刷新；首次值变化
 // 前不显示，见 FormItemValue）。需同时提供 FormItemValue 或
@@ -1451,7 +1683,9 @@ func FormItemValueBinding(get func() string, set func(string)) FormItemOption {
 // 的必填校验不受此限制）。绑定 FormController 后，FormInstance 的显式校验 /
 // 提交也会按声明顺序逐条评估（Required → MinLen/MaxLen → Pattern → Check，
 // 取第一条失败；含 FormRule.Message 覆盖默认文案）并写回规则错误快照。
-// FormValidateTriggerOnBlur() 的 Form 改为失焦 / 显式校验时求值（见该选项）。
+// 所在 Form 使用 FormValidateTriggerOnBlur()（或本项用
+// FormItemValidateTriggerOnBlur() 覆盖）时改为失焦 / 显式校验时求值；
+// FormItemValidateTriggerOnChange() 可反向覆盖（见各选项）。
 func FormItemRules(rules ...FormRule) FormItemOption {
 	return func(c *formItemConfig) { c.rules = append(c.rules, rules...) }
 }
@@ -1475,8 +1709,9 @@ func FormItemRules(rules ...FormRule) FormItemOption {
 //	            return ""
 //	        }))
 //
-// 使用 FormValidateTriggerOnBlur() 的 Form 只在失焦或显式校验/提交时读取依赖
-// 当前值；依赖字段的值变化不会自动重算本字段（见该选项）。
+// 所在 Form 使用 FormValidateTriggerOnBlur()（或本项用
+// FormItemValidateTriggerOnBlur() 覆盖）时，只在失焦或显式校验/提交时读取依赖
+// 当前值；依赖字段的值变化不会自动重算本字段（见各选项）。
 func FormItemDepends(deps map[string]func() string, fn func(cur string, deps map[string]string) string) FormItemOption {
 	return func(c *formItemConfig) { c.depends, c.dependFn = deps, fn }
 }
@@ -1583,9 +1818,12 @@ func formItemEval(cfg *formItemConfig, still func() bool) (string, bool) {
 // GetFieldValue(s) 也可读；值读取不参与校验）；带 FormItemValueBinding 时还把
 // setter 登记为写回函数（重建替换、隐藏/卸载清除，见 FormInstance.GetFieldValue /
 // GetFieldsValue / SetFieldValue / SetFieldsValue）。未绑定控制器时不注册、不
-// 创建控制器信号。所在 Form 传入 FormValidateTriggerOnBlur() 时，本字段的校验
-// 改由控件根 runEl 的 OnFocusLeave（内部浮层算在内部）或显式控制器校验/提交
-// 触发（见该选项）。
+// 创建控制器信号。所在 Form 传入 FormValidateTriggerOnBlur() 或本项传
+// FormItemValidateTriggerOnBlur() 时，本字段的校验改由控件根 runEl 的
+// OnFocusLeave（内部浮层算在内部）或显式控制器校验/提交触发；所在 Form 为
+// onBlur 时本项传 FormItemValidateTriggerOnChange() 可反向覆盖回实时路径（不挂
+// OnFocusLeave，见 FormItemValidateTriggerOnBlur / OnChange）。重复 label 的
+// 局部 trigger 与共享错误归属同样见这两个选项的 godoc。
 //
 //	ant.FormItem("用户名", func() { ant.TextInput(name) })
 func FormItem(label string, fn func(), opts ...FormItemOption) ui.Element {
@@ -1606,6 +1844,17 @@ func FormItem(label string, fn func(), opts ...FormItemOption) ui.Element {
 	}
 	if fc == nil {
 		fc = currentForm()
+	}
+
+	// 本 FormItem 的局部校验触发模式：默认继承所在 Form 的 Form 级开关；
+	// FormItemValidateTriggerOnBlur / FormItemValidateTriggerOnChange 设置了
+	// validateTriggerSet 时覆盖（同一项多次调用后调用者胜出）。Watch、blurErr
+	// 分配、errOf 分支与 OnFocusLeave 挂载都只读这一个局部值：Form onBlur 里的
+	// onChange 项完全走旧 touched/muted 实时路径且不挂 OnFocusLeave；Form 默认
+	// 里的 onBlur 项走失焦/显式快照路径（无控制器时分配 blurErr）。
+	blurMode := fc.validateTriggerOnBlur
+	if cfg.validateTriggerSet {
+		blurMode = cfg.validateTriggerBlur
 	}
 
 	// 控制器绑定（fc.val != nil，仅当 Form 用 FormController 绑定了非 nil 实例）
@@ -1659,7 +1908,7 @@ func FormItem(label string, fn func(), opts ...FormItemOption) ui.Element {
 				first = false
 				return
 			}
-			if fc.validateTriggerOnBlur {
+			if blurMode {
 				// onBlur 模式：值变化只更新应用值，不置 touched、不清 ResetFields
 				// 的 muted、不重算/清除错误；错误显示保持最近一次验证的快照。
 				// 只有 runEl 的 OnFocusLeave 或显式控制器校验/提交才更新快照。
@@ -1680,7 +1929,7 @@ func FormItem(label string, fn func(), opts ...FormItemOption) ui.Element {
 	// 重建复用同一信号；整个 Form 重建时随新 formConfig 重置。有控制器时结果
 	// 写入 formInstanceBinding 的共享规则错误快照，不使用本表。
 	var blurErr *ui.Signal[string]
-	if fc.validateTriggerOnBlur && cfg.value != nil && (slot == nil || fieldReg == nil) {
+	if blurMode && cfg.value != nil && (slot == nil || fieldReg == nil) {
 		if fc.blurErrs == nil {
 			fc.blurErrs = map[string]*ui.Signal[string]{}
 		}
@@ -1691,11 +1940,46 @@ func FormItem(label string, fn func(), opts ...FormItemOption) ui.Element {
 		}
 	}
 
+	// 无控制器路径的活动注册栈（R15-03）：Form onBlur 的所有项、本项 onBlur
+	// 或该 label 已有 onBlur 注册时登记本次构建身份；纯 onChange 的默认 Form
+	// 不创建注册表。与控制器一致：同一 label 以最后构建的存活注册为活动；
+	// 失焦时只由活动注册求值并写共享 blurErr；只有活动注册显示该共享错误。
+	// 活动注册被隐藏/清理时回退到前一个仍存活的注册并清掉共享错误（避免上一
+	// 注册的规则结果串台）；Dynamic/Show 重建先登记新身份，旧清理不会误删。
+	var blurSelf *formBlurReg
+	if slot == nil || fieldReg == nil {
+		hasExisting := fc.noCtrlBlur != nil && fc.noCtrlBlur.has(label)
+		if blurMode || fc.validateTriggerOnBlur || hasExisting {
+			if fc.noCtrlBlur == nil {
+				fc.noCtrlBlur = newFormBlurState()
+			}
+			blurSelf = &formBlurReg{}
+			if formItemValidatable(cfg) {
+				blurSelf.eval = func() (string, bool) { return formItemEval(cfg, nil) }
+			}
+			reg := blurSelf
+			if fc.noCtrlBlur.register(label, reg) {
+				if err := fc.blurErrs[label]; err != nil {
+					err.Set("")
+				}
+			}
+			ui.OnCleanup(func() {
+				if fc.noCtrlBlur.unregister(label, reg) {
+					if err := fc.blurErrs[label]; err != nil {
+						err.Set("")
+					}
+				}
+			})
+		}
+	}
+
 	// onBlur 模式的失焦验证，只在该 FormItem 的控件根 runEl（含内部浮层）焦点
 	// 真正离开时调用。有控制器时校验 label 当前活动注册（与 ValidateField 相同
 	// 的字段解析，写共享规则错误快照，按操作序号与显式校验/Reset 排序）；无控制器
-	// 时把失焦结果写到 Form 级 blurErr 信号。getter/规则/Depends 在锁外调用；
-	// 本次写入被更晚开始的操作/重建取代（accepted=false）时不置 touched/静音。
+	// 时校验无控制器活动注册栈的活动注册（与有控制器同为最后构建的存活注册），
+	// 把结果写到 Form 级 shared blurErr 信号（只有活动注册显示）。getter/规则/
+	// Depends 在锁外调用；本次写入被更晚开始的操作/重建取代（accepted=false）时
+	// 不置 touched/静音。
 	validateOnBlur := func() {
 		if cfg.value == nil {
 			return
@@ -1716,12 +2000,25 @@ func FormItem(label string, fn func(), opts ...FormItemOption) ui.Element {
 			}
 			return
 		}
-		if blurErr == nil || !formItemValidatable(cfg) {
+		if blurErr == nil {
 			return
 		}
-		msg, ok := formItemEval(cfg, nil)
-		if !ok {
+		state := fc.noCtrlBlur
+		if state == nil {
 			return
+		}
+		active := state.active(label)
+		if active == nil {
+			// 该 label 当前没有存活的 onBlur 注册：非活动项失焦不写共享错误。
+			return
+		}
+		msg := ""
+		if active.eval != nil {
+			var ok bool
+			msg, ok = active.eval()
+			if !ok {
+				return
+			}
 		}
 		if touched != nil {
 			touched.Set(true)
@@ -1744,7 +2041,7 @@ func FormItem(label string, fn func(), opts ...FormItemOption) ui.Element {
 		if cfg.err != "" {
 			return cfg.err
 		}
-		if fc.validateTriggerOnBlur {
+		if blurMode {
 			// onBlur 模式：显示最近一次验证结果（失焦验证或显式校验/提交写回的
 			// 共享快照），不随值变化重算；ResetFields 清空快照即清除显示。
 			if slot != nil {
@@ -1754,7 +2051,16 @@ func FormItem(label string, fn func(), opts ...FormItemOption) ui.Element {
 				return ""
 			}
 			if blurErr != nil {
-				return blurErr.Get()
+				// 无控制器：共享 blurErr 只由活动注册显示（与有控制器快照只由
+				// 最后活动注册显示一致）；较早被遮蔽/已隐藏的回退前项不显示
+				// 其它注册的规则结果。先读取共享信号再按 active 门控：非活动
+				// 期间也保持 memo 对该信号的依赖，隐藏后回退成为活动项时才能
+				// 响应下一次失焦写入（否则依赖已断，回退项不再显示自己的错误）。
+				msg := blurErr.Get()
+				if blurSelf == nil || blurSelf.active.Load() {
+					return msg
+				}
+				return ""
 			}
 			return ""
 		}
@@ -1847,7 +2153,7 @@ func FormItem(label string, fn func(), opts ...FormItemOption) ui.Element {
 		// defer 恢复：用户内容闭包 panic 时错误标志不得残留到后续构建。
 		defer formItemInvalidPush(prev)
 		el := scopeThemed(invScope).Style(s.Width(s.Fill), s.Gap(t.Space(1)), s.Background(s.Transparent))
-		if fc.validateTriggerOnBlur && cfg.value != nil {
+		if blurMode && cfg.value != nil {
 			// 失焦验证挂在控件根：内部浮层（Select/TreeSelect 下拉等）按 MyGo
 			// OnFocusLeave 语义算在内部，不会在打开/操作浮层时提前触发。
 			el.OnFocusLeave(validateOnBlur)
