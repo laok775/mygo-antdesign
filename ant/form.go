@@ -1394,7 +1394,12 @@ type formItemConfig struct {
 	required bool
 	help     string
 	err      string
-	value    func() string
+	// extra 是 FormItemExtra 提供的常驻字段说明（antd FormItem.extra）：独立于
+	// help/错误，在错误/帮助之后始终显示；仅空白视为未设置（不建节点、不进读屏
+	// Description）。与 help/err 不同，不参与错误替代/优先级。重复传本选项最后
+	// 调用者生效。
+	extra string
+	value func() string
 	// set 是 FormItemValueBinding 提供的写回函数（nil 表示只读）；FormItem 构建时
 	// 随本次注册身份登记到控制器绑定，见 formFieldReg.set 与
 	// FormInstance.SetFieldValue / SetFieldsValue。FormItemValue 会把 set 清回
@@ -1505,9 +1510,51 @@ func FormItemRequired() FormItemOption {
 	return func(c *formItemConfig) { c.required = true }
 }
 
-// FormItemHelp 控件下方的帮助文字（antd extra / help）。
+// FormItemHelp 控件下方的帮助文字（antd help）：错误显示时本项被错误替代/
+// 隐藏（校验说明的旧行为不变）；无错误时显示在控件下方。需要错误时仍然常驻
+// 的字段说明请用 FormItemExtra（显示在错误/帮助 explain 之后）。本选项保持
+// 旧处理：空串不建节点，仅空白字符串仍按非空 help 原样处理；FormItemExtra 的
+// 仅空白则视为未设置。
 func FormItemHelp(s string) FormItemOption {
 	return func(c *formItemConfig) { c.help = s }
+}
+
+// FormItemExtra 控件下方的常驻字段说明（antd FormItem.extra 的字符串形态）：
+// 独立于 FormItemHelp 与校验错误，无论通过、帮助显示还是错误显示都在错误/
+// 帮助 explain 之后常驻，不替代帮助，也不被错误隐藏。
+//
+// 显示顺序与优先级：
+//   - 控件根 runEl → 当前错误或 FormItemHelp 的 explain → 本项 extra。
+//   - 有错误（静态 FormItemErrorText 或当前必填/FormItemRules/FormItemDepends
+//     文案）时仍是旧规则：错误替代/隐藏 FormItemHelp，但 extra 仍显示在错误之后；
+//   - 无错误时先显示 FormItemHelp（非空时），再显示 extra；没有 help 时只显示
+//     extra；FormItemHelp / 静态错误 / Required / Rules / Depends 的文案、优先级、
+//     Invalid、RoleAlert 与控制器快照语义都不因 extra 改变。
+//
+// 样式：与 FormItemHelp 相同的说明文字弱色（internal.TextTertiary）和说明字号
+// （internal.FontText(t, 0.86)），作为说明区独立静态文本节点排在 explain 之后，
+// 与 explain/控件之间沿用字段父容器的主题间距（t.Space(1)）；不写裸色/裸间距，
+// 不是错误文案、不带 RoleAlert，不触发校验/Invalid，不成为控件可访问名。
+//
+// 读屏：extra 并入控件已有的 Description 绑定（与错误/帮助同一描述来源，不新增
+// 读屏节点/重复播报），多行用 MyGo Description 的 "\n" 分隔：顺序为「当前错误
+// （静态或实时规则）→ 仅无错误时的 help → extra」，空段不产生多余分隔符。无
+// extra 时旧 Description 字符串逐字不变；只有 extra 时 Description 就是 extra。
+//
+// 空值与调用顺序：仅空白（空串或 strings.TrimSpace 为空）视为未设置——不创建
+// 可见节点、不增加行距、不进入 Description；非空白文案按传入原文显示/朗读（不
+// 额外裁剪）。重复传 FormItemExtra 按选项调用顺序最后者生效（含用空串清除此前
+// extra）；nil 选项按统一约定忽略；省略/空串时旧行为与像素逐字节不变。
+//
+// extra 是本次 FormItem 构建期静态字符串（不提供 tooltip、图标、自定义 Element、
+// 富文本；FormItemTooltip 本轮不做）：Dynamic/主题重建按重建时 Options 重新读取，
+// 整个 Form 重建随新 FormItem；ResetFields、SetFieldValue(s)、GetFieldValue(s)、
+// 显式校验/touched/muted 只影响错误与帮助，extra 始终显示。纵向/水平/行内布局
+// 都排在控件与 explain 之后、随所在列宽换行；窄窗下长 extra 换行，不溢出/不重叠。
+// extra 不参与校验/提交、不计入 GetFieldError(s)/GetFieldsError、不改变 Submit
+// 判定与回调，也不改变 Form 级与逐项 validateTrigger 的失焦/实时行为。
+func FormItemExtra(s string) FormItemOption {
+	return func(c *formItemConfig) { c.extra = s }
 }
 
 // FormItemErrorText 控件下方的错误文字（antd validateStatus="error"）。
@@ -1802,11 +1849,13 @@ func formItemEval(cfg *formItemConfig, still func() bool) (string, bool) {
 }
 
 // FormItem 表单项（antd Form.Item，纵向布局）：标签（+ 红色必填星号）+
-// 控件（+ 帮助/错误文字），项间距 24px。标签是内部控件的可访问名并支持点击
-// 聚焦（控件显式传 AriaLabel 时读屏名以 AriaLabel 为准，标签点击仍聚焦）；
-// 帮助 / 当前错误经 Description 动态关联到控件，错误文案为 role=alert 的
-// live region；控件在校验失败时带 Invalid 状态与错误描边。水平布局的标签后
-// 默认显示「:」（antd Form.colon 默认 true，仅 horizontal 生效）：
+// 控件（+ 帮助/错误文字 + 可选常驻 FormItemExtra 说明），项间距 24px。标签是
+// 内部控件的可访问名并支持点击聚焦（控件显式传 AriaLabel 时读屏名以 AriaLabel
+// 为准，标签点击仍聚焦）；帮助 / 当前错误经 Description 动态关联到控件，错误
+// 文案为 role=alert 的 live region；FormItemExtra 作为常驻说明排在错误/帮助
+// 之后并追加到同一 Description（不新增 live region/读屏节点）；控件在校验失败
+// 时带 Invalid 状态与错误描边。水平布局的标签后默认显示「:」（antd Form.colon
+// 默认 true，仅 horizontal 生效）：
 //
 // Form 用 FormController 绑定了 FormInstance 时，FormItem 构建时还会把
 // label、必填 / Rules / Depends 求值与该字段的规则错误信号注册到本次 Form
@@ -2163,13 +2212,16 @@ func FormItem(label string, fn func(), opts ...FormItemOption) ui.Element {
 	}
 
 	// 帮助 / 错误文案：可见文案仍走原来的 Show 分支（错误替代帮助；无文案时
-	// 不产生节点，避免给每个 FormItem 多出一个空行 / 额外间距）。
+	// 不产生节点，避免给每个 FormItem 多出一个空行 / 额外间距）。FormItemExtra
+	// 的常驻说明独立于该 Show：无 extra 时原路径代码逐字保持不变；有 extra 时
+	// 始终排在错误/帮助 explain 之后（错误不替代 extra），并用同一弱色/字号。
 	// 可访问性：
 	//   - 错误文案节点带 RoleAlert（live region），错误出现 / 改变时被读屏立即
 	//     播报；静态 FormItemErrorText 同样；
 	//   - link 里用 MyGo 的 Description(func() string) 把「当前错误，否则帮助」
-	//     作为控件的可访问描述（容器 holding a control 时落到首个控件上）：
-	//     错误显示时读屏读错误，正常时读帮助；不额外新建常驻空节点。
+	//     再追加常驻 extra 作为控件的可访问描述（容器 holding a control 时落到
+	//     首个控件上）：错误显示时读错误，正常时读帮助，extra 始终在其后；不额外
+	//     新建常驻空节点、不创建新的 RoleAlert/读屏节点。
 	// antd form/style/explain.js：校验说明容器与条目的 appear/enter/leave
 	// 用 motionDurationFast(100ms) + motionEaseInOut，条目同时过渡 height
 	// (overflow hidden)、opacity 与 translateY(-5px)。这里用 Enter/Exit 的
@@ -2180,45 +2232,104 @@ func FormItem(label string, fn func(), opts ...FormItemOption) ui.Element {
 	}
 	messages := func() {
 		fontSize := internal.FontText(t, 0.86)
+		if strings.TrimSpace(cfg.extra) == "" {
+			// 未传 extra（含空串/仅空白）：旧路径逐字保持，像素/行为不变。
+			if errMemo == nil {
+				if cfg.err != "" {
+					ui.Text(cfg.err).Style(s.TextColor(s.Palette.Danger), s.FontSize(fontSize)).Role(ui.RoleAlert)
+				} else if cfg.help != "" {
+					ui.Text(cfg.help).Style(s.TextColor(internal.TextTertiary(t)), s.FontSize(fontSize))
+				}
+				return
+			}
+			ui.Show(
+				func() bool { return errMemo.Get() != "" },
+				func() {
+					ui.Text(errMemo.Get).Style(
+						s.TextColor(s.Palette.Danger), s.FontSize(fontSize),
+						ui.Animate(&ui.Transition{Animation: explainMotion, Opacity: true, Pose: true}),
+						s.Enter(explainHidden()...), s.Exit(explainHidden()...),
+					).Role(ui.RoleAlert)
+				},
+				func() {
+					if cfg.help != "" {
+						ui.Text(cfg.help).Style(
+							s.TextColor(internal.TextTertiary(t)), s.FontSize(fontSize),
+							ui.Animate(&ui.Transition{Animation: explainMotion, Opacity: true, Pose: true}),
+							s.Enter(explainHidden()...), s.Exit(explainHidden()...),
+						)
+					}
+				},
+			)
+			return
+		}
+
+		extraText := func() {
+			ui.Text(cfg.extra).Style(s.TextColor(internal.TextTertiary(t)), s.FontSize(fontSize))
+		}
 		if errMemo == nil {
 			if cfg.err != "" {
 				ui.Text(cfg.err).Style(s.TextColor(s.Palette.Danger), s.FontSize(fontSize)).Role(ui.RoleAlert)
 			} else if cfg.help != "" {
 				ui.Text(cfg.help).Style(s.TextColor(internal.TextTertiary(t)), s.FontSize(fontSize))
 			}
+			extraText()
 			return
 		}
 		ui.Show(
 			func() bool { return errMemo.Get() != "" },
 			func() {
-				ui.Text(errMemo.Get).Style(
-					s.TextColor(s.Palette.Danger), s.FontSize(fontSize),
-					ui.Animate(&ui.Transition{Animation: explainMotion, Opacity: true, Pose: true}),
-					s.Enter(explainHidden()...), s.Exit(explainHidden()...),
-				).Role(ui.RoleAlert)
+				// 错误与 extra 同在一个 gap=t.Space(1) 的列里：控件到本 Show
+				// 组沿用父列 gap，错误到 extra 为同一说明间距；无论错误存在
+				// 与否 extra 始终可见、位置在错误之后。
+				ui.Column().Style(s.Gap(t.Space(1))).Children(func() {
+					ui.Text(errMemo.Get).Style(
+						s.TextColor(s.Palette.Danger), s.FontSize(fontSize),
+						ui.Animate(&ui.Transition{Animation: explainMotion, Opacity: true, Pose: true}),
+						s.Enter(explainHidden()...), s.Exit(explainHidden()...),
+					).Role(ui.RoleAlert)
+					extraText()
+				})
 			},
 			func() {
 				if cfg.help != "" {
-					ui.Text(cfg.help).Style(
-						s.TextColor(internal.TextTertiary(t)), s.FontSize(fontSize),
-						ui.Animate(&ui.Transition{Animation: explainMotion, Opacity: true, Pose: true}),
-						s.Enter(explainHidden()...), s.Exit(explainHidden()...),
-					)
+					ui.Column().Style(s.Gap(t.Space(1))).Children(func() {
+						ui.Text(cfg.help).Style(
+							s.TextColor(internal.TextTertiary(t)), s.FontSize(fontSize),
+							ui.Animate(&ui.Transition{Animation: explainMotion, Opacity: true, Pose: true}),
+							s.Enter(explainHidden()...), s.Exit(explainHidden()...),
+						)
+						extraText()
+					})
+					return
 				}
+				extraText()
 			},
 		)
 	}
 
-	// 与值实时联动的可访问描述：错误优先，其次帮助。用函数绑定，随 errMemo 变化。
+	// 与值实时联动的可访问描述：错误优先，其次帮助，最后常驻 extra（newline 沿用
+	// MyGo Description 的多行分隔）；无 extra 时与旧返回值逐字一致。用函数绑定，
+	// 随 errMemo 变化。
 	descOf := func() string {
+		head := ""
 		if errMemo != nil {
 			if e := errMemo.Get(); e != "" {
-				return e
+				head = e
 			}
 		} else if cfg.err != "" {
-			return cfg.err
+			head = cfg.err
 		}
-		return cfg.help
+		if head == "" {
+			head = cfg.help
+		}
+		if strings.TrimSpace(cfg.extra) == "" {
+			return head
+		}
+		if head == "" {
+			return cfg.extra
+		}
+		return head + "\n" + cfg.extra
 	}
 
 	// link 把一个已建好控件的容器与标签 / 描述关联起来。MyGo 的 LabelledBy /
