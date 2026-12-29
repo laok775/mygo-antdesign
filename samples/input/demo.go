@@ -63,7 +63,7 @@ func Demo() samples.WidgetDemo {
 			},
 			{
 				Title:       "表单即时校验",
-				Description: "FormItemRules 随输入即时校验，错误替代帮助文字。",
+				Description: "表单级 FormValidateMessages 模板（${label}/${min}/${max}/${pattern}）驱动 Required/MinLen/MaxLen/Pattern 文案；FormItemRules 随输入即时校验，错误替代帮助文字。",
 				Code:        samples.Extract(demoSrc, "formrules"),
 				View:        FormRulesDemo,
 				Page:        "Form",
@@ -581,17 +581,24 @@ func FormRulesDemo() {
 			},
 				ant.FormItemRequired(),
 				ant.FormItemValue(func() string { return user.Get() }),
-				ant.FormItemRules(ant.FormRule{MinLen: 3, MaxLen: 12, Message: "用户名需 3–12 个字符"}),
+				// 不设 FormRule.Message：失败文案由 Form 级模板生成。
+				ant.FormItemRules(ant.FormRule{MinLen: 3, MaxLen: 12}),
 			)
 			ant.FormItem("邮箱", func() {
 				ant.TextInput(mail, ant.Placeholder("name@example.com"))
 			},
 				ant.FormItemRequired(),
 				ant.FormItemValue(func() string { return mail.Get() }),
-				ant.FormItemRules(ant.FormRule{Pattern: mailRe, Message: "邮箱格式不正确"}),
+				ant.FormItemRules(ant.FormRule{Pattern: mailRe}),
 				ant.FormItemHelp("校验通过时显示这段帮助文字"),
 			)
-		})
+		}, ant.FormValidateMessages(map[string]string{
+			"required":   "请输入${label}",
+			"string.min": "${label}至少 ${min} 个字符",
+			"string.max": "${label}最多 ${max} 个字符",
+			"pattern":    "${label}格式不正确",
+			"default":    "${label}未通过校验",
+		}))
 	})
 }
 

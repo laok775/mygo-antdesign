@@ -351,7 +351,7 @@ func Demo() samples.WidgetDemo {
 			},
 			{
 				Title:       "标题带边框",
-				Description: "DescriptionsTitle 与 Bordered 组合的完整信息卡。",
+				Description: "DescriptionsTitle 与 Bordered 组合的完整信息卡；DescriptionsExtra 在标题栏右侧放置操作按钮。",
 				Code:        samples.Extract(demoSrc, "desccombo"),
 				View:        DescComboDemo,
 				Page:        "Descriptions",
@@ -1393,7 +1393,9 @@ func DescComboDemo() {
 			{Label: "金额", Value: "¥ 1,280.00"},
 			{Label: "状态", Value: "已支付"},
 			{Label: "下单人", Value: "李双全"},
-		}, ant.DescriptionsTitle("订单详情"), ant.DescriptionsBordered(), ant.DescriptionsColumns(2))
+		}, ant.DescriptionsTitle("订单详情"), ant.DescriptionsBordered(), ant.DescriptionsColumns(2),
+			// extra 属于标题栏操作区，与下方只读字段分离。
+			ant.DescriptionsExtra(func() { ant.Button("导出订单", ant.Size(ant.Small)) }))
 	})
 }
 
