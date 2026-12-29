@@ -17,8 +17,8 @@ import (
 // TestFormItemConfigUnkeyedLiteralFieldOrder 用未键名字面量按旧字段顺序构造
 // FormItemConfig（Value / Rules 与反馈/帮助第一包的 Errors / Warnings /
 // HasFeedback / LabelHelp / HelpIcon 与 LabelContent、Dependencies /
-// DependValidate 只在末尾占位），验证旧字段全部落在旧位置，后续字段确实位于
-// 末尾；并验证只写旧字段的键值字面量无需改动。
+// DependValidate、ValidateTrigger 只在末尾占位），验证旧字段全部落在旧位置，
+// 后续字段确实位于末尾；并验证只写旧字段的键值字面量无需改动。
 func TestFormItemConfigUnkeyedLiteralFieldOrder(t *testing.T) {
 	invalidSig := ui.NewSignal(false)
 	child := func() {}
@@ -27,11 +27,12 @@ func TestFormItemConfigUnkeyedLiteralFieldOrder(t *testing.T) {
 	// 旧字段顺序：Label, Required, Invalid, InvalidSignal, InvalidText, Help,
 	// Child, Extra, ExtraContent, Arrow, ArrowIcon, ArrowContent；随后是依次
 	// 追加的 Value, Rules, Errors, Warnings, HasFeedback, LabelHelp, HelpIcon,
-	// LabelContent, Dependencies, DependValidate。
+	// LabelContent, Dependencies, DependValidate, ValidateTrigger。
 	cfg := FormItemConfig{
 		"姓名", true, true, invalidSig, "错误文案", "帮助文案",
 		child, "额外文案", extraContent, true, IconRightOutline, arrowContent,
 		nil, nil, nil, nil, false, "", "", nil, nil, nil,
+		FormValidateTriggerInherit,
 	}
 	if cfg.Label != "姓名" || !cfg.Required || !cfg.Invalid {
 		t.Errorf("旧位置 Label/Required/Invalid 落位错误: %+v", cfg)
@@ -60,6 +61,9 @@ func TestFormItemConfigUnkeyedLiteralFieldOrder(t *testing.T) {
 	if cfg.Dependencies != nil || cfg.DependValidate != nil {
 		t.Error("末尾的 Dependencies / DependValidate 零值占位落位错误")
 	}
+	if cfg.ValidateTrigger != FormValidateTriggerInherit {
+		t.Error("末尾的 ValidateTrigger 零值占位落位错误")
+	}
 
 	// 未键名写法把后加字段值放在末尾时，Value / Rules、反馈/帮助及
 	// LabelContent / Dependencies / DependValidate 字段应正确落位。
@@ -74,6 +78,7 @@ func TestFormItemConfigUnkeyedLiteralFieldOrder(t *testing.T) {
 		func() ui.Element { contentCalls++; return ui.Element{} },
 		[]string{"邮箱", "密码"},
 		func(string, map[string]string) string { dependCalls++; return "" },
+		FormValidateTriggerBlur,
 	}
 	if withNew.Label != "邮箱" || withNew.Value == nil || len(withNew.Rules) != 1 {
 		t.Fatal("未键名末尾 Value / Rules 未正确落位")
@@ -105,6 +110,9 @@ func TestFormItemConfigUnkeyedLiteralFieldOrder(t *testing.T) {
 	if dependCalls != 1 {
 		t.Errorf("DependValidate 调用次数=%d，want 1", dependCalls)
 	}
+	if withNew.ValidateTrigger != FormValidateTriggerBlur {
+		t.Errorf("未键名末尾 ValidateTrigger 未正确落位: %v", withNew.ValidateTrigger)
+	}
 
 	// 只写旧字段的键值字面量（Round 7 之前的常见写法）无需任何改动。
 	keyed := FormItemConfig{
@@ -127,6 +135,9 @@ func TestFormItemConfigUnkeyedLiteralFieldOrder(t *testing.T) {
 	}
 	if keyed.Dependencies != nil || keyed.DependValidate != nil {
 		t.Error("旧键值字面量未设置的 Dependencies / DependValidate 应为零值")
+	}
+	if keyed.ValidateTrigger != FormValidateTriggerInherit {
+		t.Errorf("旧键值字面量未设置的 ValidateTrigger 应为零值 Inherit: %v", keyed.ValidateTrigger)
 	}
 }
 

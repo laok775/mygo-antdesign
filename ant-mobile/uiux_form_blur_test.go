@@ -2714,3 +2714,311 @@ func TestFormValidateTriggerOnBlurConcurrentRace(t *testing.T) {
 	formRulesCheckField(t, tt, "并发字段", true, "并发失焦必填")
 	formBlurExpectErrors(t, inst, []string{"并发失焦必填"})
 }
+
+// TestFormValidateTriggerOnBlurOtherFieldEntryAndBoundaries：R17-04 复查的
+// 运行时探针锁定。探针结论（与静态推演不同）：
+//   - A 已聚焦时点击 B 字段的普通可聚焦 Button（打开 B 的 Popup）→ MyGo 先把
+//     焦点移到 B 行按钮（OnFocusLeave 时 FocusInOverlay=false）→ A 正常失焦
+//     校验并显示错误；Popup 再打开。
+//   - 触屏 tap 同一 Button（FingerDown/FingerUp）→ 同样先聚焦 B 行按钮 → A 正常
+//     失焦校验。
+//   - 点击 B 字段自绘不可聚焦 Box（OnClick 打开 Popup）→ MyGo 在按下时先清空
+//     A 的焦点（OnFocusLeave 时 FocusInOverlay=false）→ A 正常失焦校验并显示
+//     错误；Popup 随后打开。R17-04 担心的「A 的 OnFocusLeave 只看到 B 浮层而
+//     被跳过」在 MyGo 点击/触屏路径下不成立。
+//   - 真正边界：无指针/焦点中转，直接由应用代码打开他字段 Popup（open.Set(true)）
+//     时 A 的 OnFocusLeave 只看到焦点进入浮层且不在任何字段行 → 按「尚未离开」
+//     跳过；Popup 关闭后焦点归还 A，A 下一次真实移出（或显式校验/提交）才校验。
+//   - Form 位于 Popup 内时，焦点移到浮层内的可聚焦非字段目标（footer 非提交
+//     按钮）同样被跳过；提交按钮仍立即校验，错误随后显示。
+func TestFormValidateTriggerOnBlurOtherFieldEntryAndBoundaries(t *testing.T) {
+	t.Run("click-button-trigger-validates-a", func(t *testing.T) {
+		open := ui.NewSignal(false)
+		a, b := ui.NewSignal(""), ui.NewSignal("")
+		aCalls, bCalls := 0, 0
+		inst := NewFormInstance()
+		tt := newFormBlurTester(t, 390, 520, func() {
+			Form([]FormItemConfig{
+				{
+					Label: "字段A", Help: "A帮助",
+					Rules: []FormRule{{Required: true, Message: "A必填"}},
+					Value: func() string { aCalls++; return a.Get() },
+					Child: func() { Input(a, InputPlaceholder("A输入")) },
+				},
+				{
+					Label: "字段B", Help: "B帮助",
+					Rules: []FormRule{{Required: true, Message: "B必填"}},
+					Value: func() string { bCalls++; return b.Get() },
+					Child: func() {
+						Button("打开B弹层按钮", ButtonOnClick(func() { open.Set(true) }))
+					},
+				},
+			}, FormController(inst), FormValidateTriggerOnBlur())
+			Popup(open, func() {
+				ui.Column().Children(func() {
+					Input(b, InputPlaceholder("B弹层输入"))
+					Button("关闭B弹层", ButtonOnClick(func() { open.Set(false) }))
+				})
+			}, PopupPositionOf(PopupBottom), PopupCloseOnMaskClick(true), PopupOnClose(func() { open.Set(false) }))
+			formBlurBlank()
+		})
+		formBlurClickInput(t, tt, "字段A")
+		formBlurClick(t, tt, "打开B弹层按钮")
+		formBlurWait(tt)
+		if !open.Get() {
+			t.Fatal("点击 B 的 Button 触发器后 B Popup 应打开")
+		}
+		if aCalls != 1 || bCalls != 0 {
+			t.Fatalf("普通 Button 打开的 B Popup calls a=%d b=%d, want 1/0（A 应先真实失焦校验）", aCalls, bCalls)
+		}
+		formBlurExpectCount(t, tt, "A必填", 1)
+		formBlurExpectCount(t, tt, "B必填", 0)
+		formBlurExpectErrors(t, inst, []string{"A必填", ""})
+		if !tt.Focused("B弹层输入") {
+			t.Fatal("打开后焦点应在 B 弹层输入框")
+		}
+		formBlurClick(t, tt, "关闭B弹层")
+		formBlurWait(tt)
+		if open.Get() {
+			t.Fatal("关闭后 B Popup 应关闭")
+		}
+		if aCalls != 1 || bCalls != 0 {
+			t.Fatalf("关闭 B Popup 不应额外校验: a=%d b=%d, want 1/0", aCalls, bCalls)
+		}
+		if tt.HasText("A帮助") {
+			t.Fatal("A 的规则错误应保留，Help 不应恢复")
+		}
+		formBlurExpectErrors(t, inst, []string{"A必填", ""})
+	})
+
+	t.Run("touch-tap-button-trigger-validates-a", func(t *testing.T) {
+		open := ui.NewSignal(false)
+		a, b := ui.NewSignal(""), ui.NewSignal("")
+		aCalls, bCalls := 0, 0
+		inst := NewFormInstance()
+		tt := newFormBlurTester(t, 390, 520, func() {
+			Form([]FormItemConfig{
+				{
+					Label: "字段A", Help: "A帮助",
+					Rules: []FormRule{{Required: true, Message: "A必填"}},
+					Value: func() string { aCalls++; return a.Get() },
+					Child: func() { Input(a, InputPlaceholder("A输入")) },
+				},
+				{
+					Label: "字段B", Help: "B帮助",
+					Rules: []FormRule{{Required: true, Message: "B必填"}},
+					Value: func() string { bCalls++; return b.Get() },
+					Child: func() {
+						Button("打开B弹层按钮", ButtonOnClick(func() { open.Set(true) }))
+					},
+				},
+			}, FormController(inst), FormValidateTriggerOnBlur())
+			Popup(open, func() {
+				ui.Column().Children(func() {
+					Input(b, InputPlaceholder("B弹层输入"))
+					Button("关闭B弹层", ButtonOnClick(func() { open.Set(false) }))
+				})
+			}, PopupPositionOf(PopupBottom), PopupCloseOnMaskClick(true), PopupOnClose(func() { open.Set(false) }))
+			formBlurBlank()
+		})
+		formBlurClickInput(t, tt, "字段A")
+		r, ok := tt.Find("打开B弹层按钮")
+		if !ok {
+			t.Fatal("找不到 B 的打开按钮")
+		}
+		p := ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
+		tt.FingerDown(p)
+		tt.FingerUp(p)
+		formBlurWait(tt)
+		if !open.Get() {
+			t.Fatal("触屏 tap B 的 Button 后 B Popup 应打开")
+		}
+		if aCalls != 1 || bCalls != 0 {
+			t.Fatalf("触屏 tap Button 打开的 B Popup calls a=%d b=%d, want 1/0（A 应先真实失焦校验）", aCalls, bCalls)
+		}
+		formBlurExpectCount(t, tt, "A必填", 1)
+		formBlurExpectCount(t, tt, "B必填", 0)
+		formBlurExpectErrors(t, inst, []string{"A必填", ""})
+		if !tt.Focused("B弹层输入") {
+			t.Fatal("打开后焦点应在 B 弹层输入框")
+		}
+	})
+
+	t.Run("click-nonfocusable-box-trigger-validates-a", func(t *testing.T) {
+		open := ui.NewSignal(false)
+		a, b := ui.NewSignal(""), ui.NewSignal("")
+		aCalls, bCalls := 0, 0
+		inst := NewFormInstance()
+		tt := newFormBlurTester(t, 390, 520, func() {
+			Form([]FormItemConfig{
+				{
+					Label: "字段A", Help: "A帮助",
+					Rules: []FormRule{{Required: true, Message: "A必填"}},
+					Value: func() string { aCalls++; return a.Get() },
+					Child: func() { Input(a, InputPlaceholder("A输入")) },
+				},
+				{
+					Label: "字段B", Help: "B帮助",
+					Rules: []FormRule{{Required: true, Message: "B必填"}},
+					Value: func() string { bCalls++; return b.Get() },
+					Child: func() {
+						// 自绘不可聚焦打开入口：无 Focusable/Button，仅 OnClick。
+						ui.Box().Style(s.Width(180), s.Height(28)).OnClick(func() { open.Set(true) }).Children(func() {
+							ui.Text("打开B弹层")
+						})
+					},
+				},
+			}, FormController(inst), FormValidateTriggerOnBlur())
+			Popup(open, func() {
+				ui.Column().Children(func() {
+					Input(b, InputPlaceholder("B弹层输入"))
+					Button("关闭B弹层", ButtonOnClick(func() { open.Set(false) }))
+				})
+			}, PopupPositionOf(PopupBottom), PopupCloseOnMaskClick(true), PopupOnClose(func() { open.Set(false) }))
+			formBlurBlank()
+		})
+		formBlurClickInput(t, tt, "字段A")
+		formBlurClick(t, tt, "打开B弹层")
+		formBlurWait(tt)
+		if !open.Get() {
+			t.Fatal("点击自绘不可聚焦 Box 后 B Popup 应打开")
+		}
+		if aCalls != 1 || bCalls != 0 {
+			t.Fatalf("自绘不可聚焦 Box 打开 B Popup calls a=%d b=%d, want 1/0（按下先清空 A 焦点，A 已真实失焦校验）", aCalls, bCalls)
+		}
+		formBlurExpectCount(t, tt, "A必填", 1)
+		formBlurExpectCount(t, tt, "B必填", 0)
+		formBlurExpectErrors(t, inst, []string{"A必填", ""})
+		if !tt.Focused("B弹层输入") {
+			t.Fatal("打开后焦点应在 B 弹层输入框")
+		}
+		// 关闭后 A 的错误仍在；再次点空白不会重复校验（A 未重新聚焦）。
+		formBlurClick(t, tt, "关闭B弹层")
+		formBlurWait(tt)
+		formBlurLeave(t, tt)
+		if aCalls != 1 || bCalls != 0 {
+			t.Fatalf("关闭/后续点空白不应额外校验: a=%d b=%d, want 1/0", aCalls, bCalls)
+		}
+		formBlurExpectCount(t, tt, "A必填", 1)
+		formBlurExpectErrors(t, inst, []string{"A必填", ""})
+	})
+
+	t.Run("programmatic-open-boundary", func(t *testing.T) {
+		open := ui.NewSignal(false)
+		a, b := ui.NewSignal(""), ui.NewSignal("")
+		aCalls, bCalls := 0, 0
+		inst := NewFormInstance()
+		tt := newFormBlurTester(t, 390, 520, func() {
+			Form([]FormItemConfig{
+				{
+					Label: "字段A", Help: "A帮助",
+					Rules: []FormRule{{Required: true, Message: "A必填"}},
+					Value: func() string { aCalls++; return a.Get() },
+					Child: func() { Input(a, InputPlaceholder("A输入")) },
+				},
+				{
+					Label: "字段B", Help: "B帮助",
+					Rules: []FormRule{{Required: true, Message: "B必填"}},
+					Value: func() string { bCalls++; return b.Get() },
+					Child: func() {
+						Button("打开B弹层按钮", ButtonOnClick(func() { open.Set(true) }))
+					},
+				},
+			}, FormController(inst), FormValidateTriggerOnBlur())
+			Popup(open, func() {
+				ui.Column().Children(func() {
+					Input(b, InputPlaceholder("B弹层输入"))
+					Button("关闭B弹层", ButtonOnClick(func() { open.Set(false) }))
+				})
+			}, PopupPositionOf(PopupBottom), PopupCloseOnMaskClick(true), PopupOnClose(func() { open.Set(false) }))
+			formBlurBlank()
+		})
+		formBlurClickInput(t, tt, "字段A")
+		// 应用代码直接打开他字段 Popup：没有指针/焦点中转，A 的 OnFocusLeave
+		// 只见焦点进入浮层且不在任何字段行 → 按尚未离开跳过（已登记边界）。
+		open.Set(true)
+		formBlurWait(tt)
+		if !open.Get() || !tt.Focused("B弹层输入") {
+			t.Fatalf("程序化打开后状态异常: open=%v popupInputFocused=%v", open.Get(), tt.Focused("B弹层输入"))
+		}
+		if aCalls != 0 || bCalls != 0 {
+			t.Fatalf("程序化打开他字段 Popup 时边界行为改变: a=%d b=%d, want 0/0（跳过，不读 Value）", aCalls, bCalls)
+		}
+		formBlurExpectCount(t, tt, "A必填", 0)
+		formBlurExpectErrors(t, inst, []string{"", ""})
+
+		// 关闭：焦点归还 A；此时仍未校验，A 下一次真实移出才校验。
+		formBlurClick(t, tt, "关闭B弹层")
+		formBlurWait(tt)
+		if open.Get() {
+			t.Fatal("关闭后 B Popup 应关闭")
+		}
+		if !formRulesField(t, tt, "字段A").Focused {
+			t.Fatal("关闭程序化打开的 Popup 后焦点应归还 A")
+		}
+		if aCalls != 0 || bCalls != 0 {
+			t.Fatalf("关闭 Popup 本身不应校验: a=%d b=%d, want 0/0", aCalls, bCalls)
+		}
+		formBlurExpectCount(t, tt, "A必填", 0)
+		formRulesCheckField(t, tt, "字段A", false, "A帮助")
+		formBlurExpectErrors(t, inst, []string{"", ""})
+
+		// A 再次真实移出：正常校验并显示错误。
+		formBlurLeave(t, tt)
+		if aCalls != 1 || bCalls != 0 {
+			t.Fatalf("A 再次移出后 calls a=%d b=%d, want 1/0", aCalls, bCalls)
+		}
+		formBlurExpectCount(t, tt, "A必填", 1)
+		formRulesCheckField(t, tt, "字段A", true, "A必填")
+		formBlurExpectErrors(t, inst, []string{"A必填", ""})
+	})
+
+	t.Run("form-in-popup-non-submit-footer-boundary", func(t *testing.T) {
+		open := ui.NewSignal(false)
+		a := ui.NewSignal("")
+		aCalls, submits, failed := 0, 0, 0
+		inst := NewFormInstance()
+		tt := newFormBlurTester(t, 390, 620, func() {
+			Button("打开表单弹层", ButtonOnClick(func() { open.Set(true) }))
+			Popup(open, func() {
+				Form([]FormItemConfig{{
+					Label: "弹层字段A", Help: "A帮助",
+					Rules: []FormRule{{Required: true, Message: "A必填"}},
+					Value: func() string { aCalls++; return a.Get() },
+					Child: func() { Input(a, InputPlaceholder("弹层A输入")) },
+				}}, FormController(inst), FormValidateTriggerOnBlur(),
+					FormFooterSubmit(func(submit func()) {
+						Button("普通按钮", ButtonOnClick(func() {}))
+						Button("提交按钮", ButtonOnClick(submit))
+					}),
+					FormOnSubmit(func() { submits++ }),
+					FormOnFinishFailed(func() { failed++ }))
+			}, PopupPositionOf(PopupBottom), PopupCloseOnMaskClick(true), PopupOnClose(func() { open.Set(false) }))
+			formBlurBlank()
+		})
+		formBlurClick(t, tt, "打开表单弹层")
+		formBlurWait(tt)
+		if !open.Get() || !formRulesField(t, tt, "弹层字段A").Focused {
+			t.Fatalf("打开 Form-in-Popup 后应聚焦首个字段: open=%v focused=%v", open.Get(), formRulesField(t, tt, "弹层字段A").Focused)
+		}
+		// 焦点从字段 A 移到同一弹层内的 footer 非提交按钮：不在字段行内、
+		// FocusInOverlay 恒真 → 按尚未离开跳过（已登记边界）。
+		formBlurClick(t, tt, "普通按钮")
+		if aCalls != 0 {
+			t.Fatalf("Form-in-Popup 的 footer 非提交按钮边界行为改变: aCalls=%d, want 0（跳过，不读 Value）", aCalls)
+		}
+		formBlurExpectCount(t, tt, "A必填", 0)
+		formBlurExpectErrors(t, inst, []string{""})
+		formRulesCheckField(t, tt, "弹层字段A", false, "A帮助")
+
+		// 提交按钮立即校验（不受边界影响）：失败回调一次、A 错误显示并写快照。
+		formBlurClickInput(t, tt, "弹层字段A")
+		formBlurClick(t, tt, "提交按钮")
+		if failed != 1 || submits != 0 || aCalls != 1 {
+			t.Fatalf("提交后 submits=%d failed=%d aCalls=%d, want 0/1/1", submits, failed, aCalls)
+		}
+		formBlurExpectCount(t, tt, "A必填", 1)
+		formRulesCheckField(t, tt, "弹层字段A", true, "A必填")
+		formBlurExpectErrors(t, inst, []string{"A必填"})
+	})
+}
