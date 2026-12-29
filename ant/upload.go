@@ -89,6 +89,9 @@ type uploadConfig struct {
 	// 文本列表行每文件额外内容（antd showUploadList.extra 的每文件函数形态）：
 	// nil 不启用；fn 在行内容构建时按当前文件调用，返回行内节点。
 	listExtra func(file UploadFile) ui.Element
+	// 文本列表行 / 图片卡片图标渲染（antd iconRender 的本地布尔形态）：
+	// nil 不启用；fn 在当前图标槽按当前文件与是否图片卡片构建节点。
+	iconRender func(file UploadFile, pictureCard bool) ui.Element
 }
 
 // UploadPictureCard 图片卡片样式（antd listType="picture-card"）：
@@ -134,8 +137,8 @@ func UploadHint(s string) UploadOption { return func(c *uploadConfig) { c.hint =
 // UploadShowRemoveIcon / UploadShowPreviewIcon / UploadShowDownloadIcon，自定义
 // 操作图标用 UploadRemoveIcon / UploadPreviewIcon / UploadDownloadIcon；列表行 /
 // 卡片文件格的包装用独立的 UploadItemRender（不做替换式 itemRender），文本行
-// 每文件额外内容用 UploadListExtra；showUploadList 对象整体等仍未提供。最后
-// 一次调用本选项生效。
+// 每文件额外内容用 UploadListExtra，文件图标自定义用 UploadIconRender；
+// showUploadList 对象整体等仍未提供。最后一次调用本选项生效。
 func UploadShowUploadList(b bool) UploadOption {
 	return func(c *uploadConfig) { c.showUploadList = &b }
 }
@@ -395,16 +398,20 @@ func UploadItemRender(fn func(origin ui.Element, file UploadFile, files []Upload
 // 只禁用上传入口与内建操作，不替调用方禁用 extra 里的自定义控件）。
 //
 // fn 应在当前行内容作用域内构建并返回一个有效 ui.Element；返回有效节点时控件
-// 将它放在文件名之后、预览 / 下载 / 移除操作按钮之前：Done 行是「名称（可
-// Grow）、extra、操作区」的顺序；UploadUploading / UploadError 行把名称与
-// extra 放在同一名称行，进度条 / 错误文案仍在其下方。extra 是独立节点，不并入
-// 文件名字符串或行的朗读名（除非调用方自己在 extra 内写入文本）；若 extra 内含
-// 可交互控件，它按行内 DOM 顺序位于文件名之后、内建操作按钮之前进入 Tab 顺序，
-// 点击 / Enter / Space 按最内层命中的控件处理，不触发内建预览 / 下载 / 移除 /
-// OnChange（回调由调用方负责，请不要在 extra 中重复内建动作）。返回零值
-// ui.Element（或节点无效）时不建额外节点、不改变旧行布局与像素；fn 为 nil /
-// 未调用本选项时完全不调用、不建任何节点，旧路径零变化。同一选项最后调用生效，
-// 后传 nil 可禁用。
+// 将它紧接在文件名之后、预览 / 下载 / 移除操作按钮之前（对齐上游
+// list-item-name 内紧跟 file.name 的 inline extra）；Done 与 UploadUploading /
+// UploadError 三种行统一把「文件名 + extra」放进一个占满剩余宽度的名称行
+// （t.Space(1) 间距）：文件名本身不 Grow，短文件名时 extra 紧邻文件名（不会
+// 被推到行尾 / 操作区前）；名称行整体 Grow（Done）/ Width(Fill)（上传中 / 失败）
+// 占满剩余宽度，使操作区仍靠右；长文件名时名称 shrink + 单行省略（SingleLine），
+// extra 固定 Shrink(0) 保持完整可见，不会被裁掉或挤走；进度条 / 错误文案仍在
+// 名称行下方。extra 是独立节点，不并入文件名字符串或行的朗读名（除非调用方
+// 自己在 extra 内写入文本）；若 extra 内含可交互控件，它按行内 DOM 顺序位于
+// 文件名之后、内建操作按钮之前进入 Tab 顺序，点击 / Enter / Space 按最内层
+// 命中的控件处理，不触发内建预览 / 下载 / 移除 / OnChange（回调由调用方负责，
+// 请不要在 extra 中重复内建动作）。返回零值 ui.Element（或节点无效）时不建额外
+// 节点、不改变旧行布局与像素；fn 为 nil / 未调用本选项时完全不调用、不建任何
+// 节点，旧路径零变化。同一选项最后调用生效，后传 nil 可禁用。
 //
 // 与 UploadItemRender 可共存且互不改写：extra 属于 origin 内部行内容（在名称
 // 之后操作之前），先构建完整 origin（含 extra），再由 UploadItemRender 包装
@@ -417,6 +424,44 @@ func UploadItemRender(fn func(origin ui.Element, file UploadFile, files []Upload
 // actions 对象等仍不支持。
 func UploadListExtra(fn func(file UploadFile) ui.Element) UploadOption {
 	return func(c *uploadConfig) { c.listExtra = fn }
+}
+
+// UploadIconRender 自定义文本列表行 / 图片卡片文件格的图标（antd iconRender；
+// 本地签名用 pictureCard bool 区分槽位：文本列表行为 false，UploadPictureCard
+// 图片卡片为 true。上游第二参为 listType 字符串，本地无 picture / picture-circle
+// 独立 listType，只区分两槽）。
+//
+// 未调用 / nil fn：不调用、不建包装，两槽旧默认 File 图标（文本行
+// Done/Uploading 为 TextMuted、Error 为 Danger，尺寸 t.Space(4)；图片卡片
+// Done/Uploading 为 Accent、Error 为 Danger，尺寸 internal.Rem(t, 2.14)）与旧
+// 画面、位置、像素完全不变。fn 在同一图标槽的 ui.Dynamic 内容构建时按当前文件
+// 调用，传入当前 store.Peek() 的 UploadFile 与是否图片卡片；Percent / Status /
+// Error 变化重建该行内容时会再次调用，不承诺只调一次，也不保证自定义节点身份
+// 稳定（不要在多次调用之间依赖节点身份或内部状态；需要跨更新状态请使用调用方
+// 持有的 Signal / Store）。空列表不调用；UploadShowUploadList(false) 不构建行，
+// 不调用。UploadDisabled 时文件行 / 卡片仍显示，fn 仍调用且自定义图标照常渲染
+// —— disabled 只禁用上传入口与内建操作，不禁用调用方的图标内容。
+//
+// fn 应在当前图标槽作用域内构建并返回有效 ui.Element：有效节点直接取代默认
+// 图标，控件不套默认尺寸 / 颜色（Accent / Danger / Muted），请调用方自行 Style；
+// 若返回元素未设尺寸 / 颜色则按 MyGo 元素默认呈现。返回零值 ui.Element 或无效
+// 节点时回落上述对应槽 / 状态的默认 File 图标（颜色、尺寸、位置与旧默认一致）。
+// 图标槽本身不新增按钮、焦点停靠点、朗读名或额外包装节点；若 fn 返回可交互
+// 节点，其焦点、命中与无障碍语义由调用方负责（属自定义内容，不属内建操作）。
+// 行布局、名称、UploadListExtra、进度 / 错误文案、预览 / 下载 / 移除按钮、
+// OnRemove / OnChange 与 300ms 入场 / 退场 / Percent 动画均不改变。
+//
+// 与 UploadItemRender / UploadListExtra 共存：icon 属 origin 内部图标槽，
+// extra 仍在名称后、操作前，itemRender 仍包整行；包装层的 ReparentTo / 退场
+// 外层不改变图标位置或回调。UploadRemoveIcon / UploadPreviewIcon /
+// UploadDownloadIcon 只换操作按钮图标，不影响本图标槽。同一选项最后调用生效，
+// 后传 nil 可禁用并恢复旧默认图标。
+//
+// 与上游差异：上游 iconRender 第二参为 listType 字符串且可返回 ReactNode；
+// 本地只传 pictureCard bool，仅文本列表行与 UploadPictureCard 两槽；本地
+// Uploading 文本行默认图标仍是 File（上游为 LoadingOutlined），以保持旧像素。
+func UploadIconRender(fn func(file UploadFile, pictureCard bool) ui.Element) UploadOption {
+	return func(c *uploadConfig) { c.iconRender = fn }
 }
 
 // Upload 上传控件（antd Upload）。files 为文件列表信号（antd fileList），由
@@ -453,6 +498,11 @@ func UploadListExtra(fn func(file UploadFile) ui.Element) UploadOption {
 // 文本列表行可用 UploadListExtra 在每个文件的名字后、操作按钮前追加额外内容
 // （图片卡片不调用 / 不渲染；零值返回回落旧行布局；与 UploadItemRender 包装
 // 可共存、extra 属于 origin 内部）。未传 / nil 时旧画面与像素零变化。
+//
+// 文本列表行 / 图片卡片文件格的图标可用 UploadIconRender 按当前文件与是否图片
+// 卡片自定义：返回有效节点直接替换默认 File（不套默认颜色 / 尺寸），零值 /
+// 无效节点回落该槽 / 状态的旧默认图标；不新增按钮 / 焦点 / 读屏节点。未传 /
+// nil 时旧图标调用与像素零变化。
 //
 // 添加前校验、删除前确认与列表显隐：UploadBeforeUpload 在加入前同步否决
 // （false 不加入，经 UploadOnReject 报告）；UploadOnRemove 在删除前同步确认
@@ -610,7 +660,8 @@ func Upload(files *ui.Signal[[]UploadFile], opts ...UploadOption) ui.Element {
 										if isErr {
 											iconColor = s.Palette.Danger
 										}
-										Icon(File, IconSizeDIP(internal.Rem(t, 2.14)), IconColor(iconColor)) // antd 缩略图图标 30px 主色
+										// antd 缩略图图标 30px 主色（或调用方 UploadIconRender）。
+										uploadIconSlot(cfg, store.Peek(), true, iconColor, internal.Rem(t, 2.14))
 										nameColor := s.Palette.TextMuted
 										if isErr {
 											nameColor = s.Palette.Danger
@@ -979,7 +1030,7 @@ func Upload(files *ui.Signal[[]UploadFile], opts ...UploadOption) ui.Element {
 						if isErr {
 							iconColor = s.Palette.Danger
 						}
-						Icon(File, IconSizeDIP(t.Space(4)), IconColor(iconColor))
+						uploadIconSlot(cfg, store.Peek(), false, iconColor, t.Space(4))
 						if f.Status == UploadDone {
 							// 名称占满剩余宽度，操作按钮靠右（antd .ant-upload-list-item-actions）。
 							uploadListExtraDoneNameLine(t, cfg, f)
@@ -1219,10 +1270,25 @@ func uploadItemRenderElement(cfg *uploadConfig, origin ui.Element, store *ui.Sto
 	return outer
 }
 
+// uploadIconSlot 在文本列表行 / 图片卡片图标槽构建图标：未配置 UploadIconRender
+// 时走旧默认 Icon；配置后按当前文件与 pictureCard 调用 fn，返回有效节点时原样
+// 作为槽内容（不额外包节点、不套默认尺寸 / 颜色）；返回零值 / 无效节点时回落
+// 旧默认 File，颜色与尺寸使用调用方传入的对应槽 / 状态既有默认值。
+func uploadIconSlot(cfg *uploadConfig, f UploadFile, pictureCard bool, fallbackColor s.Color, fallbackSize float32) {
+	if cfg.iconRender != nil {
+		if custom := cfg.iconRender(f, pictureCard); custom.Valid() {
+			return
+		}
+	}
+	Icon(File, IconSizeDIP(fallbackSize), IconColor(fallbackColor))
+}
+
 // uploadListExtraDoneNameLine 在 Done 列表行构建名称行：未启用 UploadListExtra
-// 时保持旧版直接 Text(Grow) 节点；fn 返回有效节点时用 Grow 的名称行包住
-// 「名称（Grow）+ extra」，extra 位于名称之后、操作区之前；fn 返回零值 / 无效
-// 节点时移除临时名称行并回落旧版直接 Text，保持旧布局与像素。
+// 时保持旧版直接 Text(Grow) 节点；fn 返回有效节点时用 Grow(1) 的名称行包住
+// 「名称（自然宽、可 shrink 单行省略）+ extra（NoShrink）」，extra 紧跟名称
+// 之后、操作区之前；名称行占满剩余宽度，短名称时 extra 邻接名称而非行尾，长
+// 名称时名称省略而 extra 完整，操作区仍靠右；fn 返回零值 / 无效节点时移除临时
+// 名称行并回落旧版直接 Text，保持旧布局与像素。
 func uploadListExtraDoneNameLine(t *ui.Theme, cfg *uploadConfig, f UploadFile) {
 	if cfg.listExtra == nil {
 		ui.Text(f.Name).Style(s.FontSize(t.FontSize), s.Grow(1), s.SingleLine(true))
@@ -1232,7 +1298,8 @@ func uploadListExtraDoneNameLine(t *ui.Theme, cfg *uploadConfig, f UploadFile) {
 	var extra ui.Element
 	nameRow.Children(func() { extra = cfg.listExtra(f) })
 	if extra.Valid() && extra.ID() != nameRow.ID() {
-		nameText := ui.Text(f.Name).Style(s.FontSize(t.FontSize), s.Grow(1), s.SingleLine(true))
+		extra = extra.Style(s.NoShrink(true))
+		nameText := ui.Text(f.Name).Style(s.FontSize(t.FontSize), s.MinWidth(0), s.Shrink(1), s.SingleLine(true))
 		if nameText.ReparentBefore(nameRow, extra) {
 			return
 		}
@@ -1243,19 +1310,20 @@ func uploadListExtraDoneNameLine(t *ui.Theme, cfg *uploadConfig, f UploadFile) {
 }
 
 // uploadListExtraStatusNameLine 在 Uploading / Error 列表行的内容列内构建
-// 名称行：未启用 / 零值返回时保持旧版直接名称 Text；有效 extra 时用名称行
-// 包住「名称（Grow）+ extra」，extra 在文件名后、操作按钮前，进度条 / 错误
-// 文案仍由调用方在其下方构建。
+// 名称行：未启用 / 零值返回时保持旧版直接名称 Text；有效 extra 时用填满内容列
+// 的名称行包住「名称（自然宽、可 shrink 单行省略）+ extra（NoShrink）」，extra
+// 紧跟名称之后、操作按钮之前；进度条 / 错误文案仍由调用方在其下方构建。
 func uploadListExtraStatusNameLine(t *ui.Theme, cfg *uploadConfig, f UploadFile) {
 	if cfg.listExtra == nil {
 		ui.Text(f.Name).Style(s.FontSize(t.FontSize), s.SingleLine(true))
 		return
 	}
-	nameRow := ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space(1)))
+	nameRow := ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Gap(t.Space(1)))
 	var extra ui.Element
 	nameRow.Children(func() { extra = cfg.listExtra(f) })
 	if extra.Valid() && extra.ID() != nameRow.ID() {
-		nameText := ui.Text(f.Name).Style(s.FontSize(t.FontSize), s.Grow(1), s.SingleLine(true))
+		extra = extra.Style(s.NoShrink(true))
+		nameText := ui.Text(f.Name).Style(s.FontSize(t.FontSize), s.MinWidth(0), s.Shrink(1), s.SingleLine(true))
 		if nameText.ReparentBefore(nameRow, extra) {
 			return
 		}
