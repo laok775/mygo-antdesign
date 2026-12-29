@@ -53,7 +53,7 @@ func inputDemo() sample.WidgetDemo {
 			},
 			{
 				Title:       "表单提交",
-				Description: "垂直布局、显式 submit 按钮（含键盘 Enter）与结果反馈",
+				Description: "垂直布局、姓名必填 + 确认姓名 Dependencies/DependValidate 跨字段校验、显式 submit 按钮（含键盘 Enter）与结果反馈",
 				Code:        sample.Extract(demosMoreSrc, "formSubmitDemo"),
 				View:        FormSubmitDemo,
 				Page:        "M-Form",
@@ -127,37 +127,59 @@ func FormDemo() {
 		{Label: "姓名", Required: true, Help: "请输入真实姓名", Errors: nil, Warnings: nil, HasFeedback: false, LabelHelp: "", HelpIcon: "", LabelContent: nil, Dependencies: nil, DependValidate: nil,
 			Child: func() { antmobile.Input(ui.NewSignal(""), antmobile.InputPlaceholder("请输入姓名")) }},
 		{Label: "手机号", Invalid: true, InvalidText: "手机号格式不正确", Child: func() { antmobile.Input(ui.NewSignal("138"), antmobile.InputPlaceholder("请输入手机号")) }},
-	}, antmobile.FormController(nil))
+	}, antmobile.FormController(nil),
+		// 必填标记改为文字「(必填)」：展示 FormRequiredMarkStyle(TextRequired)；
+		// 未传时仍是旧的红色星号。
+		antmobile.FormRequiredMarkStyle(antmobile.FormRequiredMarkTextRequired))
 }
 
 // /sample
 
 // sample:formSubmitDemo
-// FormSubmitDemo 垂直布局、显式提交按钮与结果反馈。
+// FormSubmitDemo 垂直布局、姓名必填 + 确认姓名依赖校验（Dependencies / DependValidate）、提交按钮与结果反馈。
 func FormSubmitDemo() {
 	name := ui.NewSignal("")
+	confirm := ui.NewSignal("")
 	result := ui.NewSignal("")
+	inst := antmobile.NewFormInstance()
 	ui.Column().Style(s.Gap(12)).Children(func() {
 		antmobile.Form([]antmobile.FormItemConfig{
-			{Label: "姓名", Required: true, Help: "提交后显示结果", Child: func() {
-				antmobile.Input(name, antmobile.InputPlaceholder("请输入姓名"), antmobile.InputAllowClear(true))
-			}},
+			{Label: "姓名", Required: true, Help: "提交后显示结果", Value: name.Get,
+				Rules: []antmobile.FormRule{{Required: true, Message: "请先填写姓名"}},
+				Child: func() {
+					antmobile.Input(name, antmobile.InputPlaceholder("请输入姓名"), antmobile.InputAllowClear(true))
+				}},
+			{Label: "确认姓名", Required: true, Help: "需与姓名一致", Value: confirm.Get,
+				Dependencies: []string{"姓名"},
+				DependValidate: func(value string, deps map[string]string) string {
+					if value != deps["姓名"] {
+						return "两次输入的姓名不一致"
+					}
+					return ""
+				},
+				Child: func() {
+					antmobile.Input(confirm, antmobile.InputPlaceholder("请再次输入姓名"), antmobile.InputAllowClear(true))
+				}},
 		}, antmobile.FormVertical(true),
+			antmobile.FormController(inst),
 			antmobile.FormFooterSubmit(func(submit func()) {
 				ui.Column().Style(s.Gap(10), s.AlignSelf(s.Stretch)).Children(func() {
 					antmobile.Button("重置", antmobile.ButtonFill(antmobile.FillOutline), antmobile.ButtonBlock(), antmobile.ButtonOnClick(func() {
+						inst.ResetFields()
 						name.Set("")
+						confirm.Set("")
 						result.Set("已重置")
 					}))
 					antmobile.Button("提交", antmobile.ButtonColor(antmobile.ColorPrimary), antmobile.ButtonBlock(), antmobile.ButtonOnClick(submit))
 				})
 			}),
 			antmobile.FormOnSubmit(func() {
-				if name.Get() == "" {
-					result.Set("请先填写姓名")
-					return
-				}
 				result.Set("已提交：" + name.Get())
+			}),
+			antmobile.FormOnValidateFailed(func(errors []string) {
+				if len(errors) > 0 {
+					result.Set(errors[0])
+				}
 			}),
 		)
 		ui.Text(func() string {

@@ -119,7 +119,7 @@ func Demo() samples.WidgetDemo {
 			},
 			{
 				Title:       "文字提示与气泡确认",
-				Description: "Tooltip 悬停显示反色提示；Popconfirm 点击弹出确认气泡。",
+				Description: "Tooltip 悬停显示反色提示；Popconfirm 点击弹出确认气泡；勾选「禁用确认」后点「删除」不再弹出（触发器不置灰），取消勾选恢复。",
 				Code:        samples.Extract(demoSrc, "overlay"),
 				View:        OverlayDemo,
 			},
@@ -461,6 +461,9 @@ func OverlayDemo() {
 	c := ui.Current()
 	row := ui.Row().Style(s.Gap(ui.Untrack(c.Theme).Space(3)), s.Align(s.Center), s.Wrap(true))
 	removed := ui.NewSignal(false)
+	// 动态禁用确认气泡：默认 false，保留「点击删除打开气泡」的默认画面；
+	// 勾选后只拦截 Popconfirm 的开合（删除按钮仍可点、不置灰），取消勾选恢复。
+	confirmDisabled := ui.NewSignal(false)
 	// 只放一个最基本的 Tooltip：长文案换行与自定义底色各有专属示例
 	// （「长文提示」「彩色提示」），混在这里会让本示例焦点从 Popconfirm 偏移。
 	row.Children(func() {
@@ -474,13 +477,14 @@ func OverlayDemo() {
 			ant.PopconfirmShowCancel(true), ant.PopconfirmShowIcon(true), ant.PopconfirmIcon(""),
 			ant.PopconfirmOkType(ant.VariantSolid), ant.PopconfirmDisabled(false),
 			ant.PopconfirmOkButtonProps(), ant.PopconfirmCancelButtonProps(), ant.PopconfirmOpen(nil),
-			ant.PopconfirmDisabledSignal(nil),
+			ant.PopconfirmDisabledSignal(confirmDisabled),
 			ant.PopconfirmOnConfirm(func() { removed.Set(true) }),
 			ant.PopconfirmOnTriggerClick(func() { c.Announce("已点击删除按钮") }),
 			ant.PopconfirmTitle("删除确认"), ant.PopconfirmDanger())
 		ui.Show(removed, func() {
 			ant.Tag("已删除", ant.TagError())
 		})
+		ant.Checkbox(confirmDisabled, "禁用确认")
 	})
 }
 

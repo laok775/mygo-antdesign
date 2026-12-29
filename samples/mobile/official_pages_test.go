@@ -428,6 +428,9 @@ func TestOfficialDemoInteractions(t *testing.T) {
 	})
 
 	t.Run("Stepper 加减、范围钳制与边界提示", func(t *testing.T) {
+		// 数值 Stepper 与 StepperString 的按钮共用 Locale 的「增加/减少」朗读名，
+		// 旧示例按 DOM 顺序点首个命中（数值 Stepper）；可见分组标题已补在示例里，
+		// 但按钮同名仍是组件侧尚未提供自定义名/分组 aria 的边界。
 		tt := newDemoTester(StepperOfficial)
 		officialMustShow(t, tt, "购买数量：2")
 		officialMustShow(t, tt, "范围 1–5 件")

@@ -801,6 +801,18 @@ func TestExtraDemoInteractions(t *testing.T) {
 			t.Errorf("居中弹层点击遮罩无效：%q", tt.Texts())
 		}
 	})
+
+	t.Run("ImageUploader ShowFailed(false) 隐藏失败格仍可添加", func(t *testing.T) {
+		tt := newDemoTester(ImageUploaderStates)
+		if !tt.HasText("items 共 2 项（失败 1 项保留）；可见 1 项") {
+			t.Fatalf("ShowFailed(false) 初始应隐藏失败格且仍保留 items：%q", tt.Texts())
+		}
+		clickLabel(t, tt, "添加图片")
+		if !tt.HasText("items 共 3 项（失败 1 项保留）；可见 2 项") ||
+			!tt.HasText("OnChange 收到 3 项（含隐藏失败项）") {
+			t.Fatalf("ShowFailed(false) 添加后未保留隐藏失败项 / 未回调完整 OnChange：%q", tt.Texts())
+		}
+	})
 }
 
 // TestRepairedLegacyDemos 回归：原占位的 4 个旧示例改为导出函数后交互与
@@ -885,11 +897,7 @@ func TestUpdatedDemoInteractions(t *testing.T) {
 		tt := newDemoTester(FormSubmitDemo)
 		clickLabel(t, tt, "提交")
 		if !tt.HasText("请先填写姓名") {
-			t.Fatalf("空表单提交应提示校验：%q", tt.Texts())
-		}
-		clickLabel(t, tt, "重置")
-		if !tt.HasText("已重置") {
-			t.Fatalf("重置结果未回显：%q", tt.Texts())
+			t.Fatalf("空表单提交应提示姓名必填：%q", tt.Texts())
 		}
 		if err := tt.Focus("请输入姓名"); err != nil {
 			t.Fatalf("聚焦姓名输入框失败: %v", err)
@@ -897,8 +905,38 @@ func TestUpdatedDemoInteractions(t *testing.T) {
 		tt.Type("张三")
 		tt.Frame()
 		clickLabel(t, tt, "提交")
+		if !tt.HasText("两次输入的姓名不一致") || tt.HasText("已提交：张三") {
+			t.Fatalf("确认姓名留空提交应显示依赖校验错误：%q", tt.Texts())
+		}
+		if err := tt.Focus("请再次输入姓名"); err != nil {
+			t.Fatalf("聚焦确认姓名输入框失败: %v", err)
+		}
+		tt.Type("李四")
+		tt.Frame()
+		clickLabel(t, tt, "提交")
+		if !tt.HasText("两次输入的姓名不一致") || tt.HasText("已提交：张三") {
+			t.Fatalf("确认姓名不匹配时不应提交成功：%q", tt.Texts())
+		}
+		clickLabel(t, tt, "重置")
+		if !tt.HasText("已重置") {
+			t.Fatalf("重置结果未回显：%q", tt.Texts())
+		}
+		if tt.HasText("两次输入的姓名不一致") || tt.HasText("请先填写姓名") {
+			t.Fatalf("重置后应清空字段校验错误：%q", tt.Texts())
+		}
+		if err := tt.Focus("请输入姓名"); err != nil {
+			t.Fatalf("重置后聚焦姓名输入框失败: %v", err)
+		}
+		tt.Type("张三")
+		tt.Frame()
+		if err := tt.Focus("请再次输入姓名"); err != nil {
+			t.Fatalf("聚焦确认姓名输入框失败: %v", err)
+		}
+		tt.Type("张三")
+		tt.Frame()
+		clickLabel(t, tt, "提交")
 		if !tt.HasText("已提交：张三") {
-			t.Fatalf("提交结果未回显：%q", tt.Texts())
+			t.Fatalf("两次姓名一致后提交结果未回显：%q", tt.Texts())
 		}
 	})
 

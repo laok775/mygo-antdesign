@@ -228,7 +228,7 @@ func inputExtraDemo() sample.WidgetDemo {
 			},
 			{
 				Title:       "上传中与失败态",
-				Description: "Uploading 遮罩转圈与 Failed 红色描边",
+				Description: "默认 ShowFailed(true) 显示 Uploading 遮罩与 Failed 红边；第二组 ShowFailed(false) 隐藏失败格、保留上传中格并仍可添加，失败项仍留在 items/OnChange 中",
 				Code:        sample.Extract(demosExtraSrc, "imageUploaderStates"),
 				View:        ImageUploaderStates,
 				Page:        "M-ImageUploader",
@@ -963,7 +963,7 @@ func ImageUploaderDemo() {
 // /sample
 
 // sample:imageUploaderStates
-// ImageUploaderStates 上传中遮罩与失败描边（由应用信号驱动）。
+// ImageUploaderStates 上传中遮罩与失败描边；第二组用 ShowFailed(false) 隐藏失败格。
 func ImageUploaderStates() {
 	picture := func(bg string) string {
 		return `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240"><rect width="240" height="240" fill="#` + bg + `"/><circle cx="172" cy="72" r="42" fill="#ffffff" fill-opacity="0.28"/><path d="M0 205 L74 142 L132 185 L178 148 L240 200 L240 240 L0 240 Z" fill="#ffffff" fill-opacity="0.32"/></svg>`
@@ -972,11 +972,43 @@ func ImageUploaderStates() {
 		{ID: "uploading", URL: picture("1677ff"), Uploading: true},
 		{ID: "failed", URL: picture("ff4d4f"), Failed: true},
 	}, nil)
-	ui.Column().Style(s.Gap(8), s.AlignSelf(s.Stretch)).Children(func() {
+	hiddenItems := ui.NewSignalFunc([]antmobile.ImageUploadItem{
+		{ID: "uploading", URL: picture("1677ff"), Uploading: true},
+		{ID: "failed", URL: picture("ff4d4f"), Failed: true},
+	}, nil)
+	onChangeCount := ui.NewSignal(0)
+	added := 0
+	ui.Column().Style(s.Gap(10), s.AlignSelf(s.Stretch)).Children(func() {
+		ui.Text("默认 ShowFailed(true)：上传中格 + 失败格（红色描边）。").Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 		antmobile.ImageUploader(items,
 			antmobile.ImageUploaderMaxCount(2),
 			antmobile.ImageUploaderColumns(3))
-		ui.Text("左格上传中（遮罩 + 转圈），右格上传失败（红色描边）。").Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+		ui.Text("ShowFailed(false)：隐藏失败格，保留上传中格与添加格。").Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+		antmobile.ImageUploader(hiddenItems,
+			antmobile.ImageUploaderMaxCount(3),
+			antmobile.ImageUploaderColumns(3),
+			antmobile.ImageUploaderShowFailed(false),
+			antmobile.ImageUploaderSource(func(pick func(url string)) {
+				added++
+				pick(picture([]string{"52c41a", "faad14", "722ed1"}[(added-1)%3]))
+			}),
+			antmobile.ImageUploaderOnChange(func(list []antmobile.ImageUploadItem) {
+				onChangeCount.Set(len(list))
+			}))
+		ui.Text(func() string {
+			list := hiddenItems.Get()
+			failed := 0
+			for _, it := range list {
+				if it.Failed {
+					failed++
+				}
+			}
+			msg := "items 共 " + strconv.Itoa(len(list)) + " 项（失败 " + strconv.Itoa(failed) + " 项保留）；可见 " + strconv.Itoa(len(list)-failed) + " 项"
+			if n := onChangeCount.Get(); n > 0 {
+				msg += "，OnChange 收到 " + strconv.Itoa(n) + " 项（含隐藏失败项）"
+			}
+			return msg
+		}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 	})
 }
 

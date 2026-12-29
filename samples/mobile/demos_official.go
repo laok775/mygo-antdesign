@@ -551,12 +551,16 @@ func StepperOfficial() {
 	empty := ui.NewSignal(false)
 	price := ui.NewSignal("0.30")
 	ui.Column().Style(s.Gap(10), s.AlignSelf(s.Stretch), s.Align(s.Start)).Children(func() {
+		// 数值 Stepper 与 StepperString 的加减按钮都复用 Locale 的「增加/减少」
+		// 朗读名；组件暂无分组 aria / 自定义按钮名能力，这里用可见分组标题区分
+		// 两组步进器（读屏仍可听到同名按钮，属本地能力边界）。
+		ui.Text("购买数量（Stepper：1–5 件）").Style(s.FontSize(14), s.FontWeight(600), s.TextColor(s.Palette.Text))
 		ui.Text(func() string {
 			if empty.Get() {
 				return "购买数量：未填写"
 			}
 			return "购买数量：" + strconv.Itoa(int(qty.Get()))
-		}).Style(s.FontSize(14), s.FontWeight(600), s.TextColor(s.Palette.Text))
+		}).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 		antmobile.Stepper(qty,
 			antmobile.StepperRange(1, 5),
 			antmobile.StepperStep(1),

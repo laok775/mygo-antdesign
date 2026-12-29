@@ -63,7 +63,7 @@ func Demo() samples.WidgetDemo {
 			},
 			{
 				Title:       "上传",
-				Description: "Upload 点击选择文件（系统对话框）或拖入，列表可移除。",
+				Description: "预置「设计规范.pdf」让 UploadItemRender 自定义行（行首「自定义行」）与 UploadListExtra 文件名后「已选」标记首屏可见；仅接受 PNG / JPG / PDF，最多 3 个，可继续点击选择或拖入，列表可移除。",
 				Code:        samples.Extract(demoSrc, "upload"),
 				View:        UploadDemo,
 			},
@@ -536,25 +536,32 @@ func TreeSelectDemo() {
 // sample:upload
 func UploadDemo() {
 	col := ui.Column().Style(s.Width(s.Fill))
-	count := ui.NewSignal(0)
-	files := ui.NewSignalFunc([]ant.UploadFile(nil), slices.Equal)
+	// 首屏预置 1 个已完成文件，让 UploadItemRender 的「自定义行」标记立即可见；
+	// count 初值与 files 一致，之后由 OnChange 随文件增删更新。
+	count := ui.NewSignal(1)
+	files := ui.NewSignalFunc([]ant.UploadFile{{Name: "设计规范.pdf", Path: "/tmp/spec.pdf"}}, slices.Equal)
 	col.Children(func() {
-		// 只接受图片与 PDF，最多 3 个（超出部分被忽略）。
+		// 只接受图片与 PDF，最多 3 个（超出部分被忽略）；预置文件已占 1 个名额。
 		ant.Upload(files, ant.UploadMultiple(),
 			ant.UploadAcceptHint("PNG / JPG / PDF"),
 			ant.UploadExtensions([]string{"png", "jpg", "pdf"}),
 			ant.UploadMaxCount(3),
 			// UploadItemRender 包装已构建的列表行：在 origin 前加自定义标记，
-			// origin 内的预览/下载/移除与键盘/动画保持不变。
+			// origin 内的移除按钮与键盘/动画保持不变。
 			ant.UploadItemRender(func(origin ui.Element, file ant.UploadFile, files []ant.UploadFile) ui.Element {
 				return ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-					ant.Tag("自定义行", ant.TagPrimary())
+					// 行内与 origin 并排：Tag 不参与收缩，避免文字被压成省略号。
+					ant.Tag("自定义行", ant.TagPrimary()).Style(s.Shrink(0))
 				})
+			}),
+			// UploadListExtra 在文件名之后、操作按钮之前追加每文件节点；图片卡片不调用。
+			ant.UploadListExtra(func(file ant.UploadFile) ui.Element {
+				return ant.Tag("已选", ant.TagSuccess()).Style(s.Shrink(0))
 			}),
 			ant.UploadOnChange(func(files []ant.UploadFile) { count.Set(len(files)) }))
 		ui.Dynamic(func() {
 			if count.Get() > 0 {
-				ant.TextMuted("已选择文件（见列表）")
+				ant.TextMuted(fmt.Sprintf("已选 %d / 3 个文件：行首「自定义行」由 UploadItemRender 添加，文件名后「已选」由 UploadListExtra 添加，可继续添加或移除", count.Get()))
 			}
 		})
 	})

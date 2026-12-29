@@ -290,7 +290,7 @@ func Demo() samples.WidgetDemo {
 			},
 			{
 				Title:       "失焦校验",
-				Description: "FormValidateTriggerOnBlur 在字段失焦后才校验（聚焦输入期间不报错）；确认密码在失焦时经 FormItemDepends 与密码字段联动校验。",
+				Description: "FormValidateTriggerOnBlur：邮箱/密码显式声明 FormItemValidateTriggerOnBlur，输入后点击别处才校验；确认密码用 FormItemValidateTriggerOnChange 逐项覆盖为即时校验，并经 FormItemDepends 与密码字段联动。",
 				Code:        samples.Extract(demoSrc, "formrules2"),
 				View:        FormRulesDemo2,
 				Page:        "Form",
@@ -1101,6 +1101,7 @@ func FormRulesDemo2() {
 			ant.FormItem("邮箱", func() {
 				ant.TextInput(mail, ant.Placeholder("name@example.com"))
 			}, ant.FormItemValue(func() string { return mail.Get() }),
+				ant.FormItemValidateTriggerOnBlur(),
 				ant.FormItemRules(ant.FormRule{
 					Required: true,
 					Pattern:  regexp.MustCompile(`^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$`),
@@ -1109,12 +1110,14 @@ func FormRulesDemo2() {
 			ant.FormItem("密码", func() {
 				ant.PasswordInput(pwd, ant.Placeholder("8-20 位"))
 			}, ant.FormItemValue(func() string { return pwd.Get() }),
+				ant.FormItemValidateTriggerOnBlur(),
 				ant.FormItemRules(ant.FormRule{MinLen: 8, MaxLen: 20, Message: "密码需 8-20 位"}))
 			// FormItemDepends：跨字段联动校验，deps 以「字段名 → 取值函数」声明依赖，
 			// 回调拿到当前值与依赖值，返回错误文案（空串通过）。
 			ant.FormItem("确认密码", func() {
 				ant.PasswordInput(confirm, ant.Placeholder("再次输入密码"))
 			}, ant.FormItemValue(func() string { return confirm.Get() }),
+				ant.FormItemValidateTriggerOnChange(),
 				ant.FormItemDepends(map[string]func() string{"pwd": func() string { return pwd.Get() }},
 					func(cur string, deps map[string]string) string {
 						if cur != deps["pwd"] {
