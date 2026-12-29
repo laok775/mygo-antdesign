@@ -425,6 +425,8 @@ type descriptionsConfig struct {
 	columns  int
 	title    string
 	bordered bool
+	vertical bool
+	colon    bool
 }
 
 // DescriptionsColumns 每行列数（默认 3）。
@@ -443,27 +445,99 @@ func DescriptionsBordered() DescriptionsOption {
 	return func(c *descriptionsConfig) { c.bordered = true }
 }
 
-// descriptionsLabel 描述列表的标签：非边框带冒号（antd colon 默认 true）；带边框
-// 时 antd 隐藏 ::after 冒号，标签为 colorTextSecondary，否则 colorTextTertiary。
-func descriptionsLabel(label string, t *ui.Theme, bordered bool) ui.Element {
+// DescriptionsVertical 纵向布局（antd layout="vertical"）：每个条目渲染为
+// label 行在上、content 行在下，并按 DescriptionsColumns 的列对齐（同一行中
+// 各列共享 label 行高与 content 行高，末行不足列数时条目留在各自列上）。
+// 默认关闭（水平布局）。带边框时保留外框、网格线、标签底色与圆角；非边框时
+// 沿用水平布局的主题列间距（标准密度 16px）。纵向布局始终不显示标签冒号。
+func DescriptionsVertical() DescriptionsOption {
+	return func(c *descriptionsConfig) { c.vertical = true }
+}
+
+// DescriptionsColon 是否在标签后显示冒号（antd colon，默认 true）。仅对非边框
+// 且非纵向（水平）布局生效：传 false 时标签不带 ":"、按标签原文自然占宽，值的
+// 起点随之左移；bordered 与 vertical 布局下无论传 true 还是 false 都保持无冒号。
+// 不传时保持旧的冒号行为。
+func DescriptionsColon(b bool) DescriptionsOption {
+	return func(c *descriptionsConfig) { c.colon = b }
+}
+
+// descriptionsLabel 描述列表的标签：非边框水平布局按 antd colon（默认 true）在
+// 标签后显示冒号，colon=false 时不显示且标签自然占宽；带边框时 antd 隐藏
+// ::after 冒号，标签为 colorTextSecondary，否则 colorTextTertiary；纵向布局
+// （bordered 或非 bordered）同样不显示冒号。
+func descriptionsLabel(label string, t *ui.Theme, bordered, colon bool) ui.Element {
 	col := internal.TextTertiary(t)
-	text := label + ":"
+	text := label
 	if bordered {
 		col = t.TextMuted
-		text = label
+	} else if colon {
+		text = label + ":"
 	}
 	return ui.Text(text).Style(style.TextColor(col), style.FontSize(t.FontSize))
 }
 
-// Descriptions 描述列表（antd Descriptions）：标签 / 值成对布局，支持列数与标题。
+// descriptionsVerticalGrid 按 antd layout="vertical" 构建网格：每个条目独占一列
+// 并显式放进两条相邻网格行（label 在上、content 在下，列号由条目索引决定），
+// 因此同一行所有列的 label 行高 / content 行高一致，长文案换行不会让相邻列的
+// content 错位，最后一行不足 columns 时也不会被挤到前面的列。
+func descriptionsVerticalGrid(items []DescriptionItem, cfg *descriptionsConfig, t *ui.Theme) ui.Element {
+	cols := cfg.columns
+	var grid ui.Element
+	if cfg.bordered {
+		grid = ui.Box().Style(style.Columns(style.Repeat(cols, style.Fr(1))), style.Gap(0), style.Width(style.Fill), style.Radius(internal.ControlRadius(t, Large)), style.BorderWidth(1), style.BorderColor(internal.SplitColor(t)), style.Background(style.Palette.Surface))
+	} else {
+		grid = ui.Box().Style(style.Columns(style.Repeat(cols, style.Fr(1))), style.GapX(t.Space(4)), style.GapY(t.Space(4)), style.Width(style.Fill))
+	}
+	grid.Children(func() {
+		for i, it := range items {
+			row := i / cols
+			col := i%cols + 1
+			labelRow := row*2 + 1
+			contentRow := row*2 + 2
+			if cfg.bordered {
+				label := ui.Box().Style(style.ColumnStart(col), style.RowStart(labelRow), style.MinWidth(style.Px(0)), style.Padding(t.Space(4), t.Space(6)), style.Background(internal.FillAlter(t)), style.BorderWidth(0, 1, 1, 0), style.BorderColor(internal.SplitColor(t)))
+				label.Children(func() {
+					descriptionsLabel(it.Label, t, true, false)
+				})
+				val := ui.Box().Style(style.ColumnStart(col), style.RowStart(contentRow), style.MinWidth(style.Px(0)), style.Padding(t.Space(4), t.Space(6)), style.BorderWidth(0, 1, 1, 0), style.BorderColor(internal.SplitColor(t)))
+				val.Children(func() {
+					ui.Text(it.Value).Style(style.TextColor(style.Palette.Text), style.FontSize(t.FontSize))
+				})
+				continue
+			}
+			// 非边框纵向：标签在上、值在下，各自独占一列的网格单元；列宽由
+			// Fr(1) 等分、列间距沿用水平布局的 GapX/GapY（标准密度 16px）。
+			label := ui.Box().Style(style.ColumnStart(col), style.RowStart(labelRow), style.MinWidth(style.Px(0)))
+			label.Children(func() {
+				descriptionsLabel(it.Label, t, false, false)
+			})
+			val := ui.Box().Style(style.ColumnStart(col), style.RowStart(contentRow), style.MinWidth(style.Px(0)))
+			val.Children(func() {
+				ui.Text(it.Value).Style(style.TextColor(style.Palette.Text), style.FontSize(t.FontSize))
+			})
+		}
+	})
+	return grid
+}
+
+// Descriptions 描述列表（antd Descriptions）：标签 / 值成对布局，支持列数、标题、
+// 边框、纵向布局与冒号控制。默认水平布局、非边框、标签带冒号（旧行为）；纵向布局
+// 用 DescriptionsVertical() 开启，非边框水平布局可用 DescriptionsColon(false) 隐藏
+// 标签冒号；bordered 与 vertical 始终无冒号。
 //
 //	ant.Descriptions([]ant.DescriptionItem{
 //	    {Label: "用户名", Value: "张三"},
 //	    {Label: "状态", Value: "已启用"},
 //	}, ant.DescriptionsColumns(2), ant.DescriptionsTitle("账号信息"))
+//
+//	ant.Descriptions([]ant.DescriptionItem{
+//	    {Label: "用户名", Value: "张三"},
+//	    {Label: "状态", Value: "已启用"},
+//	}, ant.DescriptionsColumns(2), ant.DescriptionsVertical(), ant.DescriptionsBordered())
 func Descriptions(items []DescriptionItem, opts ...DescriptionsOption) ui.Element {
 	c := ui.Current()
-	cfg := &descriptionsConfig{columns: 3}
+	cfg := &descriptionsConfig{columns: 3, colon: true}
 	for _, o := range opts {
 		if o != nil {
 			o(cfg)
@@ -482,6 +556,10 @@ func Descriptions(items []DescriptionItem, opts ...DescriptionsOption) ui.Elemen
 		if cfg.title != "" {
 			ui.Text(cfg.title).Style(style.FontSize(internal.Rem(t, 1.14)), style.FontWeight(600), style.TextColor(style.Palette.Text), style.Margin(0, 0, t.Space(5.5), 0))
 		}
+		if cfg.vertical {
+			descriptionsVerticalGrid(items, cfg, t)
+			return
+		}
 		grid := ui.Box().Style(style.Columns(style.Repeat(cfg.columns, style.Fr(1))), style.GapX(t.Space(4)), style.GapY(t.Space(4)), style.Width(style.Fill))
 		if cfg.bordered {
 			// antd 带边框描述列表：外框 + 内部网格线（单元格右/下边线，
@@ -497,7 +575,7 @@ func Descriptions(items []DescriptionItem, opts ...DescriptionsOption) ui.Elemen
 						// 标签列最小 72px、随内容增宽（antd 标签列宽随内容）：内边距 8px 16px。
 						label := ui.Box().Style(style.MinWidth(t.Space(18)), style.NoShrink(true), style.Padding(t.Space(4), t.Space(6)), style.Background(internal.FillAlter(t)), style.BorderWidth(1), style.BorderWidth(0, 1, 1, 0), style.BorderColor(internal.SplitColor(t)))
 						label.Children(func() {
-							descriptionsLabel(it.Label, t, cfg.bordered)
+							descriptionsLabel(it.Label, t, true, false)
 						})
 						val := ui.Box().Style(style.Grow(1), style.Padding(t.Space(4), t.Space(6)), style.BorderWidth(1), style.BorderWidth(0, 1, 1, 0), style.BorderColor(internal.SplitColor(t)))
 						val.Children(func() {
@@ -507,12 +585,12 @@ func Descriptions(items []DescriptionItem, opts ...DescriptionsOption) ui.Elemen
 					continue
 				}
 				// 默认水平布局（antd layout="horizontal"）：标签与值同一行，标签
-				// colorTextTertiary；上下堆叠是需显式开启的 vertical，这里不提供。
+				// colorTextTertiary；上下堆叠由 DescriptionsVertical() 显式开启。
 				// antd 以 baseline 对齐标签 / 值，且内容用 break-word 换行；此前
 				// SingleLine 会把窄列或长文案裁掉。标签不收缩，值占满剩余宽度换行。
 				cell := ui.Row().Style(style.Gap(t.Space(2)), style.Align(style.Baseline), style.MinWidth(style.Px(0)))
 				cell.Children(func() {
-					descriptionsLabel(it.Label, t, cfg.bordered).Style(style.NoShrink(true))
+					descriptionsLabel(it.Label, t, false, cfg.colon).Style(style.NoShrink(true))
 					ui.Text(it.Value).Style(style.Grow(1), style.TextColor(style.Palette.Text), style.FontSize(t.FontSize))
 				})
 			}
