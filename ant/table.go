@@ -61,13 +61,14 @@ var tablePagerColorMotion = ui.Animation{Duration: 200 * time.Millisecond, Ease:
 // 固定格（及其自绘阴影若挂在其上）盖过滚动中的普通格，同时低于浮层。
 const tableFixedZIndex = 2
 
-// TableFilterItem 是表头筛选面板中的一个复选项（antd ColumnFilterItem 的
-// 字符串轻量版）。选中态以 Value 为键。
+// TableFilterItem 是表头筛选面板中的一个选项（antd ColumnFilterItem 的字符串
+// 轻量版）。默认多选复选；所属列 FilterSingle=true 时面板按单选 Radio 渲染。
+// 选中态以 Value 为键。
 type TableFilterItem struct {
-	// Label 是面板中显示（并作为复选项朗读名）的文案；留空时回退到 Value。
+	// Label 是面板中显示（并作为选项朗读名）的文案；留空时回退到 Value。
 	Label string
 	// Value 是传给 OnFilter 的筛选值，也是选中态的比较键。同一列的多个
-	// 选中值之间为 OR；不同列之间为 AND。
+	// 选中值之间为 OR（FilterSingle=true 时最多一个选中值）；不同列之间为 AND。
 	Value string
 }
 
@@ -104,14 +105,16 @@ type TableColumn struct {
 	Align style.Alignment
 	// Filters 该列的筛选项（antd column.filters）。非空时表头在标题右侧
 	// 显示漏斗按钮并可打开筛选面板；为空时该列表头保持原有结构、几何与
-	// 行为不变。Value 相同视为同一选项。
+	// 行为不变。Value 相同视为同一选项。默认面板为多选复选；设 FilterSingle
+	// 为 true 时改为单选 Radio（见 FilterSingle）。
 	Filters []TableFilterItem
 	// OnFilter 判断一行是否命中某个筛选值（antd column.onFilter）：value 为
 	// 已选中的 TableFilterItem.Value，row 为原始行数据（对 TableOf 即 Cells，
 	// 不随排序 / 筛选 / 分页改变，也不做副本，勿修改）。同一列命中的多个
 	// value 之间为 OR；多列同时有筛选时逐列求值后再 AND。nil 时默认取该行
 	// 对应列（该 TableColumn 在 columns 中的下标）的单元格字符串与 value
-	// 精确比较；行缺列按空串比较。
+	// 精确比较；行缺列按空串比较。FilterSingle=true 时仍沿用同一 OnFilter：
+	// 该列当前至多一个选中值，即精确命中该值。
 	OnFilter func(value string, row []string) bool
 	// FilteredValues 可选受控读取当前已应用的筛选值：非 nil 时每次筛选求值、
 	// 打开面板与判断漏斗激活态都会调用它取当前值，nil 或空切片表示该列未
@@ -119,11 +122,19 @@ type TableColumn struct {
 	// 态刷新（v2 视图只构建一次，无需重建）。用户点「确定」不会直接改写它，
 	// 而是以新的选中值调用 OnFilterChange，由应用更新 FilteredValues 读取的
 	// 状态；nil 时由控件内部信号保存已应用值。受控函数返回的切片按只读处理。
+	//
+	// FilterSingle=true 时受控多值统一规范化：先按 Filters 声明顺序/去重得到
+	// 规范化列表，再只保留首个值（有声明命中时取声明顺序首个；全部未命中时
+	// 沿用既有「未匹配值保留在末尾」策略，取输入顺序首个未匹配值）。过滤求值、
+	// 面板初值/勾选、提交与 OnFilterChange 全部按这个单值进行（与上游受控
+	// filteredValue 可保留多个、由面板/过滤各自处理的可能行为不同）。
 	FilteredValues func() []string
 	// OnFilterChange 用户点「确定」使某列已应用筛选值发生变化时调用一次
 	// （antd onFilterChange 的轻量版）：columnID 为列标识（ID，留空用 Title），
 	// values 是按 Filters 声明顺序规范化后的值副本（清空后为非 nil 空切片；
-	// 受控 FilteredValues 中不在 Filters 里的值保留在末尾）。Esc、点击外部、
+	// FilterSingle=false 时受控 FilteredValues 中不在 Filters 里的值保留在
+	// 末尾；FilterSingle=true 时长度恒 ≤1，受控多值按 FilteredValues 的规则
+	// 折算为首个）。Esc、点击外部、
 	// 开合面板、只改草稿而不确认都不调用；受控模式下控件不写内部应用状态，
 	// 由应用在回调里更新 FilteredValues 的信号。应用筛选导致当前页归 1 时
 	// 只写 TableCurrent 绑定的信号，不触发 TableOnPageChange。
@@ -161,6 +172,16 @@ type TableColumn struct {
 	// 固定列或仅 TableScrollXDIP 时展开列不 Sticky、随内容滚动。RTL 下展开列
 	// 随行反排（选择列视觉最右、展开列其次）并由逻辑 InsetStart/Row 反排支持。
 	Fixed TableFixedKind
+	// FilterSingle 该列的筛选面板使用单选模式（对应 antd column.filterMultiple=false）：
+	// 仅在 len(Filters)>0 时生效；为 true 时面板选项为 RoleRadio（RadioGroup
+	// 容器带筛选按钮同名朗读名、不新增 Tab 停靠），点击未选项把草稿替换为
+	// [value]，点击已选项保持不变（Radio 不反选），Space/Enter 同样；Reset 清空
+	// 草稿；↑↓/Home/End 沿用；「确定」提交 0 或 1 个值。筛选语义仍是列内 OR、
+	// 列间 AND（单值时即精确命中该值）。受控 FilteredValues 返回多个值时统一
+	// 规范化取 Filters 声明顺序首个（无声明命中则取输入顺序首个未匹配值），
+	// 过滤/面板/提交一致；清空后漏斗激活状态仍按已应用值 len>0。默认 false
+	// 保持旧多选复选行为、Role 与像素完全不变；Filters 为空时本字段被忽略。
+	FilterSingle bool
 }
 
 // TableOption 定制 Table。
@@ -207,8 +228,12 @@ const tableVirtualRowProbeKeep = 32
 // TableSummary 汇总行（antd Table.Summary）：在数据行之后渲染一条容器底色、
 // 底边的行，内容由回调自绘，常用于合计/平均值。与固定列/TableScrollXDIP
 // 同用时汇总行随横向内容一起滚动，不固定在视口（不 sticky）；列宽模型中
-// 汇总行随内容流（非虚拟占满内容区宽；虚拟+仅 ScrollX 时在 List 外常驻并借
-// List.ScrollWith 随行横移，不随 List 纵向滚动）。固定 Summary 仍 defer。
+// 汇总行随内容流：非虚拟占满内容区宽；虚拟+仅 ScrollX 时在 List 外常驻、
+// 不随 List 纵向滚动，并以「视口宽裁切外框 + 内容宽内层 Row（max(List 视口宽,
+// 内容流宽)）」承载回调（借 List.ScrollWith 随行横移），因此 Width(Fill) /
+// Justify(SpaceBetween) / Justify(End) 等以内容宽为基准（与非虚拟一致），
+// 未滚动时右侧内容被外框裁切、MaxX 时落在视口右缘（RTL 同理）。固定 Summary
+// 仍 defer。
 func TableSummary(fn func()) TableOption {
 	return func(c *tableConfig) { c.summary = fn }
 }
@@ -448,8 +473,17 @@ func TableExpandable(children func(row int) []int, expanded *ui.Set[int]) TableO
 // 「确定」才应用并调用 OnFilterChange，且把当前页归 1；「重置」只清空草稿；
 // Esc / 点击外部取消草稿、不改结果并把焦点还给漏斗。未传 FilteredValues 时
 // 由控件内部信号保存已应用值；传了则由应用读取它，并在 OnFilterChange 中更新
-// 其读取的信号（函数内读取信号即可驱动刷新，无需重建 Table）。TableExpandable
-// 下逐层求值：自身及全部祖先都命中的行才保留，失败的父行连同子树丢弃；分页
+// 其读取的信号（函数内读取信号即可驱动刷新，无需重建 Table）。默认列筛选为
+// 多选复选（RoleCheckBox，点击切换、可提交多值）；列 FilterSingle=true（对应
+// antd filterMultiple=false，仅 len(Filters)>0 生效）时该列面板为单选 RoleRadio
+// （RadioGroup 容器带筛选按钮同名朗读名、不新增 Tab 停靠）：点击未选项把草稿
+// 替换为 [value]，点击已选项保持不变（不反选），Space/Enter 同义；Reset 清空
+// 草稿；确定提交 0/1 个值，OnFilterChange values 长度 ≤1 且按 Filters 声明顺序。
+// 过滤语义仍为列内 OR、列间 AND；受控 FilteredValues 返回多值时单选列统一规范化
+// 取 Filters 声明顺序首个（无声明命中则取输入顺序首个未匹配值），过滤求值、
+// 面板初值/勾选与提交一致；漏斗激活态仍按已应用值 len>0。混合列各自独立。
+// TableExpandable 下逐层求值：自身及全部祖先都命中的行才保留，失败的父行连同
+// 子树丢弃；分页
 // 按过滤后的顶层行计。TableColumn 的新字段都追加在尾部，未键名字面量按新字段
 // 数补零值。Ellipsis 仅作用于默认文本正文（单行省略，表头与 TableRender 自绘
 // 内容不裁剪）。
@@ -607,13 +641,20 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 	// appliedFilter 读取某列当前已应用的筛选值；在 memo / 绑定里调用时，
 	// 内部信号或受控 FilteredValues 内部的信号读取都会被订阅。
 	appliedFilter := func(colIdx int) []string {
+		var vals []string
 		if columns[colIdx].FilteredValues != nil {
-			return columns[colIdx].FilteredValues()
-		}
-		if filterSignals == nil || filterSignals[colIdx] == nil {
+			vals = columns[colIdx].FilteredValues()
+		} else if filterSignals == nil || filterSignals[colIdx] == nil {
 			return nil
+		} else {
+			vals = filterSignals[colIdx].Get()
 		}
-		return filterSignals[colIdx].Get()
+		if tableFilterIsSingle(columns[colIdx]) {
+			// 单选列把受控多值统一折算为单值；过滤求值、面板初值/勾选、提交
+			// 与 OnFilterChange 都以这里的结果为准。
+			return tableNormalizeFilterValues(columns[colIdx], vals)
+		}
+		return vals
 	}
 	// 行多选（TableSelection / TableSelectionOf）：选择列 + 行点击共用同一套选择集操作。
 	multi := cfg.selection != nil || cfg.keySel != nil
@@ -2111,27 +2152,54 @@ func Table(columns []TableColumn, rows [][]string, opts ...TableOption) ui.Eleme
 					}
 
 					if cfg.summary != nil {
-						sumStyle := []style.Attr{
-							style.Width(style.Fill),
-							style.Padding(padV, padH),
-							style.Align(style.Center),
-							// antd Summary：容器底色（tableBg）+ 单元格底边
-							// （tableBorderColor = colorBorderSecondary）。
-							style.BorderWidth(0, 0, 1, 0),
-							style.BorderColor(internal.BorderSecondary(t)),
-							style.Background(style.Palette.Surface),
-						}
 						if virtualScrollX {
-							// 汇总行在虚拟 List 之外、位于表格底部；MyGo 的
-							// ScrollWith 支持多个元素，这里同样把它挂到 List 的
-							// 横向 sideScroll：自身宽度保持视口、Overflow Clip
-							// 裁切，内容随行横移（不能与 header/行不同步）。
-							sumStyle = append(sumStyle, style.Overflow(style.Clip))
-						}
-						row := ui.Row().Style(sumStyle...)
-						row.Children(cfg.summary)
-						if virtualScrollX && virtualList != nil {
-							virtualList.ScrollWith(row)
+							// 汇总行在虚拟 List 之外、位于表格底部。ScrollWith 只平移
+							// 目标元素的内容、不改其布局宽度，因此拆两层：外层视口宽
+							// + Overflow(Clip) 作为 ScrollWith 目标（背景/底边铺满视口），
+							// 内层 Row 宽 = max(List 视口宽, fixedFlowW)，把 cfg.summary()
+							// 放内层，使 Width(Fill)/Justify(SpaceBetween)/End 等以内容
+							// 宽为基准（与非虚拟 fixedMode 的 Summary 内容宽语义一致）；
+							// 未滚动时右侧内容被外框裁切而不向右溢出表格，MaxX 时右项
+							// 恰落在视口右缘（RTL 同理镜像）。
+							outer := ui.Row().Style(
+								style.Width(style.Fill),
+								// antd Summary：容器底色（tableBg）+ 单元格底边
+								// （tableBorderColor = colorBorderSecondary）。
+								style.BorderWidth(0, 0, 1, 0),
+								style.BorderColor(internal.BorderSecondary(t)),
+								style.Background(style.Palette.Surface),
+								style.Overflow(style.Clip),
+							)
+							outer.Children(func() {
+								inner := ui.Row().Style(
+									style.Width(func() float32 {
+										w := fixedFlowW
+										if v := virtualScrollList.Size().Get().Width; v > w {
+											w = v
+										}
+										return w
+									}),
+									style.NoShrink(true),
+									style.Padding(padV, padH),
+									style.Align(style.Center),
+								)
+								inner.Children(cfg.summary)
+							})
+							if virtualList != nil {
+								virtualList.ScrollWith(outer)
+							}
+						} else {
+							row := ui.Row().Style(
+								style.Width(style.Fill),
+								style.Padding(padV, padH),
+								style.Align(style.Center),
+								// antd Summary：容器底色（tableBg）+ 单元格底边
+								// （tableBorderColor = colorBorderSecondary）。
+								style.BorderWidth(0, 0, 1, 0),
+								style.BorderColor(internal.BorderSecondary(t)),
+								style.Background(style.Palette.Surface),
+							)
+							row.Children(cfg.summary)
 						}
 					}
 				})
@@ -2414,9 +2482,18 @@ func tableCloneFilterValues(vals []string) []string {
 	return out
 }
 
+// tableFilterIsSingle 返回该列是否启用单选筛选：仅当 FilterSingle=true 且
+// 列配置了 Filters 时生效；Filters 为空时完全忽略（保持旧路径/无漏斗）。
+func tableFilterIsSingle(col TableColumn) bool {
+	return col.FilterSingle && len(col.Filters) > 0
+}
+
 // tableNormalizeFilterValues 把一组筛选值规范化为：去重、按 Filters 声明顺序
 // 排列；不在 Filters 中的值（来自受控 FilteredValues）保留在末尾，顺序沿用
 // 输入。这样 OnFilterChange 的 values 稳定可比较，受控值也不会被丢弃。
+// FilterSingle=true 的列入在此基础上只保留首个值：有声明命中时即 Filters 声明
+// 顺序首个；全部未命中时即输入顺序首个未匹配值（保留既有未匹配值不丢弃策略，
+// 同时满足单选长度 ≤1）。过滤求值、面板草稿、提交与 OnFilterChange 共用本函数。
 func tableNormalizeFilterValues(col TableColumn, vals []string) []string {
 	out := make([]string, 0, len(vals))
 	seen := make(map[string]bool, len(vals))
@@ -2434,11 +2511,22 @@ func tableNormalizeFilterValues(col TableColumn, vals []string) []string {
 		out = append(out, v)
 		seen[v] = true
 	}
+	if tableFilterIsSingle(col) && len(out) > 1 {
+		out = out[:1]
+	}
 	return out
 }
 
 // tableToggleFilterValue 在草稿中切换一项筛选值并返回规范化后的新切片。
+// 多选沿用原切换语义（已选则移除、未选则追加）；单选列按 Radio 语义：点击
+// 未选项把草稿替换为单值 [value]，点击已选项保持不变（不反选）。
 func tableToggleFilterValue(col TableColumn, cur []string, value string) []string {
+	if tableFilterIsSingle(col) {
+		if slices.Contains(cur, value) {
+			return tableNormalizeFilterValues(col, cur)
+		}
+		return tableNormalizeFilterValues(col, []string{value})
+	}
 	next := make([]string, 0, len(cur)+1)
 	found := false
 	for _, v := range cur {
@@ -2681,14 +2769,21 @@ func tableFilterTrigger(t *ui.Theme, col TableColumn, colIdx int, open *ui.Signa
 	return btn
 }
 
-// tableFilterPanel 构建筛选浮层内容：多选复选列表（草稿信号，仅面板打开期间
-// 存在；关闭即丢弃，所以 Esc / 外部点击天然回到已应用值）、底部重置（只清
-// 草稿）/ 确定（提交草稿 -> commit -> 关闭）。键盘 ↑↓ / Home / End 移焦点，
-// Space 由复选按钮默认激活、Enter 由本面板显式切换（RoleCheckBox 的 Enter
-// 默认留给窗口），Tab 走焦点顺序，Esc 由 PopoverBase 关闭并回焦漏斗。
+// tableFilterPanel 构建筛选浮层内容：默认多选复选列表，FilterSingle=true 的列
+// 改为 RoleRadio（容器 RoleRadioGroup 带同名筛选按钮朗读名、不是 Tab 停靠）
+// （草稿信号，仅面板打开期间存在；关闭即丢弃，所以 Esc / 外部点击天然回到已
+// 应用值）、底部重置（只清草稿）/ 确定（提交草稿 -> commit -> 关闭）。键盘
+// ↑↓ / Home / End 移焦点；多选 Space 由复选按钮默认激活、Enter 由本面板显式
+// 切换（RoleCheckBox 的 Enter 默认留给窗口）；单选 Space/Enter 均按 Radio 语义
+// 选择（已选项不变），Tab 走焦点顺序，Esc 由 PopoverBase 关闭并回焦漏斗。
 func tableFilterPanel(t *ui.Theme, col TableColumn, colIdx int, open *ui.Signal[bool],
 	applied func() []string, commit func(colIdx int, values []string), panel ui.Element) {
 	lc := tableFilterText()
+	single := tableFilterIsSingle(col)
+	groupLabel := lc.button
+	if col.Title != "" {
+		groupLabel = sprintf(lc.buttonFormat, col.Title)
+	}
 	panel = internal.PopupPanel(t, panel)
 	panel.Label(lc.title)
 	panel.Style(style.MinWidth(t.Space(30)), style.Overflow(style.Clip))
@@ -2720,12 +2815,22 @@ func tableFilterPanel(t *ui.Theme, col TableColumn, colIdx int, open *ui.Signal[
 			scroll := ui.ScrollView().Style(style.Width(style.Fill), style.MaxHeight(t.Space(66)))
 			scroll.Children(func() {
 				list := ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space(1)))
+				if single {
+					// 仅单选列加 RadioGroup 命名容器；本身不可聚焦，不新增 Tab
+					// 停靠，也不是 FocusGroup（↑↓/Home/End 仍由下方行显式处理，
+					// 保持与旧多选面板相同的键盘/Tab 行为）。
+					list.Role(ui.RoleRadioGroup).Label(groupLabel)
+				}
 				list.Children(func() {
 					rows := make([]ui.Element, 0, len(col.Filters))
 					for _, it := range col.Filters {
 						item := it
 						label := tableFilterItemLabel(item)
 						value := item.Value
+						rowRole := ui.RoleCheckBox
+						if single {
+							rowRole = ui.RoleRadio
+						}
 						row := ui.ButtonBase().Style(
 							style.Width(style.Fill),
 							style.MinHeight(t.Space(8)),
@@ -2735,13 +2840,19 @@ func tableFilterPanel(t *ui.Theme, col TableColumn, colIdx int, open *ui.Signal[
 							style.Align(style.Center),
 							style.Justify(style.Start),
 							style.Hover(style.Background(internal.FillTertiary(t))),
-						).Role(ui.RoleCheckBox).Label(label).Group().Checked(func() bool {
+						).Role(rowRole).Label(label).Group().Checked(func() bool {
 							return slices.Contains(draft.Get(), value)
 						})
 						row.Children(func() {
-							tableCheckboxFace(t, func() bool {
-								return slices.Contains(draft.Get(), value)
-							}, func() bool { return false })
+							if single {
+								tableRadioFace(t, func() bool {
+									return slices.Contains(draft.Get(), value)
+								})
+							} else {
+								tableCheckboxFace(t, func() bool {
+									return slices.Contains(draft.Get(), value)
+								}, func() bool { return false })
+							}
 							ui.Text(label).Style(
 								style.TextColor(style.Palette.Text),
 								style.FontSize(t.FontSize),
@@ -2773,6 +2884,15 @@ func tableFilterPanel(t *ui.Theme, col TableColumn, colIdx int, open *ui.Signal[
 								return true
 							case ui.KeyEnd:
 								move(len(rows) - 1)
+								return true
+							case ui.KeySpace:
+								if !single {
+									// 旧多选保持由复选按钮默认 Space 激活，零变化。
+									return false
+								}
+								if !k.Repeat {
+									draft.Set(tableToggleFilterValue(col, draft.Peek(), col.Filters[i].Value))
+								}
 								return true
 							case ui.KeyEnter:
 								if !k.Repeat {
@@ -2900,6 +3020,49 @@ func tableCheckboxFace(t *ui.Theme, checked, mixed func() bool) ui.Element {
 		})
 	})
 	return box
+}
+
+// tableRadioFace 绘制筛选面板单选列的 antd 风格 16px 单选圆圈：未选为容器
+// 色底 + 常规描边（悬停/组悬停描边转主色）；已选为主色实圆 + 白色内点
+// （悬停转 colorPrimaryHover）。只用于 FilterSingle=true 的面板项；旧多选仍走
+// tableCheckboxFace，像素/节点完全不变。
+func tableRadioFace(t *ui.Theme, checked func() bool) ui.Element {
+	unchecked := func() bool { return !checked() }
+	ring := ui.Box().Style(
+		style.Width(t.Space(4)),
+		style.Height(t.Space(4)),
+		style.Radius(t.Space(2)),
+		style.Align(style.Center),
+		style.Justify(style.Center),
+		style.NoShrink(true),
+		style.BorderWidth(1),
+		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: internal.EaseCSS}, Colors: true}),
+		style.When(unchecked,
+			style.Background(t.Surface),
+			style.BorderColor(t.Border),
+			style.Hover(style.Background(t.Surface), style.BorderColor(t.Accent)),
+			style.GroupHover(style.BorderColor(t.Accent)),
+		),
+		style.When(checked,
+			style.Background(t.Accent),
+			style.BorderColor(t.Accent),
+			style.Hover(style.Background(HoverColor(t, t.Accent)), style.BorderColor(style.Transparent)),
+			style.GroupHover(style.Background(HoverColor(t, t.Accent)), style.BorderColor(style.Transparent)),
+		),
+	)
+	ring.Children(func() {
+		ui.Dynamic(func() {
+			if checked() {
+				ui.Box().Style(
+					style.Width(t.Space(1.5)),
+					style.Height(t.Space(1.5)),
+					style.Radius(t.Space(0.75)),
+					style.Background(white),
+				).Children(func() {})
+			}
+		})
+	})
+	return ring
 }
 
 // tablePageWindow 返回分页器显示的页码窗口；0 表示省略号（antd jump-prev/next）。

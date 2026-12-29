@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/lishuangquan1987/mygo-antdesign/v2/ant"
@@ -1590,6 +1591,308 @@ func TestTableVirtualScrollXBorderedAlignment(t *testing.T) {
 		cb1 := tfMustAccess(t, tt, ui.RoleCheckBox, "选择第 1 行")
 		if !tfxNear(cb1.Bounds.X, 543, 1.5) || !tfxNear(cb1.Bounds.X+cb1.Bounds.W, 575, 1.5) {
 			t.Errorf("RTL 滚回起点后行首 checkbox 应恢复贴右: %+v", cb1.Bounds)
+		}
+	})
+}
+
+// tvsxSummaryScene 构造非虚拟/虚拟 Summary 对照场景：列宽合计 700（tvsxBaseCols），
+// TableScrollXDIP(900) 使内容流宽 900、600 宽窗口的表格视口约 550（[25,575]），
+// 因此 MaxX=350；虚拟档另加 TableVirtualHeightDIP(180) 走「仅 ScrollX」路径，
+// 非虚拟档走既有 fixedMode。summary 接收工厂（每次构建取新元素）。
+func tvsxSummaryScene(virtual bool, rows [][]string, summary func() func()) func() {
+	return func() {
+		opts := []ant.TableOption{ant.TableScrollXDIP(900), ant.TableSummary(summary())}
+		if virtual {
+			opts = append(opts, ant.TableVirtualHeightDIP(180))
+		}
+		ant.Table(tvsxBaseCols(), rows, opts...)
+	}
+}
+
+// TestTableVirtualScrollXSummaryContentWidth：R16-02 P2 回归。虚拟+仅 ScrollX 的
+// TableSummary 改为「视口宽裁切外框 + 内容宽内层 Row」后，Fill/SpaceBetween/
+// Justify(End) 的排版宽度基准与非虚拟 fixedMode 的内容宽一致（max(List 视口宽,
+// 内容流宽)=900），并与非虚拟逐位置对照：0/中段/MaxX 处左右文本 X、内容右缘、
+// 视口右缘；RTL 镜像；长文本多行换行高度与不纵向裁切；固定宽摘要单元格与正文
+// 列 X 对齐。旧 Summary 单文本路径由既有 summaryScrolls 子测继续锁定。
+func TestTableVirtualScrollXSummaryContentWidth(t *testing.T) {
+	rows12 := tvsxBaseRows(12)
+
+	t.Run("spaceBetweenMatchesNonVirtual", func(t *testing.T) {
+		mk := func() func() {
+			return func() {
+				row := ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween))
+				row.Children(func() {
+					ui.Text("SUMLEFT")
+					ui.Text("SUMRIGHT")
+				})
+			}
+		}
+		nv := tfNewTester(tvsxSummaryScene(false, rows12, mk), 600, 420)
+		defer nv.Close()
+		vt := tfNewTester(tvsxSummaryScene(true, rows12, mk), 600, 420)
+		defer vt.Close()
+		check := func(tag string, off float32) {
+			for _, pair := range [][2]string{{"SUMLEFT", "SUMLEFT"}, {"SUMRIGHT", "SUMRIGHT"}} {
+				n := tfxRect(t, nv, pair[0])
+				v := tfxRect(t, vt, pair[1])
+				if !tfxNear(v.X, n.X, 1) {
+					t.Errorf("%s 虚拟 Summary %q X=%v，非虚拟=%v 不一致（off=%v）", tag, pair[0], v.X, n.X, off)
+				}
+			}
+			// 非虚拟内容宽基准（fixedMode）：内容区左 25+内边距 16=41，内容宽 900，
+			// 内右=925-16=909，MaxX 时右移 350。
+			l, r := tfxRect(t, vt, "SUMLEFT"), tfxRect(t, vt, "SUMRIGHT")
+			if !tfxNear(l.X, 41-off, 1.5) {
+				t.Errorf("%s 虚拟 SUMLEFT X=%v，want≈%v", tag, l.X, 41-off)
+			}
+			if !tfxNear(r.X, 834.26953-off, 1.5) {
+				t.Errorf("%s 虚拟 SUMRIGHT X=%v，want≈%v", tag, r.X, 834.26953-off)
+			}
+			// SUMRIGHT 的右缘：0 按内容右缘 909（超出视口被裁切）、中段 709、
+			// MaxX 恰落在视口右缘内缩 16 的 559（视口右 575）。
+			if !tfxNear(r.X+r.W, 909-off, 1.5) {
+				t.Errorf("%s 虚拟 SUMRIGHT 右缘=%v，want≈%v", tag, r.X+r.W, 909-off)
+			}
+		}
+		check("initial", 0)
+		if r := tfxRect(t, vt, "SUMRIGHT"); r.X < 575 {
+			t.Errorf("未滚动时 SUMRIGHT 应按内容右缘排在视口右缘之外（由外框裁切）: %+v", r)
+		}
+		// 先横滚到中段 200：左右项与非虚拟一致地左移 200。
+		tvsxScroll(vt, 200, 0)
+		tvsxScroll(nv, 200, 0)
+		check("after200", 200)
+		// 滚到 MaxX（超量滚轮夹在 350）：右项右缘=559（视口右 575 - 内边距 16），
+		// 与同结构非虚拟 TableScrollXDIP 的 MaxX 完全一致。
+		tvsxScroll(vt, 2000, 0)
+		tvsxScroll(nv, 2000, 0)
+		check("max", 350)
+		if r := tfxRect(t, vt, "SUMRIGHT"); !tfxNear(r.X+r.W, 559, 1.5) {
+			t.Errorf("MaxX 时 SUMRIGHT 右缘应≈视口右缘 559: %+v", r)
+		}
+		// 额外夹住超 MaxX：再滚 2000 不应继续移动。
+		tvsxScroll(vt, 2000, 0)
+		if r := tfxRect(t, vt, "SUMRIGHT"); !tfxNear(r.X+r.W, 559, 1.5) {
+			t.Errorf("超 MaxX 滚轮后 SUMRIGHT 右缘应仍≈559: %+v", r)
+		}
+		// 外框 Overflow(Clip) 验证：滚到 320 时 SUMRIGHT 部分越过视口右缘
+		// （X≈514.27，右缘≈588.99 > 575），表格外右侧 [579,598) 不应被文字
+		// 溢出染色；若没有裁切外框，这里会出现深色文字像素。
+		tvsxScroll(vt, -2000, 0)
+		tvsxScroll(vt, 320, 0)
+		if r := tfxRect(t, vt, "SUMRIGHT"); !tfxNear(r.X, 834.26953-320, 1.5) {
+			t.Fatalf("横滚 320 后 SUMRIGHT X≈514.27，实际 %+v", r)
+		}
+		r := tfxRect(t, vt, "SUMRIGHT")
+		if _, _, cnt := tfDarkSpan(vt.Image(), ui.Rect{X: 579, Y: r.Y, W: 19, H: r.H}, 240); cnt != 0 {
+			t.Errorf("Summary 内容越过视口右缘时应在裁切外框内裁掉，表格外右侧发现 %d 个深色像素", cnt)
+		}
+	})
+
+	t.Run("justifyEnd", func(t *testing.T) {
+		mk := func() func() {
+			return func() {
+				row := ui.Row().Style(style.Width(style.Fill), style.Justify(style.End))
+				row.Children(func() { ui.Text("END") })
+			}
+		}
+		nv := tfNewTester(tvsxSummaryScene(false, rows12, mk), 600, 420)
+		defer nv.Close()
+		vt := tfNewTester(tvsxSummaryScene(true, rows12, mk), 600, 420)
+		defer vt.Close()
+		check := func(tag string, off float32) {
+			n, v := tfxRect(t, nv, "END"), tfxRect(t, vt, "END")
+			if !tfxNear(v.X, n.X, 1) {
+				t.Errorf("%s 虚拟 Justify(End) END X=%v，非虚拟=%v 不一致", tag, v.X, n.X)
+			}
+			if !tfxNear(v.X+v.W, 909-off, 1.5) {
+				t.Errorf("%s 虚拟 END 右缘=%v，want≈%v（内容右缘 909 随横滚）", tag, v.X+v.W, 909-off)
+			}
+		}
+		check("initial", 0)
+		tvsxScroll(vt, 200, 0)
+		tvsxScroll(nv, 200, 0)
+		check("after200", 200)
+		tvsxScroll(vt, 2000, 0)
+		tvsxScroll(nv, 2000, 0)
+		check("max", 350)
+		if v := tfxRect(t, vt, "END"); !tfxNear(v.X+v.W, 559, 1.5) {
+			t.Errorf("Justify(End) MaxX 时 END 右缘应≈559（视口右缘 575-16）: %+v", v)
+		}
+	})
+
+	t.Run("rtlSpaceBetweenAndEnd", func(t *testing.T) {
+		mk := func() func() {
+			return func() {
+				row := ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween))
+				row.Children(func() {
+					ui.Text("SUMLEFT")
+					ui.Text("SUMRIGHT")
+				})
+			}
+		}
+		nv := rtlNewTester(tvsxSummaryScene(false, rows12, mk), 600, 420)
+		defer nv.Close()
+		vt := rtlNewTester(tvsxSummaryScene(true, rows12, mk), 600, 420)
+		defer vt.Close()
+		check := func(tag string, off float32) {
+			for _, name := range []string{"SUMLEFT", "SUMRIGHT"} {
+				n, v := tfxRect(t, nv, name), tfxRect(t, vt, name)
+				if !tfxNear(v.X, n.X, 1) || !tfxNear(v.W, n.W, 1) {
+					t.Errorf("%s RTL 虚拟 %q=%+v，非虚拟=%+v 不一致", tag, name, v, n)
+				}
+			}
+			l, r := tfxRect(t, vt, "SUMLEFT"), tfxRect(t, vt, "SUMRIGHT")
+			// 镜像：初始（逻辑起点在右）SUMLEFT 右缘贴内右 559，SUMRIGHT 在内容
+			// 左缘外 -309；横滚 -off 后整体右移。
+			if !tfxNear(l.X+l.W, 559+off, 2) {
+				t.Errorf("%s RTL 虚拟 SUMLEFT 右缘=%v，want≈%v", tag, l.X+l.W, 559+off)
+			}
+			if !tfxNear(r.X, -309+off, 2) {
+				t.Errorf("%s RTL 虚拟 SUMRIGHT X=%v，want≈%v", tag, r.X, -309+off)
+			}
+		}
+		check("initial", 0)
+		tvsxScroll(vt, -200, 0)
+		tvsxScroll(nv, -200, 0)
+		check("after-200", 200)
+		tvsxScroll(vt, -2000, 0)
+		tvsxScroll(nv, -2000, 0)
+		check("max", 350)
+		if r := tfxRect(t, vt, "SUMRIGHT"); !tfxNear(r.X, 41, 2) {
+			t.Errorf("RTL MaxX 时 SUMRIGHT 应落在视口内左 41: %+v", r)
+		}
+		if l := tfxRect(t, vt, "SUMLEFT"); !tfxNear(l.X+l.W, 909, 2) {
+			t.Errorf("RTL MaxX 时 SUMLEFT 应移出视口右到内容右缘 909: %+v", l)
+		}
+		// End 对齐同样按内容宽镜像。
+		mkEnd := func() func() {
+			return func() {
+				row := ui.Row().Style(style.Width(style.Fill), style.Justify(style.End))
+				row.Children(func() { ui.Text("END") })
+			}
+		}
+		nvE := rtlNewTester(tvsxSummaryScene(false, rows12, mkEnd), 600, 420)
+		defer nvE.Close()
+		vtE := rtlNewTester(tvsxSummaryScene(true, rows12, mkEnd), 600, 420)
+		defer vtE.Close()
+		for _, stage := range []struct {
+			tag string
+			dx  float32
+			off float32
+		}{{"initial", 0, 0}, {"after-200", -200, 200}, {"max", -2000, 350}} {
+			if stage.dx != 0 {
+				tvsxScroll(vtE, stage.dx, 0)
+				tvsxScroll(nvE, stage.dx, 0)
+			}
+			n, v := tfxRect(t, nvE, "END"), tfxRect(t, vtE, "END")
+			if !tfxNear(v.X, n.X, 1) {
+				t.Errorf("%s RTL Justify(End) 虚拟 END X=%v，非虚拟=%v 不一致", stage.tag, v.X, n.X)
+			}
+			// RTL End 把 END 放在内容左缘：初始 -309+off，MaxX 时 41。
+			if !tfxNear(v.X, -309+stage.off, 2) {
+				t.Errorf("%s RTL Justify(End) END X=%v，want≈%v", stage.tag, v.X, -309+stage.off)
+			}
+		}
+	})
+
+	t.Run("longAndMultilineSummary", func(t *testing.T) {
+		long := strings.Repeat(tvsxLongText, 3)
+		mk := func() func() {
+			return func() { ui.Text(long) }
+		}
+		rows := tvsxBaseRows(3)
+		nv := tfNewTester(tvsxSummaryScene(false, rows, mk), 600, 420)
+		defer nv.Close()
+		vt := tfNewTester(tvsxSummaryScene(true, rows, mk), 600, 420)
+		defer vt.Close()
+		n0, v0 := tfxRect(t, nv, long), tfxRect(t, vt, long)
+		// 内层内容宽 900 减去左右内边距 32 = 868，长文本同宽换行：多行、高度
+		// 明显大于单行 18.5，虚拟与非虚拟高度/位置一致，且整块留在窗口内
+		// （不因虚拟路径/外层变化被纵向裁切）。
+		if v0.H <= 36 {
+			t.Errorf("长摘要应换成多行（H>36）: %+v", v0)
+		}
+		if !tfxNear(v0.H, n0.H, 1.5) {
+			t.Errorf("长摘要虚拟高度=%v，非虚拟=%v（换行宽度基准应一致）", v0.H, n0.H)
+		}
+		if !tfxNear(v0.W, n0.W, 1.5) || !tfxNear(v0.X, n0.X, 1.5) {
+			t.Errorf("长摘要虚拟=%+v，非虚拟=%+v（宽度/起点应一致）", v0, n0)
+		}
+		if v0.Y < 0 || v0.Y+v0.H > 420 {
+			t.Errorf("长/多行摘要应在 420 高窗口内完整显示（不纵向裁切）: %+v", v0)
+		}
+		if !tfxNear(v0.X, 41, 1.5) {
+			t.Errorf("长摘要初始 X 应≈41: %+v", v0)
+		}
+		// 横滚 200 与 MaxX：整块多行文本随内容平移，Y/高度不因横滚变化。
+		for _, stage := range []struct {
+			tag string
+			dx  float32
+			off float32
+		}{{"after200", 200, 200}, {"max", 2000, 350}} {
+			tvsxScroll(vt, stage.dx, 0)
+			tvsxScroll(nv, stage.dx, 0)
+			n, v := tfxRect(t, nv, long), tfxRect(t, vt, long)
+			if !tfxNear(v.X, n.X, 1.5) || !tfxNear(v.X, 41-stage.off, 1.5) {
+				t.Errorf("%s 长摘要 X=%v，非虚拟=%v，want≈%v", stage.tag, v.X, n.X, 41-stage.off)
+			}
+			if !tfxNear(v.Y, v0.Y, 1.5) || !tfxNear(v.H, v0.H, 1.5) {
+				t.Errorf("%s 长摘要横滚不应改变 Y/H: 初=%+v 现=%+v", stage.tag, v0, v)
+			}
+		}
+	})
+
+	t.Run("fixedWidthSummaryCellsAlign", func(t *testing.T) {
+		cols := tvsxBaseCols()
+		heads := []string{"名称", "状态", "区域", "地址", "备注"}
+		body0 := []string{"行001", "状态001", "区域001", "地址001", "备注001"}
+		sums := []string{"合计名称", "合计状态", "合计区域", "合计地址", "合计备注"}
+		mk := func() func() {
+			return func() {
+				row := ui.Row().Style(style.Width(style.Fill))
+				row.Children(func() {
+					for i, c := range cols {
+						cell := ui.Row().Style(style.Width(c.Width), style.NoShrink(true))
+						cell.Children(func() { ui.Text(sums[i]) })
+					}
+				})
+			}
+		}
+		nv := tfNewTester(tvsxSummaryScene(false, rows12, mk), 600, 420)
+		defer nv.Close()
+		vt := tfNewTester(tvsxSummaryScene(true, rows12, mk), 600, 420)
+		defer vt.Close()
+		// 内容坐标：各列起点 41 / 221 / 331 / 471 / 611；横滚 off 后同减 off。
+		starts := []float32{41, 221, 331, 471, 611}
+		for _, stage := range []struct {
+			tag string
+			dx  float32
+			off float32
+		}{{"initial", 0, 0}, {"after200", 200, 200}, {"max", 2000, 350}} {
+			if stage.dx != 0 {
+				tvsxScroll(vt, stage.dx, 0)
+				tvsxScroll(nv, stage.dx, 0)
+			}
+			for i, s := range sums {
+				v, n := tfxRect(t, vt, s), tfxRect(t, nv, s)
+				if !tfxNear(v.X, n.X, 1.5) || !tfxNear(v.X, starts[i]-stage.off, 2) {
+					t.Errorf("%s 摘要固定单元格 %q X=%v，非虚拟=%v，want≈%v", stage.tag, s, v.X, n.X, starts[i]-stage.off)
+				}
+				// 可见列再与表头、正文首行同列文本逐像素 X 对齐（整格在视口内时）。
+				h, r := tfxRect(t, vt, heads[i]), tfxRect(t, vt, body0[i])
+				if h.X >= 25 && h.X+h.W <= 575 {
+					if !tfxNear(v.X, h.X, 1.5) {
+						t.Errorf("%s 摘要 %q X=%v 与表头 %q X=%v 未对齐", stage.tag, s, v.X, heads[i], h.X)
+					}
+					if r.X >= 25 && r.X+r.W <= 575 {
+						if !tfxNear(v.X, r.X, 1.5) {
+							t.Errorf("%s 摘要 %q X=%v 与正文 %q X=%v 未对齐", stage.tag, s, v.X, body0[i], r.X)
+						}
+					}
+				}
+			}
 		}
 	})
 }
