@@ -1235,7 +1235,7 @@ func formItemValidationErrorStop(item *FormItemConfig, items []FormItemConfig, v
 	if still != nil && !still() {
 		return "", false
 	}
-	msg, ruleOK := formRulesErrorStopCtx(item.Rules, value, formValidateMessageContext{label: item.Label, messages: validateMessages}, still)
+	msg, ruleOK := formRulesErrorStopCtx(item.Rules, value, &formValidateMessageContext{label: item.Label, messages: validateMessages}, still)
 	if !ruleOK || (still != nil && !still()) {
 		return "", false
 	}
@@ -1478,46 +1478,59 @@ func formRuleError(rule FormRule, value string) string {
 }
 
 // formValidateMessageContext 把本次 Form 构建的文案模板与当前项 Label 送入规则
-// 评估（只读；label/messages 均来自构建期快照）。
+// 评估（只读；label/messages 均来自构建期快照）。指针为 nil 表示「无上下文」
+// （旧兼容 wrapper，规则 Message 必须原文返回、不展开变量）；非 nil 表示有绑定
+// 上下文（生产路径即使 label 为空、messages 为 nil 也传非 nil，此时 Message 的
+// ${label} 展开为空串、规则实际设置的其它变量正常展开）。不能以零值/空 label
+// 判断无上下文。
 type formValidateMessageContext struct {
 	label    string
 	messages map[string]string
 }
 
 // formRuleBuiltinMessage 为一次内置规则失败（Required/MinLen/MaxLen/Pattern）
-// 按优先级选文案：原始非空 FormRule.Message（只展开该规则实际设置的变量：
-// label 总可用、MinLen>0/MaxLen>0/Pattern 非空时各自变量可用）→ 非空白模板
-// （保留原首尾空白，只展开对应键的可用变量集合：required 仅 label、min 为
-// label/min、max 为 label/max、pattern 为 label/pattern）→ localeText()
-// （installedLocale/DefaultLocale 旧文案，不做 ${...} 替换）。未设置/不适用于
-// 当前文案（Message 或模板键）的变量一律原样保留（不替换成 0/空串）。localeText
-// 只在回退时求值，保持旧路径不做多余格式。
-func formRuleBuiltinMessage(rule FormRule, key, label string, messages map[string]string, localeText func() string) string {
+// 按优先级选文案：原始非空 FormRule.Message（mc==nil 时原文返回、不插值；
+// mc!=nil 时只展开该规则实际设置的变量：label 总可用、MinLen>0/MaxLen>0/Pattern
+// 非空时各自变量可用）→ 非空白模板（仅 mc!=nil；保留原首尾空白，只展开对应键
+// 的可用变量集合：required 仅 label、min 为 label/min、max 为 label/max、
+// pattern 为 label/pattern）→ localeText()（installedLocale/DefaultLocale 旧
+// 文案，不做 ${...} 替换）。未设置/不适用于当前文案（Message 或模板键）的变量
+// 一律原样保留（不替换成 0/空串）。localeText 只在回退时求值，保持旧路径不做
+// 多余格式。
+func formRuleBuiltinMessage(rule FormRule, key string, mc *formValidateMessageContext, localeText func() string) string {
 	if rule.Message != "" {
-		return expandFormValidateMessage(rule.Message, label, rule, formValidateMessageRuleVars(rule))
+		if mc == nil {
+			return rule.Message
+		}
+		return expandFormValidateMessage(rule.Message, mc.label, rule, formValidateMessageRuleVars(rule))
 	}
-	if tpl, ok := formValidateMessageTemplate(messages, key); ok {
-		return expandFormValidateMessage(tpl, label, rule, formValidateMessageTemplateVars(key))
+	if mc != nil {
+		if tpl, ok := formValidateMessageTemplate(mc.messages, key); ok {
+			return expandFormValidateMessage(tpl, mc.label, rule, formValidateMessageTemplateVars(key))
+		}
 	}
 	return localeText()
 }
 
 // formRuleErrorStop 是 formRuleError 的可中止版本（无模板上下文，保留旧签名供
-// 既有调用/测试；等价于 formRuleErrorStopCtx 传空上下文）。
+// 既有调用/测试；等价于 formRuleErrorStopCtx 传 nil 上下文：rule.Message 原文
+// 返回、不展开变量，无 Message 时照旧回退 Locale）。
 func formRuleErrorStop(rule FormRule, value string, still func() bool) (msg string, ok bool) {
-	return formRuleErrorStopCtx(rule, value, formValidateMessageContext{}, still)
+	return formRuleErrorStopCtx(rule, value, nil, still)
 }
 
 // formRuleErrorStopCtx 是 formRuleErrorStop 的带模板上下文版本：still 非 nil 时
 // 在调用用户 Validator 前检查绑定是否仍有效，失效返回 ok=false（不再调用该
 // Validator）。内置规则不调用用户代码，不检查。内置 Required/MinLen/MaxLen/
 // Pattern 失败文案按 Message → 模板 → Locale 经同一条 formRuleBuiltinMessage
-// 路径；Validator 非空返回原样（不套模板/不展开/忽略 Message）。旧默认行为在
-// 空上下文/无模板/旧 Message 时逐字节一致。
-func formRuleErrorStopCtx(rule FormRule, value string, mc formValidateMessageContext, still func() bool) (msg string, ok bool) {
+// 路径；Validator 非空返回原样（不套模板/不展开/忽略 Message）。mc==nil 是旧
+// wrapper/兼容路径：Message 原文返回、模板不生效、回退旧 Locale；mc!=nil 是带
+// 绑定上下文的路径，即使 label 为空也按可用变量集合展开（有上下文但 label 为空
+// 不等同于无上下文）。未传模板且旧 Message 不含 "${" 时两条路径逐字节一致。
+func formRuleErrorStopCtx(rule FormRule, value string, mc *formValidateMessageContext, still func() bool) (msg string, ok bool) {
 	l, def := installedLocale(), DefaultLocale()
 	if rule.Required && value == "" {
-		return formRuleBuiltinMessage(rule, formValidateMessageRequired, mc.label, mc.messages, func() string {
+		return formRuleBuiltinMessage(rule, formValidateMessageRequired, mc, func() string {
 			return locOr(l.FormRequired, def.FormRequired)
 		}), true
 	}
@@ -1527,7 +1540,7 @@ func formRuleErrorStopCtx(rule FormRule, value string, mc formValidateMessageCon
 		if err != nil {
 			// 编译失败按校验失败处理（即使 value 为空），不 panic；文案仍走
 			// Message → pattern 模板 → Locale.FormPattern。
-			return formRuleBuiltinMessage(rule, formValidateMessagePattern, mc.label, mc.messages, func() string {
+			return formRuleBuiltinMessage(rule, formValidateMessagePattern, mc, func() string {
 				return locOr(l.FormPattern, def.FormPattern)
 			}), true
 		}
@@ -1536,17 +1549,17 @@ func formRuleErrorStopCtx(rule FormRule, value string, mc formValidateMessageCon
 	if value != "" {
 		runes := utf8.RuneCountInString(value)
 		if rule.MinLen > 0 && runes < rule.MinLen {
-			return formRuleBuiltinMessage(rule, formValidateMessageMin, mc.label, mc.messages, func() string {
+			return formRuleBuiltinMessage(rule, formValidateMessageMin, mc, func() string {
 				return fmt.Sprintf(locOr(l.FormMinLenFormat, def.FormMinLenFormat), rule.MinLen)
 			}), true
 		}
 		if rule.MaxLen > 0 && runes > rule.MaxLen {
-			return formRuleBuiltinMessage(rule, formValidateMessageMax, mc.label, mc.messages, func() string {
+			return formRuleBuiltinMessage(rule, formValidateMessageMax, mc, func() string {
 				return fmt.Sprintf(locOr(l.FormMaxLenFormat, def.FormMaxLenFormat), rule.MaxLen)
 			}), true
 		}
 		if re != nil && !re.MatchString(value) {
-			return formRuleBuiltinMessage(rule, formValidateMessagePattern, mc.label, mc.messages, func() string {
+			return formRuleBuiltinMessage(rule, formValidateMessagePattern, mc, func() string {
 				return locOr(l.FormPattern, def.FormPattern)
 			}), true
 		}
@@ -1569,15 +1582,18 @@ func formRulesError(rules []FormRule, value string) string {
 }
 
 // formRulesErrorStop 是 formRulesError 的可中止版本（无模板上下文，保留旧签名
-// 供既有调用/测试；等价于 formRulesErrorStopCtx 传空上下文）。
+// 供既有调用/测试；等价于 formRulesErrorStopCtx 传 nil 上下文：rule.Message 原文
+// 返回、不展开变量，无 Message 时照旧回退 Locale）。
 func formRulesErrorStop(rules []FormRule, value string, still func() bool) (string, bool) {
-	return formRulesErrorStopCtx(rules, value, formValidateMessageContext{}, still)
+	return formRulesErrorStopCtx(rules, value, nil, still)
 }
 
 // formRulesErrorStopCtx 是 formRulesErrorStop 的带模板上下文版本：在调用用户
 // Validator 前逐条检查 still，失效时返回 ok=false 并停止评估剩余规则（不调用
 // 它们）。逐条经 formRuleErrorStopCtx，模板/Message/Validator 语义同该函数。
-func formRulesErrorStopCtx(rules []FormRule, value string, mc formValidateMessageContext, still func() bool) (string, bool) {
+// mc==nil 保留旧原文 Message/Locale 路径；mc!=nil 即使 label 为空也按可用集合
+// 展开。
+func formRulesErrorStopCtx(rules []FormRule, value string, mc *formValidateMessageContext, still func() bool) (string, bool) {
 	for _, rule := range rules {
 		msg, ok := formRuleErrorStopCtx(rule, value, mc, still)
 		if !ok {

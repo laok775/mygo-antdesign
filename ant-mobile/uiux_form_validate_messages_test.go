@@ -2034,3 +2034,162 @@ func TestFormValidateMessagesPatternRawAndTokenEdgeCases(t *testing.T) {
 		formBlurExpectCount(t, tt, want, 1)
 	})
 }
+
+// TestFormValidateMessagesLegacyWrapperNoContextRaw（R20-03）：未导出旧兼容
+// wrapper formRuleErrorStop / formRulesErrorStop / formRulesError / formRuleError
+// 传 nil 上下文时保持旧原文语义——rule.Message 原样返回、不展开 ${label}/
+// ${min} 等变量（无 Message 仍回退旧 Locale）；带非 nil 上下文的
+// formRulesErrorStopCtx 与生产 Form 路径即使 label 为空也按可用变量集合展开
+// （有上下文但 label 为空 != 无上下文）。旧无变量 Message 两条路径均不变。
+func TestFormValidateMessagesLegacyWrapperNoContextRaw(t *testing.T) {
+	t.Run("rule-error-stop-nil-context-keeps-message-raw", func(t *testing.T) {
+		rule := FormRule{
+			Required: true, MinLen: 2, MaxLen: 5, Pattern: `^a+$`,
+			Message: "请填写${label} / ${min} / ${max} / ${pattern} / ${foo}",
+		}
+		got, ok := formRuleErrorStop(rule, "", nil)
+		if !ok || got != rule.Message {
+			t.Fatalf("formRuleErrorStop nil context: (%q, %v), want (%q, true)", got, ok, rule.Message)
+		}
+	})
+
+	t.Run("rule-error-and-rules-error-nil-context-keep-message-raw", func(t *testing.T) {
+		rule := FormRule{Required: true, Message: "请填写${label}"}
+		if got := formRuleError(rule, ""); got != rule.Message {
+			t.Fatalf("formRuleError nil context=%q, want %q", got, rule.Message)
+		}
+		rules := []FormRule{{}, {Required: true, Message: "请填写${label} / ${min}"}}
+		want := rules[1].Message
+		if got, ok := formRulesErrorStop(rules, "", nil); !ok || got != want {
+			t.Fatalf("formRulesErrorStop nil context: (%q, %v), want (%q, true)", got, ok, want)
+		}
+		if got := formRulesError(rules, ""); got != want {
+			t.Fatalf("formRulesError nil context=%q, want %q", got, want)
+		}
+	})
+
+	t.Run("nil-context-no-message-locale-fallback", func(t *testing.T) {
+		def := DefaultLocale()
+		cases := []struct {
+			name string
+			rule FormRule
+			val  string
+			want string
+		}{
+			{"required", FormRule{Required: true}, "", def.FormRequired},
+			{"pattern", FormRule{Pattern: `^a+$`}, "b", def.FormPattern},
+			{"min", FormRule{MinLen: 3}, "a", fmt.Sprintf(def.FormMinLenFormat, 3)},
+			{"max", FormRule{MaxLen: 1}, "ab", fmt.Sprintf(def.FormMaxLenFormat, 1)},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				got, ok := formRuleErrorStop(tc.rule, tc.val, nil)
+				if !ok || got != tc.want {
+					t.Fatalf("nil context no-Message %s: (%q, %v), want (%q, true)", tc.name, got, ok, tc.want)
+				}
+				if got := formRuleError(tc.rule, tc.val); got != tc.want {
+					t.Fatalf("formRuleError no-Message %s=%q, want %q", tc.name, got, tc.want)
+				}
+			})
+		}
+	})
+
+	t.Run("nil-context-old-message-without-vars-unchanged", func(t *testing.T) {
+		rule := FormRule{Required: true, Message: "旧消息不变"}
+		if got, ok := formRuleErrorStop(rule, "", nil); !ok || got != "旧消息不变" {
+			t.Fatalf("旧无变量 Message formRuleErrorStop=(%q, %v), want (旧消息不变, true)", got, ok)
+		}
+		if got := formRuleError(rule, ""); got != "旧消息不变" {
+			t.Fatalf("旧无变量 Message formRuleError=%q, want 旧消息不变", got)
+		}
+		if got := formRulesError([]FormRule{rule}, ""); got != "旧消息不变" {
+			t.Fatalf("旧无变量 Message formRulesError=%q, want 旧消息不变", got)
+		}
+	})
+
+	t.Run("ctx-empty-label-still-expands-message", func(t *testing.T) {
+		// 有上下文但 label 为空：Message 的 ${label} 展开为空串，规则实际设置的
+		// ${min} 仍展开；这不是无上下文原文路径。
+		rule := FormRule{Required: true, MinLen: 2, Message: "请填写${label} / ${min}"}
+		for _, label := range []string{"", "   "} {
+			got, ok := formRulesErrorStopCtx([]FormRule{rule}, "", &formValidateMessageContext{label: label}, nil)
+			if !ok || got != "请填写 / 2" {
+				t.Fatalf("非 nil context label=%q: (%q, %v), want (请填写 / 2, true)", label, got, ok)
+			}
+		}
+		// 非 nil 上下文、无 Message 时仍回退 Locale（没有模板）。
+		def := DefaultLocale()
+		if got, ok := formRuleErrorStopCtx(FormRule{Required: true}, "", &formValidateMessageContext{label: ""}, nil); !ok || got != def.FormRequired {
+			t.Fatalf("非 nil context 无 Message=%q/%v, want %q/true", got, ok, def.FormRequired)
+		}
+	})
+
+	t.Run("ctx-with-label-expands-message-and-template", func(t *testing.T) {
+		// 带上下文：Message 按规则实际设置展开（MinLen>0 的 ${min} 展开；未设
+		// MaxLen 的 ${max} 保留）。
+		msgRule := FormRule{Required: true, MinLen: 2, Message: "消息:${label}:${min}:${max}"}
+		got, ok := formRulesErrorStopCtx([]FormRule{msgRule}, "", &formValidateMessageContext{label: "姓名"}, nil)
+		if !ok || got != "消息:姓名:2:${max}" {
+			t.Fatalf("带 context Message=(%q, %v), want (消息:姓名:2:${max}, true)", got, ok)
+		}
+		// 带上下文：模板按对应键可用变量展开（string.min 可展开 label/min）。
+		mc := &formValidateMessageContext{
+			label:    "姓名",
+			messages: map[string]string{"string.min": "模板:${label}:${min}"},
+		}
+		got, ok = formRulesErrorStopCtx([]FormRule{{MinLen: 2}}, "a", mc, nil)
+		if !ok || got != "模板:姓名:2" {
+			t.Fatalf("带 context 模板=(%q, %v), want (模板:姓名:2, true)", got, ok)
+		}
+		// required 模板仅 label 可用，${min} 保持字面量。
+		mcReq := &formValidateMessageContext{
+			label:    "姓名",
+			messages: map[string]string{"required": "必填:${label}/${min}"},
+		}
+		got, ok = formRulesErrorStopCtx([]FormRule{{Required: true, MinLen: 2}}, "", mcReq, nil)
+		if !ok || got != "必填:姓名/${min}" {
+			t.Fatalf("带 context required 模板=(%q, %v), want (必填:姓名/${min}, true)", got, ok)
+		}
+	})
+
+	t.Run("production-path-still-expands-including-empty-label", func(t *testing.T) {
+		vals := []*ui.Signal[string]{ui.NewSignal(""), ui.NewSignal("a"), ui.NewSignal("")}
+		inst := NewFormInstance()
+		tt := newFormBlurTester(t, 390, 440, func() {
+			Form([]FormItemConfig{
+				{
+					Label: "姓名", Help: "姓名帮助",
+					Rules: []FormRule{{Required: true, MinLen: 2, Message: "生产消息:${label}/${min}/${max}"}},
+					Value: vals[0].Get, Child: func() { Input(vals[0], InputPlaceholder("生产姓名输入")) },
+				},
+				{
+					Label: "短名", Help: "短名帮助",
+					Rules: []FormRule{{MinLen: 2}},
+					Value: vals[1].Get, Child: func() { Input(vals[1], InputPlaceholder("生产短名输入")) },
+				},
+				{
+					Label: "", Help: "空标签帮助",
+					Rules: []FormRule{{Required: true, MinLen: 2, Message: "生产空标签:${label}/${min}"}},
+					Value: vals[2].Get, Child: func() { Input(vals[2], InputPlaceholder("生产空标签输入")) },
+				},
+			},
+				FormController(inst),
+				FormValidateMessages(map[string]string{"string.min": "生产模板:${label}:${min}"}))
+			formBlurBlank()
+		})
+		want := []string{
+			"生产消息:姓名/2/${max}",
+			"生产模板:短名:2",
+			"生产空标签:/2",
+		}
+		if got := inst.ValidateFields(); !slices.Equal(got, want) {
+			t.Fatalf("生产路径 ValidateFields()=%v, want %v", got, want)
+		}
+		formBlurFrames(tt)
+		formBlurExpectErrors(t, inst, want)
+		formBlurExpectCount(t, tt, want[0], 1)
+		formBlurExpectCount(t, tt, want[1], 1)
+		formBlurExpectCount(t, tt, want[2], 1)
+		formBlurExpectCount(t, tt, "请填写", 0)
+	})
+}
