@@ -156,12 +156,13 @@ type controlConfig struct {
 	// 默认/零值/非法值回落 TreeSelectShowChild）。仅 TreeSelectChecked 读取；
 	// 只影响摘要/占位/读屏名/Clear 显隐，不改写 Set 与 OnChange 全集语义。
 	treeSelectStrategy TreeSelectStrategyKind
-	// 以下四项是 TreeSelect 内部 Tree 的外观透传（旧单值 TreeSelect 与
+	// 以下五项是 TreeSelect 内部 Tree 的外观透传（旧单值 TreeSelect 与
 	// TreeSelectChecked 都读取；默认全关，不传时像素/行为不变）：
 	treeSelectShowLine         bool                           // TreeSelectTreeLine
 	treeSelectBlockNode        bool                           // TreeSelectTreeBlockNode
 	treeSelectDefaultExpandAll bool                           // TreeSelectTreeDefaultExpandAll
 	treeSelectSwitcherIcon     func(expanded bool) ui.Element // TreeSelectTreeSwitcherIcon
+	treeSelectTitleRender      func(n TreeNode) ui.Element    // TreeSelectTreeTitleRender；nil 忽略
 	// 以下三项为旧单值 TreeSelect 的 ShowSearch 专属（TreeSelectChecked 忽略；
 	// 未开 TreeSelectShowSearch 时全部忽略）：
 	treeSelectShowSearch     bool                                   // TreeSelectShowSearch

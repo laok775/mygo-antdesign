@@ -23,9 +23,11 @@ import (
 // 状态绑定为 *ui.Signal[string]（节点 Key）。共享选项 Size / Disabled / OnChange /
 // Placeholder / AllowClear / AriaLabel / Invalid（含 Warning）可用；Loading /
 // OnClick 不生效。TreeSelectTreeLine / TreeSelectTreeBlockNode /
-// TreeSelectTreeDefaultExpandAll / TreeSelectTreeSwitcherIcon 透传给浮层内的 Tree
-// （默认关，不传时外观/行为不变）；TreeSelectShowCheckedStrategy 与
-// TreeSelectCheckStrictly 只用于可勾选入口 TreeSelectChecked，旧单值入口忽略。
+// TreeSelectTreeDefaultExpandAll / TreeSelectTreeSwitcherIcon /
+// TreeSelectTreeTitleRender 透传给浮层内的 Tree（默认关/无标题渲染，不传时外观/
+// 行为不变；标题渲染只替换树行标题视觉，触发器摘要与搜索过滤仍用 n.Label）；
+// TreeSelectShowCheckedStrategy 与 TreeSelectCheckStrictly 只用于可勾选入口
+// TreeSelectChecked，旧单值入口忽略。
 //
 // 与 antd TreeSelect 一致：点击分支/叶子的标题行即选中并收起浮层（父分支也可
 // 选）；点击节点前的展开箭头（switcher）只展开 / 折叠、不选中、不收起。键盘：
@@ -342,6 +344,37 @@ func TreeSelectTreeSwitcherIcon(fn func(expanded bool) ui.Element) ControlOption
 	return func(c *controlConfig) { c.treeSelectSwitcherIcon = fn }
 }
 
+// TreeSelectTreeTitleRender 自定义 TreeSelect / TreeSelectChecked 浮层内树行
+// 节点标题内容的渲染（对应 TreeTitleRender，antd TreeSelect 的 treeTitleRender
+// 经内部 Tree 的 titleRender 实现；默认不传时旧路径/旧 hash 不变）。fn 收到原始
+// TreeNode，返回有效 ui.Element 作为标题内容；fn 为 nil（忽略本选项）或返回
+// 零值 ui.Element 时回落旧 ui.Text(n.Label)。旧单值 TreeSelect（含
+// TreeSelectShowSearch 分支）与 TreeSelectChecked 都透传；其他控件忽略。
+//
+// 仅替换浮层树行的“标题内容”节点：TreeNode.Icon 仍在标题前，switcher、复选框、
+// 连线、缩进、标题胶囊的悬停/选中/焦点底、TreeSelectTreeBlockNode 撑满、RTL、
+// 紧凑/暗色主题及行点击/键盘/展开语义均由既有 Tree 负责。自定义标题的尺寸、
+// 颜色、字号与省略由调用方负责。fn 在行构建/重建时调用（可能按行多次；浮层
+// 重开、Dynamic、主题/数据重建会再次调用），不要依赖单次调用或 Element 身份，
+// 也不要在传选项期间预先构造 Element（应在 fn 内按当前主题/上下文创建）。
+//
+// 交互边界与 TreeTitleRender 相同：Tag/彩色 Text 等纯视觉标题的点击落回行
+// （旧单值选中并关闭、Checked 按既有行规则切换勾选并更新高亮）；Button/Link
+// 等自带命中块的交互元素会被 MyGo 最内层命中截获，不保证同时触发行选择/勾选，
+// 除非接受该语义。读屏名（RoleTreeItem RowLabel、Checked 复选框 Label）仍来自
+// n.Label；触发器摘要（单值当前 Label；Checked 按策略生成的全选/父/全量 Label
+// 摘要）、内部树选中/键盘/hover 与读屏仍只读 n.Label / Key，不读取自定义标题
+// 文字；ShowSearch 的过滤仍用 n.Label / Key / 自定义谓词，不会因自定义标题而
+// 改匹配文本。上游 titleRender 文本可达性受本地 RoleTreeItem presentational
+// 既有边界限制，见 TreeTitleRender godoc。
+func TreeSelectTreeTitleRender(fn func(n TreeNode) ui.Element) ControlOption {
+	return func(c *controlConfig) {
+		if fn != nil {
+			c.treeSelectTitleRender = fn
+		}
+	}
+}
+
 // TreeSelectShowSearch 为旧单值 TreeSelect 开启可编辑搜索触发器（antd
 // TreeSelect showSearch 的第一片；默认关，不传时旧动画/像素/键盘行为逐字节
 // 不变）。开启后触发器变为输入框（RoleComboBox；读屏名取 AriaLabel，缺省复用
@@ -368,9 +401,12 @@ func TreeSelectTreeSwitcherIcon(fn func(expanded bool) ui.Element) ControlOption
 //     给用户：之后再展开的分支清空查询/关闭时不会作为自动展开收起。未被用户
 //     折叠的自动展开在清除查询/关闭后收起（命中/选中路径仍需的除外）。清除
 //     查询后可见键按“过滤结果 + 当前 expanded”计算，用户折叠立即生效；若当前
-//     高亮被折叠隐藏，优先改高亮已选且仍可见的节点，否则清空高亮（不会自动
-//     挑一个祖先/首行提交）。过滤无命中时浮层显示 Locale.NoMatches「无匹配项」，
-//     不静默空白；输入查询后自动高亮树前序第一个命中节点，无命中时无高亮。
+//     高亮被折叠隐藏，先立即清空高亮。若指针仍在浮层内（刚点过 switcher），
+//     保持空高亮、抑制已选回退重定位——这样点击任意行（含已选/已高亮行）都会
+//     改变 List 选择并正常提交/关闭；待指针离开浮层（或回到输入框）后，才回退
+//     到已选且仍可见的节点（否则保持空高亮）。不会自动挑一个祖先/首行提交。
+//     过滤无命中时浮层显示 Locale.NoMatches「无匹配项」，不静默空白；输入查询
+//     后自动高亮树前序第一个命中节点，无命中时无高亮。
 //   - 清空查询文本（退格/删除）只恢复完整树与可导航高亮，不改变 selected；关闭
 //     浮层时输入恢复显示当前真值、高亮回到选中项、查询过滤状态复位。再次打开
 //     （或程序 selected.Set 后）恢复完整树与选中路径。程序 selected.Set 在关闭
@@ -400,10 +436,11 @@ func TreeSelectTreeSwitcherIcon(fn func(expanded bool) ui.Element) ControlOption
 //     输入框禁用、不可聚焦/开合/过滤/清除，也不清空已有 selected；程序 Set 仍
 //     更新显示。
 //   - ShowSearch 分支复用 TreeSelectTreeLine / BlockNode / DefaultExpandAll /
-//     SwitcherIcon 外观透传，以及 Size / Placeholder / AriaLabel / Invalid /
-//     Warning / AllowClear / Disabled / OnChange；Loading / OnClick 不生效。
+//     SwitcherIcon / TitleRender 外观透传，以及 Size / Placeholder / AriaLabel /
+//     Invalid / Warning / AllowClear / Disabled / OnChange；Loading / OnClick
+//     不生效。过滤仍按 n.Label / Key / 自定义谓词，不读取自定义标题文字。
 //     不提供 Checked 搜索、maxCount、tags、labelInValue、无复选框 multiple、
-//     treeTitleRender、draggable/loadData 等（另有静态树键盘/滚动/焦点行为不回归）。
+//     draggable/loadData 等（另有静态树键盘/滚动/焦点行为不回归）。
 func TreeSelectShowSearch() ControlOption {
 	return func(c *controlConfig) { c.treeSelectShowSearch = true }
 }
@@ -465,6 +502,9 @@ func treeSelectTreeAppearance(cfg *controlConfig) []TreeOption {
 	if cfg.treeSelectBlockNode {
 		opts = append(opts, TreeBlockNode())
 	}
+	if cfg.treeSelectTitleRender != nil {
+		opts = append(opts, TreeTitleRender(cfg.treeSelectTitleRender))
+	}
 	if cfg.treeSelectSwitcherIcon != nil {
 		opts = append(opts, TreeSwitcherIcon(cfg.treeSelectSwitcherIcon))
 	}
@@ -511,7 +551,10 @@ func TreeSelectCheckStrictly(b bool) ControlOption {
 // Invalid / Warning 生效（Loading / OnClick 不生效，与旧 TreeSelect 一致）。
 // TreeSelectCheckStrictly 与 TreeSelectShowCheckedStrategy 仅本入口读取；
 // TreeSelectTreeLine / TreeSelectTreeBlockNode / TreeSelectTreeDefaultExpandAll /
-// TreeSelectTreeSwitcherIcon 透传给内部 Tree（默认全关，不传时像素/行为不变）。
+// TreeSelectTreeSwitcherIcon / TreeSelectTreeTitleRender 透传给内部 Tree（默认
+// 全关/无标题渲染，不传时像素/行为不变）。TreeSelectTreeTitleRender 只替换树行
+// 标题视觉，本入口的触发器摘要仍只取节点 Label（不读取自定义标题文字），
+// 勾选/策略/展开/键盘/Disabled 语义不变。
 // TreeSelectShowSearch / TreeSelectTreeNodeFilterProp / TreeSelectFilterTreeNode
 // 仅旧单值 TreeSelect 读取，本入口忽略（可勾选入口暂不支持搜索）。
 // 无选中（或策略/空 Label 导致摘要为空）时 AllowClear 按钮隐藏；有可显示选中项
@@ -551,10 +594,10 @@ func TreeSelectCheckStrictly(b bool) ControlOption {
 // 读 Set 全集。策略过滤只作用于摘要，不改写 Set。未知 Key 在所有策略中忽略
 // （上游对无实体 Key 保留原文）；非严格 SHOW_CHILD 对被禁用且无已选子项的显式
 // 已选分支保留自身 Label。不提供搜索（TreeSelectShowSearch 仅旧单值入口）/
-// labelInValue / tags / maxCount / 无复选框的 multiple、draggable、loadData、
-// treeTitleRender 等；旧 TreeSelect 的
-// OnActivate 单值提交语义不用于本入口。勾选并由 Tree 既有实现承担三态/Disabled/
-// 单 mark 绘制与读屏边界。
+// labelInValue / tags / maxCount / 无复选框的 multiple、draggable、loadData
+// 等（节点标题渲染用 TreeSelectTreeTitleRender）；旧 TreeSelect 的 OnActivate
+// 单值提交语义不用于本入口。勾选并由 Tree 既有实现承担三态/Disabled/单 mark
+// 绘制与读屏边界。
 func TreeSelectChecked(checked *ui.Set[string], nodes []TreeNode, opts ...ControlOption) ui.Element {
 	if checked == nil {
 		panic("ant.TreeSelectChecked: checked is nil")
@@ -966,6 +1009,8 @@ func treeSelectSearch(selected *ui.Signal[string], nodes []TreeNode, cfg *contro
 	var keyTimer func()
 	var relocateTimer func()
 	hoverStash := ""
+	pointerInPopup := false
+	relocatePending := false
 	var inp *ui.TextInputElement
 	label := loc().SelectSearchLabel
 	if cfg.label != "" {
@@ -1096,6 +1141,36 @@ func treeSelectSearch(selected *ui.Signal[string], nodes []TreeNode, cfg *contro
 			setTreeSelSilent("")
 		}
 	}
+	// scheduleRelocate 在指针不在浮层内时，100ms 后把被折叠隐藏的高亮重定位到
+	// 已选且仍可见的项。100ms 是为了过 Tree switcherPick 的 80ms 还原窗口；
+	// 期间若指针进入浮层，hover 会 cancelRelocate 并把进入前的 hover 清空逻辑
+	// 保留下来——指针一直在浮层内时绝不把 treeSel 重设成已选行，否则随后点击该
+	// 已选/已高亮行不改变 List 选择，无法 commit/close（R16-01）。待重定位在
+	// 指针离开浮层后由 OnHover(false) 再调度；Esc/关闭/程序 Set/新查询会取消。
+	scheduleRelocate := func() {
+		cancelRelocate()
+		relocateTimer = c.After(100*time.Millisecond, func() {
+			relocateTimer = nil
+			if !open.Peek() {
+				relocatePending = false
+				return
+			}
+			if pointerInPopup {
+				// 指针仍在浮层里：保持空高亮，让点击任意行（含已选行）都会改变
+				// List 选择并提交/关闭；离开浮层后 hover(false) 会再调度。
+				return
+			}
+			keys := currentVisibleKeys()
+			if cur := treeSel.Peek(); cur != "" && treeSelectKeysContain(keys, cur) {
+				relocatePending = false
+				return
+			}
+			if s := selected.Peek(); s != "" && treeSelectKeysContain(keys, s) {
+				setTreeSelSilent(s)
+			}
+			relocatePending = false
+		})
+	}
 	// expanded：Tree 的展开集合由本控件持有但由 Tree 直接切换（switcher 点击、
 	// 树内 ←/→）。每次集合变化：
 	//   - 把用户手工折叠掉的自动展开键从 searchAuto 让渡出去（见 clearSearchAuto/
@@ -1108,13 +1183,16 @@ func treeSelectSearch(selected *ui.Signal[string], nodes []TreeNode, cfg *contro
 	//     选择还原回旧值（80ms 窗口），当场写高亮会被它撤销；100ms 后（等窗口
 	//     过去）再按当前可见键/已选值重定位并重新同步 List，保证高亮真的可见、
 	//     不出现“信号有高亮但无 Selected 行”。重定位前的空高亮期间 Enter 安全
-	//     不提交。
+	//     不提交。若此刻指针在浮层内（刚点过 switcher），100ms 回调不重设高亮，
+	//     保持空高亮让点击任何行都改变 List 选择→commit/close；离开浮层后才
+	//     恢复已选可见项的回退重定位（见 pointerInPopup/scheduleRelocate）。
 	ui.WatchFunc(func() []string { return expanded.Keys() }, func(_, _ []string) {
 		if expandedFirst {
 			expandedFirst = false
 			return
 		}
 		cancelRelocate()
+		relocatePending = false
 		for k := range searchAuto {
 			if !expanded.PeekHas(k) {
 				delete(searchAuto, k)
@@ -1129,23 +1207,16 @@ func treeSelectSearch(selected *ui.Signal[string], nodes []TreeNode, cfg *contro
 		}
 		setTreeSelSilent("")
 		if sel := selected.Peek(); sel != "" && treeSelectKeysContain(keys, sel) {
-			relocateTimer = c.After(100*time.Millisecond, func() {
-				relocateTimer = nil
-				if !open.Peek() {
-					return
-				}
-				keys := currentVisibleKeys()
-				if cur := treeSel.Peek(); cur != "" && treeSelectKeysContain(keys, cur) {
-					return
-				}
-				if s := selected.Peek(); s != "" && treeSelectKeysContain(keys, s) {
-					setTreeSelSilent(s)
-				}
-			})
+			relocatePending = true
+			if !pointerInPopup {
+				scheduleRelocate()
+			}
 			return
 		}
 	}, nil)
 	onUserQuery := func(v string) {
+		cancelRelocate()
+		relocatePending = false
 		clearSearchAuto()
 		q := strings.TrimSpace(v)
 		if q == "" {
@@ -1283,11 +1354,21 @@ func treeSelectSearch(selected *ui.Signal[string], nodes []TreeNode, cfg *contro
 	})
 	// open：收起时撤销临时展开与搜索高亮，输入恢复显示当前真值。
 	ui.Watch(open.Get, func(on, prev bool) {
-		if on || !prev {
+		if on {
+			// 新一轮打开：上一轮遗留的指针悬停/待重定位标记作废；指针位置由
+			// 随后的 hover 事件重新告知。
+			pointerInPopup = false
+			relocatePending = false
+			cancelRelocate()
+			return
+		}
+		if !prev {
 			return
 		}
 		cancelKeyNav()
 		cancelRelocate()
+		relocatePending = false
+		pointerInPopup = false
 		clearAllAuto()
 		typed.Set(false)
 		hoverStash = ""
@@ -1302,6 +1383,10 @@ func treeSelectSearch(selected *ui.Signal[string], nodes []TreeNode, cfg *contro
 			selectedFirst = false
 			return
 		}
+		// 任何程序/内部写入 selected 都作废旧一轮的延迟高亮重定位，避免稍后
+		// 定时器按旧状态重设 treeSel；内部提交/清值路径也在此取消。
+		cancelRelocate()
+		relocatePending = false
 		if internalSel && v == internalSelVal {
 			internalSel, internalSelVal = false, ""
 			return
@@ -1508,6 +1593,11 @@ func treeSelectSearch(selected *ui.Signal[string], nodes []TreeNode, cfg *contro
 			)
 			scroll.OnHover(func(in bool) {
 				if in {
+					pointerInPopup = true
+					// 指针进入浮层后取消待执行的已选回退重定位：保持空高亮才能
+					// 让点击任意行（包括已选/已高亮行）改变 List 选择并触发
+					// commit/close；否则会重现“点已选行没反应”（R16-01）。
+					cancelRelocate()
 					if !open.Peek() {
 						return
 					}
@@ -1520,12 +1610,18 @@ func treeSelectSearch(selected *ui.Signal[string], nodes []TreeNode, cfg *contro
 					}
 					return
 				}
+				pointerInPopup = false
 				if open.Peek() && treeSel.Peek() == "" && hoverStash != "" {
 					if treeSelectKeysContain(currentVisibleKeys(), hoverStash) {
 						setTreeSelSilent(hoverStash)
 					}
 				}
 				hoverStash = ""
+				if open.Peek() && relocatePending {
+					// 指针离开浮层（如回到输入框/移到别处）后，才恢复已选可见项
+					// 的延迟重定位；定时器回调自身会再校验高亮仍为空且已选可见。
+					scheduleRelocate()
+				}
 			})
 			scroll.Children(func() {
 				ui.DynamicOn(func() string {

@@ -91,6 +91,9 @@ type treeConfig struct {
 	switcherIcon func(expanded bool) ui.Element
 	// blockNode 让标题胶囊填满行剩余宽度（antd blockNode，默认关）。
 	blockNode bool
+	// titleRender 替换节点标题内容（antd Tree / rc-tree titleRender）；nil 时
+	// 走旧 ui.Text(n.Label) 路径。
+	titleRender func(n TreeNode) ui.Element
 	// leafIcon 在 showLine 下替换叶子短横线的自定义 SVG。
 	leafIcon string
 }
@@ -248,6 +251,39 @@ func TreeBlockNode() TreeOption {
 	return func(c *treeConfig) { c.blockNode = true }
 }
 
+// TreeTitleRender 自定义节点标题内容的渲染（antd Tree / rc-tree titleRender
+// 的 Go 形态）：fn 收到原始 TreeNode（值拷贝），返回有效 ui.Element 时作为该
+// 节点标题内容显示；fn 为 nil 或返回零值 ui.Element 时回落到旧的
+// ui.Text(n.Label)。不传时走旧路径，像素/行为逐字节不变（旧 hash 不改）。
+//
+// 只替换“标题内容”节点：TreeNode.Icon（treeNodeIcon）仍在标题之前，不被替换；
+// switcher、TreeShowLine 连线/叶子图标、TreeCheckable 复选框、缩进、行高、标题
+// 胶囊（内边距/圆角/悬停底/选中底/键盘焦点环）、TreeBlockNode 撑满、RTL 镜像、
+// 紧凑/暗色主题仍由原 Tree 容器负责，自定义标题被同一胶囊包住。自定义 Element
+// 的颜色、字号、宽度/省略与行内布局由调用方负责；本库不自动套用旧标题的
+// TextColor / ControlFont / SingleLine，也不额外加占位或间距。这里仅替换视觉，
+// 不改变行点击选择、TreeOnSelect、Tab/键盘、展开/折叠与 switcher 独立命中语义。
+//
+// fn 调用时机：每次某行被构建/重建时在构建期调用（按行或按节点，可能重复；
+// Dynamic、主题切换、数据变化等重建会再次调用；折叠后不可见的节点不调用）。
+// 不要把 fn 当作只调一次，也不要依赖或缓存返回 Element 的身份；不要在 option
+// 期间预先构造 Element——应在 fn 内用当前主题/上下文创建并返回。fn 返回值若为
+// 零值 ui.Element，仍会回退旧文字。
+//
+// 交互边界：自定义标题内若是 Tag、彩色 Text 等纯视觉节点（自身没有命中块），
+// 点击会落回 Tree 行完成选择，分支标题选中、switcher 独立展开的旧语义不变。
+// 若放入 Button / Link 等会截获指针的交互块，MyGo 将命中交给最内层命中块，行
+// 选择不会同时触发；不要放会截获行点击的交互块，除非接受该语义。
+//
+// 无障碍：树行 RoleTreeItem 的 RowLabel / 读屏名仍来自 n.Label（复选框 Label
+// 同为 n.Label）；自定义标题里的文字不会成为新的读屏名，也不新增角色节点。
+// 这是 MyGo v1.0.0-beta.14 将 RoleTreeItem 子树视为 presentational 的既有边界，
+// 上游 titleRender 返回的可达文本在本库不进入无障碍树；不承诺与上游完整读屏
+// 等价。
+func TreeTitleRender(fn func(n TreeNode) ui.Element) TreeOption {
+	return func(c *treeConfig) { c.titleRender = fn }
+}
+
 // TreeLeafIcon 在 TreeShowLine 开启时用 svg（SVG 源码，即包内图标常量值，如
 // File / Folder）替换叶子的短横线（相当于 antd showLine 的 showLeafIcon 自定义
 // 节点）。图标在叶子 switcher 槽居中，标准档 16px、跟随 t.Space(4) 缩放，颜色
@@ -305,8 +341,9 @@ func treeRowHeight(t *ui.Theme, s internal.SizeKind) float32 {
 //
 // 可选外观扩展（默认全关，不传时像素/交互与旧版完全一致）：TreeShowLine 画
 // antd showLine 的缩进/叶子连接线与 ± 方框；TreeSwitcherIcon 替换分支展开图标；
-// TreeBlockNode 让标题胶囊填满行剩余宽度；TreeLeafIcon / TreeNode.Icon 显示节点
-// 图标。逐项语义、默认值及与 antd 的差异见各自 godoc。
+// TreeBlockNode 让标题胶囊填满行剩余宽度；TreeTitleRender 替换节点标题内容
+// （图标仍保留在标题前）；TreeLeafIcon / TreeNode.Icon 显示节点图标。逐项语义、
+// 默认值及与 antd 的差异见各自 godoc。
 func Tree(nodes []TreeNode, opts ...TreeOption) ui.Element {
 	c := ui.Current()
 	cfg := &treeConfig{}
@@ -706,6 +743,11 @@ func Tree(nodes []TreeNode, opts ...TreeOption) ui.Element {
 			}
 			titleWrap = titleWrap.OnHover(func(in bool) { hovered.Set(in) }).Children(func() {
 				treeNodeIcon(n.Icon, t)
+				if cfg.titleRender != nil {
+					if custom := cfg.titleRender(n); custom.Valid() {
+						return
+					}
+				}
 				ui.Text(n.Label).Style(s.TextColor(t.Text), s.FontSize(internal.ControlFont(t, cfg.size)), s.SingleLine(true))
 			})
 			titleWraps[k] = titleWrap

@@ -3,6 +3,7 @@ package ant_test
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -1646,21 +1647,27 @@ func TestUIUXTreeSelectSearchCollapseVisibility(t *testing.T) {
 		if got := tssSelectedName(tt); got != "前端组" {
 			t.Fatalf("查询“组”后首命中高亮=%q，want 前端组", got)
 		}
-		// 折叠 rd 使 fe/be 隐藏：优先重定位到已选且仍可见的 pm，而非清空/祖先。
+		// 折叠 rd 使 fe/be 隐藏。此时指针在浮层内（刚点 switcher）：按 R16-01
+		// 修复约定不立即重设已选行高亮，保持空高亮，让点击任意行都能改变 List
+		// 选择并提交/关闭；待点回输入框离开浮层后再回退到已选且仍可见的 pm。
 		tssClickSwitcher(t, tt, "研发中心")
 		if tscHasRow(tt, "前端组") || tscHasRow(tt, "后端组") || !tscHasRow(tt, "产品组") {
 			t.Fatalf("折叠 rd 后可见行应只剩研发中心/产品组：%+v", tt.AccessAll())
 		}
-		if got := tssSelectedName(tt); got != "产品组" {
-			t.Errorf("折叠隐藏 fe 后高亮应回退到已选且可见的产品组，got %q", got)
+		if got := tssSelectedName(tt); got != "" {
+			t.Errorf("指针仍在浮层内时不应重设已选行高亮（避免点击已选行失效），got %q", got)
 		}
 		if sel.Peek() != "pm" || fired != 0 || !tssPopupOpen(tt) {
 			t.Errorf("折叠重定位不应改值/回调/关闭：sel=%q fired=%d open=%v", sel.Peek(), fired, tssPopupOpen(tt))
 		}
-		// 再点回输入框并 Enter：高亮已选 pm 只关闭、不重复 OnChange。
+		// 点回输入框（离开浮层）后：高亮回退到已选且仍可见的 pm；Enter 只关闭、
+		// 不重复 OnChange。
 		tssFocusInputKeepingOpen(t, tt)
 		if got := tssSelectedName(tt); got != "产品组" {
-			t.Fatalf("点回输入框后高亮=%q，want 已选可见产品组", got)
+			t.Fatalf("离开浮层后高亮应回退到已选且可见的产品组，got %q", got)
+		}
+		if sel.Peek() != "pm" || fired != 0 {
+			t.Errorf("已选可见项回退改了值/回调：sel=%q fired=%d", sel.Peek(), fired)
 		}
 		tt.Key(0, ui.KeyEnter)
 		uiuxSelSettle(tt)
@@ -1714,6 +1721,228 @@ func TestUIUXTreeSelectSearchCollapseVisibility(t *testing.T) {
 		}
 		if sel.Peek() != "" || fired != 0 {
 			t.Errorf("清空/关闭/重开改了值/回调：sel=%q fired=%d", sel.Peek(), fired)
+		}
+	})
+}
+
+// ---- 21. R16-01：折叠隐藏高亮后，指针在浮层内重定位与点击已选行/超时/取消 --
+
+// TestUIUXTreeSelectSearchCollapseSelectedClick 覆盖 R16-01：指针在浮层内时
+// 100ms 定时器不把 treeSel 重设成已选可见项（保持空高亮，使点击任何行都改变
+// List 选择并提交/关闭）；离开浮层后才可回退重定位；重定位后重新移入并点已选
+// 行、Enter、重定位期间 Esc/关闭/程序 Set 均符合契约且不残留定时器误覆盖。
+func TestUIUXTreeSelectSearchCollapseSelectedClick(t *testing.T) {
+	nodes := func() []ant.TreeNode {
+		return []ant.TreeNode{
+			{Label: "研发中心", Key: "rd", Children: []ant.TreeNode{
+				{Label: "前端组", Key: "fe"},
+				{Label: "后端组", Key: "be"},
+			}},
+			{Label: "产品组", Key: "pm"},
+		}
+	}
+	setup := func(t *testing.T) (*ui.Signal[string], *int, *ui.Tester) {
+		t.Helper()
+		sel := ui.NewSignal("pm")
+		fired := new(int)
+		tt := tssTester(t, sel, nodes(), ant.OnChange(func() { *fired = *fired + 1 }))
+		tssOpen(t, tt)
+		tt.Type("组")
+		tcbReplay(tt)
+		if got := tssSelectedName(tt); got != "前端组" {
+			t.Fatalf("查询“组”后首命中高亮=%q，want 前端组", got)
+		}
+		return sel, fired, tt
+	}
+	// collapse 用不带 settle 的真实指针点击 switcher：指针进入浮层并折叠 rd，
+	// 不推进 100ms 定时窗口（供“重定位前”用例保留短时序）。
+	collapse := func(t *testing.T, tt *ui.Tester) {
+		t.Helper()
+		rd := tcbRow(t, tt, "研发中心")
+		tt.ClickAt(ui.Point{X: rd.X + 12, Y: rd.Y + rd.H/2})
+		if tscHasRow(tt, "前端组") || tscHasRow(tt, "后端组") {
+			t.Fatalf("折叠 rd 后前端组/后端组仍可见：%+v", tt.AccessAll())
+		}
+		if !tscHasRow(tt, "研发中心") || !tscHasRow(tt, "产品组") {
+			t.Fatalf("折叠 rd 后研发中心/产品组应可见：%+v", tt.AccessAll())
+		}
+		if got := tssSelectedName(tt); got != "" {
+			t.Fatalf("指针在浮层内折叠隐藏 fe 后应保持空高亮，got %q", got)
+		}
+	}
+
+	t.Run("before-timer-click-selected", func(t *testing.T) {
+		sel, fired, tt := setup(t)
+		defer tt.Close()
+		collapse(t, tt)
+		// 越过 Tree 既有 switcherPick 的 80ms 还原窗口（否则任何紧跟 switcher
+		// 的普通行点击都会被 Tree 当作箭头点击还原），但仍在 100ms 重定位窗口
+		// 之前；指针一直留在浮层内，应保持空高亮，随后直接点已选且可见的产品组：
+		// List 内部选择由空变为 pm → treeSel watcher commit 提交并关闭；值本来
+		// 就是 pm，OnChange 不应重复触发。
+		tt.Advance(70 * time.Millisecond)
+		tt.Frame()
+		if got := tssSelectedName(tt); got != "" {
+			t.Fatalf("重定位前窗口内指针在浮层时不应有高亮，got %q", got)
+		}
+		row := tcbRow(t, tt, "产品组")
+		tt.ClickAt(row.Center())
+		uiuxSelSettle(tt)
+		if sel.Peek() != "pm" || *fired != 0 {
+			t.Errorf("重定位前点已选行：sel=%q fired=%d，want pm/0", sel.Peek(), *fired)
+		}
+		if tssPopupOpen(tt) {
+			t.Error("重定位前点已选行后浮层未关闭")
+		}
+		if got := tssInputValue(t, tt); got != "产品组" {
+			t.Errorf("重定位前点已选行关闭后输入 Value=%q，want 产品组", got)
+		}
+	})
+
+	t.Run("after-timer-window-click-selected", func(t *testing.T) {
+		sel, fired, tt := setup(t)
+		defer tt.Close()
+		collapse(t, tt)
+		// 指针一直没离开浮层：等超过 100ms 也不应重设已选行高亮（否则点击该
+		// 已高亮行不改变 List 选择→不提交、不关闭）。
+		tt.Advance(450 * time.Millisecond)
+		tt.Frame()
+		tt.Frame()
+		if got := tssSelectedName(tt); got != "" {
+			t.Fatalf("指针在浮层内超过 100ms 后不应重设已选高亮，got %q", got)
+		}
+		if sel.Peek() != "pm" || *fired != 0 || !tssPopupOpen(tt) {
+			t.Errorf("定时窗口内不应改值/关闭：sel=%q fired=%d open=%v", sel.Peek(), *fired, tssPopupOpen(tt))
+		}
+		tcbClickAt(tt, tcbRow(t, tt, "产品组").Center())
+		uiuxSelSettle(tt)
+		if sel.Peek() != "pm" || *fired != 0 {
+			t.Errorf("超过 100ms 后点已选行：sel=%q fired=%d，want pm/0", sel.Peek(), *fired)
+		}
+		if tssPopupOpen(tt) {
+			t.Error("超过 100ms 后点已选行未关闭浮层")
+		}
+	})
+
+	t.Run("relocate-after-leave-reenter-click", func(t *testing.T) {
+		sel, fired, tt := setup(t)
+		defer tt.Close()
+		collapse(t, tt)
+		// 移出浮层到输入框（不点击）：离开后 100ms 才回退到已选可见 pm。
+		combo := tssCombo(t, tt)
+		tt.MoveTo(combo.Bounds.Center())
+		tt.Advance(450 * time.Millisecond)
+		tt.Frame()
+		tt.Frame()
+		if got := tssSelectedName(tt); got != "产品组" {
+			t.Fatalf("离开浮层后应回退高亮到已选可见产品组，got %q", got)
+		}
+		if sel.Peek() != "pm" || *fired != 0 || !tssPopupOpen(tt) {
+			t.Errorf("离开后重定位不应改值/关闭：sel=%q fired=%d open=%v", sel.Peek(), *fired, tssPopupOpen(tt))
+		}
+		// 重定位后重新移入浮层：进入时的 hover 清空高亮；再点已选行必须提交关闭。
+		row := tcbRow(t, tt, "产品组")
+		tt.MoveTo(row.Center())
+		tt.Frame()
+		if got := tssSelectedName(tt); got != "" {
+			t.Errorf("重定位后重新移入浮层应先撤销高亮以便点击提交，got %q", got)
+		}
+		tcbClickAt(tt, row.Center())
+		uiuxSelSettle(tt)
+		if sel.Peek() != "pm" || *fired != 0 {
+			t.Errorf("重定位后移入并点已选行：sel=%q fired=%d，want pm/0", sel.Peek(), *fired)
+		}
+		if tssPopupOpen(tt) {
+			t.Error("重定位后移入并点已选行未关闭浮层")
+		}
+	})
+
+	t.Run("relocate-then-enter", func(t *testing.T) {
+		sel, fired, tt := setup(t)
+		defer tt.Close()
+		collapse(t, tt)
+		combo := tssCombo(t, tt)
+		tt.MoveTo(combo.Bounds.Center())
+		tt.Advance(450 * time.Millisecond)
+		tt.Frame()
+		tt.Frame()
+		if got := tssSelectedName(tt); got != "产品组" {
+			t.Fatalf("离开浮层后应回退高亮到已选可见产品组，got %q", got)
+		}
+		// 点回输入框（保持浮层打开）再 Enter：提交当前可见高亮（已选 pm）只
+		// 关闭、不重复 OnChange。
+		tssFocusInputKeepingOpen(t, tt)
+		if got := tssSelectedName(tt); got != "产品组" {
+			t.Fatalf("点回输入框后高亮=%q，want 产品组", got)
+		}
+		tt.Key(0, ui.KeyEnter)
+		uiuxSelSettle(tt)
+		if sel.Peek() != "pm" || *fired != 0 || tssPopupOpen(tt) {
+			t.Errorf("重定位后 Enter：sel=%q fired=%d open=%v，want pm/0/false", sel.Peek(), *fired, tssPopupOpen(tt))
+		}
+	})
+
+	t.Run("pending-timer-escape-no-stale", func(t *testing.T) {
+		sel, fired, tt := setup(t)
+		defer tt.Close()
+		collapse(t, tt)
+		// 点回输入框：离开浮层安排 100ms 重定位；输入框聚焦且浮层保持打开。
+		combo := tssCombo(t, tt)
+		tt.ClickAt(combo.Bounds.Center())
+		if !tssPopupOpen(tt) {
+			t.Fatal("折叠后点回输入框应保持浮层打开")
+		}
+		// 100ms 未到先 Esc 关闭：打开状态 watcher 必须取消待执行重定位。
+		tt.Key(0, ui.KeyEscape)
+		uiuxSelSettle(tt)
+		if tssPopupOpen(tt) {
+			t.Error("Esc 未关闭浮层")
+		}
+		// 再等过原 100ms 窗口：旧定时器不得在关闭后/重开后误设高亮或改值。
+		tt.Advance(450 * time.Millisecond)
+		tt.Frame()
+		tt.Frame()
+		if sel.Peek() != "pm" || *fired != 0 {
+			t.Errorf("Esc 后旧定时器改了值/回调：sel=%q fired=%d", sel.Peek(), *fired)
+		}
+		tssOpen(t, tt)
+		if got := tssSelectedName(tt); got != "产品组" {
+			t.Errorf("Esc 关闭重开后高亮=%q，应回到已选产品组（旧定时器不残留）", got)
+		}
+		if sel.Peek() != "pm" || *fired != 0 || !tssPopupOpen(tt) {
+			t.Errorf("Esc 后重开状态异常：sel=%q fired=%d open=%v", sel.Peek(), *fired, tssPopupOpen(tt))
+		}
+	})
+
+	t.Run("pending-timer-program-set-no-stale", func(t *testing.T) {
+		sel, fired, tt := setup(t)
+		defer tt.Close()
+		collapse(t, tt)
+		combo := tssCombo(t, tt)
+		tt.MoveTo(combo.Bounds.Center()) // 离开浮层：安排 100ms 重定位
+		tt.Frame()
+		// 100ms 前程序写 selected=rd：selected watcher 取消旧定时器，按新真值
+		// 复位显示/过滤/高亮；稍后旧定时器不得把高亮覆盖回旧的 pm。
+		sel.Set("rd")
+		tcbReplay(tt)
+		uiuxSelSettle(tt)
+		if sel.Peek() != "rd" || *fired != 0 || !tssPopupOpen(tt) {
+			t.Errorf("程序 Set 后状态异常：sel=%q fired=%d open=%v", sel.Peek(), *fired, tssPopupOpen(tt))
+		}
+		if got := tssSelectedName(tt); got != "研发中心" {
+			t.Errorf("程序 Set rd 后高亮=%q，want 研发中心", got)
+		}
+		if got := tssInputValue(t, tt); got != "研发中心" {
+			t.Errorf("程序 Set rd 后输入 Value=%q，want 研发中心（旧查询应复位）", got)
+		}
+		tt.Advance(450 * time.Millisecond)
+		tt.Frame()
+		tt.Frame()
+		if got := tssSelectedName(tt); got != "研发中心" {
+			t.Errorf("超过原 100ms 窗口后高亮被旧定时器覆盖为 %q，want 研发中心", got)
+		}
+		if sel.Peek() != "rd" || *fired != 0 || !tssPopupOpen(tt) {
+			t.Errorf("超过原 100ms 窗口后状态异常：sel=%q fired=%d open=%v", sel.Peek(), *fired, tssPopupOpen(tt))
 		}
 	})
 }
