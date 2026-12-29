@@ -54,6 +54,16 @@ func tfsRoleCount(tt *ui.Tester, role ui.AccessRole) int {
 	return n
 }
 
+func tfsCheckedRadioCount(tt *ui.Tester) int {
+	n := 0
+	for _, a := range tt.AccessAll() {
+		if a.Role == ui.RoleRadio && a.Checked {
+			n++
+		}
+	}
+	return n
+}
+
 // tfsOpenByFocus 经漏斗焦点 + Enter 打开面板（用于键盘/焦点断言）。
 func tfsOpenByFocus(t *testing.T, tt *ui.Tester, label string) {
 	t.Helper()
@@ -873,26 +883,56 @@ func TestTableFilterSingleEmptyFiltersAndDuplicates(t *testing.T) {
 		defer tt.Close()
 		label := tfFilterLabel("部门")
 		tfOpenFilter(t, tt, label)
-		if tfsRoleCount(tt, ui.RoleRadio) != 3 {
-			t.Fatalf("重复 Value 仍应保留 3 个选项节点（研发A/产品/研发B）: %d", tfsRoleCount(tt, ui.RoleRadio))
+		// R17-03：单选面板按 Value 去重，保留声明顺序首个条目（研发A），
+		// 后续同值条目（研发B）与 Label 不再建节点；与多选旧行为不同。
+		if n := tfsRoleCount(tt, ui.RoleRadio); n != 2 {
+			t.Fatalf("单选面板重复 Value 去重后应恰有 2 个 RoleRadio（研发A/产品）: %d", n)
 		}
-		for _, name := range []string{"研发A", "产品", "研发B"} {
+		if _, ok := tt.AccessByRole(ui.RoleRadio, "研发B"); ok {
+			t.Error("后续同值条目（研发B）应被折叠，不应出现 RoleRadio")
+		}
+		if n := tfsRoleCount(tt, ui.RoleCheckBox); n != 0 {
+			t.Errorf("单选面板不应出现 RoleCheckBox: %d", n)
+		}
+		if n := tfsCheckedRadioCount(tt); n != 0 {
+			t.Errorf("初始不应有已选 RoleRadio: %d", n)
+		}
+		for _, name := range []string{"研发A", "产品"} {
 			if a := tfMustAccess(t, tt, ui.RoleRadio, name); a.Checked {
 				t.Errorf("初始选项 %q 应未选", name)
 			}
 		}
-		// 点研发B（Value=研发）：按值选中，两个重复选项都 Checked=true。
-		tfClick(t, tt, "研发B")
-		tt.Frame()
-		if !tfMustAccess(t, tt, ui.RoleRadio, "研发A").Checked || !tfMustAccess(t, tt, ui.RoleRadio, "研发B").Checked ||
-			tfMustAccess(t, tt, ui.RoleRadio, "产品").Checked {
-			t.Errorf("选择重复值后两个同值选项都应显示选中")
-		}
-		// 点另一个已选同值项不反选。
+		// 点研发A（首条 Label）：只它一个 Checked，同组唯一选中。
 		tfClick(t, tt, "研发A")
 		tt.Frame()
-		if !tfMustAccess(t, tt, ui.RoleRadio, "研发A").Checked || !tfMustAccess(t, tt, ui.RoleRadio, "研发B").Checked {
-			t.Errorf("点击同值已选项不应反选")
+		if !tfMustAccess(t, tt, ui.RoleRadio, "研发A").Checked || tfMustAccess(t, tt, ui.RoleRadio, "产品").Checked ||
+			tfsCheckedRadioCount(tt) != 1 {
+			t.Errorf("选中研发A后应仅研发A一个 Checked: checked=%d", tfsCheckedRadioCount(tt))
+		}
+		// 再点已选研发A不反选，仍唯一 checked。
+		tfClick(t, tt, "研发A")
+		tt.Frame()
+		if !tfMustAccess(t, tt, ui.RoleRadio, "研发A").Checked || tfsCheckedRadioCount(tt) != 1 {
+			t.Errorf("点击已选研发A不应反选: checked=%d", tfsCheckedRadioCount(tt))
+		}
+		// 点产品 → 单选替换：研发A 取消、产品唯一 checked。
+		tfClick(t, tt, "产品")
+		tt.Frame()
+		if tfMustAccess(t, tt, ui.RoleRadio, "研发A").Checked || !tfMustAccess(t, tt, ui.RoleRadio, "产品").Checked ||
+			tfsCheckedRadioCount(tt) != 1 {
+			t.Errorf("改选产品应替换研发A且唯一 checked: checked=%d", tfsCheckedRadioCount(tt))
+		}
+		tfClick(t, tt, "产品")
+		tt.Frame()
+		if !tfMustAccess(t, tt, ui.RoleRadio, "产品").Checked || tfsCheckedRadioCount(tt) != 1 {
+			t.Errorf("点击已选产品不应反选: checked=%d", tfsCheckedRadioCount(tt))
+		}
+		// 再改回研发A → 产品取消、研发A唯一 checked。
+		tfClick(t, tt, "研发A")
+		tt.Frame()
+		if !tfMustAccess(t, tt, ui.RoleRadio, "研发A").Checked || tfMustAccess(t, tt, ui.RoleRadio, "产品").Checked ||
+			tfsCheckedRadioCount(tt) != 1 {
+			t.Errorf("改回研发A应替换产品且唯一 checked: checked=%d", tfsCheckedRadioCount(tt))
 		}
 		tfClickConfirm(t, tt)
 		if len(calls) != 1 || !slices.Equal(calls[0], []string{"研发"}) {
@@ -900,15 +940,133 @@ func TestTableFilterSingleEmptyFiltersAndDuplicates(t *testing.T) {
 		}
 		tfHasRow(t, tt, []string{"甲"}, true)
 		tfHasRow(t, tt, []string{"乙"}, false)
-		// 重开：两个同值项都选中；确定不再回调。
+		// 重开：仅去重保留的研发A 选中（唯一 checked），无变化确定不回调。
 		tfOpenFilter(t, tt, label)
-		if !tfMustAccess(t, tt, ui.RoleRadio, "研发A").Checked || !tfMustAccess(t, tt, ui.RoleRadio, "研发B").Checked {
-			t.Error("重开后重复值选项应显示选中")
+		if !tfMustAccess(t, tt, ui.RoleRadio, "研发A").Checked || tfMustAccess(t, tt, ui.RoleRadio, "产品").Checked ||
+			tfsCheckedRadioCount(tt) != 1 {
+			t.Errorf("重开后应仅研发A选中: checked=%d", tfsCheckedRadioCount(tt))
 		}
 		tfClickConfirm(t, tt)
 		if len(calls) != 1 {
 			t.Errorf("无变化确定不应回调: %v", calls)
 		}
+		// 去重后的行下标/键盘映射：↓ 到产品后 Space 选中并确定 → 回调产品；
+		// 重开 ↑ 回研发A 后 Enter 选中并确定 → 回调研发（index 仍指向去重项）。
+		tfOpenFilter(t, tt, label)
+		tt.Key(0, ui.KeyDown)
+		tt.Frame()
+		if f := tfFocusedName(tt); f != "产品" {
+			t.Fatalf("去重面板 ↓ 后焦点应在产品: %q", f)
+		}
+		tt.Key(0, ui.KeySpace)
+		tt.Frame()
+		if tfMustAccess(t, tt, ui.RoleRadio, "研发A").Checked || !tfMustAccess(t, tt, ui.RoleRadio, "产品").Checked ||
+			tfsCheckedRadioCount(tt) != 1 {
+			t.Errorf("去重面板 Space 应仅选中产品: checked=%d", tfsCheckedRadioCount(tt))
+		}
+		tfClickConfirm(t, tt)
+		if len(calls) != 2 || !slices.Equal(calls[1], []string{"产品"}) {
+			t.Fatalf("去重面板键盘选产品回调=%v", calls)
+		}
+		tfHasRow(t, tt, []string{"乙"}, true)
+		tfHasRow(t, tt, []string{"甲"}, false)
+		tfOpenFilter(t, tt, label)
+		if !tfMustAccess(t, tt, ui.RoleRadio, "产品").Checked || tfsCheckedRadioCount(tt) != 1 {
+			t.Error("重开去重面板应仅产品选中")
+		}
+		tt.Key(0, ui.KeyDown)
+		tt.Frame()
+		if f := tfFocusedName(tt); f != "产品" {
+			t.Fatalf("去重面板重开 ↓ 后焦点应在产品: %q", f)
+		}
+		tt.Key(0, ui.KeyUp)
+		tt.Frame()
+		if f := tfFocusedName(tt); f != "研发A" {
+			t.Fatalf("去重面板 ↑ 后焦点应在研发A: %q", f)
+		}
+		tt.Key(0, ui.KeyEnter)
+		tt.Frame()
+		if !tfMustAccess(t, tt, ui.RoleRadio, "研发A").Checked || tfMustAccess(t, tt, ui.RoleRadio, "产品").Checked ||
+			tfsCheckedRadioCount(tt) != 1 {
+			t.Errorf("去重面板 Enter 应仅选中研发A: checked=%d", tfsCheckedRadioCount(tt))
+		}
+		tfClickConfirm(t, tt)
+		if len(calls) != 3 || !slices.Equal(calls[2], []string{"研发"}) {
+			t.Fatalf("去重面板键盘改回研发A回调=%v", calls)
+		}
+		tfHasRow(t, tt, []string{"甲"}, true)
+		tfHasRow(t, tt, []string{"乙"}, false)
+	})
+
+	t.Run("multiDuplicateValuesUnchanged", func(t *testing.T) {
+		rows := [][]string{{"研发", "甲"}, {"产品", "乙"}}
+		var calls [][]string
+		cols := []ant.TableColumn{{
+			Title: "部门", ID: "dept", Width: 120,
+			Filters: []ant.TableFilterItem{
+				{Label: "研发A", Value: "研发"},
+				{Label: "产品", Value: "产品"},
+				{Label: "研发B", Value: "研发"},
+			},
+			// FilterSingle 保持零值 false：默认多选重复条目逐条显示/按值 toggle，
+			// 与改前一致（仅单选面板去重）。
+			OnFilterChange: func(id string, vals []string) {
+				calls = append(calls, append([]string(nil), vals...))
+			},
+		}, {Title: "姓名", Width: 100}}
+		tt := tfNewTester(func() { ant.Table(cols, rows) }, 560, 320)
+		defer tt.Close()
+		label := tfFilterLabel("部门")
+		tfOpenFilter(t, tt, label)
+		if tfsRoleCount(tt, ui.RoleRadio) != 0 || tfsRoleCount(tt, ui.RoleCheckBox) != 3 {
+			t.Fatalf("多选面板重复 Value 应保持 3 个 RoleCheckBox、无 RoleRadio: radio=%d cb=%d",
+				tfsRoleCount(tt, ui.RoleRadio), tfsRoleCount(tt, ui.RoleCheckBox))
+		}
+		for _, name := range []string{"研发A", "产品", "研发B"} {
+			if a := tfMustAccess(t, tt, ui.RoleCheckBox, name); a.Checked {
+				t.Errorf("多选初始选项 %q 应未选", name)
+			}
+		}
+		// 旧多选按值判定：点研发B → 研发A/研发B 两个复选项都选中（旧行为不变）。
+		tfClick(t, tt, "研发B")
+		tt.Frame()
+		if !tfMustAccess(t, tt, ui.RoleCheckBox, "研发A").Checked || !tfMustAccess(t, tt, ui.RoleCheckBox, "研发B").Checked ||
+			tfMustAccess(t, tt, ui.RoleCheckBox, "产品").Checked {
+			t.Error("多选点研发B应使两个同值复选项都显示选中（旧行为）")
+		}
+		// 再点产品 → 三项都选中；确定后按 Filters 顺序提交 [研发, 产品]。
+		tfClick(t, tt, "产品")
+		tt.Frame()
+		for _, name := range []string{"研发A", "产品", "研发B"} {
+			if !tfMustAccess(t, tt, ui.RoleCheckBox, name).Checked {
+				t.Errorf("多选点产品后 %q 应选中", name)
+			}
+		}
+		tfClickConfirm(t, tt)
+		if len(calls) != 1 || !slices.Equal(calls[0], []string{"研发", "产品"}) {
+			t.Fatalf("多选重复值提交=%v，want [[研发 产品]]", calls)
+		}
+		tfHasRow(t, tt, []string{"甲", "乙"}, true)
+		// 重开三项按值全选中；点研发A 取消值“研发”（研发A/研发B 同时取消），
+		// 产品仍选中；确定提交 [产品]，只保留产品行。
+		tfOpenFilter(t, tt, label)
+		for _, name := range []string{"研发A", "产品", "研发B"} {
+			if !tfMustAccess(t, tt, ui.RoleCheckBox, name).Checked {
+				t.Errorf("多选重开后 %q 应选中", name)
+			}
+		}
+		tfClick(t, tt, "研发A")
+		tt.Frame()
+		if tfMustAccess(t, tt, ui.RoleCheckBox, "研发A").Checked || tfMustAccess(t, tt, ui.RoleCheckBox, "研发B").Checked ||
+			!tfMustAccess(t, tt, ui.RoleCheckBox, "产品").Checked {
+			t.Error("多选点研发A应同时取消研发A/研发B，产品保持选中（旧行为）")
+		}
+		tfClickConfirm(t, tt)
+		if len(calls) != 2 || !slices.Equal(calls[1], []string{"产品"}) {
+			t.Fatalf("多选重复值改选后提交=%v，want [[研发 产品] [产品]]", calls)
+		}
+		tfHasRow(t, tt, []string{"乙"}, true)
+		tfHasRow(t, tt, []string{"甲"}, false)
 	})
 }
 

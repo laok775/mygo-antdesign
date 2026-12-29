@@ -105,8 +105,11 @@ type TableColumn struct {
 	Align style.Alignment
 	// Filters 该列的筛选项（antd column.filters）。非空时表头在标题右侧
 	// 显示漏斗按钮并可打开筛选面板；为空时该列表头保持原有结构、几何与
-	// 行为不变。Value 相同视为同一选项。默认面板为多选复选；设 FilterSingle
-	// 为 true 时改为单选 Radio（见 FilterSingle）。
+	// 行为不变。Value 相同视为同一选项：FilterSingle=true 时单选面板按 Value
+	// 去重，只保留声明顺序首个条目（Label 取首条）；默认多选面板仍逐条显示
+	// 重复条目（旧行为）。默认面板为多选复选；设 FilterSingle 为 true 时改为
+	// 单选 Radio（见 FilterSingle）。FilterSearch=true 时面板顶部有搜索输入，
+	// 只过滤面板可见选项（见 FilterSearch / FilterSearchFn）。
 	Filters []TableFilterItem
 	// OnFilter 判断一行是否命中某个筛选值（antd column.onFilter）：value 为
 	// 已选中的 TableFilterItem.Value，row 为原始行数据（对 TableOf 即 Cells，
@@ -179,9 +182,36 @@ type TableColumn struct {
 	// 草稿；↑↓/Home/End 沿用；「确定」提交 0 或 1 个值。筛选语义仍是列内 OR、
 	// 列间 AND（单值时即精确命中该值）。受控 FilteredValues 返回多个值时统一
 	// 规范化取 Filters 声明顺序首个（无声明命中则取输入顺序首个未匹配值），
-	// 过滤/面板/提交一致；清空后漏斗激活状态仍按已应用值 len>0。默认 false
-	// 保持旧多选复选行为、Role 与像素完全不变；Filters 为空时本字段被忽略。
+	// 过滤/面板/提交一致；清空后漏斗激活状态仍按已应用值 len>0。单选面板按
+	// Value 去重，Filters 中同 Value 的重复条目只保留声明顺序首个（Label 取
+	// 首条），确保同一 RoleRadioGroup 内至多一个 Checked；重复条目不影响提交/
+	// 过滤值。默认 false 保持旧多选复选行为、Role 与像素完全不变（多选列重复
+	// 条目仍逐条显示）；Filters 为空时本字段被忽略。
 	FilterSingle bool
+	// FilterSearch 该列筛选面板内搜索（对应 antd column.filterSearch=true）：
+	// 仅在 len(Filters)>0 时生效；默认 false 保持旧面板节点、几何、Role 与行为
+	// 完全不变。true 时面板顶部显示带搜索图标的输入框（占位 Locale.Search；
+	// 读屏名为 Locale.Search + 列标题，列标题为空时仅 Locale.Search；不新增
+	// Locale），输入只过滤面板可见选项，不修改已选草稿、不影响筛选结果、不触发
+	// OnFilterChange；被当前查询隐藏的已选项仍保留在草稿中，重查/清空查询后
+	// 恢复显示选中，确定仍提交全部已选值。默认匹配（FilterSearchFn=nil）对
+	// 选项 Label（为空回退 Value）做忽略大小写子串匹配；查询先去除首尾空白，
+	// 空查询直接显示全部选项。无匹配时显示 Locale.NoMatches（清空查询即恢复）。
+	// 搜索状态仅存在于面板打开期间：确定 / Esc / 点击外部关闭后重开查询为空；
+	// Reset 同时清空查询与草稿（只清草稿，仍需确定才应用/回调；与既有重置一致，
+	// 草稿为空时重置禁用，仅查询非空时用输入框清空）。启用搜索时
+	// 面板打开初始焦点在搜索框，Tab 顺序为搜索框 → 可见选项 → 重置 → 确定；
+	// 搜索框 ↓/↑ 跳到首个/最后一个可见选项（无可见项时留在搜索框），可见选项
+	// ↓/↑ 在可见项内循环且在首/末项回到搜索框，Home/End 在可见项内到首/末项；
+	// 隐藏项不可聚焦。搜索仅针对扁平 Filters（树形子项不在支持范围）。
+	FilterSearch bool
+	// FilterSearchFn 自定义筛选面板搜索匹配（antd column.filterSearch 的函数
+	// 形式）：仅 FilterSearch=true 且查询去除首尾空白后非空时调用；input 为去
+	// 空白后的查询，item 为候选筛选项（单选列已按 Value 去重后的首条），返回
+	// true 保留该选项。nil 使用 FilterSearch 的默认 Label/Value 匹配；空查询
+	// 不调用本函数、全部显示。仅影响面板可见性，不改变草稿、过滤结果或
+	// OnFilterChange。
+	FilterSearchFn func(input string, item TableFilterItem) bool
 }
 
 // TableOption 定制 Table。
@@ -484,8 +514,14 @@ func TableExpandable(children func(row int) []int, expanded *ui.Set[int]) TableO
 // 面板初值/勾选与提交一致；漏斗激活态仍按已应用值 len>0。混合列各自独立。
 // TableExpandable 下逐层求值：自身及全部祖先都命中的行才保留，失败的父行连同
 // 子树丢弃；分页
-// 按过滤后的顶层行计。TableColumn 的新字段都追加在尾部，未键名字面量按新字段
-// 数补零值。Ellipsis 仅作用于默认文本正文（单行省略，表头与 TableRender 自绘
+// 按过滤后的顶层行计。列 FilterSearch=true（对应 antd column.filterSearch，
+// 仅 len(Filters)>0 生效）时面板顶部显示搜索框：输入只过滤面板可见选项，不改
+// 草稿/过滤结果、不触发 OnFilterChange；默认按 Label（空回退 Value）做忽略
+// 大小写子串匹配，FilterSearchFn 可自定义（去首尾空白后的查询作为 input，空
+// 查询不调用）；无匹配显示 Locale.NoMatches；已选隐藏项仍保留并随确定提交；
+// 关闭/重开清空查询，Reset 同时清空查询与草稿；键盘/焦点/Tab 语义见
+// TableColumn.FilterSearch。TableColumn 的新字段都追加在尾部，未键名字面量按
+// 新字段数补零值。Ellipsis 仅作用于默认文本正文（单行省略，表头与 TableRender 自绘
 // 内容不裁剪）。
 // 分页：传入 TablePageSize(n) 即分页，页码默认由控件自己的 ui.Signal 保存
 // （初始第 1 页），需要程序控制时再用 TableCurrent(*ui.Signal[int]) 绑定；
@@ -2446,6 +2482,8 @@ type tableFilterTextValue struct {
 	reset        string
 	confirm      string
 	empty        string
+	search       string
+	noMatches    string
 }
 
 func tableFilterText() tableFilterTextValue {
@@ -2463,6 +2501,8 @@ func tableFilterText() tableFilterTextValue {
 		reset:        pick(l.TableFilterReset, d.TableFilterReset),
 		confirm:      pick(l.TableFilterConfirm, d.TableFilterConfirm),
 		empty:        pick(l.TableFilterEmpty, d.TableFilterEmpty),
+		search:       pick(l.Search, d.Search),
+		noMatches:    pick(l.NoMatches, d.NoMatches),
 	}
 }
 
@@ -2472,6 +2512,21 @@ func tableFilterItemLabel(it TableFilterItem) string {
 		return it.Label
 	}
 	return it.Value
+}
+
+// tableFilterSearchKeep 报告筛选项在面板查询下是否可见：查询先去除首尾空白，
+// 空查询全部可见且不调用 FilterSearchFn；非空时优先调用自定义 FilterSearchFn
+// （input 为去空白后的查询），否则按 Label（空回退 Value）做忽略大小写子串
+// 匹配。只决定面板可见项，不改草稿 draft、过滤结果或 OnFilterChange。
+func tableFilterSearchKeep(col TableColumn, input string, it TableFilterItem) bool {
+	q := strings.TrimSpace(input)
+	if q == "" {
+		return true
+	}
+	if col.FilterSearchFn != nil {
+		return col.FilterSearchFn(q, it)
+	}
+	return strings.Contains(strings.ToLower(tableFilterItemLabel(it)), strings.ToLower(q))
 }
 
 // tableCloneFilterValues 返回独立副本（空结果也是非 nil 空切片），供内部信号
@@ -2486,6 +2541,22 @@ func tableCloneFilterValues(vals []string) []string {
 // 列配置了 Filters 时生效；Filters 为空时完全忽略（保持旧路径/无漏斗）。
 func tableFilterIsSingle(col TableColumn) bool {
 	return col.FilterSingle && len(col.Filters) > 0
+}
+
+// tableFilterSingleItems 返回单选面板要显示的筛选项：按 Value 去重并保留
+// Filters 声明顺序首个条目（Label 取首条）。多选面板不调用本函数，重复条目
+// 逐条显示、toggle 的旧行为不变。
+func tableFilterSingleItems(filters []TableFilterItem) []TableFilterItem {
+	out := make([]TableFilterItem, 0, len(filters))
+	seen := make(map[string]bool, len(filters))
+	for _, it := range filters {
+		if seen[it.Value] {
+			continue
+		}
+		seen[it.Value] = true
+		out = append(out, it)
+	}
+	return out
 }
 
 // tableNormalizeFilterValues 把一组筛选值规范化为：去重、按 Filters 声明顺序
@@ -2780,6 +2851,18 @@ func tableFilterPanel(t *ui.Theme, col TableColumn, colIdx int, open *ui.Signal[
 	applied func() []string, commit func(colIdx int, values []string), panel ui.Element) {
 	lc := tableFilterText()
 	single := tableFilterIsSingle(col)
+	items := col.Filters
+	if single {
+		// 单选面板按 Value 折叠重复条目（保留首条 Label），避免同一
+		// RoleRadioGroup 内多个 RoleRadio 同时 Checked；多选仍走原条目列表。
+		items = tableFilterSingleItems(items)
+	}
+	search := col.FilterSearch && len(col.Filters) > 0
+	var query *ui.Signal[string]
+	if search {
+		// 查询信号与面板同生命周期：每次打开新建为空，关闭/重开不残留。
+		query = ui.NewSignal("")
+	}
 	groupLabel := lc.button
 	if col.Title != "" {
 		groupLabel = sprintf(lc.buttonFormat, col.Title)
@@ -2799,7 +2882,116 @@ func tableFilterPanel(t *ui.Theme, col TableColumn, colIdx int, open *ui.Signal[
 			draft.Set(tableCloneFilterValues(v))
 		}, slices.Equal)
 	}
+	var searchField, searchInput ui.Element
 	var rowEls []ui.Element
+	if query != nil {
+		// 关闭（确定/Esc/外部点击）也把查询清空，避免关闭过渡期间极快重开时
+		// 复用旧查询；打开期间查询只由输入框/Reset 修改。
+		ui.Watch(open.Get, func(on, _ bool) {
+			if !on && query.Peek() != "" {
+				query.Set("")
+			}
+		})
+	}
+	// buildRows 把给定可见选项构建为面板行并接到草稿：值始终来自可见项自身的
+	// Value（不按 items 下标反查），单选去重/搜索子集下点击与键盘映射都正确。
+	buildRows := func(visible []TableFilterItem) []ui.Element {
+		rows := make([]ui.Element, 0, len(visible))
+		for _, it := range visible {
+			item := it
+			label := tableFilterItemLabel(item)
+			value := item.Value
+			rowRole := ui.RoleCheckBox
+			if single {
+				rowRole = ui.RoleRadio
+			}
+			row := ui.ButtonBase().Style(
+				style.Width(style.Fill),
+				style.MinHeight(t.Space(8)),
+				style.Padding(t.Space(1.25), t.Space(3)),
+				style.Radius(internal.ControlRadius(t, Small)),
+				style.Gap(t.Space(2)),
+				style.Align(style.Center),
+				style.Justify(style.Start),
+				style.Hover(style.Background(internal.FillTertiary(t))),
+			).Role(rowRole).Label(label).Group().Checked(func() bool {
+				return slices.Contains(draft.Get(), value)
+			})
+			row.Children(func() {
+				if single {
+					tableRadioFace(t, func() bool {
+						return slices.Contains(draft.Get(), value)
+					})
+				} else {
+					tableCheckboxFace(t, func() bool {
+						return slices.Contains(draft.Get(), value)
+					}, func() bool { return false })
+				}
+				ui.Text(label).Style(
+					style.TextColor(style.Palette.Text),
+					style.FontSize(t.FontSize),
+					style.SingleLine(true),
+					style.Grow(1),
+				).AccessHidden(true)
+			})
+			rows = append(rows, row)
+		}
+		rowEls = rows
+		for i := range rows {
+			value := visible[i].Value
+			rows[i].OnClick(func() {
+				draft.Set(tableToggleFilterValue(col, draft.Peek(), value))
+			})
+			rows[i].OnKey(func(k ui.KeyEvent) bool {
+				if k.Mods != 0 {
+					return false
+				}
+				move := func(to int) { rows[to].Focus() }
+				switch k.Key {
+				case ui.KeyDown:
+					if search && i == len(rows)-1 {
+						// 搜索面板里搜索框与可见项组成一个循环：末项 ↓ 回搜索框。
+						searchInput.Focus()
+						return true
+					}
+					move((i + 1) % len(rows))
+					return true
+				case ui.KeyUp:
+					if search && i == 0 {
+						searchInput.Focus()
+						return true
+					}
+					move((i + len(rows) - 1) % len(rows))
+					return true
+				case ui.KeyHome:
+					move(0)
+					return true
+				case ui.KeyEnd:
+					move(len(rows) - 1)
+					return true
+				case ui.KeySpace:
+					if !single {
+						// 旧多选保持由复选按钮默认 Space 激活，零变化。
+						return false
+					}
+					if !k.Repeat {
+						draft.Set(tableToggleFilterValue(col, draft.Peek(), value))
+					}
+					return true
+				case ui.KeyEnter:
+					if !k.Repeat {
+						draft.Set(tableToggleFilterValue(col, draft.Peek(), value))
+					}
+					return true
+				}
+				return false
+			})
+		}
+		if !search && len(rows) > 0 {
+			rows[0].AutoFocus()
+		}
+		return rows
+	}
 	panel.Children(func() {
 		if len(col.Filters) == 0 {
 			ui.Text(lc.empty).Style(
@@ -2809,6 +3001,52 @@ func tableFilterPanel(t *ui.Theme, col TableColumn, colIdx int, open *ui.Signal[
 				style.SingleLine(true),
 			)
 		} else {
+			if search {
+				// 搜索输入框（antd FilterSearch）：面板顶部、占位 Locale.Search、
+				// 前缀搜索图标（colorTextDisabled）、下边框分隔；宽度遵循上游
+				// search 输入 min-width 140（外层 paddingXS 8，面板随之变宽）。
+				searchLabel := lc.search
+				if col.Title != "" {
+					searchLabel = sprintf("%s %s", lc.search, col.Title)
+				}
+				searchRow := ui.Row().Style(
+					style.Width(style.Fill),
+					style.Padding(t.Space(2)),
+					style.BorderWidth(0, 0, 1, 0),
+					style.BorderColor(internal.BorderSecondary(t)),
+					style.Align(style.Center),
+				)
+				searchRow.Children(func() {
+					searchField = TextInput(query,
+						Placeholder(lc.search),
+						AriaLabel(searchLabel),
+						InputPrefix(func() {
+							Icon(Search, IconSizeDIP(t.Space(4)), IconColor(internal.TextDisabled(t)))
+						}),
+						captureTextInput(&searchInput),
+					)
+					searchField.Style(style.Width(style.Fill), style.MinWidth(t.Space(35)))
+					searchField.OnKey(func(k ui.KeyEvent) bool {
+						if k.Mods != 0 {
+							return false
+						}
+						switch k.Key {
+						case ui.KeyDown:
+							if len(rowEls) > 0 {
+								rowEls[0].Focus()
+								return true
+							}
+						case ui.KeyUp:
+							if len(rowEls) > 0 {
+								rowEls[len(rowEls)-1].Focus()
+								return true
+							}
+						}
+						return false
+					})
+					searchInput.AutoFocus()
+				})
+			}
 			// antd tableFilterDropdownHeight=264（t.Space(66)）：选项多时列表内
 			// 滚动，底部按钮固定；窄窗 / 矮窗由 PopoverBase 的 layer 自动翻转、
 			// 贴边与限高，面板本身裁掉溢出。
@@ -2822,90 +3060,33 @@ func tableFilterPanel(t *ui.Theme, col TableColumn, colIdx int, open *ui.Signal[
 					list.Role(ui.RoleRadioGroup).Label(groupLabel)
 				}
 				list.Children(func() {
-					rows := make([]ui.Element, 0, len(col.Filters))
-					for _, it := range col.Filters {
-						item := it
-						label := tableFilterItemLabel(item)
-						value := item.Value
-						rowRole := ui.RoleCheckBox
-						if single {
-							rowRole = ui.RoleRadio
-						}
-						row := ui.ButtonBase().Style(
-							style.Width(style.Fill),
-							style.MinHeight(t.Space(8)),
-							style.Padding(t.Space(1.25), t.Space(3)),
-							style.Radius(internal.ControlRadius(t, Small)),
-							style.Gap(t.Space(2)),
-							style.Align(style.Center),
-							style.Justify(style.Start),
-							style.Hover(style.Background(internal.FillTertiary(t))),
-						).Role(rowRole).Label(label).Group().Checked(func() bool {
-							return slices.Contains(draft.Get(), value)
-						})
-						row.Children(func() {
-							if single {
-								tableRadioFace(t, func() bool {
-									return slices.Contains(draft.Get(), value)
-								})
-							} else {
-								tableCheckboxFace(t, func() bool {
-									return slices.Contains(draft.Get(), value)
-								}, func() bool { return false })
+					if !search {
+						// 未启用搜索：旧静态行列表路径，节点/键盘/焦点逐字节不变。
+						buildRows(items)
+						return
+					}
+					// 启用搜索：仅可见项存在并进入焦点顺序；查询只驱动这个列表，
+					// 不改 draft（隐藏已选项仍保留），也不改表格过滤/回调。
+					ui.Dynamic(func() {
+						q := query.Get()
+						visible := make([]TableFilterItem, 0, len(items))
+						for _, it := range items {
+							if tableFilterSearchKeep(col, q, it) {
+								visible = append(visible, it)
 							}
-							ui.Text(label).Style(
-								style.TextColor(style.Palette.Text),
+						}
+						if len(visible) == 0 {
+							rowEls = nil
+							ui.Text(lc.noMatches).Style(
+								style.Padding(t.Space(3)),
+								style.TextColor(internal.TextTertiary(t)),
 								style.FontSize(t.FontSize),
 								style.SingleLine(true),
-								style.Grow(1),
-							).AccessHidden(true)
-						})
-						rows = append(rows, row)
-					}
-					rowEls = rows
-					for i := range rows {
-						rows[i].OnClick(func() {
-							draft.Set(tableToggleFilterValue(col, draft.Peek(), col.Filters[i].Value))
-						})
-						rows[i].OnKey(func(k ui.KeyEvent) bool {
-							if k.Mods != 0 {
-								return false
-							}
-							move := func(to int) { rows[to].Focus() }
-							switch k.Key {
-							case ui.KeyDown:
-								move((i + 1) % len(rows))
-								return true
-							case ui.KeyUp:
-								move((i + len(rows) - 1) % len(rows))
-								return true
-							case ui.KeyHome:
-								move(0)
-								return true
-							case ui.KeyEnd:
-								move(len(rows) - 1)
-								return true
-							case ui.KeySpace:
-								if !single {
-									// 旧多选保持由复选按钮默认 Space 激活，零变化。
-									return false
-								}
-								if !k.Repeat {
-									draft.Set(tableToggleFilterValue(col, draft.Peek(), col.Filters[i].Value))
-								}
-								return true
-							case ui.KeyEnter:
-								if !k.Repeat {
-									draft.Set(tableToggleFilterValue(col, draft.Peek(), col.Filters[i].Value))
-								}
-								return true
-							}
-							return false
-						})
-					}
-					if len(rows) > 0 {
-						rows[0].AutoFocus()
-					}
+							)
+							return
+						}
+						buildRows(visible)
+					})
 				})
 			})
 		}
@@ -2919,7 +3100,9 @@ func tableFilterPanel(t *ui.Theme, col TableColumn, colIdx int, open *ui.Signal[
 		)
 		footer.Children(func() {
 			// 重置：清空草稿但不应用（上游 reset 也只 setFilteredKeys([])，
-			// 仍需点确定才触发过滤）；草稿为空时禁用。
+			// 仍需点确定才触发过滤）；草稿为空时禁用。启用搜索时同时清空
+			// 查询（仍只清草稿、不回调），焦点交给稳定的搜索框，避免查询
+			// 过滤后旧首项已不在可见列表里。
 			reset := ui.ButtonBase().Style(
 				style.Height(t.Space(6)),
 				style.Padding(0, t.Space(2)),
@@ -2941,9 +3124,15 @@ func tableFilterPanel(t *ui.Theme, col TableColumn, colIdx int, open *ui.Signal[
 				if len(draft.Peek()) > 0 {
 					draft.Set([]string{})
 				}
-				// 清空后重置按钮会变为禁用并失去焦点；把焦点交给首项，键盘
+				if query != nil && query.Peek() != "" {
+					query.Set("")
+				}
+				// 清空后重置按钮会变为禁用并失去焦点；搜索面板把焦点交给
+				// 搜索框（查询已清空，可立即重输），旧路径仍交给首项，键盘
 				// 用户可以继续 Tab / ↑↓ 操作，不至于掉出面板。
-				if len(rowEls) > 0 {
+				if search {
+					searchInput.Focus()
+				} else if len(rowEls) > 0 {
 					rowEls[0].Focus()
 				}
 			})
