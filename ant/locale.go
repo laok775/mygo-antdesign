@@ -82,6 +82,13 @@ type Locale struct {
 	FormMaxLenFormat string // fmt：%d
 	FormPattern      string
 	FormCheck        string
+	// FormOptional 是水平/纵向/行内 Form 在 FormRequiredMark(FormRequiredMarkOptional)
+	// 下追加在非必填字段 label 文本之后的「可选」提示文案（默认「（可选）」）。
+	// 仅非必填（FormItemRequired 与所有 FormRule.Required 均未设置）且 label
+	// 非空时显示；仅作为视觉文案，不进入控件可访问名/Description，不参与校验/
+	// 提交/错误快照。空串按字段回退 DefaultLocale().FormOptional，不影响其它
+	// Locale 文案/控件；默认 Asterisk/Hidden 不读取本字段。
+	FormOptional string
 	// FormTooltipFormat / FormTooltip 是 FormItemTooltip 的 label 后帮助图标
 	// 按钮朗读名：label 非空时 FormTooltipFormat 以 fmt %s = label 生成（默认
 	// 「%s 字段说明」），label 为空时用 FormTooltip（默认「字段说明」）；
@@ -193,6 +200,7 @@ func DefaultLocale() Locale {
 		FormMaxLenFormat:            "最多 %d 个字符",
 		FormPattern:                 "格式不正确",
 		FormCheck:                   "校验未通过",
+		FormOptional:                "（可选）",
 		FormTooltipFormat:           "%s 字段说明",
 		FormTooltip:                 "字段说明",
 		PaginationTotalItemsFormat:  "共 %d 条",

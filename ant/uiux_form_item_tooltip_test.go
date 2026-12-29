@@ -1,6 +1,7 @@
 package ant_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1576,6 +1577,224 @@ func TestFormItemTooltipOnBlurAndOnChangeTrigger(t *testing.T) {
 		tt.Frame()
 		if tt.HasText("实时必填") || inst.GetFieldError("实时") != "" {
 			t.Fatalf("onChange 项点图标不应误触发失焦校验: texts=%v err=%q", tt.Texts(), inst.GetFieldError("实时"))
+		}
+	})
+}
+
+// Round 18 复查回归（R18-01/02/03）：水平标签列自适应不截断、紧凑档固定
+// 250 最大宽 + 按钮盒不裁图标、带 tooltip 字段的 Access 树序/Tab 顺序锁定。
+func TestFormItemTooltipRound18Regressions(t *testing.T) {
+	t.Run("R18-01HorizontalLabelNotTruncated", func(t *testing.T) {
+		for _, dc := range []struct {
+			name    string
+			density ant.Density
+			font    float32
+		}{{"Standard", "", 14}, {"Compact", ant.Compact, 13}} {
+			t.Run(dc.name, func(t *testing.T) {
+				// 旧无 tooltip 水平：标准仍完整 84 DIP；紧凑保持旧 72 列行为。
+				noTip := frmMount(t, 640, 300, dc.density, func() {
+					ant.FormItem("常用收货地址", func() { ant.TextInput(ui.NewSignal(""), ant.Placeholder("未加提示输入")) })
+				}, ant.FormLayout(ant.FormLayoutHorizontal))
+				defer noTip.Close()
+				oldLab := frmFind(t, noTip, "常用收货地址")
+				oldInput := frmInputByPlaceholder(t, noTip, "未加提示输入")
+				if dc.density == "" {
+					if oldLab.W < 6*dc.font-0.5 {
+						t.Fatalf("无 tooltip 标准旧水平 6 字 label 应仍完整: %+v", oldLab)
+					}
+				}
+
+				// 有 tooltip：6 字完整、图标/冒号/输入列不重叠；控件列统一扩宽。
+				withTip := frmMount(t, 640, 660, dc.density, func() {
+					ant.FormItem("常用收货地址", func() { ant.TextInput(ui.NewSignal(""), ant.Placeholder("六字提示输入")) }, ant.FormItemTooltip("说明"))
+					ant.FormItem("字段", func() { ant.TextInput(ui.NewSignal(""), ant.Placeholder("短字提示输入")) }, ant.FormItemTooltip("短说明"))
+					ant.FormItem("常用必填地址", func() { ant.TextInput(ui.NewSignal(""), ant.Placeholder("必填提示输入")) }, ant.FormItemRequired(), ant.FormItemTooltip("必填说明"))
+					for _, n := range []int{3, 4, 5, 7} {
+						lab := strings.Repeat("界", n)
+						ant.FormItem(lab, func() { ant.TextInput(ui.NewSignal(""), ant.Placeholder("边界输入"+lab)) }, ant.FormItemTooltip("边界说明"))
+					}
+				}, ant.FormLayout(ant.FormLayoutHorizontal))
+				defer withTip.Close()
+				for _, tc := range []struct {
+					label string
+					n     int
+				}{{"常用收货地址", 6}, {"字段", 2}, {"常用必填地址", 6}, {"界界界", 3}, {"界界界界", 4}, {"界界界界界", 5}, {"界界界界界界界", 7}} {
+					lab := frmFind(t, withTip, tc.label)
+					if lab.W < float32(tc.n)*dc.font-0.5 {
+						t.Fatalf("%s %q 带 tooltip 应完整可见(>=%v): %+v", dc.name, tc.label, float32(tc.n)*dc.font, lab)
+					}
+					btn := ftxButton(t, withTip, tc.label+" 字段说明")
+					if btn.Bounds.X < lab.X+lab.W-0.5 || fexOverlap(btn.Bounds, lab) {
+						t.Fatalf("%s %q 图标应与完整 label 不重叠: label=%+v btn=%+v", dc.name, tc.label, lab, btn.Bounds)
+					}
+					if btn.Bounds.W < dc.font || btn.Bounds.H < dc.font {
+						t.Fatalf("%s 图标盒不得小于图标字号 %v: %+v", dc.name, dc.font, btn.Bounds)
+					}
+				}
+				colon := frmFind(t, withTip, ":")
+				btn6 := ftxButton(t, withTip, "常用收货地址 字段说明")
+				field6 := frmInputByPlaceholder(t, withTip, "六字提示输入")
+				if colon.X < btn6.Bounds.X+btn6.Bounds.W-0.5 || fexOverlap(colon, btn6.Bounds) || field6.Bounds.X < colon.X+colon.W-0.5 || fexOverlap(field6.Bounds, colon) {
+					t.Fatalf("%s 水平冒号/图标/控件列不应重叠: icon=%+v colon=%+v field=%+v", dc.name, btn6.Bounds, colon, field6.Bounds)
+				}
+				if oldInput.Bounds.X >= field6.Bounds.X {
+					t.Fatalf("%s 带 tooltip 的 6 字行应扩宽 label 列并把控件列右移（不是只挤压 label）: oldX=%.2f newX=%.2f", dc.name, oldInput.Bounds.X, field6.Bounds.X)
+				}
+				// 混合行控件列仍对齐（本表统一富标签列宽）。
+				for _, ph := range []string{"短字提示输入", "必填提示输入", "边界输入界界界界界界界"} {
+					if f := frmInputByPlaceholder(t, withTip, ph); fexAbsFloat(f.Bounds.X-field6.Bounds.X) > 0.5 {
+						t.Fatalf("%s 混合 label 长度行控件列应统一对齐: 六字X=%.2f %s.X=%.2f", dc.name, field6.Bounds.X, ph, f.Bounds.X)
+					}
+				}
+
+				// Optional 可选文案 + tooltip：label/可选文案完整、顺序 label→可选→icon→冒号。
+				optTT := frmMount(t, 640, 300, dc.density, func() {
+					ant.FormItem("常用收货地址", func() { ant.TextInput(ui.NewSignal(""), ant.Placeholder("可选提示输入")) }, ant.FormItemTooltip("说明"))
+				}, ant.FormLayout(ant.FormLayoutHorizontal), ant.FormRequiredMark(ant.FormRequiredMarkOptional))
+				defer optTT.Close()
+				olab := frmFind(t, optTT, "常用收货地址")
+				oopt := frmFind(t, optTT, "（可选）")
+				obtn := ftxButton(t, optTT, "常用收货地址 字段说明")
+				ocolon := frmFind(t, optTT, ":")
+				if olab.W < 6*dc.font-0.5 || oopt.W < 4*dc.font-0.5 {
+					t.Fatalf("%s 可选+tooltip 下 label/可选应完整: label=%+v opt=%+v", dc.name, olab, oopt)
+				}
+				if !(olab.X+olab.W <= oopt.X+0.5 && oopt.X+oopt.W <= obtn.Bounds.X+0.5 && obtn.Bounds.X+obtn.Bounds.W <= ocolon.X+0.5) {
+					t.Fatalf("%s 顺序应 label→可选→icon→冒号: label=%+v opt=%+v icon=%+v colon=%+v", dc.name, olab, oopt, obtn.Bounds, ocolon)
+				}
+				// 空 label + tooltip：无可选文案、图标仍可用。
+				emptyTT := frmMount(t, 480, 240, dc.density, func() {
+					ant.FormItem("", func() {
+						ant.TextInput(ui.NewSignal(""), ant.Placeholder("空标签输入2"), ant.AriaLabel("空标签控件2"))
+					}, ant.FormItemTooltip("空标签提示2"))
+				}, ant.FormLayout(ant.FormLayoutHorizontal), ant.FormRequiredMark(ant.FormRequiredMarkOptional))
+				defer emptyTT.Close()
+				if emptyTT.HasText("（可选）") || frmTextCount(emptyTT, "*") != 0 {
+					t.Fatalf("%s 空 label+tooltip 不应显示可选/星号: texts=%v", dc.name, emptyTT.Texts())
+				}
+				if b := ftxButton(t, emptyTT, "字段说明"); b.Description != "空标签提示2" {
+					t.Fatalf("%s 空 label tooltip 按钮不对: %+v", dc.name, b)
+				}
+			})
+		}
+	})
+
+	t.Run("R18-02CompactMaxWidthAndButtonBox", func(t *testing.T) {
+		long := "这是一段很长很长的字段提示文案用于验证在窄窗口中能够正确换行并且不会溢出窗口边界并且再多一些"
+		for _, dc := range []struct {
+			name    string
+			density ant.Density
+		}{{"Standard", ""}, {"Compact", ant.Compact}} {
+			t.Run(dc.name, func(t *testing.T) {
+				tok := ant.Light(ant.WithDensity(dc.density))
+				wantBox := max(tok.Spacing*4, tok.FontSize)
+				sig := ui.NewSignal("x")
+				tt := ui.NewTester(func() {
+					ant.Apply(ant.Light(ant.WithDensity(dc.density)))
+					ui.Column().Style(s.Padding(24), s.Width(660)).Children(func() {
+						ant.Form(func() {
+							ant.FormItem("字段", func() { ant.TextInput(sig, ant.Placeholder("气泡输入")) }, ant.FormItemTooltip(long))
+						})
+					})
+				}, 700, 420)
+				defer tt.Close()
+				tt.SetLocale("zh-Hans")
+				tt.Frame()
+				tt.Key(0, ui.KeyTab)
+				tt.Key(0, ui.KeyTab)
+				tt.Frame()
+				btn := ftxButton(t, tt, "字段 字段说明")
+				if fexAbsFloat(btn.Bounds.W-wantBox) > 0.6 || fexAbsFloat(btn.Bounds.H-wantBox) > 0.6 {
+					t.Fatalf("%s 图标按钮盒应=max(t.Space(4),t.FontSize)=%.1f（不小于图标 %.1f）: %+v", dc.name, wantBox, tok.FontSize, btn.Bounds)
+				}
+				formTip := frmFind(t, tt, long)
+				if dc.density == ant.Compact && (formTip.W < 200 || formTip.H > 72) {
+					t.Fatalf("紧凑档 tooltip 最大宽应固定 250 DIP（不得再缩为 187.5 多折行）: %+v", formTip)
+				}
+				// 与同窗口同为 compact 的 ant.Tooltip 对照（应同一最大宽/行数）。
+				antTT := ui.NewTester(func() {
+					ant.Apply(ant.Light(ant.WithDensity(dc.density)))
+					ui.Column().Style(s.Padding(24), s.Width(660)).Children(func() {
+						ant.Tooltip(long, func() { ant.Button("锚点") })
+					})
+				}, 700, 420)
+				defer antTT.Close()
+				antTT.SetLocale("zh-Hans")
+				antTT.Frame()
+				anchor := ftxButton(t, antTT, "锚点")
+				ftxHover(antTT, anchor, 250*time.Millisecond)
+				antTip := frmFind(t, antTT, long)
+				if fexAbsFloat(formTip.W-antTip.W) > 10 || fexAbsFloat(formTip.H-antTip.H) > 3 {
+					t.Fatalf("%s FormItemTooltip 应与 ant.Tooltip 最大宽一致（W差<=10，H差<=3）: form=%+v ant=%+v", dc.name, formTip, antTip)
+				}
+			})
+		}
+	})
+
+	t.Run("R18-03AccessTreeOrderAndTab", func(t *testing.T) {
+		type ev struct {
+			role ui.AccessRole
+			name string
+		}
+		collect := func(tt *ui.Tester) []ev {
+			var out []ev
+			for _, a := range tt.AccessAll() {
+				if a.Bounds.W <= 0 || a.Bounds.H <= 0 {
+					continue
+				}
+				switch {
+				case a.Role == ui.RoleTextField && (a.Name == "字段A" || a.Name == "字段B"):
+					out = append(out, ev{a.Role, a.Name})
+				case a.Role == ui.RoleText && (a.Name == "字段A" || a.Name == "字段B"):
+					out = append(out, ev{a.Role, a.Name})
+				case a.Role == ui.RoleButton && a.Name == "字段A 字段说明":
+					out = append(out, ev{a.Role, a.Name})
+				}
+			}
+			return out
+		}
+		tt := frmMount(t, 480, 360, "", func() {
+			ant.FormItem("字段A", func() { ant.TextInput(ui.NewSignal(""), ant.Placeholder("A输入")) }, ant.FormItemTooltip("A提示"))
+			ant.FormItem("字段B", func() { ant.TextInput(ui.NewSignal(""), ant.Placeholder("B输入")) })
+		})
+		defer tt.Close()
+		got := collect(tt)
+		want := []ev{
+			{ui.RoleTextField, "字段A"}, {ui.RoleText, "字段A"}, {ui.RoleButton, "字段A 字段说明"},
+			{ui.RoleText, "字段B"}, {ui.RoleTextField, "字段B"},
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("带 tooltip 字段接受树序应为 输入→label→按钮（无 tooltip 仍 label→输入）: got=%v want=%v", got, want)
+		}
+		tt.Key(0, ui.KeyTab)
+		if f := ftxFocusName(tt); f != "字段A" {
+			t.Fatalf("Tab1 应字段A 输入: %q", f)
+		}
+		tt.Key(0, ui.KeyTab)
+		if f := ftxFocusName(tt); f != "字段A 字段说明" {
+			t.Fatalf("Tab2 应字段A 图标: %q", f)
+		}
+		tt.Key(0, ui.KeyTab)
+		if f := ftxFocusName(tt); f != "字段B" {
+			t.Fatalf("Tab3 应字段B 输入: %q", f)
+		}
+		tt.Key(ui.Shift, ui.KeyTab)
+		if f := ftxFocusName(tt); f != "字段A 字段说明" {
+			t.Fatalf("ShiftTab 应回字段A 图标: %q", f)
+		}
+
+		noTip := frmMount(t, 480, 240, "", func() {
+			ant.FormItem("字段B", func() { ant.TextInput(ui.NewSignal(""), ant.Placeholder("无提示B输入")) })
+		})
+		defer noTip.Close()
+		ngot := collect(noTip)
+		nwant := []ev{{ui.RoleText, "字段B"}, {ui.RoleTextField, "字段B"}}
+		if !slices.Equal(ngot, nwant) {
+			t.Fatalf("无 tooltip 字段应保持旧 Access 树序 label→输入: got=%v want=%v", ngot, nwant)
+		}
+		noTip.Key(0, ui.KeyTab)
+		if f := ftxFocusName(noTip); f != "字段B" {
+			t.Fatalf("无 tooltip Tab1 应仍直接到输入: %q", f)
 		}
 	})
 }

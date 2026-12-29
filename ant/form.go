@@ -32,7 +32,11 @@ import (
 func Form(fn func(), opts ...FormOption) ui.Element {
 	c := ui.Current()
 	t := ui.Untrack(c.Theme)
-	cfg := &formConfig{labelWidth: 24}
+	cfg := &formConfig{
+		labelWidth:       24,
+		labelColNeed:     ui.NewSignal[float32](0),
+		labelColAdaptive: ui.NewSignal(false),
+	}
 	for _, o := range opts {
 		if o != nil {
 			o(cfg)
@@ -81,16 +85,26 @@ type FormLayoutKind string
 const (
 	// FormLayoutVertical 纵向（默认）：标签在上、控件在下。
 	FormLayoutVertical FormLayoutKind = ""
-	// FormLayoutHorizontal 水平：标签右对齐占固定宽度（FormLabelWidth，默认
-	// 24 单位），控件占剩余宽度。
+	// FormLayoutHorizontal 水平：标签右对齐（默认 FormLabelWidth 24 单位），
+	// 控件占剩余宽度。默认 Asterisk 且无 tooltip 时保持旧的固定宽度/像素；
+	// 带 tooltip 或 Optional 可选文案的富标签按本表最宽需要扩宽并统一对齐，
+	// 上限为表单行宽 65%，详见 FormRequiredMark / FormItemTooltip。
 	FormLayoutHorizontal FormLayoutKind = "horizontal"
 	// FormLayoutInline 行内：字段横向排列并自动换行，适合工具条式的筛选条件。
 	FormLayoutInline FormLayoutKind = "inline"
 )
 
 type formConfig struct {
-	layout     FormLayoutKind
-	labelWidth float32 // 标签列宽（主题单位），水平布局时生效
+	layout       FormLayoutKind
+	labelWidth   float32 // 标签列宽（主题单位），水平布局时生效
+	requiredMark FormRequiredMarkKind
+	// labelColNeed / labelColAdaptive 只用于水平布局的富标签（FormItemTooltip
+	// 或 Optional 可选文案）：记录本 Form 各 labelRow 为完整显示星号、label、
+	// 可选文案、图标与冒号所需的最大 DIP 宽度；有任一富标签时才启用统一列宽，
+	// 无 tooltip 且默认 Asterisk 的旧表单始终按 labelWidth 定宽，像素不变。
+	// 二者随本次 formConfig 存活，Dynamic/主题重建复用；整 Form 重建重置。
+	labelColNeed     *ui.Signal[float32]
+	labelColAdaptive *ui.Signal[bool]
 	// touched 按 FormItem 的 label 记忆「已触碰」：FormItem 被 ui.Show / ui.Dynamic
 	// 整体重建后仍保留校验时机（antd Form 的字段 touched 状态不随渲染重建丢失）。
 	// FormItem 没有 name 字段，故用 label 作键；同一 Form 内重复 label 的字段共享
@@ -126,9 +140,76 @@ type formConfig struct {
 // FormLayoutHorizontal / FormLayoutInline。
 func FormLayout(l FormLayoutKind) FormOption { return func(c *formConfig) { c.layout = l } }
 
-// FormLabelWidth 水平布局时标签列的宽度（主题单位数，默认 24）。
+// FormLabelWidth 水平布局时标签列的宽度（主题单位数，默认 24）。默认
+// Asterisk 且无 tooltip 的表单严格按此定宽（旧像素不变）；带 tooltip 或
+// Optional 可选文案的富标签会以本表实际需要（含可选文案/图标/星号/冒号与
+// 间距估算）统一扩宽，上限行宽 65%，此下限/基础宽度仍生效。
 func FormLabelWidth(units float32) FormOption {
 	return func(c *formConfig) { c.labelWidth = units }
+}
+
+// FormRequiredMarkKind 是 FormRequiredMark 的三态必填标记模式。
+type FormRequiredMarkKind int
+
+const (
+	// FormRequiredMarkAsterisk 是零值默认，保持旧行为：仅 FormItemRequired()
+	// 的字段在 label 前显示 Danger 色星号；仅 FormRule{Required: true} 不画
+	// 星号（但仍照旧校验）；非必填字段不追加可选文案。
+	FormRequiredMarkAsterisk FormRequiredMarkKind = iota
+	// FormRequiredMarkOptional 给非必填字段在 label 文本之后显示弱色
+	// Locale.FormOptional 文案；必填字段（FormItemRequired() 或任一
+	// FormRule.Required）仍显示 label 前的 Danger 星号，不显示可选文案。
+	//
+	// 与上游 antd 的差异：antd 的 requiredMark="optional" 会隐藏全部必填星号
+	// 而只显示可选文案；本地按 Lead 契约保留必填红星，让必填/非必填两类字段
+	// 的视觉提示同时明确。该模式只改标记视觉，不改任何必填/规则校验。
+	FormRequiredMarkOptional
+	// FormRequiredMarkHidden 隐藏所有必填星号，也不追加可选文案；label/冒号/
+	// tooltip 图标与旧间距保持，校验、提交、Invalid、RoleAlert、错误快照及
+	// 可访问控件名/Description 完全不变。
+	FormRequiredMarkHidden
+)
+
+// FormRequiredMark 选择本次 Form 构建的必填标记模式（桌面 Form 的
+// requiredMark=false / "optional" 轻量等价物）：
+//
+//   - FormRequiredMarkAsterisk（零值，省略即默认）：旧行为逐字节不变；只有
+//     FormItemRequired() 画红星，仅 FormRule.Required 不画星。
+//   - FormRequiredMarkOptional：必填判定为 FormItemRequired() 或任一
+//     FormRule.Required；必填仍显示红星（本地差异，见 FormRequiredMarkKind），
+//     非必填且 label 非空时在 label 之后、FormItemTooltip 图标之前、水平冒号
+//     之前追加 Locale.FormOptional 文案（默认「（可选）」），弱色、与 label
+//     同字号/行高、左侧由 labelRow 的 t.Space(1) 间距提供。可选文案是
+//     视觉-only（AccessHidden），不并入 LabelledBy(labelText)/控件可访问名/
+//     Description/descOf，不参与校验/提交/Reset/Set/Get/错误快照。空/仅空白的
+//     label 不追加可选文案（保留旧空标签占位；必填星号规则仍按必填判定）。
+//   - FormRequiredMarkHidden：所有星号与可选文案均不渲染，不留星号占位；其余
+//     视觉、读屏名、校验/提交/Invalid 全部与旧行为一致。
+//
+// 未知值/负数统一归一为 FormRequiredMarkAsterisk；nil 选项跳过；同一 Form
+// 多次调用按选项顺序最后者生效。只作用于本次 Form 构建配置（formConfig），
+// 不写全局、不影响其它 Form/控件；Dynamic/主题重建沿用所在 Form 的选项，
+// 整个 Form 重建随新选项。不改 FormItemRequired/FormRule/Depends 的校验
+// 语义，也不改 FormItemHelp/Extra/Error 的顺序、Form 的 onBlur/逐项 trigger、
+// Get/Set/Submit/Reset 行为。
+//
+// 水平布局（FormLayoutHorizontal）：只要本 Form 有 tooltip 或 Optional 可选
+// 文案这类富标签，label 列统一按本表最宽所需宽度（星号+label+可选文案+图标+
+// 冒号及间距的估算）扩宽，控件列起点在各字段间仍对齐；上限为表单行宽的 65%，
+// 超长 label 或窄窗时 label 文本单行省略/裁剪，星号、图标、冒号与控件列不
+// 重叠、不溢出。默认 Asterisk 且无 tooltip 的旧表单不进入自适应，保持旧
+// 固定 FormLabelWidth 与像素。纵向/行内不固定宽度，长 label 由父宽约束裁剪。
+// 自定义 Locale.FormOptional 文案按 rune 估算预留宽度。桌面 FormItem 没有
+// 自定义 label/LabelContent 节点，也不提供自定义 requiredMark renderer。
+func FormRequiredMark(kind FormRequiredMarkKind) FormOption {
+	return func(c *formConfig) { c.requiredMark = normalizeFormRequiredMark(kind) }
+}
+
+func normalizeFormRequiredMark(kind FormRequiredMarkKind) FormRequiredMarkKind {
+	if kind == FormRequiredMarkOptional || kind == FormRequiredMarkHidden {
+		return kind
+	}
+	return FormRequiredMarkAsterisk
 }
 
 // FormValidateTriggerOnBlur 把本次 Form 构建的所有 FormItem 的默认校验触发切换
@@ -1387,6 +1468,57 @@ func currentForm() *formConfig {
 	return &formConfig{}
 }
 
+// formTextEstimateDIP 估算 label 行文本在主题字号下的自然宽度（DIP），只用于
+// 水平富标签的列宽预留：CJK/全角字符按一个字号宽，ASCII 按约 0.62 字号宽
+// （星号/冒号/普通英文），空格更窄。宁可略宽也不截断；真实最终宽度由 MyGo
+// 文本布局决定，测试以 tt.Find 的可见矩形校验。
+func formTextEstimateDIP(text string, t *ui.Theme) float32 {
+	var w float32
+	for _, r := range text {
+		switch {
+		case r == ' ' || r == '\t':
+			w += t.FontSize * 0.3
+		case r < 0x2E80:
+			w += t.FontSize * 0.62
+		default:
+			w += t.FontSize
+		}
+	}
+	return w
+}
+
+// noteLabelColumnNeed 记录本 Form 水平 label 列所需宽度并决定是否启用自适应。
+// 只有富标签（tooltip / Optional 可选文案）把 adaptive 置真；默认 Asterisk 且
+// 无 tooltip 的旧表单只记录不启用，旧宽度/像素保持不变。用信号使同一 Form
+// 中早先构建的 labelRow 也统一扩宽，控件列起点仍对齐。
+func (fc *formConfig) noteLabelColumnNeed(need float32, adaptive bool) {
+	if fc == nil {
+		return
+	}
+	// 构建期对这两个私有信号的读写必须 Untrack：整 Form 位于 ui.Dynamic 内时，
+	// 否则外层动态 effect 会订阅它们，构建中 Set 又会唤醒该 effect 重建整个
+	// Form，形成「effects keep waking each other」。动态宽度属性本身仍在自己的
+	// style 绑定 effect 中正常跟踪信号，早先行会随本表最大需要扩宽。
+	ui.Untrack(func() struct{} {
+		if adaptive && fc.labelColAdaptive != nil && !fc.labelColAdaptive.Get() {
+			fc.labelColAdaptive.Set(true)
+		}
+		if fc.labelColNeed != nil && need > fc.labelColNeed.Get() {
+			fc.labelColNeed.Set(need)
+		}
+		return struct{}{}
+	})
+}
+
+// formOptionalText 取当前 Locale 的 FormOptional；空串按字段回退
+// DefaultLocale().FormOptional，不影响其它 Locale 字段/控件。
+func formOptionalText() string {
+	if s := loc().FormOptional; s != "" {
+		return s
+	}
+	return DefaultLocale().FormOptional
+}
+
 // FormItemOption 定制 FormItem。
 type FormItemOption func(*formItemConfig)
 
@@ -1568,14 +1700,27 @@ func FormItemExtra(s string) FormItemOption {
 // 停靠/节点/读屏名，旧行为与像素逐字节不变）；重复传本选项按调用顺序最后者
 // 生效（空串清除）；非空白按传入原文显示/朗读，不额外裁剪。
 //
-// 视觉顺序：必填星号 → label 文本 → tooltip 图标按钮 → 水平布局既有冒号
-// （FormLayoutHorizontal 显示「:」；本地 FormLayoutVertical / FormLayoutInline
+// 视觉顺序：必填星号（按所在 Form 的 FormRequiredMark；默认仍只认
+// FormItemRequired）→ label 文本 → Optional 可选文案（仅
+// FormRequiredMarkOptional 且非必填、label 非空时；位于图标之前）→ tooltip
+// 图标按钮 → 水平布局既有冒号（FormLayoutHorizontal 显示「:」；本地纵向/行内
 // 不显示冒号）。label 为空（""）时仍渲染图标：按钮朗读名回退 Locale.FormTooltip，
 // 不把图标或提示文案当作 label 文本/控件可访问名。图标用内置 QuestionCircle，
-// 尺寸 t.FontSize，弱色 internal.TextTertiary(t)、help 光标；按钮盒 t.Space(4)
-// 随 labelRow 的 t.Space(1) 间距排在 label 后（不写裸色/裸间距），不改变
-// Required 星号、help/extra/error 的顺序与描述。当前桌面 FormItem 没有自定义
-// label 内容选项，icon 固定在 label 文本之后、冒号之前。
+// 尺寸 t.FontSize，弱色 internal.TextTertiary(t)、help 光标；按钮盒
+// max(t.Space(4), t.FontSize)（标准 16、紧凑 13，保证不小于图标，标准旧视觉
+// 不变），随 labelRow 的 t.Space(1) 间距排在 label/可选文案后（不写裸色/裸间距），
+// 不改变 Required 星号、help/extra/error 的顺序与描述。气泡最大宽固定 250 DIP，
+// 与 ant.Tooltip 默认 maxWidth/antd tooltipMaxWidth 一致，不随密度缩放。当前
+// 桌面 FormItem 没有自定义 label 内容选项，icon 固定在 label 文本之后、冒号之前。
+//
+// 水平布局（FormLayoutHorizontal）的标签列：带 tooltip 的字段与同 Form 的
+// Optional 可选文案字段共用按本表最宽需要计算的富标签列宽（估算星号+label+
+// 可选文案+图标+冒号与间距，上限为表单行宽 65%），控件列起点仍逐字段对齐；
+// 6 字「常用收货地址」、带必填星号、紧凑档、带可选文案等均完整显示 label，
+// 不与图标/冒号/控件重叠。默认 Asterisk 且无 tooltip 的旧表单不进入自适应，
+// 保持旧固定 FormLabelWidth 与像素。超长 label 在 65% 上限/窄窗下单行裁剪
+// （不换行、不溢出），纵向/行内同样由父宽裁剪；空 label 不显示可选文案但仍
+// 可显示图标。
 //
 // 交互路线（本地桌面）：MyGo ui.TooltipBase 直接挂在可聚焦图标按钮上，深色
 // 反色气泡/圆角箭头/100ms 缩放淡入与 ant.Tooltip 相同；不使用 ant.Tooltip 的
@@ -1587,9 +1732,9 @@ func FormItemExtra(s string) FormItemOption {
 //     窗口失焦隐藏；按图标只中止当前提示直到离开，不执行按钮业务回调/提交。
 //   - 焦点始终留在图标 RoleButton（不抢焦点/无需归还，Tooltip 图层不进入 Tab
 //     序）；Enter/Space/点击不触发表单提交、校验、值变化或 OnClick（本图标
-//     不挂业务回调）。图标独立可 Tab 到达；不传/空 tooltip 时不新增任何停靠
-//     （Tab 顺序按构建顺序：labelRow 先于控件列构建，若需 icon 在输入控件之后
-//     的 Tab 序请以实际布局/探针为准，默认无 tooltip 表单顺序完全不变）。
+//     不挂业务回调）。图标独立可 Tab 到达：带 tooltip 字段的 Tab 顺序为输入
+//     控件 → label 之后图标 → 下一字段（Shift+Tab 逆向）；不传/空 tooltip 时
+//     不新增任何停靠，默认无 tooltip 表单的 Tab/像素顺序完全不变。
 //   - 点击图标不冒泡为 label 点击、不聚焦字段控件；点击 label 文本仍按旧
 //     LabelledBy(labelText) 聚焦控件。若输入控件原本持有焦点，Tab/点击图标会
 //     实际把焦点移出 runEl——此时 Form onBlur 仍按既有 OnFocusLeave 语义在该次
@@ -1603,6 +1748,15 @@ func FormItemExtra(s string) FormItemOption {
 // RoleAlert、不重复播报），不进入 label 文本、不并入控件 LabelledBy/可访问名，
 // 不进入控件 Description/descOf（后者仍只含当前错误/仅无错误时 help/extra）。
 // 提示气泡只在显示时进入可见文本/浮层，不常驻布局。
+//
+// 可访问树顺序（本地接受边界）：为让 Tab 顺序为输入→图标，带 tooltip 的字段
+// 先构建控件列、再把 labelRow 用 s.Order(-1) 保持视觉在控件之前；MyGo 的
+// AccessAll/读屏线性阅读顺序跟随树顺序而非 CSS Order，因此带 tooltip 字段为
+// 「输入控件 → label 文本 → 图标按钮」，与视觉上 label 在输入之上不一致
+// （无 tooltip 字段仍是旧的 label → 输入）。键盘 Tab/焦点可见顺序正确，但
+// WCAG 1.3.2/2.4.3 的意义顺序存在该取舍；本轮不重排标签树，避免破坏旧
+// 无 tooltip 字段的 AccessAll/Tab/像素，已在 FormItemTooltip 回归测试中锁定
+// 两路顺序（见 uiux_form_item_tooltip_test.go）。
 //
 // 仅在本次 FormItem 构建期读取：Dynamic/主题重建按重建 Options 重新生成图标/
 // 提示（text 更新/移除无残留），整个 Form 重建随新 FormItem；不参与 Required/
@@ -1642,12 +1796,21 @@ func formItemTooltipName(label string) string {
 // 的 Description（不覆盖 Name），不并入 label/控件名/descOf，不新增 RoleAlert。
 // 不挂 OnClick 业务回调：点击/Enter/Space 只由 TooltipBase 中止提示，不提交/
 // 校验/改值；按钮在 runEl 外，点击不聚焦字段、不冒泡 label 点击。
+// formItemTooltipMaxWidthDIP 是气泡最大宽，固定 250 DIP，与 ant.Tooltip 的
+// 默认 maxWidth（ant/overlay.go:44）及 antd tooltipMaxWidth 一致，不随密度缩放；
+// 像 overlay.go 的 cfg.maxWidth 一样经变量传给 s.MaxWidth（样式铁律检查只对
+// 字面量实参报裸间距，固定 DIP 基准不是主题间距）。
+const formItemTooltipMaxWidthDIP = 250
+
 func formItemTooltipButton(text, name string, t *ui.Theme) ui.Element {
+	// 按钮盒至少容下随字号缩放的图标：标准 max(16,14)=16（旧视觉不变），
+	// 紧凑 max(12,13)=13，不会裁切 13 DIP 的图标。
+	box := max(t.Space(4), t.FontSize)
 	btn := ui.Box().Style(
 		s.Shrink(0),
 		s.AlignSelf(s.Center),
-		s.Width(t.Space(4)),
-		s.Height(t.Space(4)),
+		s.Width(box),
+		s.Height(box),
 		s.Align(s.Center),
 		s.Justify(s.Center),
 		s.TextColor(internal.TextTertiary(t)),
@@ -1668,7 +1831,7 @@ func formItemTooltipButton(text, name string, t *ui.Theme) ui.Element {
 			ui.Animate(&ui.Transition{Animation: internal.MotionZoomFastIn(), ExitEase: internal.EaseInOutCirc, Pose: true, Opacity: true}),
 			s.Enter(s.Opacity(0), s.Pose(s.Transform{Scale: 0.8})),
 			s.Exit(s.Opacity(0), s.Pose(s.Transform{Scale: 0.8})),
-			s.MaxWidth(t.Space(62.5)), // 约 250 DIP 的 Tooltip 默认最大宽，随密度主题单位
+			s.MaxWidth(formItemTooltipMaxWidthDIP),
 		)
 		tip.DrawOver(func(p *ui.Painter, r ui.Rect) {
 			drawPanelArrow(p, tip, btn, r, bg)
@@ -2262,6 +2425,31 @@ func FormItem(label string, fn func(), opts ...FormItemOption) ui.Element {
 	// 与 htmlFor 的关联）。
 	var labelText ui.Element
 	hasTooltip := strings.TrimSpace(cfg.tooltip) != ""
+	// 星号只按当前 requiredMark 做视觉判定；校验仍只读 cfg.required /
+	// cfg.rules，下面的展示判定不写回任何校验状态。Optional 的「必填」同时
+	// 认 FormItemRequired 与任一 FormRule.Required（本地与上游差异见 godoc）。
+	itemRequiredForMark := cfg.required
+	for _, r := range cfg.rules {
+		if r.Required {
+			itemRequiredForMark = true
+			break
+		}
+	}
+	showRequiredStar := cfg.required
+	switch fc.requiredMark {
+	case FormRequiredMarkOptional:
+		showRequiredStar = itemRequiredForMark
+	case FormRequiredMarkHidden:
+		showRequiredStar = false
+	}
+	// 空/仅空白的 label 不追加可选文案（保留旧空标签占位）；必填星号仍按
+	// 上面的规则决定。可选文案只是视觉节点：AccessHidden(true)，不赋给
+	// labelText、不进入 LabelledBy/descOf。
+	showOptionalText := fc.requiredMark == FormRequiredMarkOptional && !itemRequiredForMark && strings.TrimSpace(label) != ""
+	optionalText := ""
+	if showOptionalText {
+		optionalText = formOptionalText()
+	}
 	// orderFirst 仅用于带 tooltip 的字段：此时先构建控件列（让 Tab 顺序为输入
 	// 控件 → 图标），再用 Order(-1) 让 label 行仍排在最前（视觉不变）。无
 	// tooltip 的旧路径仍先构建 labelRow、不设 Order，默认像素/Tab/树序不变。
@@ -2270,22 +2458,75 @@ func FormItem(label string, fn func(), opts ...FormItemOption) ui.Element {
 		if orderFirst {
 			rowAttrs = append(rowAttrs, s.Order(-1))
 		}
+		reserve := hasTooltip || showOptionalText || fc.requiredMark == FormRequiredMarkOptional
 		if fc.layout == FormLayoutHorizontal {
-			// 水平：标签右对齐、定宽且与控件同高。
+			// 水平：标签右对齐且与控件同高。默认无 tooltip/Asterisk 表单仍
+			// 只读旧 labelWidth 定宽；富标签（tooltip 或 Optional 文案）时启用
+			// 自适应：按本表各 label 行实际需要的最大 DIP 宽度统一列宽（控件
+			// 列起点仍对齐），上限为表单行宽 65%，避免窄窗挤出控件/图标。
+			// 需要宽度用近似文本度量预留，覆盖星号/可选文案/图标/冒号与间距。
+			var need float32
+			kids := 0
+			if showRequiredStar {
+				kids++
+				need += formTextEstimateDIP("*", t)
+			}
+			kids++
+			need += formTextEstimateDIP(label, t)
+			if showOptionalText {
+				kids++
+				need += formTextEstimateDIP(optionalText, t)
+			}
+			if hasTooltip {
+				kids++
+				need += max(t.Space(4), t.FontSize)
+			}
+			kids++ // 水平冒号
+			need += formTextEstimateDIP(":", t)
+			if kids > 1 {
+				need += float32(kids-1) * t.Space(1)
+			}
+			fc.noteLabelColumnNeed(need, reserve)
+			base := t.Space(fc.labelWidth)
 			rowAttrs = append(rowAttrs,
-				s.Width(t.Space(fc.labelWidth)),
 				s.Height(internal.ControlHeight(t, Middle)),
 				s.Justify(s.End),
+				s.Dynamic(func() s.Attr {
+					if fc.labelColAdaptive != nil && fc.labelColAdaptive.Get() {
+						w := base
+						if fc.labelColNeed != nil {
+							if n := fc.labelColNeed.Get(); n > w {
+								w = n
+							}
+						}
+						return s.Of(s.Width(w), s.MaxWidth(s.Percent(65)))
+					}
+					return s.Width(base)
+				}),
 			)
 		}
 		row := ui.Row().Style(rowAttrs...)
 		row.Children(func() {
 			// antd 必填星号在标签文字之前（label 的 ::before），星号后留
 			// 4px 间距；顺序反了会渲染成「用户名 *」。
-			if cfg.required {
-				ui.Text("*").Style(s.TextColor(s.Palette.Danger), s.FontSize(t.FontSize), s.SingleLine(true))
+			if showRequiredStar {
+				starAttrs := []s.Attr{s.TextColor(s.Palette.Danger), s.FontSize(t.FontSize), s.SingleLine(true)}
+				if reserve {
+					starAttrs = append(starAttrs, s.Shrink(0))
+				}
+				ui.Text("*").Style(starAttrs...)
 			}
 			labelText = ui.Text(label).Style(s.TextColor(s.Palette.Text), s.FontSize(t.FontSize), s.SingleLine(true))
+			if showOptionalText {
+				// Lead 裁决的本地顺序：label → 可选文案 → tooltip 图标 → 冒号；
+				// 与 label 同字号/行高、弱色、左侧由 Row Gap(t.Space(1)) 提供。
+				// AccessHidden 视觉-only，不污染控件可访问名/Description。
+				optAttrs := []s.Attr{s.TextColor(internal.TextTertiary(t)), s.FontSize(t.FontSize), s.SingleLine(true)}
+				if fc.layout == FormLayoutHorizontal {
+					optAttrs = append(optAttrs, s.Shrink(0))
+				}
+				ui.Text(optionalText).Style(optAttrs...).AccessHidden(true)
+			}
 			if hasTooltip {
 				// 独立可聚焦帮助图标：在 label 文本之后、既有冒号之前；空 label
 				// 仍显示（按钮名回退 Locale.FormTooltip）。TooltipBase 直接锚定
@@ -2294,7 +2535,11 @@ func FormItem(label string, fn func(), opts ...FormItemOption) ui.Element {
 			}
 			// antd Form.colon 默认 true，只在 layout=horizontal 生效：标签后显示「:」。
 			if fc.layout == FormLayoutHorizontal {
-				ui.Text(":").Style(s.TextColor(s.Palette.Text), s.FontSize(t.FontSize), s.SingleLine(true))
+				colonAttrs := []s.Attr{s.TextColor(s.Palette.Text), s.FontSize(t.FontSize), s.SingleLine(true)}
+				if reserve {
+					colonAttrs = append(colonAttrs, s.Shrink(0))
+				}
+				ui.Text(":").Style(colonAttrs...)
 			}
 		})
 		return row
