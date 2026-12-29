@@ -192,7 +192,7 @@ func Demo() samples.WidgetDemo {
 			},
 			{
 				Title:       "必填与帮助",
-				Description: "FormItemRequired 星号 + FormItemHelp 帮助文字 + FormItemErrorText 错误。",
+				Description: "FormItemRequired 星号 + FormItemHelp 帮助文字 + FormItemExtraContent 富内容（链接）+ FormItemErrorText 错误。",
 				Code:        samples.Extract(demoSrc, "formhelp"),
 				View:        FormHelpDemo,
 				Page:        "Form",
@@ -864,7 +864,9 @@ func FormHelpDemo() {
 		ant.Form(func() {
 			ant.FormItem("用户名", func() {
 				ant.TextInput(name, ant.Placeholder("必填项"))
-			}, ant.FormItemRequired(), ant.FormItemHelp("4-16 个字符"))
+			}, ant.FormItemRequired(), ant.FormItemHelp("4-16 个字符"),
+				// 富 extra：在帮助文字下方常驻一行可点击链接（由闭包构建，不参与校验）。
+				ant.FormItemExtraContent(func() { ant.Link("查看用户名规则", "https://ant.design") }))
 			ant.FormItem("邮箱", func() {
 				ant.TextInput(mail, ant.Placeholder("name@example.com"))
 			}, ant.FormItemRequired(), ant.FormItemErrorText("邮箱格式不正确"))

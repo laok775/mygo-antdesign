@@ -134,7 +134,7 @@ func Demo() samples.WidgetDemo {
 			},
 			{
 				Title:       "带边框描述列表",
-				Description: "DescriptionsBordered 加边框，Columns 控制每行列数。",
+				Description: "DescriptionsBordered 加边框，Columns 控制每行列数；DescriptionsSize(Small) 收紧单元格内边距。",
 				Code:        samples.Extract(demoSrc, "descbordered"),
 				View:        DescBorderedDemo,
 				Page:        "Descriptions",
@@ -891,7 +891,7 @@ func DescBorderedDemo() {
 			{Label: "手机号", Value: "138 0000 0000"},
 			{Label: "部门", Value: "平台研发"},
 			{Label: "状态", Value: "在职"},
-		}, ant.DescriptionsBordered(), ant.DescriptionsColumns(2))
+		}, ant.DescriptionsBordered(), ant.DescriptionsColumns(2), ant.DescriptionsSize(ant.Small))
 	})
 }
 
