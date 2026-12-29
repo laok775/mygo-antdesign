@@ -34,6 +34,47 @@ func fcxClickAccess(t *testing.T, tt *ui.Tester, a ui.AccessInfo) {
 	tt.Frame()
 }
 
+// ---------- R23 焦点环裁剪回归 helpers（按 Button Bounds 外扩 6 DIP 统计与未聚焦基线的像素差异） ----------
+
+type fcxRingStats struct {
+	inside, outside, left, right, top, bottom int
+}
+
+func fcxDiffRegion(a, b *image.RGBA, r ui.Rect) int {
+	n := 0
+	for y := int(r.Y + 0.5); y < int(r.Y+r.H+0.5); y++ {
+		for x := int(r.X + 0.5); x < int(r.X+r.W+0.5); x++ {
+			r1, g1, b1, _ := a.At(x, y).RGBA()
+			r2, g2, b2, _ := b.At(x, y).RGBA()
+			if r1 != r2 || g1 != g2 || b1 != b2 {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// fcxRing 比较未聚焦基线 base 与已聚焦 tt 的整图，返回 Button rect 内与
+// 四边外扩 pad 带内的变化像素统计。MyGo 默认环宽 3、offset 1，pad=6 覆盖 1..4。
+func fcxRing(tt, base *ui.Tester, r ui.Rect, pad float32) fcxRingStats {
+	before, after := base.Image(), tt.Image()
+	inner := fcxDiffRegion(before, after, r)
+	outerR := ui.Rect{X: r.X - pad, Y: r.Y - pad, W: r.W + 2*pad, H: r.H + 2*pad}
+	outer := fcxDiffRegion(before, after, outerR)
+	left := fcxDiffRegion(before, after, ui.Rect{X: r.X - pad, Y: r.Y - pad, W: pad, H: r.H + 2*pad})
+	right := fcxDiffRegion(before, after, ui.Rect{X: r.X + r.W, Y: r.Y - pad, W: pad, H: r.H + 2*pad})
+	top := fcxDiffRegion(before, after, ui.Rect{X: r.X, Y: r.Y - pad, W: r.W, H: pad})
+	bottom := fcxDiffRegion(before, after, ui.Rect{X: r.X, Y: r.Y + r.H, W: r.W, H: pad})
+	return fcxRingStats{inside: inner, outside: outer - inner, left: left, right: right, top: top, bottom: bottom}
+}
+
+func fcxRingNear(t *testing.T, label string, got, want int) {
+	t.Helper()
+	if d := got - want; d < -2 || d > 2 {
+		t.Fatalf("%s=%d 应与独立 Button 参照=%d 一致（容差2）", label, got, want)
+	}
+}
+
 // ---------- 1) 不传 / ExtraContent(nil)：旧无 extra / 旧字符串路径逐字节不变 ----
 
 func TestFormItemExtraContentDefaultNilAndOldStringPathUnchanged(t *testing.T) {
@@ -1154,5 +1195,108 @@ func TestFormItemExtraContentThemeDensityRebuild(t *testing.T) {
 	}
 	if calls != 4 {
 		t.Fatalf("亮/暗 × 标准/紧凑四次主题重建闭包应共调用 4 次: calls=%d", calls)
+	}
+}
+
+// ---------- 15) R23 R21-01 焦点环像素回归：裁剪槽不得裁掉内容内 Button 四边环 ----
+
+// TestFormItemExtraContentFocusRingVisibleNotClipped 对标准/紧凑 × LTR/RTL 四组
+// 布局比较：额外内容内 Button 聚焦后的 rect 内/四边差异像素，与同窗独立 Button
+// （无祖先 Clip）聚焦参照逐边一致，四边均有环；另一 Button 聚焦时未聚焦的额外
+// Button 区域无任何变化（无环）。基线与两个聚焦态使用同构、独立的新 Tester。
+func TestFormItemExtraContentFocusRingVisibleNotClipped(t *testing.T) {
+	for _, dc := range []struct {
+		name    string
+		density ant.Density
+		rtl     bool
+	}{
+		{"Standard/LTR", "", false},
+		{"Compact/LTR", ant.Compact, false},
+		{"Standard/RTL", "", true},
+		{"Compact/RTL", ant.Compact, true},
+	} {
+		t.Run(dc.name, func(t *testing.T) {
+			build := func(t *testing.T) *ui.Tester {
+				t.Helper()
+				tt := ui.NewTester(func() {
+					ant.Apply(ant.Light(ant.WithDensity(dc.density)))
+					col := ui.Column().Style(s.Padding(16), s.Width(s.Fill), s.Gap(12))
+					if dc.rtl {
+						col = col.Direction(ui.RightToLeft)
+					}
+					col.Children(func() {
+						ant.Form(func() {
+							ant.FormItem("字段", func() {
+								ant.TextInput(ui.NewSignal("x"), ant.Placeholder("环输入"))
+							}, ant.FormItemExtraContent(func() {
+								ant.Button("额外按钮")
+							}))
+						})
+						ui.Row().Style(s.Width(s.Fill)).Children(func() {
+							ant.Button("独立按钮")
+						})
+					})
+				}, 660, 360)
+				tt.SetLocale("zh-Hans")
+				tt.Frame()
+				return tt
+			}
+			plain := build(t)
+			defer plain.Close()
+			extraPlain := fcxAccess(t, plain, ui.RoleButton, "额外按钮")
+			refPlain := fcxAccess(t, plain, ui.RoleButton, "独立按钮")
+
+			focusedExtra := build(t)
+			defer focusedExtra.Close()
+			if err := focusedExtra.Focus("额外按钮"); err != nil {
+				t.Fatalf("聚焦额外按钮失败: %v", err)
+			}
+			focusedExtra.Frame()
+			extra := fcxAccess(t, focusedExtra, ui.RoleButton, "额外按钮")
+			if fexAbsFloat(extra.Bounds.X-extraPlain.Bounds.X) > 0.5 || fexAbsFloat(extra.Bounds.Y-extraPlain.Bounds.Y) > 0.5 ||
+				fexAbsFloat(extra.Bounds.W-extraPlain.Bounds.W) > 0.5 || fexAbsFloat(extra.Bounds.H-extraPlain.Bounds.H) > 0.5 {
+				t.Fatalf("聚焦不应改变额外 Button 布局: before=%+v after=%+v", extraPlain.Bounds, extra.Bounds)
+			}
+			ringExtra := fcxRing(focusedExtra, plain, extra.Bounds, 6)
+
+			focusedRef := build(t)
+			defer focusedRef.Close()
+			if err := focusedRef.Focus("独立按钮"); err != nil {
+				t.Fatalf("聚焦独立按钮失败: %v", err)
+			}
+			focusedRef.Frame()
+			ref := fcxAccess(t, focusedRef, ui.RoleButton, "独立按钮")
+			if fexAbsFloat(ref.Bounds.X-refPlain.Bounds.X) > 0.5 || fexAbsFloat(ref.Bounds.Y-refPlain.Bounds.Y) > 0.5 ||
+				fexAbsFloat(ref.Bounds.W-refPlain.Bounds.W) > 0.5 || fexAbsFloat(ref.Bounds.H-refPlain.Bounds.H) > 0.5 {
+				t.Fatalf("聚焦不应改变独立 Button 布局: before=%+v after=%+v", refPlain.Bounds, ref.Bounds)
+			}
+			ringRef := fcxRing(focusedRef, plain, ref.Bounds, 6)
+			t.Logf("%s extraRect=%+v extraRing=%+v refRect=%+v refRing=%+v", dc.name, extra.Bounds, ringExtra, ref.Bounds, ringRef)
+
+			for _, side := range []struct {
+				name      string
+				got, want int
+			}{
+				{"left", ringExtra.left, ringRef.left},
+				{"right", ringExtra.right, ringRef.right},
+				{"top", ringExtra.top, ringRef.top},
+				{"bottom", ringExtra.bottom, ringRef.bottom},
+				{"inside", ringExtra.inside, ringRef.inside},
+				{"outside", ringExtra.outside, ringRef.outside},
+			} {
+				fcxRingNear(t, dc.name+" 额外 Button 焦点环 "+side.name, side.got, side.want)
+			}
+			if ringExtra.left <= 0 || ringExtra.right <= 0 || ringExtra.top <= 0 || ringExtra.bottom <= 0 {
+				t.Fatalf("%s 额外 Button 焦点环应四边完整可见: ring=%+v（独立参照=%+v）", dc.name, ringExtra, ringRef)
+			}
+			if ringRef.left <= 0 || ringRef.right <= 0 || ringRef.top <= 0 || ringRef.bottom <= 0 {
+				t.Fatalf("%s 独立参照 Button 焦点环无效: ring=%+v", dc.name, ringRef)
+			}
+			// 独立参照 Button 聚焦时，额外 Button 未聚焦，其 rect/环带应无变化。
+			ringUnfocused := fcxRing(focusedRef, plain, extra.Bounds, 6)
+			if ringUnfocused.inside != 0 || ringUnfocused.outside != 0 {
+				t.Fatalf("%s 未聚焦额外 Button 不应出现焦点环/样式变化: ring=%+v", dc.name, ringUnfocused)
+			}
+		})
 	}
 }

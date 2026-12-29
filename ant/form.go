@@ -1989,10 +1989,18 @@ func FormItemExtra(s string) FormItemOption {
 //
 // 样式与宽度：不向内容节点注入颜色/字号/弱色/SingleLine 或任何其它样式——内容
 // 保持自身固有宽度/样式，读屏/焦点/角色仅由节点自身语义决定（如 Button）；外层
-// 只提供宽度约束的容器（填满所在字段列、min-width 0、裁剪横向溢出），防止内容
-// 越出到相邻/控件列，不改变内容节点的固有宽度。长文本默认换行、Row 等需换行
-// 的布局由调用方负责（可在内容里用 Wrap/自己的 Row/Column）；320 窄窗不横向
-// 溢出，多子项由内容自身排布。内容区不位于 runEl 内，不参与 LabelledBy/控件
+// 只提供宽度约束与横向裁剪容器（自动拉伸填满字段列、min-width 0、裁剪溢出），
+// 不改变内容节点的固有宽度。MyGo 键盘焦点环画在节点 Bounds 外
+// FocusRingOffset..Offset+Width（默认 1..4 DIP），因此外层用 padding 与等量负
+// margin 造出 FocusRingWidth+FocusRingOffset（负值夹 0）的透明环槽：负 margin
+// 让外占宽高/间距不变，内容可用宽度仍等于字段列宽（长文本/多子项按字段列换行），
+// Clip 边界只向外扩出环槽厚度，使内容内可聚焦 Button/Link 四边焦点环完整可见、
+// 与独立同主题同尺寸按钮的环像素一致（LTR/RTL、标准/紧凑均同）。裁剪仍把非环
+// 溢出限制在字段列加环槽内，不让长内容/多子项侵入控件列或相邻列；只有环本身
+// 画进字段列外透明环槽，极端不可拆超宽节点最多占环槽至 Clip 边界。长文本默认
+// 换行、Row 等需换行的布局由调用方负责（可在内容里用 Wrap/自己的 Row/Column）；
+// 320 窄窗长文本、多子项 Wrap 按字段列排版不越出字段列（环槽只用于环）。内容区
+// 不位于 runEl 内，不参与 LabelledBy/控件
 // 可访问名，不并入 descOf/控件 Description（内容与字符串 extra 均不进入；
 // 有内容时字符串 extra 也被抑制，不出现在可见区或 Description），不自动加
 // Role/Description 或 Tab 停靠；仅内容里调用方自带语义的节点（如 Button）可
@@ -3014,7 +3022,21 @@ func FormItem(label string, fn func(), opts ...FormItemOption) ui.Element {
 				// 不打断 Show 分支的 Enter/Exit motion。外层只约束宽度/裁剪
 				// 横向溢出，不向内容节点注入颜色/字号/SingleLine 等样式；
 				// 空闭包仍创建此容器（零高度）并沿用同样间距/负 margin。
-				attrs := []s.Attr{s.Width(s.Fill), s.MinWidth(0), s.Gap(0), s.Overflow(s.Clip)}
+				// MyGo 的键盘焦点环画在节点 Bounds 外 FocusRingOffset..Offset+Width
+				// （默认 1..4 DIP）。裁剪容器必须给环留出透明 gutter：padding 与
+				// 负 margin 抵消，外占宽高/内容可用宽度与旧 Clip 容器一致，但
+				// 裁剪边界向外扩出环的厚度，Button/Link 四边焦点环完整可见；
+				// 内容可用宽度仍等于字段列宽，长文本/多子项仍按字段列换行，
+				// 非环溢出被 Clip 限制在字段列加透明环槽内，不压入相邻列。
+				ringGutter := t.FocusRingWidth + t.FocusRingOffset
+				if ringGutter < 0 {
+					ringGutter = 0
+				}
+				attrs := []s.Attr{
+					s.MinWidth(0), s.Gap(0),
+					s.Padding(ringGutter), s.Margin(-ringGutter),
+					s.Overflow(s.Clip),
+				}
 				if errMemo != nil && cfg.help == "" && cfg.err == "" {
 					// 与字符串 extra 完全相同的负 margin 补偿：动态规则项无
 					// help/静态错误时，Show 初始为空仍占父列 gap；错误不可见
