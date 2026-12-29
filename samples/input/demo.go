@@ -548,6 +548,8 @@ func FormDemo() {
 			ant.FormItem("邮箱", func() {
 				ant.TextInput(email, ant.Placeholder("name@example.com"))
 			}, ant.FormItemHelp("用于接收通知"), ant.FormItemErrorText("邮箱格式不正确"),
+				// 常驻说明：即使静态错误覆盖了 help，extra 仍显示在错误下方。
+				ant.FormItemExtra("仅用于登录与找回密码，不会公开显示"),
 				ant.FormItemValueBinding(func() string { return email.Get() }, email.Set))
 		}, ant.FormController(form), ant.FormOnFinish(nil),
 			ant.FormOnFinishFailed(nil), ant.FormOnValidateFailed(nil))

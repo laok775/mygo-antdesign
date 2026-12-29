@@ -53,7 +53,7 @@ func inputDemo() sample.WidgetDemo {
 			},
 			{
 				Title:       "表单提交",
-				Description: "垂直布局、姓名必填 + 确认姓名 Dependencies/DependValidate 跨字段校验、显式 submit 按钮（含键盘 Enter）与结果反馈",
+				Description: "垂直布局、姓名必填 + 确认姓名 Dependencies/DependValidate 跨字段校验；FormValidateTriggerOnBlur 使失焦后校验、提交仍立即校验；显式 submit 按钮与结果反馈",
 				Code:        sample.Extract(demosMoreSrc, "formSubmitDemo"),
 				View:        FormSubmitDemo,
 				Page:        "M-Form",
@@ -161,6 +161,8 @@ func FormSubmitDemo() {
 					antmobile.Input(confirm, antmobile.InputPlaceholder("请再次输入姓名"), antmobile.InputAllowClear(true))
 				}},
 		}, antmobile.FormVertical(true),
+			// 失焦后校验：聚焦键入期间不报错/不清错；点击提交仍立即校验。
+			antmobile.FormValidateTriggerOnBlur(),
 			antmobile.FormController(inst),
 			antmobile.FormFooterSubmit(func(submit func()) {
 				ui.Column().Style(s.Gap(10), s.AlignSelf(s.Stretch)).Children(func() {

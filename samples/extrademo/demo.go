@@ -30,7 +30,7 @@ func Demo() samples.WidgetDemo {
 		Samples: []samples.Sample{
 			{
 				Title:       "树形控件",
-				Description: "Tree 分支展开/折叠，叶子与分支点击选中。",
+				Description: "Tree 分支展开/折叠，叶子与分支点击选中；TreeTitleRender 在标题后追加弱色节点 Key。",
 				Code:        samples.Extract(demoSrc, "tree"),
 				View:        TreeDemo,
 			},
@@ -49,7 +49,7 @@ func Demo() samples.WidgetDemo {
 			},
 			{
 				Title:       "树形下拉选择",
-				Description: "TreeSelect 触发器展开树形浮层，选中节点后收起。",
+				Description: "TreeSelect 可搜索/选择部门；勾选入口用 TreeSelectTreeTitleRender 在标题后追加 Key，并展示策略摘要与树外观透传。",
 				Code:        samples.Extract(demoSrc, "treeselect"),
 				View:        TreeSelectDemo,
 				Page:        "TreeSelect",
@@ -383,6 +383,15 @@ func TreeDemo() {
 		}
 		ant.Tree(nodes, ant.TreeDefaultExpand(),
 			ant.TreeShowLine(), ant.TreeBlockNode(), ant.TreeSwitcherIcon(nil), ant.TreeLeafIcon(ant.File),
+			// 自定义标题内容：Label 为主，叶子/节点 Key 以弱色小字跟随；Icon 仍由 Tree 渲染在前面。
+			ant.TreeTitleRender(func(n ant.TreeNode) ui.Element {
+				return ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+					ui.Text(n.Label).Style(s.FontSize(14), s.TextColor(s.Palette.Text), s.SingleLine(true))
+					if n.Key != "" {
+						ui.Text(n.Key).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+					}
+				})
+			}),
 			ant.TreeCheckable(), ant.TreeChecked(checked), ant.TreeCheckStrictly(false),
 			ant.TreeOnCheck(func(checkedKeys, halfChecked []string) { checkedCount.Set(len(checkedKeys)) }),
 			ant.TreeOnSelect(func(key string) { picked.Set(key) }))
@@ -521,6 +530,15 @@ func TreeSelectDemo() {
 			ant.TreeSelectShowCheckedStrategy(ant.TreeSelectShowParent),
 			ant.TreeSelectTreeLine(), ant.TreeSelectTreeBlockNode(),
 			ant.TreeSelectTreeDefaultExpandAll(),
+			// 仅树行标题替换；触发器/勾选摘要仍用 Label（研发部）。
+			ant.TreeSelectTreeTitleRender(func(n ant.TreeNode) ui.Element {
+				return ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+					ui.Text(n.Label).Style(s.TextColor(s.Palette.Text), s.SingleLine(true))
+					if n.Key != "" {
+						ui.Text(n.Key).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+					}
+				})
+			}),
 			ant.TreeSelectTreeSwitcherIcon(func(expanded bool) ui.Element {
 				if expanded {
 					return ant.Icon(ant.Down, ant.IconSizeDIP(12))
@@ -557,6 +575,10 @@ func UploadDemo() {
 			// UploadListExtra 在文件名之后、操作按钮之前追加每文件节点；图片卡片不调用。
 			ant.UploadListExtra(func(file ant.UploadFile) ui.Element {
 				return ant.Tag("已选", ant.TagSuccess()).Style(s.Shrink(0))
+			}),
+			// UploadIconRender 替换文本行/卡片图标槽（返回零值回落默认 File）；图标尺寸/颜色由调用方负责。
+			ant.UploadIconRender(func(file ant.UploadFile, pictureCard bool) ui.Element {
+				return ant.Icon(ant.File, ant.IconSizeDIP(16), ant.IconColor(s.Palette.Accent))
 			}),
 			ant.UploadOnChange(func(files []ant.UploadFile) { count.Set(len(files)) }))
 		ui.Dynamic(func() {
