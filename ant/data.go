@@ -445,6 +445,7 @@ type descriptionsConfig struct {
 	vertical bool
 	colon    bool
 	extra    func()
+	size     internal.SizeKind
 }
 
 // DescriptionsColumns 每行列数（默认 3）。
@@ -461,12 +462,17 @@ func DescriptionsTitle(s string) DescriptionsOption {
 // Link、Text 等任意节点）：fn 为子构建闭包，与 CardExtra / ResultExtra 一致，内容
 // 的读屏名、焦点与固有宽度由调用方负责。header 与标题同一行、垂直居中；标题保持
 // 旧字号/粗细/颜色并单行省略（Grow(1) + SingleLine(true)），extra 槽在末端
-// （LTR 靠右、RTL 镜像）、NoShrink(true)，多个子项并排并以主题间距分隔且不拉伸。
-// 槽宽不足时多个或超宽子项在 extra 槽内按主题间距折行，保持自身宽度、不横向溢出。
+// （LTR 靠右、RTL 镜像），多个子项并排并以主题间距分隔且保持固有宽度、不拉伸。
+// 槽宽不足时多个或超宽子项在 extra 槽内按主题间距折行，保持自身宽度；单个
+// 不可拆的超宽子项（例如长 Button）在 extra 槽边界裁剪，不越出内容区。
 // 仅传 extra 不传标题时仍生成 header，extra 末端对齐；header 下方承接原标题的
 // 底部间距。多次调用以最后一次为准；传 nil 清除额外区并回到旧标题路径（旧
 // title-only 逐字节不变）。空闭包（非 nil 但不构建节点）仍走 extra header 路径，
 // 标题单行规则随之生效，但不渲染额外内容；如需旧 title-only 逐字节请传 nil。
+// header 的间距由标题（或仅 extra 时的前导空槽）的 MarginEnd(主题 Space(2))
+// 承担而不占用 extra 槽的 MaxWidth(100%)：标题非空时始终保留 Grow(1) +
+// MinWidth(Space(6)) 的正宽并单行省略，extra 槽按剩余宽度收缩、折行或裁剪，
+// 标题、间距与 extra 的总宽始终留在内容区内；正常短 extra 的布局与像素不变。
 // extra 不进入标签/值槽、行点击或 Description/LabelledBy，也不自动添加 Role。
 //
 //	ant.Descriptions(items, ant.DescriptionsTitle("账号信息"),
@@ -496,6 +502,65 @@ func DescriptionsVertical() DescriptionsOption {
 // 不传时保持旧的冒号行为。
 func DescriptionsColon(b bool) DescriptionsOption {
 	return func(c *descriptionsConfig) { c.colon = b }
+}
+
+// DescriptionsSize 尺寸档（antd Descriptions size）：Small / Middle / Large
+// 三档，默认 Large（与不传选项的旧版式逐字节一致）。注意 SizeKind 的零值是
+// Middle，因此配置字段显式初始化为 Large；显式传 Middle 得到中档，传 Small
+// 得小档；其它未知数值归一为 Large。多次调用以最后一次为准。
+//
+// size 只作用于网格的间距与单元格内边距，均按主题 Space 随标准 / 紧凑密度
+// 缩放，不改字号、行高、标题字号 / 字重 / 下边距、颜色、冒号或标签最小宽度，
+// 也不改 Extra 标题栏、ValueContent 自定义节点与 Desc 外层边距：
+//   - bordered（水平与纵向相同）：单元格上下 / 左右内边距，
+//     Large Space(4) / Space(6)、Middle Space(3) / Space(6)、
+//     Small Space(2) / Space(4)；
+//   - 非 bordered：列间距 GapX 固定 Space(4)；纵向 GapY（水平布局的相邻条目
+//     行距，以及纵向布局的 label→content 间距与相邻条目间距离）为
+//     Large Space(4)、Middle Space(3)、Small Space(2)。
+//
+// 非 bordered 用网格 GapY 对应上游按行设置 paddingBottom 的 itemPaddingBottom
+// 语义：纵向布局中 label 行与 content 行相邻，二者间距即同一 GapY，随档位缩放。
+func DescriptionsSize(s SizeKind) DescriptionsOption {
+	return func(c *descriptionsConfig) { c.size = normalizeDescriptionsSize(internal.SizeKind(s)) }
+}
+
+// normalizeDescriptionsSize 将未知档位归一为默认 Large（SizeKind 的零值是
+// Middle，不能用作“未指定”）。仅合法枚举值直接通过。
+func normalizeDescriptionsSize(s internal.SizeKind) internal.SizeKind {
+	switch s {
+	case internal.SizeSmall, internal.SizeMiddle, internal.SizeLarge:
+		return s
+	default:
+		return internal.SizeLarge
+	}
+}
+
+// descriptionsCellPadding 返回 bordered 单元格的上下 / 左右内边距：Large 16/24
+// （Space(4)/Space(6)）、Middle 12/24（Space(3)/Space(6)）、Small 8/16
+// （Space(2)/Space(4)）；未知值回落 Large。
+func descriptionsCellPadding(t *ui.Theme, size internal.SizeKind) (v, h float32) {
+	switch size {
+	case internal.SizeSmall:
+		return t.Space(2), t.Space(4)
+	case internal.SizeMiddle:
+		return t.Space(3), t.Space(6)
+	default:
+		return t.Space(4), t.Space(6)
+	}
+}
+
+// descriptionsRowGap 返回非 bordered 网格的行间距 GapY：Large 16 / Middle 12 /
+// Small 8（Space(4)/Space(3)/Space(2)）；未知值回落 Large。列间距保持 Space(4)。
+func descriptionsRowGap(t *ui.Theme, size internal.SizeKind) float32 {
+	switch size {
+	case internal.SizeSmall:
+		return t.Space(2)
+	case internal.SizeMiddle:
+		return t.Space(3)
+	default:
+		return t.Space(4)
+	}
 }
 
 // descriptionsLabel 描述列表的标签：非边框水平布局按 antd colon（默认 true）在
@@ -553,20 +618,21 @@ func descriptionsVerticalGrid(items []DescriptionItem, cfg *descriptionsConfig, 
 	if cfg.bordered {
 		grid = ui.Box().Style(style.Columns(style.Repeat(cols, style.Fr(1))), style.Gap(0), style.Width(style.Fill), style.Radius(internal.ControlRadius(t, Large)), style.BorderWidth(1), style.BorderColor(internal.SplitColor(t)), style.Background(style.Palette.Surface))
 	} else {
-		grid = ui.Box().Style(style.Columns(style.Repeat(cols, style.Fr(1))), style.GapX(t.Space(4)), style.GapY(t.Space(4)), style.Width(style.Fill))
+		grid = ui.Box().Style(style.Columns(style.Repeat(cols, style.Fr(1))), style.GapX(t.Space(4)), style.GapY(descriptionsRowGap(t, cfg.size)), style.Width(style.Fill))
 	}
 	grid.Children(func() {
+		padV, padH := descriptionsCellPadding(t, cfg.size)
 		for i, it := range items {
 			row := i / cols
 			col := i%cols + 1
 			labelRow := row*2 + 1
 			contentRow := row*2 + 2
 			if cfg.bordered {
-				label := ui.Box().Style(style.ColumnStart(col), style.RowStart(labelRow), style.MinWidth(style.Px(0)), style.Padding(t.Space(4), t.Space(6)), style.Background(internal.FillAlter(t)), style.BorderWidth(0, 1, 1, 0), style.BorderColor(internal.SplitColor(t)))
+				label := ui.Box().Style(style.ColumnStart(col), style.RowStart(labelRow), style.MinWidth(style.Px(0)), style.Padding(padV, padH), style.Background(internal.FillAlter(t)), style.BorderWidth(0, 1, 1, 0), style.BorderColor(internal.SplitColor(t)))
 				label.Children(func() {
 					descriptionsLabel(it.Label, t, true, false)
 				})
-				val := ui.Box().Style(style.ColumnStart(col), style.RowStart(contentRow), style.MinWidth(style.Px(0)), style.Padding(t.Space(4), t.Space(6)), style.BorderWidth(0, 1, 1, 0), style.BorderColor(internal.SplitColor(t)))
+				val := ui.Box().Style(style.ColumnStart(col), style.RowStart(contentRow), style.MinWidth(style.Px(0)), style.Padding(padV, padH), style.BorderWidth(0, 1, 1, 0), style.BorderColor(internal.SplitColor(t)))
 				val.Children(func() {
 					if descriptionsValueSlot(it, false) {
 						return
@@ -576,7 +642,9 @@ func descriptionsVerticalGrid(items []DescriptionItem, cfg *descriptionsConfig, 
 				continue
 			}
 			// 非边框纵向：标签在上、值在下，各自独占一列的网格单元；列宽由
-			// Fr(1) 等分、列间距沿用水平布局的 GapX/GapY（标准密度 16px）。
+			// Fr(1) 等分，列间距固定 GapX（Space(4)），label→content 间距与
+			// 相邻条目间距离使用同一 size 行间距 GapY（Large 16 / Middle 12 /
+			// Small 8，随密度缩放）。
 			label := ui.Box().Style(style.ColumnStart(col), style.RowStart(labelRow), style.MinWidth(style.Px(0)))
 			label.Children(func() {
 				descriptionsLabel(it.Label, t, false, false)
@@ -594,10 +662,11 @@ func descriptionsVerticalGrid(items []DescriptionItem, cfg *descriptionsConfig, 
 }
 
 // Descriptions 描述列表（antd Descriptions）：标签 / 值成对布局，支持列数、标题、
-// 标题栏额外区（DescriptionsExtra）、边框、纵向布局与冒号控制。默认水平布局、
-// 非边框、标签带冒号（旧行为）；纵向布局用 DescriptionsVertical() 开启，非边框
-// 水平布局可用 DescriptionsColon(false) 隐藏标签冒号；bordered 与 vertical 始终
-// 无冒号。
+// 标题栏额外区（DescriptionsExtra）、边框、纵向布局、冒号控制与尺寸档
+// （DescriptionsSize）。默认水平布局、非边框、标签带冒号（旧行为）、Large 尺寸；
+// 纵向布局用 DescriptionsVertical() 开启，非边框水平布局可用
+// DescriptionsColon(false) 隐藏标签冒号；bordered 与 vertical 始终无冒号。
+// 尺寸档只影响网格间距与单元格内边距，不改字体、标题样式或外层边距。
 //
 //	ant.Descriptions([]ant.DescriptionItem{
 //	    {Label: "用户名", Value: "张三"},
@@ -610,12 +679,13 @@ func descriptionsVerticalGrid(items []DescriptionItem, cfg *descriptionsConfig, 
 //	}, ant.DescriptionsColumns(2), ant.DescriptionsVertical(), ant.DescriptionsBordered())
 func Descriptions(items []DescriptionItem, opts ...DescriptionsOption) ui.Element {
 	c := ui.Current()
-	cfg := &descriptionsConfig{columns: 3, colon: true}
+	cfg := &descriptionsConfig{columns: 3, colon: true, size: internal.SizeLarge}
 	for _, o := range opts {
 		if o != nil {
 			o(cfg)
 		}
 	}
+	cfg.size = normalizeDescriptionsSize(cfg.size)
 	if cfg.columns < 1 {
 		cfg.columns = 1
 	}
@@ -628,20 +698,23 @@ func Descriptions(items []DescriptionItem, opts ...DescriptionsOption) ui.Elemen
 	el.Children(func() {
 		if cfg.extra != nil {
 			// antd Descriptions header：title 与 extra 为兄弟，flex 垂直居中，
-			// header 的 marginBottom 承接旧 titleMarginBottom（22px）。extra 槽在
-			// 末端（LTR 右 / RTL 左，由 Row 方向镜像），NoShrink 保持调用方节点
-			// 固有宽度，内部多个子项按主题间距并排。仅 extra 时前导 Grow(1) 空槽
-			// 把 extra 推到末端。
-			header := ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2)), style.Margin(0, 0, t.Space(5.5), 0))
+			// header 的 marginBottom 承接旧 titleMarginBottom（Space(5.5)）。header
+			// 不设 Gap，间距由标题（仅 extra 时为前导空槽）的逻辑 MarginEnd(Space(2))
+			// 承担（LTR 右 / RTL 左），不计入 extra 槽的 MaxWidth(100%) 预算。
+			// 标题非空时保留 Grow(1) + MinWidth(Space(6)) + SingleLine(true)，即使
+			// extra 超宽也保留正宽并单行省略；extra 槽可收缩 + Wrap + MaxWidth(100%)
+			// + Overflow(Clip)：宽余时在末端并排、保持子项固有宽度；余量不足时
+			// 多个/超宽子项在槽内折行，单个不可拆的超宽子项在槽边界裁剪，整体不
+			// 越出内容区。仅 extra 时前导 Grow(1) 空槽把 extra 推到末端。
+			header := ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Margin(0, 0, t.Space(5.5), 0))
 			header.Children(func() {
 				if cfg.title != "" {
-					ui.Text(cfg.title).Style(style.FontSize(internal.Rem(t, 1.14)), style.FontWeight(600), style.TextColor(style.Palette.Text), style.Grow(1), style.MinWidth(style.Px(0)), style.SingleLine(true))
+					ui.Text(cfg.title).Style(style.FontSize(internal.Rem(t, 1.14)), style.FontWeight(600), style.TextColor(style.Palette.Text), style.Grow(1), style.MinWidth(t.Space(6)), style.SingleLine(true), style.MarginEnd(t.Space(2)))
 				} else {
-					ui.Box().Style(style.Grow(1)).Children(func() {})
+					ui.Box().Style(style.Grow(1), style.MarginEnd(t.Space(2))).Children(func() {})
 				}
-				// extra 槽 NoShrink 保持调用方节点固有宽度；Wrap + MaxWidth(100%) 让
-				// 多个/超宽子项在窄窗折行而不是横向溢出（单行标题仍让出剩余宽度）。
-				extra := ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space(2)), style.Wrap(true), style.MaxWidth(style.Percent(100)))
+				// extra 槽不向调用方节点注入样式；节点保持固有宽度。
+				extra := ui.Row().Style(style.MinWidth(style.Px(0)), style.Align(style.Center), style.Gap(t.Space(2)), style.Wrap(true), style.MaxWidth(style.Percent(100)), style.Overflow(style.Clip))
 				extra.Children(cfg.extra)
 			})
 		} else if cfg.title != "" {
@@ -652,7 +725,7 @@ func Descriptions(items []DescriptionItem, opts ...DescriptionsOption) ui.Elemen
 			descriptionsVerticalGrid(items, cfg, t)
 			return
 		}
-		grid := ui.Box().Style(style.Columns(style.Repeat(cfg.columns, style.Fr(1))), style.GapX(t.Space(4)), style.GapY(t.Space(4)), style.Width(style.Fill))
+		grid := ui.Box().Style(style.Columns(style.Repeat(cfg.columns, style.Fr(1))), style.GapX(t.Space(4)), style.GapY(descriptionsRowGap(t, cfg.size)), style.Width(style.Fill))
 		if cfg.bordered {
 			// antd 带边框描述列表：外框 + 内部网格线（单元格右/下边线，
 			// 首行与最左列的线由外框补齐），标签列浅灰底。
@@ -660,16 +733,17 @@ func Descriptions(items []DescriptionItem, opts ...DescriptionsOption) ui.Elemen
 				Surface))
 		}
 		grid.Children(func() {
+			padV, padH := descriptionsCellPadding(t, cfg.size)
 			for _, it := range items {
 				if cfg.bordered {
 					cell := ui.Row().Style(style.Width(style.Fill), style.Align(style.Stretch))
 					cell.Children(func() {
-						// 标签列最小 72px、随内容增宽（antd 标签列宽随内容）：内边距 8px 16px。
-						label := ui.Box().Style(style.MinWidth(t.Space(18)), style.NoShrink(true), style.Padding(t.Space(4), t.Space(6)), style.Background(internal.FillAlter(t)), style.BorderWidth(1), style.BorderWidth(0, 1, 1, 0), style.BorderColor(internal.SplitColor(t)))
+						// 标签列最小 72px、随内容增宽（antd 标签列宽随内容）；内边距随 size。
+						label := ui.Box().Style(style.MinWidth(t.Space(18)), style.NoShrink(true), style.Padding(padV, padH), style.Background(internal.FillAlter(t)), style.BorderWidth(1), style.BorderWidth(0, 1, 1, 0), style.BorderColor(internal.SplitColor(t)))
 						label.Children(func() {
 							descriptionsLabel(it.Label, t, true, false)
 						})
-						val := ui.Box().Style(style.Grow(1), style.Padding(t.Space(4), t.Space(6)), style.BorderWidth(1), style.BorderWidth(0, 1, 1, 0), style.BorderColor(internal.SplitColor(t)))
+						val := ui.Box().Style(style.Grow(1), style.Padding(padV, padH), style.BorderWidth(1), style.BorderWidth(0, 1, 1, 0), style.BorderColor(internal.SplitColor(t)))
 						val.Children(func() {
 							if descriptionsValueSlot(it, false) {
 								return

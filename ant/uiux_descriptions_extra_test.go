@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	s "github.com/egoist/mygo/style"
@@ -1180,5 +1181,330 @@ func TestDescriptionsExtraAccessibilityAndNoAutoRole(t *testing.T) {
 	}
 	if extraRect.X < 560-dlPad-160 {
 		t.Errorf("extra 文本应在 header 末端靠右: %+v", extraRect)
+	}
+}
+
+// exRegionHasNonBg 在给定像素区域寻找与 bg 不同的像素（容差 2，避开内容/边线
+// 抗锯齿边界）；用于验证 header 不把 extra/标题画到内容区外。
+func exRegionHasNonBg(tt *ui.Tester, x0, x1, y0, y1 int, bg s.Color) bool {
+	img := tt.Image()
+	b := img.Bounds()
+	if x0 < b.Min.X {
+		x0 = b.Min.X
+	}
+	if x1 > b.Max.X {
+		x1 = b.Max.X
+	}
+	if y0 < b.Min.Y {
+		y0 = b.Min.Y
+	}
+	if y1 > b.Max.Y {
+		y1 = b.Max.Y
+	}
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			c := img.RGBAAt(x, y)
+			if !dlNearColor([4]uint8{c.R, c.G, c.B, c.A}, bg, 2) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// exMarginHasNonBg 检查窗口左右 24px 外边距带（header 高度范围内）是否有内容被
+// 画到内容区之外；内容区右缘像素本身（x=width-24）不计入。
+func exMarginHasNonBg(tt *ui.Tester, width float32, yBottom int, bg s.Color) bool {
+	if exRegionHasNonBg(tt, 0, dlPad, 0, yBottom, bg) {
+		return true
+	}
+	return exRegionHasNonBg(tt, int(width-dlPad)+1, int(width), 0, yBottom, bg)
+}
+
+// TestDescriptionsExtraWideContentStaysInHeader 锁定 R20-02 修复：320/560 宽 ×
+// 超长短静态 Text（重复长句）/ 超长 Button（中英混合）/ 多个长 Button × 有标题 /
+// 仅 extra 的 header 总内容（title + 间距 + extra）都留在内容区内；有标题时
+// title 保留正宽（MinWidth Space(6)，单行省略）且与 extra 不重叠；extra 在槽内
+// 折行或按槽边界裁剪（具名按钮 Access 边界被裁剪到槽内），内容区外像素干净，
+// 下一网格首标签按 header 高度 + Space(5.5) 顺延。RTL 构建期与运行期 SetDirection
+// 同样不越界，切回 LTR 后整图像素恢复。
+func TestDescriptionsExtraWideContentStaysInHeader(t *testing.T) {
+	longText := strings.Repeat("超长额外说明", 10)
+	longButton := "导出订单并同步到 ERP 系统（含全部明细）"
+	longButton2 := "再次导出订单并同步到 ERP 系统（含全部明细）"
+	titleText := "订单详情"
+	items := dlLegacyItems()[:3]
+	cases := []struct {
+		name    string
+		text    string
+		buttons []string
+		primary bool
+	}{
+		{"long-text", longText, nil, false},
+		{"long-button", "", []string{longButton}, false},
+		{"long-button-primary", "", []string{longButton}, true},
+		{"multi-long-buttons", "", []string{longButton, longButton2}, false},
+	}
+	for _, width := range []float32{320, 560} {
+		for _, withTitle := range []bool{true, false} {
+			for _, tc := range cases {
+				withTitle := withTitle
+				width := width
+				t.Run(fmt.Sprintf("%s/%s/title=%v/w=%v",
+					"ltr", tc.name, withTitle, width), func(t *testing.T) {
+					opts := []ant.DescriptionsOption{ant.DescriptionsColumns(2)}
+					if withTitle {
+						opts = append(opts, ant.DescriptionsTitle(titleText))
+					}
+					opts = append(opts, ant.DescriptionsExtra(func() {
+						if tc.text != "" {
+							ui.Text(tc.text)
+							return
+						}
+						for i, label := range tc.buttons {
+							if i == 0 && tc.primary {
+								ant.Button(label, ant.Primary())
+							} else {
+								ant.Button(label)
+							}
+						}
+					}))
+					var th *ui.Theme
+					tt, _ := dlShot(t, ant.Light(), width, 420, func() {
+						th = ui.Current().Theme()
+						ant.Descriptions(items, opts...)
+					})
+					defer tt.Close()
+
+					var title ui.Rect
+					headerBottom := float32(0)
+					if withTitle {
+						if !tt.HasExactText(titleText) {
+							t.Errorf("有标题场景缺少标题文本: texts=%v", tt.Texts())
+						}
+						title = dlRect(t, tt, titleText)
+						dlInside(t, title, width, 420, "宽 extra 标题")
+						if title.W <= 0 || title.W < th.Space(6)-0.5 {
+							t.Errorf("超宽 extra 下标题应保留正宽（至少 Space(6)=%v）: %+v", th.Space(6), title)
+						}
+						if title.H > 25 {
+							t.Errorf("超宽 extra 下标题应保持单行: %+v", title)
+						}
+						headerBottom = title.Y + title.H
+					} else if tt.HasText(titleText) {
+						t.Error("仅 extra（无标题）场景不应出现标题文本")
+					}
+
+					if tc.text != "" {
+						extra := dlRect(t, tt, tc.text)
+						dlInside(t, extra, width, 420, "长 Text extra")
+						if extra.Y+extra.H > headerBottom {
+							headerBottom = extra.Y + extra.H
+						}
+						if withTitle {
+							dlMustNear(t, "标题↔长 Text 间距 Space(2)", extra.X-(title.X+title.W), th.Space(2), 0.9)
+							if extra.X+0.5 < title.X+title.W {
+								t.Errorf("标题与长 Text 重叠: title=%+v extra=%+v", title, extra)
+							}
+						}
+					} else {
+						rows := map[int]bool{}
+						for _, label := range tc.buttons {
+							btn, ok := tt.AccessByRole(ui.RoleButton, label)
+							if !ok {
+								t.Fatalf("长 extra 按钮 %q 不可访问: access=%v", label, tt.AccessAll())
+							}
+							dlInside(t, btn.Bounds, width, 420, "长 extra 按钮 "+label)
+							if btn.Bounds.W < 200 || btn.Bounds.W > width-2*dlPad+0.5 {
+								t.Errorf("长 Button 宽度异常（应保持固有宽度并在槽内裁剪）: %+v width=%v", btn.Bounds, width)
+							}
+							if btn.Description != "" || len(btn.DescribedBy) != 0 {
+								t.Errorf("长 extra 按钮不应自动获得 Description/DescribedBy: %+v", btn)
+							}
+							rows[int(btn.Bounds.Y)] = true
+							if btn.Bounds.Y+btn.Bounds.H > headerBottom {
+								headerBottom = btn.Bounds.Y + btn.Bounds.H
+							}
+							if withTitle {
+								dlMustNear(t, "标题↔长 Button 间距 Space(2)", btn.Bounds.X-(title.X+title.W), th.Space(2), 0.9)
+								if btn.Bounds.X+0.5 < title.X+title.W {
+									t.Errorf("标题与长 Button 重叠: title=%+v button=%+v", title, btn.Bounds)
+								}
+							}
+						}
+						if len(tc.buttons) > 1 && len(rows) < 2 {
+							t.Errorf("多个长 Button 应在 extra 槽内折成多行，实际 Y 行=%v", rows)
+						}
+					}
+					if headerBottom <= dlPad {
+						t.Fatalf("未测得 header 内容底: title=%+v texts=%v", title, tt.Texts())
+					}
+					lab := dlRect(t, tt, "用户名:")
+					dlMustNear(t, "超宽 extra 后首标签 Y=header 底+Space(5.5)", lab.Y, headerBottom+th.Space(5.5), 1.2)
+					if withTitle {
+						dlMustNear(t, "超宽 extra 下标题垂直居中", title.Y, dlPad+(headerBottom-dlPad-title.H)/2, 1.2)
+					}
+					// content 外左右 24px 外边距带（header 高度范围）必须全是背景色，
+					// 即标题与 extra 的裁剪都不会在内容区外留下任何按钮/文字像素。
+					if exMarginHasNonBg(tt, width, int(headerBottom)+2, th.Background) {
+						t.Errorf("超宽 extra 有像素画到内容区外（左右外边距带）: headerBottom=%v", headerBottom)
+					}
+					if !exRegionHasNonBg(tt, dlPad, int(width-dlPad)+1, 0, int(headerBottom)+1, th.Background) {
+						t.Error("header 内容区带内未检测到绘制像素（内容未渲染？）")
+					}
+				})
+			}
+		}
+	}
+
+	// RTL：构建期 RTL 与运行期 LTR→RTL→LTR，长 Text / 长 Button / 多长按钮 ×
+	// 有标题 / 仅 extra × 320/560 均不越界、不压掉标题、不重叠、网格顺延正确，
+	// 运行期几何与构建期一致，切回 LTR 整图像素恢复。
+	for _, width := range []float32{320, 560} {
+		for _, withTitle := range []bool{true, false} {
+			for _, tc := range cases {
+				withTitle := withTitle
+				width := width
+				t.Run(fmt.Sprintf("%s/%s/title=%v/w=%v",
+					"rtl", tc.name, withTitle, width), func(t *testing.T) {
+					opts := []ant.DescriptionsOption{ant.DescriptionsColumns(2)}
+					if withTitle {
+						opts = append(opts, ant.DescriptionsTitle(titleText))
+					}
+					opts = append(opts, ant.DescriptionsExtra(func() {
+						if tc.text != "" {
+							ui.Text(tc.text)
+							return
+						}
+						for i, label := range tc.buttons {
+							if i == 0 && tc.primary {
+								ant.Button(label, ant.Primary())
+							} else {
+								ant.Button(label)
+							}
+						}
+					}))
+					var th, thRun *ui.Theme
+					ttR, _ := dlShotDir(t, ant.Light(), ui.RightToLeft, width, 420, func() {
+						th = ui.Current().Theme()
+						ant.Descriptions(items, opts...)
+					})
+					check := func(stage string, tt *ui.Tester, bg *ui.Theme) (ui.Rect, map[string]ui.Rect, ui.Rect) {
+						t.Helper()
+						title := ui.Rect{}
+						headerBottom := float32(0)
+						if withTitle {
+							title = dlRect(t, tt, titleText)
+							dlInside(t, title, width, 420, stage+" RTL 标题")
+							if title.W <= 0 || title.W < bg.Space(6)-0.5 {
+								t.Errorf("%s RTL 标题应保留正宽（至少 Space(6)）: %+v", stage, title)
+							}
+							if title.H > 25 {
+								t.Errorf("%s RTL 标题应保持单行: %+v", stage, title)
+							}
+							dlMustNear(t, stage+" RTL 标题贴右内容缘", title.X+title.W, width-dlPad, 0.9)
+							headerBottom = title.Y + title.H
+						} else if tt.HasText(titleText) {
+							t.Errorf("%s RTL 仅 extra 不应出现标题", stage)
+						}
+						btnRects := map[string]ui.Rect{}
+						var textRect ui.Rect
+						if tc.text != "" {
+							extra := dlRect(t, tt, tc.text)
+							dlInside(t, extra, width, 420, stage+" RTL 长 Text extra")
+							textRect = extra
+							if extra.Y+extra.H > headerBottom {
+								headerBottom = extra.Y + extra.H
+							}
+							if withTitle {
+								dlMustNear(t, stage+" RTL 标题↔长 Text 间距 Space(2)", title.X-(extra.X+extra.W), bg.Space(2), 0.9)
+								if extra.X+extra.W+0.5 > title.X {
+									t.Errorf("%s RTL 标题与长 Text 重叠: title=%+v extra=%+v", stage, title, extra)
+								}
+							}
+						} else {
+							rows := map[int]bool{}
+							for _, label := range tc.buttons {
+								btn, ok := tt.AccessByRole(ui.RoleButton, label)
+								if !ok {
+									t.Fatalf("%s RTL 长 extra 按钮 %q 不可访问: access=%v", stage, label, tt.AccessAll())
+								}
+								dlInside(t, btn.Bounds, width, 420, stage+" RTL 长 Button "+label)
+								if btn.Bounds.W < 200 || btn.Bounds.W > width-2*dlPad+0.5 {
+									t.Errorf("%s RTL 长 Button 宽度异常: %+v width=%v", stage, btn.Bounds, width)
+								}
+								btnRects[label] = btn.Bounds
+								rows[int(btn.Bounds.Y)] = true
+								if btn.Bounds.Y+btn.Bounds.H > headerBottom {
+									headerBottom = btn.Bounds.Y + btn.Bounds.H
+								}
+								if withTitle {
+									dlMustNear(t, stage+" RTL 标题↔长 Button 间距 Space(2)", title.X-(btn.Bounds.X+btn.Bounds.W), bg.Space(2), 0.9)
+									if btn.Bounds.X+btn.Bounds.W+0.5 > title.X {
+										t.Errorf("%s RTL 标题与长 Button 重叠: title=%+v button=%+v", stage, title, btn.Bounds)
+									}
+								}
+							}
+							if len(tc.buttons) > 1 && len(rows) < 2 {
+								t.Errorf("%s RTL 多个长 Button 应折成多行，实际 Y=%v", stage, rows)
+							}
+						}
+						if headerBottom <= dlPad {
+							t.Fatalf("%s RTL 未测得 header 内容底", stage)
+						}
+						lab := dlRect(t, tt, "用户名:")
+						dlMustNear(t, stage+" RTL 超宽 extra 后首标签 Y", lab.Y, headerBottom+bg.Space(5.5), 1.2)
+						if withTitle {
+							dlMustNear(t, stage+" RTL 标题垂直居中", title.Y, dlPad+(headerBottom-dlPad-title.H)/2, 1.2)
+						}
+						if exMarginHasNonBg(tt, width, int(headerBottom)+2, bg.Background) {
+							t.Errorf("%s RTL 超宽 extra 有像素画到内容区外", stage)
+						}
+						return title, btnRects, textRect
+					}
+					titleBuild, btnsBuild, textBuild := check("构建期", ttR, th)
+					ttR.Close()
+
+					// 运行期：同一 LTR 视图切到 RTL，几何与构建期一致；再切回整图恢复。
+					ttLive, imgL := dlShot(t, ant.Light(), width, 420, func() {
+						thRun = ui.Current().Theme()
+						ant.Descriptions(items, opts...)
+					})
+					defer ttLive.Close()
+					ttLive.SetDirection(ui.RightToLeft)
+					ttLive.Frame()
+					ttLive.Frame()
+					ttLive.Frame()
+					titleRun, btnsRun, textRun := check("运行期", ttLive, thRun)
+					if withTitle {
+						dlMustNear(t, "运行期 RTL 标题 X 与构建期一致", titleRun.X, titleBuild.X, 0.9)
+						dlMustNear(t, "运行期 RTL 标题 Y 与构建期一致", titleRun.Y, titleBuild.Y, 0.9)
+						dlMustNear(t, "运行期 RTL 标题 W 与构建期一致", titleRun.W, titleBuild.W, 0.9)
+					}
+					if tc.text != "" {
+						dlMustNear(t, "运行期 RTL 长 Text X 与构建期一致", textRun.X, textBuild.X, 0.9)
+						dlMustNear(t, "运行期 RTL 长 Text Y 与构建期一致", textRun.Y, textBuild.Y, 0.9)
+						dlMustNear(t, "运行期 RTL 长 Text W 与构建期一致", textRun.W, textBuild.W, 0.9)
+					}
+					for label, br := range btnsBuild {
+						rr, ok := btnsRun[label]
+						if !ok {
+							t.Errorf("运行期 RTL 缺少按钮 %q", label)
+							continue
+						}
+						dlMustNear(t, "运行期 RTL 按钮 X 与构建期 "+label, rr.X, br.X, 0.9)
+						dlMustNear(t, "运行期 RTL 按钮 Y 与构建期 "+label, rr.Y, br.Y, 0.9)
+						dlMustNear(t, "运行期 RTL 按钮 W 与构建期 "+label, rr.W, br.W, 0.9)
+					}
+					ttLive.SetDirection(ui.LeftToRight)
+					ttLive.Frame()
+					ttLive.Frame()
+					ttLive.Frame()
+					if !bytes.Equal(imgL, ttLive.Image().Pix) {
+						t.Error("RTL→LTR 切回后超宽 extra header 整图像素未恢复")
+					}
+				})
+			}
+		}
 	}
 }
