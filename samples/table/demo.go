@@ -26,7 +26,7 @@ func Demo() samples.WidgetDemo {
 		Samples: []samples.Sample{
 			{
 				Title:       "基础表格",
-				Description: "可排序列表头；TableVirtualHeightDIP 限高，滚动看全部行。",
+				Description: "可排序列表头；部门列支持单选筛选与筛选项内搜索（FilterSingle + FilterSearch）；TableVirtualHeightDIP 限高，滚动看全部行。",
 				Code:        samples.Extract(demoSrc, "basic"),
 				View:        Basic,
 				Page:        "Table",
@@ -64,6 +64,7 @@ func Demo() samples.WidgetDemo {
 }
 
 // sample:basic
+// Basic 基础表格：姓名/部门/年龄可排序；部门列可单选筛选，并在筛选面板内搜索。
 func Basic() {
 	c := ui.Current()
 	col := ui.Column().Style(s.Width(s.Fill))
@@ -76,7 +77,18 @@ func Basic() {
 		}
 		ant.Table([]ant.TableColumn{
 			{Title: "姓名", Sortable: true, Filters: nil, OnFilter: nil, FilteredValues: nil, OnFilterChange: nil, Ellipsis: false},
-			{Title: "部门", Sortable: true},
+			{
+				Title: "部门", Sortable: true,
+				// 部门列启用筛选：FilterSingle 单选 Radio，FilterSearch 在面板内搜索；
+				// OnFilter 留空时默认按该列单元格与筛选项 Value 精确比较。
+				Filters: []ant.TableFilterItem{
+					{Label: "研发部", Value: "研发部"},
+					{Label: "产品部", Value: "产品部"},
+					{Label: "运营部", Value: "运营部"},
+				},
+				FilterSingle: true,
+				FilterSearch: true,
+			},
 			{Title: "年龄", Sortable: true},
 		}, rows, ant.TableVirtualHeightDIP(ui.Untrack(c.Theme).Space(30)))
 	})
