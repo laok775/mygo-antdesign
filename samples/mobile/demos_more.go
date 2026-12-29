@@ -53,7 +53,7 @@ func inputDemo() sample.WidgetDemo {
 			},
 			{
 				Title:       "表单提交",
-				Description: "垂直布局、姓名必填 + 确认姓名 Dependencies/DependValidate 跨字段校验；FormValidateTriggerOnBlur 使失焦后校验、提交仍立即校验；显式 submit 按钮与结果反馈",
+				Description: "垂直布局、姓名必填 + 确认姓名 Dependencies/DependValidate 跨字段校验；FormValidateTriggerOnBlur 使姓名失焦后校验，确认姓名用 ValidateTrigger(OnSubmit) 仅在提交校验（提交/显式校验仍立即校验）；显式 submit 按钮与结果反馈",
 				Code:        sample.Extract(demosMoreSrc, "formSubmitDemo"),
 				View:        FormSubmitDemo,
 				Page:        "M-Form",
@@ -150,7 +150,9 @@ func FormSubmitDemo() {
 					antmobile.Input(name, antmobile.InputPlaceholder("请输入姓名"), antmobile.InputAllowClear(true))
 				}},
 			{Label: "确认姓名", Required: true, Help: "需与姓名一致", Value: confirm.Get,
-				Dependencies: []string{"姓名"},
+				// 逐项覆盖：即使 Form 级开了 onBlur，确认姓名仍只在提交/显式校验时校验。
+				ValidateTrigger: antmobile.FormValidateTriggerOnSubmit,
+				Dependencies:    []string{"姓名"},
 				DependValidate: func(value string, deps map[string]string) string {
 					if value != deps["姓名"] {
 						return "两次输入的姓名不一致"

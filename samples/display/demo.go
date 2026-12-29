@@ -218,7 +218,7 @@ func Demo() samples.WidgetDemo {
 			},
 			{
 				Title:       "单列描述",
-				Description: "DescriptionsColumns(1) 纵向排列字段。",
+				Description: "DescriptionsColumns(1) 纵向排列字段；DescriptionsColon(false) 隐藏标签后的冒号。",
 				Code:        samples.Extract(demoSrc, "desc1"),
 				View:        DescSingleDemo,
 				Page:        "Descriptions",
@@ -281,7 +281,7 @@ func Demo() samples.WidgetDemo {
 			},
 			{
 				Title:       "三列描述",
-				Description: "DescriptionsColumns(3) 三列排布。",
+				Description: "DescriptionsColumns(3) 三列排布；DescriptionsVertical() 标签在上、值在下。",
 				Code:        samples.Extract(demoSrc, "desc3"),
 				View:        Desc3Demo,
 				Page:        "Descriptions",
@@ -1095,7 +1095,7 @@ func DescSingleDemo() {
 			{Label: "项目名", Value: "mygo-antdesign"},
 			{Label: "维护者", Value: "李双全"},
 			{Label: "许可", Value: "MIT"},
-		}, ant.DescriptionsColumns(1))
+		}, ant.DescriptionsColumns(1), ant.DescriptionsColon(false))
 	})
 }
 
@@ -1241,7 +1241,7 @@ func Desc3Demo() {
 			{Label: "主机", Value: "web-01"},
 			{Label: "区域", Value: "华东"},
 			{Label: "状态", Value: "运行中"},
-		}, ant.DescriptionsColumns(3))
+		}, ant.DescriptionsColumns(3), ant.DescriptionsVertical())
 	})
 }
 

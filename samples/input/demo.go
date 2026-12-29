@@ -544,6 +544,8 @@ func FormDemo() {
 			ant.FormItem("用户名", func() {
 				ant.TextInput(name, ant.Placeholder("请输入用户名"))
 			}, ant.FormItemRequired(),
+				// label 旁的帮助图标：hover 或键盘聚焦图标显示说明，不影响输入/校验。
+				ant.FormItemTooltip("支持中文、字母、数字，3–12 个字符"),
 				ant.FormItemValueBinding(func() string { return name.Get() }, name.Set))
 			ant.FormItem("邮箱", func() {
 				ant.TextInput(email, ant.Placeholder("name@example.com"))
