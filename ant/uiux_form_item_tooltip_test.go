@@ -1847,8 +1847,12 @@ func TestFormItemTooltipWideGlyphAndCustomOptionalLayout(t *testing.T) {
 			labels := []string{
 				"WWWWWWWW", "MMMMMMMMMM", "@@@@@@@@@@", "字段WWW", "Shipping WWW",
 				"Shipping Address", "12345678901234567890", "URL / API Key", "Amount (USD)", "mixed W@%&",
+				"😀😀😀😀😀😀😀😀", "🚀🚀🚀🚀🚀🚀🚀🚀", "👍👍👍👍👍👍👍👍",
+				"☺☺☺☺☺☺☺☺", "⌫⌫⌫⌫⌫⌫⌫⌫", "ǄǄǄǄǄǄǄǄ",
+				"😀😀😀😀昵称", "😀😀😀昵称", "👍👍👍👍收货人",
+				"❤️❤️❤️❤️", "👨‍👩‍👧‍👦👨‍👩‍👧‍👦", "🏳️‍🌈🏳️‍🌈",
 			}
-			tt := frmMount(t, 700, 860, dc.density, func() {
+			tt := frmMount(t, 700, 1500, dc.density, func() {
 				for i := range labels {
 					label := labels[i]
 					sig := ui.NewSignal("x")

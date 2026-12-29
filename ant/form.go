@@ -201,9 +201,11 @@ const (
 //
 // 水平布局（FormLayoutHorizontal）：只要本 Form 有 tooltip 或 Optional 可选
 // 文案这类富标签，label 列统一按本表最宽所需宽度（星号+label+可选文案+图标+
-// 冒号及间距的保守上界估算）扩宽，控件列起点在各字段间仍对齐；上限为表单行宽
-// 的 65%。估算规则：CJK/全角 1em，非空格 ASCII 1.08em（覆盖 W/M/@/%/& 等
-// 宽字形；长英文/标点会比真实宽略宽），空格 0.3em；不依赖精确字体度量。
+// 冒号及间距的分档字体上界估算）扩宽，控件列起点在各字段间仍对齐；上限为表单
+// 行宽 65%。估算规则：空格/制表 0.3em；ASCII 1.08em（覆盖 W/M/@/%/&）；CJK/
+// 全角/韩文/假名/全角标点 1em；其余非 ASCII（Latin 扩展 Ǆ、☺/⌫ 等符号、emoji/
+// 🚀/👍、ZWJ/变体选择符等）按 1.45em 高上界（默认字体实测最宽约 1.373em；
+// 多码点 emoji 序列会高估）。这是字体相关估算，不承诺任意字体/字形绝不截断。
 // 若估算需要超过 65% 上限或极窄窗仍不足：可选文案先单行收缩/省略，label 以
 // 很小的 shrink 权重保持完整并至少保留约半个字号宽度（非空 label 不会被压到
 // 0）；固定星号/图标/冒号不收缩、不越过 label 行右缘，也不与输入控件重叠；
@@ -1551,26 +1553,64 @@ func currentForm() *formConfig {
 }
 
 // formTextEstimateDIP 估算 label 行文本在主题字号下的自然宽度（DIP），只用于
-// 水平富标签的列宽预留。它是保守上界而不是精确字体度量：CJK/全角字符按
-// 1em，非空格 ASCII 统一按 1.08em（MyGo 默认字体实测 W≈1.018em、@≈1.03em、
-// M≈0.977em；大写字重的小写/数字/标点也一并按上界留余量），空格/制表按 0.3em。
-// 1.08em 让 W/M/@/%/& 等宽字形与混排不会因估算不足被截断；代价是长英文/标点
-// 列宽会比真实宽略宽。若 65% 行宽上限或极窄窗仍不足，由 labelRow 的收缩优先级
-// （可选文案先省略、再裁剪 label，固定子项不溢出）处理；真实最终宽度由 MyGo
-// 文本布局决定，测试以 tt.Find 的可见矩形对照独立 Row 自然宽。
+// 水平富标签的列宽预留。它是按字形类别分档的字体相关上界估算，不是精确字体
+// 度量（换字体会变）：空格/制表 0.3em；ASCII 非空格 1.08em（覆盖 MyGo 默认字体
+// 实测 W≈1.018em、@≈1.03em、M≈0.977em）；CJK 汉字/全角标点/韩文/假名/全角
+// 字母等 1em；其余非 ASCII（Latin 扩展 Ǆ≈1.238em、符号 ☺≈1.373em、⌫≈1.281em、
+// emoji 😀/🚀/👍≈1.373em，以及 ZWJ/变体选择符等）统一按 1.45em 高上界。多码点
+// emoji 序列（如家庭/彩虹旗）按码点累加会明显高估，这是“宁可略宽”的代价。
+// 若 65% 行宽上限、极窄窗或额外字体/未覆盖字形仍不足，由 labelRow 的收缩优先级
+// （可选文案先省略、再裁剪 label，固定子项不溢出）处理；不承诺任何字体下绝不
+// 截断。真实最终宽度由 MyGo 文本布局决定，测试以 tt.Find 对照独立 Row 自然宽。
 func formTextEstimateDIP(text string, t *ui.Theme) float32 {
 	var w float32
 	for _, r := range text {
 		switch {
 		case r == ' ' || r == '\t':
 			w += t.FontSize * 0.3
-		case r < 0x2E80:
+		case r < 0x80:
 			w += t.FontSize * 1.08
-		default:
+		case formTextIsCJKWide(r):
 			w += t.FontSize
+		default:
+			// 非 ASCII、非 CJK/全角：Latin 扩展、符号区、emoji、变体选择符、
+			// ZWJ 等。MyGo 默认字体实测最宽约 1.373em，1.45em 留余量；多码点
+			// 序列会被高估，可接受。
+			w += t.FontSize * 1.45
 		}
 	}
 	return w
+}
+
+// formTextIsCJKWide 标出按约 1em 估算的 CJK/全角/韩文/假名/全角标点区段；
+// 其余非 ASCII（Latin 扩展、符号、emoji 等）走 1.45em 高上界。区段是宽度估算
+// 分类，不是 Unicode 字符属性表；保守宁可把半角假名等也按 1em 估宽，不低估。
+func formTextIsCJKWide(r rune) bool {
+	switch {
+	case r >= 0x1100 && r <= 0x11FF: // Hangul Jamo
+		return true
+	case r >= 0x2E80 && r <= 0x303F: // CJK radicals / symbols / punctuation
+		return true
+	case r >= 0x3040 && r <= 0x33FF: // Hiragana, Katakana, Bopomofo, CJK compat/enclosed
+		return true
+	case r >= 0x3400 && r <= 0x4DBF: // CJK Ext A
+		return true
+	case r >= 0x4E00 && r <= 0x9FFF: // CJK Unified
+		return true
+	case r >= 0xA960 && r <= 0xA97F: // Hangul Jamo Ext A
+		return true
+	case r >= 0xAC00 && r <= 0xD7FF: // Hangul Syllables + Jamo Ext B
+		return true
+	case r >= 0xF900 && r <= 0xFAFF: // CJK Compatibility Ideographs
+		return true
+	case r >= 0xFE10 && r <= 0xFE1F: // Vertical Forms
+		return true
+	case r >= 0xFE30 && r <= 0xFE6F: // CJK Compatibility Forms + Small Form Variants
+		return true
+	case r >= 0xFF00 && r <= 0xFFEF: // Fullwidth Forms (含半角片假名，保守按 1em)
+		return true
+	}
+	return false
 }
 
 // noteLabelColumnNeed 记录本 Form 水平 label 列所需宽度并决定是否启用自适应。
@@ -1646,6 +1686,11 @@ type formItemConfig struct {
 	// 的默认 Locale 文案/旧 Message 不变。
 	validateLabel    string
 	validateMessages map[string]string
+	// extraContent 是 FormItemExtraContent 提供的内容构建闭包；非 nil 时优先于
+	// extra 字符串（与调用顺序无关），nil 清除并回退字符串。闭包每次 FormItem
+	// 构建/主题或 Dynamic 重建调用一次，节点由闭包新建；不参与校验/descOf/读屏
+	// 自动注入。字符串 extra 配置始终保留，供清除内容后回退。
+	extraContent func()
 }
 
 // FormRule 一条校验规则（antd Form rules 的轻量模型）：各字段可组合，
@@ -1914,6 +1959,57 @@ func FormItemExtra(s string) FormItemOption {
 	return func(c *formItemConfig) { c.extra = s }
 }
 
+// FormItemExtraContent 为 FormItem 控件下方的常驻说明区提供函数式自定义内容
+// （antd FormItem.extra 的 ReactNode 形态；命名沿用 AlertIconContent /
+// CollapsePanel.ExtraContent 的闭包惯例）。fn 在本次 FormItem 构建时调用一次，
+// 可在其中直接创建任意 ui.Element（Text/Button/Link/Tag/Row 等）；节点由闭包
+// 每次新建，主题/Dynamic/整 Form 重建会再次调用 fn（每次重建一次），响应式内容
+// 由调用方自己在闭包内使用 ui.Dynamic/信号实现，FormItemExtraContent 本身不做
+// 响应式重算。
+//
+// 优先级与清除规则：
+//   - 非 nil 的 extraContent 始终优先于 FormItemExtra(string)，无论两者谁先调用；
+//     两者可同时设置，字符串配置保留用于回退。
+//   - 同一 FormItem 多次调用后一个非 nil 内容覆盖前一个；FormItemExtraContent(nil)
+//     只清除内容并回退到最后一次设置的 FormItemExtra 字符串（若该字符串为空/
+//     仅空白则回到旧无 extra 路径）；nil 不覆盖字符串。nil 选项本身按统一约定忽略。
+//   - 空闭包（fn != nil 但未创建任何节点）仍走内容路径：内容优先，抑制字符串
+//     回退；外层存在空内容容器并沿用同一间距/负 margin 补偿（无可见子节点、零
+//     高度）。需要回退字符串或旧无 extra 路径请显式传 nil / 不传本选项。
+//
+// 位置、过渡与共存：内容区在控件根之后、与 FormItemExtra(string) 相同的位置：
+// 有错误/帮助时排在 explain（错误替代 FormItemHelp；无错误时帮助）之后常驻，
+// 不替代错误/帮助、不被错误隐藏；有动态错误时 explain 仍是原有 100ms Enter/
+// Exit（Collapse+Opacity+Pose）Show 直接孩子，本内容作为其后常驻兄弟，沿用同一
+// 负 margin 补偿，不包一层无动画 Column 切断过渡。静态错误/Required/Rules/
+// Depends/FormItemErrorText 的显示优先级、Invalid、RoleAlert 与错误快照不变；
+// 与 FormItemTooltip/FormRequiredMark/onBlur/逐项 validateTrigger/Disabled 共存。
+// FormItemExtra(string) 的旧渲染路径（无内容时）逐字节不变；本选项只替换内容区
+// 的构建方式，不新增 Locale/构造/角色。
+//
+// 样式与宽度：不向内容节点注入颜色/字号/弱色/SingleLine 或任何其它样式——内容
+// 保持自身固有宽度/样式，读屏/焦点/角色仅由节点自身语义决定（如 Button）；外层
+// 只提供宽度约束的容器（填满所在字段列、min-width 0、裁剪横向溢出），防止内容
+// 越出到相邻/控件列，不改变内容节点的固有宽度。长文本默认换行、Row 等需换行
+// 的布局由调用方负责（可在内容里用 Wrap/自己的 Row/Column）；320 窄窗不横向
+// 溢出，多子项由内容自身排布。内容区不位于 runEl 内，不参与 LabelledBy/控件
+// 可访问名，不并入 descOf/控件 Description（内容与字符串 extra 均不进入；
+// 有内容时字符串 extra 也被抑制，不出现在可见区或 Description），不自动加
+// Role/Description 或 Tab 停靠；仅内容里调用方自带语义的节点（如 Button）可
+// 聚焦/点击。点击内容里的 Button/Link 只触发其自身回调，不聚焦字段输入、不
+// 主动触发行/表单校验、提交或改值；默认 onChange 模式下点击不会产生校验。
+// onBlur 模式下若字段输入仍持有焦点，点击可聚焦内容节点（如 Button）会按内容
+// 节点自身语义真实把焦点移出 runEl，从而沿用既有 OnFocusLeave 失焦校验（与
+// FormItemHelp/tooltip 点击的已登记边界一致），不是内容节点额外触发校验。
+// Disabled 字段的内容仍正常显示（不自动禁用内容节点）。
+// 内容不参与 Required/Rules/Depends/Submit/Reset/错误快照/GetFieldError(s)，
+// 不改变值读写或 touched/muted。桌面 FormItemExtra 统一用弱色文本，本选项不
+// 提供自定义 help/额外控件样式；富 tooltip/help、自定义 label、requiredMark
+// renderer、Form 级 colon 仍 defer。
+func FormItemExtraContent(fn func()) FormItemOption {
+	return func(c *formItemConfig) { c.extraContent = fn }
+}
+
 // FormItemTooltip 为 FormItem 标签旁添加独立可聚焦的帮助图标按钮与深色文字
 // 提示（antd Form.Item tooltip 的字符串形态）。text 同时作为提示气泡内容与
 // 图标按钮的读屏 Description；空串/仅空白视为未设置（不渲染按钮，不新增 Tab
@@ -1935,10 +2031,12 @@ func FormItemExtra(s string) FormItemOption {
 //
 // 水平布局（FormLayoutHorizontal）的标签列：带 tooltip 的字段与同 Form 的
 // Optional 可选文案字段共用按本表最宽需要计算的富标签列宽（保守上界估算：
-// CJK/全角 1em、非空格 ASCII 1.08em、空格 0.3em；上限为表单行宽 65%），控件
-// 列起点仍逐字段对齐；6 字「常用收货地址」、W/M/@ 等宽字形、带必填星号、
-// 紧凑档、带可选文案等均完整显示 label，不与图标/冒号/控件重叠（长英文可能
-// 比真实宽略宽）。默认 Asterisk 且无 tooltip 的旧表单不进入自适应，保持旧固定
+// 空格/制表 0.3em、ASCII 1.08em、CJK/全角/韩文/假名/全角标点 1em、其余非
+// ASCII（Latin 扩展、符号、emoji 等）1.45em；上限为表单行宽 65%），控件列起点
+// 仍逐字段对齐；6 字「常用收货地址」、W/M/@ 等宽字形、emoji/符号混排、带必填
+// 星号、紧凑档、带可选文案等在默认字体下完整显示 label，不与图标/冒号/控件
+// 重叠（长英文/多码点 emoji 序列可能比真实宽略宽；这是字体相关估算，不承诺
+// 任意字体/字形绝不截断）。默认 Asterisk 且无 tooltip 的旧表单不进入自适应，保持旧固定
 // FormLabelWidth 与像素。若 65% 上限/极窄窗/超长自定义 Locale 文案仍不足：
 // 可选文案先单行收缩/省略；label 以很小的 shrink 权重保持完整并至少约半个
 // 字号宽（非空 label 不会被压到 0），仍不足才单行裁剪；固定星号/图标/冒号
@@ -2709,8 +2807,10 @@ func FormItem(label string, fn func(), opts ...FormItemOption) ui.Element {
 			// 只读旧 labelWidth 定宽；富标签（tooltip 或 Optional 文案）时启用
 			// 自适应：按本表各 label 行实际需要的最大 DIP 宽度统一列宽（控件
 			// 列起点仍对齐），上限为表单行宽 65%，避免窄窗挤出控件/图标。
-			// 需要宽度用保守上界估算：CJK/全角 1em、非空格 ASCII 1.08em、空格
-			// 0.3em，覆盖星号/可选文案/图标/冒号与间距；长英文可能略宽于真实。
+			// 需要宽度用分档字体上界估算：空格0.3em、ASCII 1.08em、CJK/全角/
+			// 韩文/假名/全角标点 1em、其余非 ASCII（Latin 扩展/符号/emoji 等）
+			// 1.45em，覆盖星号/可选文案/图标/冒号与间距；多码点 emoji/长英文会
+			// 高估；字体相关，不保证任意字体绝不截断。
 			// 65% 上限/极窄窗不足时由下方子项收缩优先级处理：可选文案先省略，
 			// label 尽量完整但至少保留约半个字号，固定图标/星号/冒号不收缩。
 			var need float32
@@ -2871,8 +2971,12 @@ func FormItem(label string, fn func(), opts ...FormItemOption) ui.Element {
 	}
 	messages := func() {
 		fontSize := internal.FontText(t, 0.86)
-		if strings.TrimSpace(cfg.extra) == "" {
-			// 未传 extra（含空串/仅空白）：旧路径逐字保持，像素/行为不变。
+		extraContent := cfg.extraContent
+		hasExtraContent := extraContent != nil
+		hasStringExtra := strings.TrimSpace(cfg.extra) != ""
+		if !hasExtraContent && !hasStringExtra {
+			// 未传内容且未传字符串 extra（含空串/仅空白）：旧路径逐字保持，
+			// 像素/行为不变。
 			if errMemo == nil {
 				if cfg.err != "" {
 					ui.Text(cfg.err).Style(s.TextColor(s.Palette.Danger), s.FontSize(fontSize)).Role(ui.RoleAlert)
@@ -2904,6 +3008,29 @@ func FormItem(label string, fn func(), opts ...FormItemOption) ui.Element {
 		}
 
 		extraText := func() {
+			if hasExtraContent {
+				// 内容优先于字符串（不论调用顺序）；字符串配置保留用于清除
+				// 内容后的回退。内容区是 explain Show 之后的常驻父列兄弟，
+				// 不打断 Show 分支的 Enter/Exit motion。外层只约束宽度/裁剪
+				// 横向溢出，不向内容节点注入颜色/字号/SingleLine 等样式；
+				// 空闭包仍创建此容器（零高度）并沿用同样间距/负 margin。
+				attrs := []s.Attr{s.Width(s.Fill), s.MinWidth(0), s.Gap(0), s.Overflow(s.Clip)}
+				if errMemo != nil && cfg.help == "" && cfg.err == "" {
+					// 与字符串 extra 完全相同的负 margin 补偿：动态规则项无
+					// help/静态错误时，Show 初始为空仍占父列 gap；错误不可见
+					// 时以 -t.Space(1) 抵消，错误可见时归零，使内容始终保持
+					// 与旧字符串 extra 一致的控件/说明间距。
+					attrs = append(attrs, s.Dynamic(func() s.Attr {
+						if errMemo.Get() != "" {
+							return s.MarginTop(0)
+						}
+						return s.MarginTop(-t.Space(1))
+					}))
+				}
+				wrap := ui.Column().Style(attrs...)
+				wrap.Children(func() { extraContent() })
+				return
+			}
 			attrs := []s.Attr{s.TextColor(internal.TextTertiary(t)), s.FontSize(fontSize)}
 			if errMemo != nil && cfg.help == "" && cfg.err == "" {
 				// 动态规则项无 help/静态错误时，Show 初始为空但仍是父列的一个
@@ -2968,6 +3095,12 @@ func FormItem(label string, fn func(), opts ...FormItemOption) ui.Element {
 		}
 		if head == "" {
 			head = cfg.help
+		}
+		// 自定义内容不进入 descOf/控件 Description/可访问名；内容存在时字符串
+		// extra 也被内容优先抑制（不出现在可见区，也不并入描述）。回退字符串时
+		// 才沿用旧 Description 合并逻辑。
+		if cfg.extraContent != nil {
+			return head
 		}
 		if strings.TrimSpace(cfg.extra) == "" {
 			return head
