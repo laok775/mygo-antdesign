@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -38,7 +39,10 @@ import (
 
 // FormItemConfig 描述一个表单项。
 type FormItemConfig struct {
-	// Label 左侧标签（水平布局作 prefix，垂直布局作标题）。
+	// Label 左侧标签（水平布局作 prefix，垂直布局作标题）；同时是字段键/依赖
+	// 匹配、读屏字段名来源与 FormValidateMessages 的 "${label}" 变量源：非空白
+	// Label 原样取用（不 trim），空或纯空白 Label 归一为空串，不回退字段名/控件
+	// AriaLabel/LabelContent 视觉。LabelContent 只替换可见内容，不改变 "${label}"。
 	Label string
 	// Required 必填标记开关（对应 antd-mobile FormItem 的 required）。只控制
 	// label 位置的必填标记显示，具体形态由 Form 级 FormRequiredMarkStyle 决定：
@@ -309,9 +313,15 @@ type FormItemConfig struct {
 //     字符串即作为错误消息；其返回值优先于 Message，原样展示，不再套用
 //     默认文案。
 //
-// 第 1–4 步的内置规则失败时，Message 非空则用 Message，否则回退当前
-// Locale 的 FormRequired / FormPattern / FormMinLenFormat / FormMaxLenFormat
-// （空字段回退 DefaultLocale）。零值 FormRule（各字段均为零）无约束，通过。
+// 第 1–4 步的内置规则失败时，文案优先级为：非空 FormRule.Message（只展开该
+// 规则实际设置的变量：${label} 总可用，${min}/${max} 仅 MinLen>0 / MaxLen>0，
+// ${pattern} 仅 Pattern 非空；未设置/未知变量原样保留；无 ${...} 的旧 Message
+// 原样）→ 本次 Form FormValidateMessages 的对应非空白模板（required /
+// string.min / string.max / pattern；仅空白视为未设置；模板只展开对应键可用
+// 的变量集合，见 FormValidateMessages）→ 当前 Locale 的 FormRequired /
+// FormPattern / FormMinLenFormat / FormMaxLenFormat（空字段回退 DefaultLocale；
+// 沿用旧 fmt 行为，不做 ${...} 替换）。Validator 非空返回与 DependValidate
+// 返回值原样，不套模板/不展开变量。零值 FormRule（各字段均为零）无约束，通过。
 //
 // 本阶段仅支持同步字符串规则；可编程控制器见 FormInstance（ValidateFields /
 // Submit / GetFieldError / GetFieldsError / ResetFields / ValidateField）。
@@ -327,21 +337,30 @@ type FormItemConfig struct {
 // Required 只负责校验，label 前的必填星号仍由 FormItemConfig.Required 控制，
 // 不会从 Rules 自动推导。
 type FormRule struct {
-	// Required 必填：仅 value == "" 失败（不 trim，纯空格算非空）。
+	// Required 必填：仅 value == "" 失败（不 trim，纯空格算非空）。失败文案可被
+	// FormValidateMessages 的 "required" 模板定制（Message → 模板 → Locale）。
 	Required bool
 	// Pattern Go regexp（RE2）语法；非空时编译并按此匹配，编译失败视为该
-	// 规则失败（不 panic）。
+	// 规则失败（不 panic）。失败走 "pattern" 模板，${pattern} 为 Pattern 原串
+	// （不加斜杠；仅 pattern 模板与 Pattern 非空时的 Message 可展开该变量）。
 	Pattern string
-	// MinLen / MaxLen 字符数上下限（按 rune 计；0 或负数表示未设置）。
+	// MinLen / MaxLen 字符数上下限（按 rune 计；0 或负数表示未设置）。失败分别
+	// 走 "string.min" / "string.max" 模板，${min}/${max} 为对应十进制 int（仅
+	// 对应模板键可用；Message 中仅 MinLen>0 / MaxLen>0 时可用，未设置时原样保留）。
 	MinLen int
 	MaxLen int
 	// Validator 自定义校验：接收原始 value（不 trim），返回非空字符串即错误
-	// 消息（原样显示）；返回空串表示通过。nil 表示未设置。回调在不持有控制器
-	// 内部锁时调用，可以同步重入 FormInstance 的方法（重入/并发语义见
-	// FormInstance）；递归调用自身的终止由应用侧负责。
+	// 消息（原样显示：不套 FormValidateMessages 模板、不展开变量、忽略 Message）；
+	// 返回空串表示通过。nil 表示未设置。回调在不持有控制器内部锁时调用，可以
+	// 同步重入 FormInstance 的方法（重入/并发语义见 FormInstance）；递归调用自身
+	// 的终止由应用侧负责。
 	Validator func(value string) string
 	// Message 内置规则（Required / Pattern / MinLen / MaxLen）失败时的文案；
-	// 空串则用当前 Locale 的默认文案。不影响 Validator 的返回值。
+	// 非空时优先于 FormValidateMessages 模板与 Locale，只展开该规则实际设置的
+	// 变量：${label} 总可用，${min}/${max} 仅 MinLen>0 / MaxLen>0，${pattern}
+	// 仅 Pattern 非空；未设置/不适用/未知变量（如 ${foo}）原样保留，不替换成
+	// 0/空串；不含 "${" 的旧 Message 原样。空串则用 FormValidateMessages 模板，
+	// 再回退当前 Locale 默认文案。不影响 Validator 的返回值。
 	Message string
 }
 
@@ -359,6 +378,7 @@ type formConfig struct {
 	instance              *FormInstance
 	requiredMarkStyle     FormRequiredMarkKind
 	validateTriggerOnBlur bool
+	validateMessages      map[string]string
 }
 
 // FormHeader 表单头文案。
@@ -634,6 +654,209 @@ func FormValidateTriggerOnBlur() FormOption {
 	return func(c *formConfig) { c.validateTriggerOnBlur = true }
 }
 
+// FormValidateMessages 定制本次 Form 构建的规则校验文案模板（对应 antd /
+// antd-mobile 的 Form validateMessages 在本地同步字符串规则模型下的受限子集；
+// Form 级选项，只影响本次 Form 构建）。messages 是平铺点号键 map，仅支持 4 个键：
+//   - "required"：FormRule.Required 对空值（value == ""，旧判定不 trim）失败时
+//     使用。FormItemConfig.Required 仍只控 label 位置的必填标记，不参与校验、也
+//     不会单独产生必填失败（保持既有校验语义；两者同时设置时由 FormRule.Required
+//     的失败走本键）。首个失败规则的时机与 Rules 切片顺序完全沿用旧逻辑。
+//   - "string.min"：FormRule.MinLen 不满足（按 rune 数；仅非空值检查，0/负数表示
+//     未设置，旧语义不变）时使用。
+//   - "string.max"：FormRule.MaxLen 不满足（同上）时使用。
+//   - "pattern"：FormRule.Pattern 不匹配，或 Pattern 编译失败（编译失败按 pattern
+//     失败处理的旧语义不变，即使 value 为空）时使用。
+//
+// 其它键一律忽略；"default" 不支持且被忽略——移动 Form 只有上述四种内置规则
+// 失败及 Validator/DependValidate，没有桌面 Check 通用失败路径，故不提供桌面
+// default→Check 的本地映射。也不支持 pattern.mismatch、types、enum、whitespace、
+// date、number、array 等上游其它键/嵌套对象；不新增 Locale 字段，不改 FormRule /
+// FormItemConfig 字段顺序、校验语义或旧默认文案。
+//
+// 变量（只做字面量变量替换，不再走 fmt/二次格式化，也不递归扫描替换结果；只
+// 展开当前文案实际可用的变量，其余——包括已知但未设置/不适用于该模板键的变量
+// ——一律原样保留，不替换成 0 或空串）：
+//   - ${label}：FormItemConfig.Label 原字符串（非空白 Label 不 trim 原样替换；空
+//     或纯空白 Label 归一为空串，不回退字段名/控件名、LabelContent 视觉内容、
+//     控件 AriaLabel 或 LabelHelp 文案）。模板与 Message 都始终可用。
+//   - 模板的可用变量集合严格按所用键（镜像桌面最终契约）：
+//     required   仅 ${label}；
+//     string.min 仅 ${label}、${min}；
+//     string.max 仅 ${label}、${max}；
+//     pattern    仅 ${label}、${pattern}。
+//     不可用变量保持字面量：required 模板中的 ${min}/${max}/${pattern}、string.min
+//     模板中的 ${max}/${pattern}、string.max 模板中的 ${min}/${pattern}、pattern
+//     模板中的 ${min}/${max} 即使该规则设置了对应字段也不展开。
+//   - FormRule.Message 的可用变量集合按该规则实际设置：${label} 总可用；${min}
+//     仅 MinLen > 0；${max} 仅 MaxLen > 0；${pattern} 仅 Pattern 非空（Pattern 为
+//     Go 正则源串，不加斜杠；桌面 RegExp 字符串化的 "/pattern/" 形态不适用，记
+//     本地差异）。未设置（含 MinLen/MaxLen<=0、Pattern 空）时对应变量原样保留。
+//   - 未知 ${foo} 原样保留（不学上游变成 undefined）；替换值不再被二次扫描。
+//
+// 单条内置规则失败（Required/string.min/string.max/pattern）的文案优先级：
+//  1. 非空 FormRule.Message：原样优先（按原始 Message 是否非空判断，即使展开后
+//     为空串也不回退模板/Locale），只展开该规则实际设置的变量（见上）；不含
+//     "${" 的旧 Message 逐字节不变，未设置/未知变量原样保留；
+//  2. 对应 FormValidateMessages 模板：仅当 strings.TrimSpace(模板) 非空才视为已
+//     设置（空串/纯空白视为未设置并回退 Locale）；非空模板保留原首尾空白，不
+//     trim，只展开该模板键可用集合中的变量（见上），其余原样保留；
+//  3. 既有 Locale 文案：installedLocale / DefaultLocale 的 FormRequired /
+//     FormPattern / FormMinLenFormat / FormMaxLenFormat，沿用旧 fmt 行为，不做
+//     ${...} 变量替换。
+//     触发时机与顺序不变：Required 仅 value == "" 失败（纯空白算非空）；MinLen/MaxLen
+//     仅非空值检查；合法 Pattern 仅非空值匹配；Pattern 编译失败仍按失败处理。
+//     FormRule.Validator 返回非空文案时原样作为错误（不套模板、不展开变量、忽略
+//     Message）；DependValidate 返回值原样（不套模板/不展开）；两者与 Rules/模板的
+//     既有优先级不变（Rules 失败时不读依赖/不调 DependValidate）。这是与上游「对
+//     所有错误字符串做 replaceMessage」的本地边界。
+//
+// 应用与生命周期：传入后立即拷贝 map（外部之后修改原 map 不影响本次/已构建
+// Form）；同一 Form 多次传本选项以最后一次为准（每次按当时 map 拷贝并覆盖前值）；
+// nil 或空 map 清除模板（回退 Locale）；仅含未支持键的 map 等同未配置（不改旧
+// 文案/像素）。配置只读本次 Form 构建，不写全局/不改 Locale/不影响其它 Form；
+// 与 FormRequiredMarkStyle、FormValidateTriggerOnBlur、逐项
+// FormItemConfig.ValidateTrigger（Inherit/Blur/OnSubmit）独立共存。
+//
+// 全路径同一结果：提交（旧式 FormFooter 自动绑定 / FormFooterSubmit 的 submit /
+// FormInstance.Submit）、失焦模式（Form 级 onBlur 或逐项 Blur 的行根真实失焦；
+// 逐项 OnSubmit 不挂失焦）、显式 FormInstance.ValidateField / ValidateFields 的返回
+// 值与错误快照、失败回调 FormOnValidateFailed 明细 / FormOnFinishFailed、界面即时
+// 规则错误/Invalid/Description 与 GetFieldError / GetFieldsError 均经同一评估读取
+// 模板。模板在 Form 构建期随 items 交给本次绑定；Dynamic/主题/ui.Show 重建整 Form
+// 时随新构建重新读取（整 Form 重建可换模板，错误归零、旧绑定关闭、迟到旧回调不
+// 写新构建）；重复 Label 各按 items 下标的独立规则与自身 Label 字符串展开；Reset
+// 后下一次失焦/显式校验按当前绑定模板重新生成；禁用/无规则/无 Value 的旧路径
+// 不变（无 Rules 且 DependValidate nil 的项不校验；Rules/DependValidate 非空项仍
+// 参与，Value nil 按 "" 处理）。
+//
+// 未传本选项（或 nil/空/全空白模板/仅未知键/旧 Message 无变量）时，节点、像素、
+// 文案、Tab/Access 与旧实现逐字节一致；本选项不生成节点、不改 Invalid/布局或
+// Locale。不做 onChange 实时校验、异步校验、initialValues、normalize、非字符串
+// 值、依赖变化自动重算或数组/组合 trigger。
+func FormValidateMessages(messages map[string]string) FormOption {
+	return func(c *formConfig) {
+		c.validateMessages = copyFormValidateMessages(messages)
+	}
+}
+
+const (
+	formValidateMessageRequired = "required"
+	formValidateMessageMin      = "string.min"
+	formValidateMessageMax      = "string.max"
+	formValidateMessagePattern  = "pattern"
+)
+
+// copyFormValidateMessages 在 FormValidateMessages 应用时拷贝受支持的 4 个键
+// （外部后续修改原 map 不影响本次构建；仅含未支持键/空 map → nil 等同未配置）。
+func copyFormValidateMessages(messages map[string]string) map[string]string {
+	if len(messages) == 0 {
+		return nil
+	}
+	copied := make(map[string]string, len(messages))
+	for _, key := range []string{formValidateMessageRequired, formValidateMessageMin, formValidateMessageMax, formValidateMessagePattern} {
+		if v, ok := messages[key]; ok {
+			copied[key] = v
+		}
+	}
+	if len(copied) == 0 {
+		return nil
+	}
+	return copied
+}
+
+// formValidateMessageTemplate 取已设置的有效模板：map 未配置/键不存在/纯空白
+// 返回 false（回退 Locale）；非空模板原样返回（保留原首尾空白，不 trim）。
+func formValidateMessageTemplate(messages map[string]string, key string) (string, bool) {
+	if len(messages) == 0 {
+		return "", false
+	}
+	tpl, ok := messages[key]
+	if !ok || strings.TrimSpace(tpl) == "" {
+		return "", false
+	}
+	return tpl, true
+}
+
+// formValidateMessageVars 是本次展开允许替换的变量集合（位掩码）。模板按所用
+// 键的可用变量集合构造；FormRule.Message 按规则实际设置的变量构造。未加入集合
+// 的已知变量与未知变量一样原样保留（不替换成 0/空串）。
+type formValidateMessageVars uint8
+
+const (
+	formValidateMessageVarLabel formValidateMessageVars = 1 << iota
+	formValidateMessageVarMin
+	formValidateMessageVarMax
+	formValidateMessageVarPattern
+)
+
+// formValidateMessageTemplateVars 返回模板键实际可用的变量集合：
+// required 仅 ${label}；string.min 仅 ${label}/${min}；string.max 仅 ${label}/
+// ${max}；pattern 仅 ${label}/${pattern}。同一规则即使设置了其它字段，也不在
+// 该模板中展开其它变量（例如 required 模板里的 ${min} 保持字面量）。
+func formValidateMessageTemplateVars(key string) formValidateMessageVars {
+	switch key {
+	case formValidateMessageRequired:
+		return formValidateMessageVarLabel
+	case formValidateMessageMin:
+		return formValidateMessageVarLabel | formValidateMessageVarMin
+	case formValidateMessageMax:
+		return formValidateMessageVarLabel | formValidateMessageVarMax
+	case formValidateMessagePattern:
+		return formValidateMessageVarLabel | formValidateMessageVarPattern
+	default:
+		return formValidateMessageVarLabel
+	}
+}
+
+// formValidateMessageRuleVars 返回 FormRule.Message 实际可展开的变量集合：
+// ${label} 总可用；${min}/${max} 仅分别在规则 MinLen > 0 / MaxLen > 0 时可用；
+// ${pattern} 仅在规则 Pattern 非空时可用（未设置/负数上限等不替换，原样保留）。
+func formValidateMessageRuleVars(rule FormRule) formValidateMessageVars {
+	vars := formValidateMessageVarLabel
+	if rule.MinLen > 0 {
+		vars |= formValidateMessageVarMin
+	}
+	if rule.MaxLen > 0 {
+		vars |= formValidateMessageVarMax
+	}
+	if rule.Pattern != "" {
+		vars |= formValidateMessageVarPattern
+	}
+	return vars
+}
+
+// expandFormValidateMessage 只对 vars 允许的变量做单趟字面量替换：${label} 取
+// item.Label（非空白原样，空/纯空白归一空串）、${min}/${max} 为规则 MinLen/
+// MaxLen 十进制、${pattern} 为 Pattern 原串（无斜杠）。允许集合之外的已知变量
+// （如 required 模板中的 ${min}）与未知 ${foo} 一样原样保留；替换结果不二次
+// 扫描。text 不含 "${" 或无可替换变量时快速原样返回（旧 Message 无变量时逐字
+// 节不变）。
+func expandFormValidateMessage(text, label string, rule FormRule, vars formValidateMessageVars) string {
+	if !strings.Contains(text, "${") {
+		return text
+	}
+	if strings.TrimSpace(label) == "" {
+		label = ""
+	}
+	replacements := make([]string, 0, 8)
+	if vars&formValidateMessageVarLabel != 0 {
+		replacements = append(replacements, "${label}", label)
+	}
+	if vars&formValidateMessageVarMin != 0 {
+		replacements = append(replacements, "${min}", strconv.Itoa(rule.MinLen))
+	}
+	if vars&formValidateMessageVarMax != 0 {
+		replacements = append(replacements, "${max}", strconv.Itoa(rule.MaxLen))
+	}
+	if vars&formValidateMessageVarPattern != 0 {
+		replacements = append(replacements, "${pattern}", rule.Pattern)
+	}
+	if len(replacements) == 0 {
+		return text
+	}
+	return strings.NewReplacer(replacements...).Replace(text)
+}
+
 // FormInstance 是 Form 的可编程校验控制器，对齐 antd-mobile FormInstance 在
 // 本地同步字符串校验范围内可表达的字段子集：ValidateFields、Submit、
 // GetFieldError、GetFieldsError、ResetFields，以及本地扩展的 ValidateField
@@ -645,6 +868,9 @@ func FormValidateTriggerOnBlur() FormOption {
 // 字符串类型；失焦校验由 Form 级 FormValidateTriggerOnBlur() 与逐项
 // FormItemConfig.ValidateTrigger（Inherit/Blur/OnSubmit）共同决定（默认关；
 // 失焦只写本项规则错误快照，显式校验/提交/ResetFields 仍立即生效，见该选项）。
+// FormValidateMessages 模板对所有提交/显式校验/失焦的规则错误文案（含本控制器
+// 返回值与错误快照、失败回调明细）统一生效；Validator 非空返回与 DependValidate
+// 返回值原样（不套模板/不展开）。
 // 跨字段同步依赖校验由
 // FormItemConfig.Dependencies / DependValidate 提供：默认只在提交/显式校验时
 // 读取依赖项当前 Value()（DependValidate 非 nil 即视为含规则项），失焦模式下
@@ -744,6 +970,9 @@ type formInstanceBinding struct {
 	onSubmit         func()
 	onFinishFailed   func()
 	onValidateFailed func(errors []string)
+	// validateMessages 是本次构建 FormValidateMessages 的私有拷贝（只读；nil 表示
+	// 未配置/清除）。所有评估路径（提交/显式校验/失焦，含 FormInstance）共用。
+	validateMessages map[string]string
 
 	closed atomic.Bool
 
@@ -937,7 +1166,8 @@ func (b *formInstanceBinding) commitOne(owner *FormInstance, seq uint64, index i
 // items 下标（重复 Label 各按 index，不按 Label 合并
 // 或串台）。是否把焦点落入浮层视为尚未离开由调用方（Form 构建时的行根失焦
 // 闭包，见 formBlurFocusInOtherRow）判断；本方法只做绑定有效性检查、分配操作
-// 序号并在锁外按当前 Value() 用 formItemValidationErrorStop 评估本项，仅把结果
+// 序号并在锁外按当前 Value() 用 formItemValidationErrorStop（传入本绑定
+// validateMessages 与当前 item.Label，模板与提交/显式路径一致）评估本项，仅把结果
 // 写回本项错误快照与 ruleErrs[index]（commitOne 按序号覆盖更早结果，不影响
 // 其它项）。失焦验证不调用提交/失败回调。owner 为 nil 与 Form 自身 footer 提交
 // 同路径：只受本次构建卸载影响，不因控制器重绑到别的 Form 而失效。绑定已清理
@@ -954,7 +1184,7 @@ func (b *formInstanceBinding) validateOnBlur(index int) {
 	if !still() {
 		return
 	}
-	msg, ok := formItemValidationErrorStop(&b.items[index], b.items, still)
+	msg, ok := formItemValidationErrorStop(&b.items[index], b.items, b.validateMessages, still)
 	if !ok {
 		return
 	}
@@ -990,9 +1220,11 @@ func formBlurFocusInOtherRow(rows []ui.Element, index int) bool {
 // 首个匹配项：本项若是该 Label 的首项，依赖扫描会再读一次本项 Value()；本项
 // 若是同一 Label 的后续重复项，deps[Label] 取首项值而非本项 value，且不重读
 // 本项。依赖扫描只读首项 Value()，不会递归校验首项或本项的 DependValidate。
-// still 非 nil 时在每次用户回调（Value、Validator、DependValidate）前后检查
-// 绑定是否仍有效；失效返回 ok=false，不再调用剩余回调。
-func formItemValidationErrorStop(item *FormItemConfig, items []FormItemConfig, still func() bool) (string, bool) {
+// 规则内置失败文案经 formRulesErrorStopCtx 按 FormValidateMessages 模板 +
+// item.Label 展开（Message → 模板 → Locale）；DependValidate 返回值原样（不套
+// 模板/不展开）。still 非 nil 时在每次用户回调（Value、Validator、
+// DependValidate）前后检查绑定是否仍有效；失效返回 ok=false，不再调用剩余回调。
+func formItemValidationErrorStop(item *FormItemConfig, items []FormItemConfig, validateMessages map[string]string, still func() bool) (string, bool) {
 	if still != nil && !still() {
 		return "", false
 	}
@@ -1003,7 +1235,7 @@ func formItemValidationErrorStop(item *FormItemConfig, items []FormItemConfig, s
 	if still != nil && !still() {
 		return "", false
 	}
-	msg, ruleOK := formRulesErrorStop(item.Rules, value, still)
+	msg, ruleOK := formRulesErrorStopCtx(item.Rules, value, formValidateMessageContext{label: item.Label, messages: validateMessages}, still)
 	if !ruleOK || (still != nil && !still()) {
 		return "", false
 	}
@@ -1065,7 +1297,7 @@ func (b *formInstanceBinding) evaluate(still func() bool) (msgs, failed []string
 		if b.ruleErrs[i] == nil {
 			continue
 		}
-		msg, okItem := formItemValidationErrorStop(&b.items[i], b.items, still)
+		msg, okItem := formItemValidationErrorStop(&b.items[i], b.items, b.validateMessages, still)
 		if !okItem {
 			return nil, nil, false
 		}
@@ -1228,7 +1460,7 @@ func (inst *FormInstance) ValidateField(index int) string {
 	if !still() {
 		return ""
 	}
-	msg, ok := formItemValidationErrorStop(&b.items[index], b.items, still)
+	msg, ok := formItemValidationErrorStop(&b.items[index], b.items, b.validateMessages, still)
 	if !ok {
 		return ""
 	}
@@ -1245,49 +1477,78 @@ func formRuleError(rule FormRule, value string) string {
 	return msg
 }
 
-// formRuleErrorStop 是 formRuleError 的可中止版本：still 非 nil 时在调用用户
-// Validator 前检查绑定是否仍有效，失效返回 ok=false（不再调用该 Validator）。
-// 内置规则不调用用户代码，不检查。formRuleError 保留原签名供既有调用/测试。
+// formValidateMessageContext 把本次 Form 构建的文案模板与当前项 Label 送入规则
+// 评估（只读；label/messages 均来自构建期快照）。
+type formValidateMessageContext struct {
+	label    string
+	messages map[string]string
+}
+
+// formRuleBuiltinMessage 为一次内置规则失败（Required/MinLen/MaxLen/Pattern）
+// 按优先级选文案：原始非空 FormRule.Message（只展开该规则实际设置的变量：
+// label 总可用、MinLen>0/MaxLen>0/Pattern 非空时各自变量可用）→ 非空白模板
+// （保留原首尾空白，只展开对应键的可用变量集合：required 仅 label、min 为
+// label/min、max 为 label/max、pattern 为 label/pattern）→ localeText()
+// （installedLocale/DefaultLocale 旧文案，不做 ${...} 替换）。未设置/不适用于
+// 当前文案（Message 或模板键）的变量一律原样保留（不替换成 0/空串）。localeText
+// 只在回退时求值，保持旧路径不做多余格式。
+func formRuleBuiltinMessage(rule FormRule, key, label string, messages map[string]string, localeText func() string) string {
+	if rule.Message != "" {
+		return expandFormValidateMessage(rule.Message, label, rule, formValidateMessageRuleVars(rule))
+	}
+	if tpl, ok := formValidateMessageTemplate(messages, key); ok {
+		return expandFormValidateMessage(tpl, label, rule, formValidateMessageTemplateVars(key))
+	}
+	return localeText()
+}
+
+// formRuleErrorStop 是 formRuleError 的可中止版本（无模板上下文，保留旧签名供
+// 既有调用/测试；等价于 formRuleErrorStopCtx 传空上下文）。
 func formRuleErrorStop(rule FormRule, value string, still func() bool) (msg string, ok bool) {
+	return formRuleErrorStopCtx(rule, value, formValidateMessageContext{}, still)
+}
+
+// formRuleErrorStopCtx 是 formRuleErrorStop 的带模板上下文版本：still 非 nil 时
+// 在调用用户 Validator 前检查绑定是否仍有效，失效返回 ok=false（不再调用该
+// Validator）。内置规则不调用用户代码，不检查。内置 Required/MinLen/MaxLen/
+// Pattern 失败文案按 Message → 模板 → Locale 经同一条 formRuleBuiltinMessage
+// 路径；Validator 非空返回原样（不套模板/不展开/忽略 Message）。旧默认行为在
+// 空上下文/无模板/旧 Message 时逐字节一致。
+func formRuleErrorStopCtx(rule FormRule, value string, mc formValidateMessageContext, still func() bool) (msg string, ok bool) {
 	l, def := installedLocale(), DefaultLocale()
-	msg = rule.Message
 	if rule.Required && value == "" {
-		if msg != "" {
-			return msg, true
-		}
-		return locOr(l.FormRequired, def.FormRequired), true
+		return formRuleBuiltinMessage(rule, formValidateMessageRequired, mc.label, mc.messages, func() string {
+			return locOr(l.FormRequired, def.FormRequired)
+		}), true
 	}
 	var re *regexp.Regexp
 	if rule.Pattern != "" {
 		compiled, err := regexp.Compile(rule.Pattern)
 		if err != nil {
-			// 编译失败按校验失败处理（即使 value 为空），不 panic。
-			if msg != "" {
-				return msg, true
-			}
-			return locOr(l.FormPattern, def.FormPattern), true
+			// 编译失败按校验失败处理（即使 value 为空），不 panic；文案仍走
+			// Message → pattern 模板 → Locale.FormPattern。
+			return formRuleBuiltinMessage(rule, formValidateMessagePattern, mc.label, mc.messages, func() string {
+				return locOr(l.FormPattern, def.FormPattern)
+			}), true
 		}
 		re = compiled
 	}
 	if value != "" {
 		runes := utf8.RuneCountInString(value)
 		if rule.MinLen > 0 && runes < rule.MinLen {
-			if msg != "" {
-				return msg, true
-			}
-			return fmt.Sprintf(locOr(l.FormMinLenFormat, def.FormMinLenFormat), rule.MinLen), true
+			return formRuleBuiltinMessage(rule, formValidateMessageMin, mc.label, mc.messages, func() string {
+				return fmt.Sprintf(locOr(l.FormMinLenFormat, def.FormMinLenFormat), rule.MinLen)
+			}), true
 		}
 		if rule.MaxLen > 0 && runes > rule.MaxLen {
-			if msg != "" {
-				return msg, true
-			}
-			return fmt.Sprintf(locOr(l.FormMaxLenFormat, def.FormMaxLenFormat), rule.MaxLen), true
+			return formRuleBuiltinMessage(rule, formValidateMessageMax, mc.label, mc.messages, func() string {
+				return fmt.Sprintf(locOr(l.FormMaxLenFormat, def.FormMaxLenFormat), rule.MaxLen)
+			}), true
 		}
 		if re != nil && !re.MatchString(value) {
-			if msg != "" {
-				return msg, true
-			}
-			return locOr(l.FormPattern, def.FormPattern), true
+			return formRuleBuiltinMessage(rule, formValidateMessagePattern, mc.label, mc.messages, func() string {
+				return locOr(l.FormPattern, def.FormPattern)
+			}), true
 		}
 	}
 	if rule.Validator != nil {
@@ -1295,7 +1556,7 @@ func formRuleErrorStop(rule FormRule, value string, still func() bool) (msg stri
 			return "", false
 		}
 		if errText := rule.Validator(value); errText != "" {
-			return errText, true
+			return errText, true // Validator 非空返回原样：不套模板/不展开/忽略 Message
 		}
 	}
 	return "", true
@@ -1307,11 +1568,18 @@ func formRulesError(rules []FormRule, value string) string {
 	return msg
 }
 
-// formRulesErrorStop 是 formRulesError 的可中止版本：在调用用户 Validator 前
-// 逐条检查 still，失效时返回 ok=false 并停止评估剩余规则（不调用它们）。
+// formRulesErrorStop 是 formRulesError 的可中止版本（无模板上下文，保留旧签名
+// 供既有调用/测试；等价于 formRulesErrorStopCtx 传空上下文）。
 func formRulesErrorStop(rules []FormRule, value string, still func() bool) (string, bool) {
+	return formRulesErrorStopCtx(rules, value, formValidateMessageContext{}, still)
+}
+
+// formRulesErrorStopCtx 是 formRulesErrorStop 的带模板上下文版本：在调用用户
+// Validator 前逐条检查 still，失效时返回 ok=false 并停止评估剩余规则（不调用
+// 它们）。逐条经 formRuleErrorStopCtx，模板/Message/Validator 语义同该函数。
+func formRulesErrorStopCtx(rules []FormRule, value string, mc formValidateMessageContext, still func() bool) (string, bool) {
 	for _, rule := range rules {
-		msg, ok := formRuleErrorStop(rule, value, still)
+		msg, ok := formRuleErrorStopCtx(rule, value, mc, still)
 		if !ok {
 			return "", false
 		}
@@ -1363,6 +1631,15 @@ func formRulesErrorStop(rules []FormRule, value string, still func() bool) (stri
 // 清错后再失焦/显式校验才恢复显示；Dynamic/主题重建归零、卸载后旧回调不写旧
 // 绑定。完整契约、逐项矩阵与边界见 FormValidateTriggerOnBlur /
 // FormValidateTriggerKind / FormItemConfig.ValidateTrigger。
+//
+// FormValidateMessages 用平铺点号模板定制本次构建的规则校验文案（仅
+// "required"/"string.min"/"string.max"/"pattern" 4 键；模板按所用键、Message 按
+// 规则实际设置分别支持 ${label}/${min}/${max}/${pattern} 的子集（未设置/不适用
+// 变量原样保留）；"default" 与其它键忽略；Message → 模板 → Locale，
+// Validator/DependValidate 原样）。模板在构建期拷贝并随绑定交给提交/失败回调/
+// 失焦/显式校验/GetFieldError(s) 等全部路径；Dynamic/主题/整 Form 重建随新构建
+// 重读；默认不传/空模板/旧无变量 Message 时像素/文案/节点/Access 与旧实现一致。
+// 完整键/变量/优先级与本地差异见 FormValidateMessages。
 func Form(items []FormItemConfig, opts ...FormOption) ui.Element {
 	cfg := formConfig{}
 	for _, o := range opts {
@@ -1397,6 +1674,7 @@ func Form(items []FormItemConfig, opts ...FormOption) ui.Element {
 		onSubmit:         cfg.onSubmit,
 		onFinishFailed:   cfg.onFinishFailed,
 		onValidateFailed: cfg.onValidateFailed,
+		validateMessages: cfg.validateMessages,
 		errors:           make([]string, len(items)),
 		lastSeq:          make([]uint64, len(items)),
 	}
