@@ -31,6 +31,16 @@ func exOptions(base []ant.DescriptionsOption, more ...ant.DescriptionsOption) []
 	return append(out, more...)
 }
 
+// exRingGutter 返回 extra 槽四边为 MyGo 焦点环预留的透明环槽宽度：
+// t.FocusRingOffset + t.FocusRingWidth（负值按 0；标准/紧凑均为 4 DIP）。
+func exRingGutter(t *ui.Theme) float32 {
+	r := t.FocusRingOffset + t.FocusRingWidth
+	if r < 0 {
+		r = 0
+	}
+	return r
+}
+
 // TestDescriptionsExtraLegacyHashesUnchanged 锁定 cfg.extra == nil 的旧路径：
 // 不传 extra、显式 DescriptionsExtra(nil)、以及 Extra(fn) 后传 nil 清除，六个
 // 代表配置（默认 / title / bordered / vertical / bordered-vertical / colon(false)）
@@ -123,7 +133,7 @@ func TestDescriptionsExtraTitleAndExtraHeaderGeometry(t *testing.T) {
 	if btn.Bounds.H < 28 || btn.Bounds.H > 36 {
 		t.Errorf("extra 按钮高度异常: %+v", btn.Bounds)
 	}
-	dlMustNear(t, "extra 按钮右侧贴内容区右缘", btn.Bounds.X+btn.Bounds.W, 560-dlPad, 0.8)
+	dlMustNear(t, "extra 按钮右侧贴内容区右缘（留出焦点环槽）", btn.Bounds.X+btn.Bounds.W, 560-dlPad-exRingGutter(th), 0.8)
 	dlMustNear(t, "extra 按钮顶部", btn.Bounds.Y, dlPad, 0.8)
 	dlMustNear(t, "title X", title.X, dlPad, 0.8)
 	dlMustNear(t, "title 与 extra 间距 Space(2)", btn.Bounds.X-(title.X+title.W), th.Space(2), 1.0)
@@ -176,7 +186,7 @@ func TestDescriptionsExtraOnlyExtraHeader(t *testing.T) {
 	if btn.Bounds.W < 40 || btn.Bounds.W >= 100 {
 		t.Errorf("仅 extra 时按钮被拉伸: %+v", btn.Bounds)
 	}
-	dlMustNear(t, "仅 extra 按钮贴内容区右缘", btn.Bounds.X+btn.Bounds.W, 560-dlPad, 0.8)
+	dlMustNear(t, "仅 extra 按钮贴内容区右缘（留出焦点环槽）", btn.Bounds.X+btn.Bounds.W, 560-dlPad-exRingGutter(th), 0.8)
 	dlMustNear(t, "仅 extra 按钮顶部", btn.Bounds.Y, dlPad, 0.8)
 	lab := dlRect(t, tt, "用户名:")
 	dlMustNear(t, "仅 extra header 底距", lab.Y, dlPad+btn.Bounds.H+th.Space(5.5), 1.0)
@@ -210,9 +220,10 @@ func TestDescriptionsExtraFourLayoutsHeaderConsistency(t *testing.T) {
 			// header 在四布局一致：title 顶部/宽度/单行高度与 extra 相对位置不变。
 			dlMustNear(t, lc.name+" 标题 X", title.X, dlPad, 0.8)
 			dlMustNear(t, lc.name+" 标题 Y", title.Y, dlPad, 0.8)
-			dlMustNear(t, lc.name+" 标题宽", title.W, 452, 1.0)
+			ring := exRingGutter(th)
+			dlMustNear(t, lc.name+" 标题宽（让出焦点环槽）", title.W, 452-ring, 1.0)
 			dlMustNear(t, lc.name+" 标题行高", title.H, 21.117, 0.8)
-			dlMustNear(t, lc.name+" Tag X", tag.X, 492, 1.0)
+			dlMustNear(t, lc.name+" Tag X（留出焦点环槽）", tag.X, 492-ring, 1.0)
 			dlMustNear(t, lc.name+" Tag Y", tag.Y, 26.64, 1.0)
 			if tag.X+tag.W > 560-dlPad+0.5 {
 				t.Errorf("%s Tag 超出内容区: %+v", lc.name, tag)
@@ -368,7 +379,7 @@ func TestDescriptionsExtraMultipleItemsIntrinsicAndGap(t *testing.T) {
 	if refresh.Bounds.W < 40 || refresh.Bounds.W >= 100 || edit.Bounds.W < 40 || edit.Bounds.W >= 100 {
 		t.Errorf("多 extra 按钮应保持固有宽度: refresh=%+v edit=%+v", refresh.Bounds, edit.Bounds)
 	}
-	dlMustNear(t, "extra 文本右缘贴内容区右缘", extraText.X+extraText.W, 560-dlPad, 0.8)
+	dlMustNear(t, "extra 文本右缘贴内容区右缘（留出焦点环槽）", extraText.X+extraText.W, 560-dlPad-exRingGutter(th), 0.8)
 	dlMustNear(t, "ButtonLink 与后续文本间距 Space(2)", extraText.X-(edit.Bounds.X+edit.Bounds.W), th.Space(2), 1.0)
 	dlMustNear(t, "两个 Button 之间间距 Space(2)", edit.Bounds.X-(refresh.Bounds.X+refresh.Bounds.W), th.Space(2), 1.0)
 	dlMustNear(t, "title 与首个 extra 间距 Space(2)", refresh.Bounds.X-(title.X+title.W), th.Space(2), 1.0)
@@ -412,7 +423,7 @@ func TestDescriptionsExtraLongTitleNarrow320(t *testing.T) {
 	}
 	dlInside(t, title, 320, 300, "窄窗长标题")
 	dlMustNear(t, "窄窗 title 与 extra 间距 Space(2)", btn.Bounds.X-(title.X+title.W), th.Space(2), 1.0)
-	dlMustNear(t, "窄窗 extra 贴右缘", btn.Bounds.X+btn.Bounds.W, 320-dlPad, 0.8)
+	dlMustNear(t, "窄窗 extra 贴右缘（留出焦点环槽）", btn.Bounds.X+btn.Bounds.W, 320-dlPad-exRingGutter(th), 0.8)
 	lab := dlRect(t, tt, "用户名:")
 	dlMustNear(t, "窄窗 header 下首标签 Y", lab.Y, dlPad+btn.Bounds.H+th.Space(5.5), 1.0)
 	if btn.Bounds.X < title.X+title.W-0.5 {
@@ -454,7 +465,7 @@ func TestDescriptionsExtraLongTitleNarrow320(t *testing.T) {
 	dlInside(t, refresh.Bounds, 320, 300, "窄窗 refresh")
 	dlInside(t, edit.Bounds, 320, 300, "窄窗 edit")
 	dlInside(t, extraText, 320, 300, "窄窗附加")
-	dlMustNear(t, "窄窗多 extra 文本右缘", extraText.X+extraText.W, 320-dlPad, 0.8)
+	dlMustNear(t, "窄窗多 extra 文本右缘（留出焦点环槽）", extraText.X+extraText.W, 320-dlPad-exRingGutter(th), 0.8)
 	dlMustNear(t, "窄窗多 extra edit→text 间距", extraText.X-(edit.Bounds.X+edit.Bounds.W), th.Space(2), 1.0)
 	dlMustNear(t, "窄窗多 extra refresh→edit 间距", edit.Bounds.X-(refresh.Bounds.X+refresh.Bounds.W), th.Space(2), 1.0)
 	dlMustNear(t, "窄窗多 extra title→refresh 间距", refresh.Bounds.X-(title2.X+title2.W), th.Space(2), 1.0)
@@ -471,7 +482,7 @@ func TestDescriptionsExtraLongTitleNarrow320(t *testing.T) {
 	if !ok3 {
 		t.Fatalf("窄窗仅 extra 按钮不可访问")
 	}
-	dlMustNear(t, "窄窗仅 extra 贴右缘", btn3.Bounds.X+btn3.Bounds.W, 320-dlPad, 0.8)
+	dlMustNear(t, "窄窗仅 extra 贴右缘（留出焦点环槽）", btn3.Bounds.X+btn3.Bounds.W, 320-dlPad-exRingGutter(th), 0.8)
 	dlMustNear(t, "窄窗仅 extra 首标签 Y", dlRect(t, tt3, "用户名:").Y, dlPad+btn3.Bounds.H+th.Space(5.5), 1.0)
 
 	// 空闭包：仍走 extra header 路径（标题单行规则生效），无额外节点；与 nil 换行不同。
@@ -625,7 +636,7 @@ func TestDescriptionsExtraRTLBuildAndRuntime(t *testing.T) {
 		t.Fatalf("LTR extra 按钮不可访问: access=%v", ttL.AccessAll())
 	}
 	dlMustNear(t, "LTR title X", titleL.X, dlPad, 0.8)
-	dlMustNear(t, "LTR extra 贴右缘", btnL.Bounds.X+btnL.Bounds.W, 560-dlPad, 0.8)
+	dlMustNear(t, "LTR extra 贴右缘（留出焦点环槽）", btnL.Bounds.X+btnL.Bounds.W, 560-dlPad-exRingGutter(th), 0.8)
 	dlMustNear(t, "LTR title↔extra 间距", btnL.Bounds.X-(titleL.X+titleL.W), th.Space(2), 1.0)
 
 	ttR, _ := dlShotDir(t, ant.Light(), ui.RightToLeft, 560, 300, build)
@@ -635,7 +646,7 @@ func TestDescriptionsExtraRTLBuildAndRuntime(t *testing.T) {
 	if !okR {
 		t.Fatalf("RTL extra 按钮不可访问: access=%v", ttR.AccessAll())
 	}
-	dlMustNear(t, "RTL extra 贴左缘", btnR.Bounds.X, dlPad, 0.8)
+	dlMustNear(t, "RTL extra 贴左缘（留出焦点环槽）", btnR.Bounds.X, dlPad+exRingGutter(th), 0.8)
 	dlMustNear(t, "RTL title 贴右缘", titleR.X+titleR.W, 560-dlPad, 0.8)
 	dlMustNear(t, "RTL title↔extra 间距", titleR.X-(btnR.Bounds.X+btnR.Bounds.W), th.Space(2), 1.0)
 	dlMustNear(t, "RTL 按钮固有宽度与 LTR 一致", btnR.Bounds.W, btnL.Bounds.W, 0.8)
@@ -654,7 +665,7 @@ func TestDescriptionsExtraRTLBuildAndRuntime(t *testing.T) {
 	tt.Frame()
 	titleRT := dlRect(t, tt, "账号信息")
 	btnRT, _ := tt.AccessByRole(ui.RoleButton, "编辑")
-	dlMustNear(t, "运行期 RTL extra 贴左缘", btnRT.Bounds.X, dlPad, 0.8)
+	dlMustNear(t, "运行期 RTL extra 贴左缘（留出焦点环槽）", btnRT.Bounds.X, dlPad+exRingGutter(th), 0.8)
 	dlMustNear(t, "运行期 RTL title 贴右缘", titleRT.X+titleRT.W, 560-dlPad, 0.8)
 	dlMustNear(t, "运行期 RTL title↔extra 间距", titleRT.X-(btnRT.Bounds.X+btnRT.Bounds.W), th.Space(2), 1.0)
 	tt.SetDirection(ui.LeftToRight)
@@ -715,7 +726,7 @@ func TestDescriptionsExtraThemesAndDensity(t *testing.T) {
 					t.Fatalf("%s extra 按钮不可访问: access=%v", name, tt.AccessAll())
 				}
 				dlMustNear(t, name+" extra 文本↔按钮间距 Space(2)", btn.Bounds.X-(extraA.X+extraA.W), th.Space(2), 1.0)
-				dlMustNear(t, name+" extra 按钮贴右缘", btn.Bounds.X+btn.Bounds.W, 560-dlPad, 0.8)
+				dlMustNear(t, name+" extra 按钮贴右缘（留出焦点环槽）", btn.Bounds.X+btn.Bounds.W, 560-dlPad-exRingGutter(th), 0.8)
 				if btn.Bounds.W < 40 || btn.Bounds.W >= 100 {
 					t.Errorf("%s extra 按钮应保持固有宽度: %+v", name, btn.Bounds)
 				}
@@ -928,7 +939,7 @@ func TestDescriptionsExtraValueContentCombination(t *testing.T) {
 			if !ok {
 				t.Fatalf("%s extra 按钮不可访问", lc.name)
 			}
-			dlMustNear(t, lc.name+" extra 贴右缘", btn.Bounds.X+btn.Bounds.W, 560-dlPad, 0.8)
+			dlMustNear(t, lc.name+" extra 贴右缘（留出焦点环槽）", btn.Bounds.X+btn.Bounds.W, 560-dlPad-exRingGutter(th), 0.8)
 			dlMustNear(t, lc.name+" title↔extra 间距", btn.Bounds.X-(title.X+title.W), th.Space(2), 1.0)
 			if title.H > 25 {
 				t.Errorf("%s title 应单行: %+v", lc.name, title)
@@ -1034,7 +1045,7 @@ func TestDescriptionsExtraValueContentCombination(t *testing.T) {
 		dlMustNear(t, "vertical+bordered+Extra title X", title.X, dlPad, 0.8)
 		dlMustNear(t, "vertical+bordered+Extra title 垂直居中", title.Y, dlPad+(btn.Bounds.H-title.H)/2, 1.0)
 		dlMustNear(t, "vertical+bordered+Extra 首标签 Y", lab.Y, btn.Bounds.Y+btn.Bounds.H+th.Space(5.5)+1+th.Space(4), 1.5)
-		dlMustNear(t, "vertical+bordered+Extra extra 贴右缘", btn.Bounds.X+btn.Bounds.W, 560-dlPad, 0.8)
+		dlMustNear(t, "vertical+bordered+Extra extra 贴右缘（留出焦点环槽）", btn.Bounds.X+btn.Bounds.W, 560-dlPad-exRingGutter(th), 0.8)
 	})
 }
 
@@ -1046,7 +1057,9 @@ func TestDescriptionsExtraResizeReflow(t *testing.T) {
 	items := dlLegacyItems()[:3]
 	longTitle := "这是一个非常非常长的描述列表标题用于验证单行省略并且不能挤掉右侧的额外操作区"
 	calls := 0
+	var th *ui.Theme
 	tt, imgWide := dlShot(t, ant.Light(), 640, 360, func() {
+		th = ui.Current().Theme()
 		ant.Descriptions(items, ant.DescriptionsColumns(2), ant.DescriptionsTitle(longTitle),
 			ant.DescriptionsExtra(func() {
 				calls++
@@ -1062,7 +1075,7 @@ func TestDescriptionsExtraResizeReflow(t *testing.T) {
 	if !okW {
 		t.Fatalf("宽窗 extra 按钮不可访问")
 	}
-	dlMustNear(t, "宽窗 extra 贴右缘", wideBtn.Bounds.X+wideBtn.Bounds.W, 640-dlPad, 0.8)
+	dlMustNear(t, "宽窗 extra 贴右缘（留出焦点环槽）", wideBtn.Bounds.X+wideBtn.Bounds.W, 640-dlPad-exRingGutter(th), 0.8)
 	wideLab := dlRect(t, tt, "用户名:")
 	dlMustNear(t, "宽窗首标签 Y", wideLab.Y, dlPad+wideBtn.Bounds.H+22, 1.0)
 	if wideTitle.H > 25 {
@@ -1087,7 +1100,7 @@ func TestDescriptionsExtraResizeReflow(t *testing.T) {
 		t.Errorf("窄窗 title 应被 extra 压窄: wide=%+v narrow=%+v", wideTitle, narrowTitle)
 	}
 	dlInside(t, narrowTitle, 320, 360, "Resize 窄窗 title")
-	dlMustNear(t, "Resize 窄窗 extra 贴右缘", narrowBtn.Bounds.X+narrowBtn.Bounds.W, 320-dlPad, 0.8)
+	dlMustNear(t, "Resize 窄窗 extra 贴右缘（留出焦点环槽）", narrowBtn.Bounds.X+narrowBtn.Bounds.W, 320-dlPad-exRingGutter(th), 0.8)
 	dlMustNear(t, "Resize 窄窗 title↔extra 间距", narrowBtn.Bounds.X-(narrowTitle.X+narrowTitle.W), 8, 1.0)
 	if narrowTitle.X+narrowTitle.W > narrowBtn.Bounds.X+0.5 {
 		t.Errorf("Resize 窄窗 title 与 extra 重叠: title=%+v button=%+v", narrowTitle, narrowBtn.Bounds)
@@ -1507,4 +1520,358 @@ func TestDescriptionsExtraWideContentStaysInHeader(t *testing.T) {
 			}
 		}
 	}
+}
+
+type exFocusStats struct {
+	Rect       ui.Rect
+	Inside     int
+	Outside    int
+	Sides      [4]int // 左 / 右 / 上 / 下（按 x 优先归类，角计入左右）
+	ColorSides [4]int // 与主题 Focus 色接近的像素
+}
+
+// exFocusStatsOf 在目标节点 rect 外扩 6 DIP 的带内统计聚焦前/后差异像素
+// （focusNow=true），以及带内与主题 Focus 色接近的像素（四边分别计数）。focusNow=false
+// 用于已聚焦状态下切换方向后的环颜色复测（只统计 Focus 色，不依赖聚焦前基线）。
+func exFocusStatsOf(t *testing.T, tt *ui.Tester, role ui.AccessRole, name string, focusColor s.Color, focusNow bool) exFocusStats {
+	t.Helper()
+	node, ok := tt.AccessByRole(role, name)
+	if !ok {
+		t.Fatalf("未找到可聚焦节点 %q: access=%v", name, tt.AccessAll())
+	}
+	st := exFocusStats{Rect: node.Bounds}
+	before := append([]byte(nil), tt.Image().Pix...)
+	if focusNow {
+		if err := tt.Focus(name); err != nil {
+			t.Fatalf("聚焦 %q 失败: %v", name, err)
+		}
+		tt.Frame()
+		tt.Frame()
+	}
+	img := tt.Image()
+	after := img.Pix
+	b := img.Bounds()
+	r := st.Rect
+	x0, x1 := int(r.X)-6, int(r.X+r.W)+7
+	y0, y1 := int(r.Y)-6, int(r.Y+r.H)+7
+	for y := y0; y < y1; y++ {
+		if y < b.Min.Y || y >= b.Max.Y {
+			continue
+		}
+		for x := x0; x < x1; x++ {
+			if x < b.Min.X || x >= b.Max.X {
+				continue
+			}
+			inX := float32(x) >= r.X && float32(x) < r.X+r.W
+			inY := float32(y) >= r.Y && float32(y) < r.Y+r.H
+			if inX && inY {
+				if focusNow {
+					i := (y*b.Dx() + x) * 4
+					if before[i] != after[i] || before[i+1] != after[i+1] || before[i+2] != after[i+2] || before[i+3] != after[i+3] {
+						st.Inside++
+					}
+				}
+				continue
+			}
+			if focusNow {
+				i := (y*b.Dx() + x) * 4
+				if before[i] != after[i] || before[i+1] != after[i+1] || before[i+2] != after[i+2] || before[i+3] != after[i+3] {
+					st.Outside++
+					st.Sides[exFocusSide(x, y, r)]++
+				}
+			}
+			c := img.RGBAAt(x, y)
+			if dlNearColor([4]uint8{c.R, c.G, c.B, c.A}, focusColor, 8) {
+				st.ColorSides[exFocusSide(x, y, r)]++
+			}
+		}
+	}
+	return st
+}
+
+func exFocusSide(x, y int, r ui.Rect) int {
+	fx, fy := float32(x), float32(y)
+	switch {
+	case fx < r.X:
+		return 0
+	case fx >= r.X+r.W:
+		return 1
+	case fy < r.Y:
+		return 2
+	default:
+		return 3
+	}
+}
+
+func exMustFocusSides(t *testing.T, what string, st exFocusStats) {
+	t.Helper()
+	if st.Outside <= 0 {
+		t.Errorf("%s 聚焦前后 rect 外无差异像素（焦点环被裁剪）: %+v", what, st)
+	}
+	for i, name := range []string{"左", "右", "上", "下"} {
+		if st.Sides[i] <= 0 {
+			t.Errorf("%s 焦点环 %s 边无差异像素: stats=%+v", what, name, st)
+		}
+		if st.ColorSides[i] <= 0 {
+			t.Errorf("%s 焦点环 %s 边无主题 Focus 色像素: stats=%+v", what, name, st)
+		}
+	}
+}
+
+func exMustMatchFocusRef(t *testing.T, what string, got, ref exFocusStats) {
+	t.Helper()
+	if got.Outside != ref.Outside || got.Sides != ref.Sides || got.ColorSides != ref.ColorSides || got.Inside != ref.Inside {
+		t.Errorf("%s 焦点环统计与独立参照不一致:\n got=%+v\n ref=%+v", what, got, ref)
+	}
+}
+
+// exFocusReference 在同主题/同密度下渲染独立 ButtonLink / Button / Link 参照，
+// 用同一 exFocusStatsOf 统计完整焦点环基线。
+func exFocusReference(t *testing.T, token *ant.AntToken, kind string) exFocusStats {
+	t.Helper()
+	var th *ui.Theme
+	tt := ui.NewTester(func() {
+		ant.Apply(token)
+		th = ui.Current().Theme()
+		ui.Column().Style(s.Width(s.Fill), s.Padding(dlPad)).Children(func() {
+			switch kind {
+			case "buttonlink":
+				ant.Button("编辑", ant.ButtonLink())
+			case "button":
+				ant.Button("刷新")
+			case "link":
+				// 放入 Row 保持自然宽度（与 extra 槽内不拉伸的节点同宽）。
+				ui.Row().Children(func() { ant.Link("文档", "https://example.com") })
+			}
+		})
+	}, 320, 160)
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	tt.Frame()
+	role, name := ui.RoleButton, "编辑"
+	switch kind {
+	case "button":
+		name = "刷新"
+	case "link":
+		role, name = ui.RoleLink, "文档"
+	}
+	st := exFocusStatsOf(t, tt, role, name, th.Focus, true)
+	tt.Close()
+	return st
+}
+
+// TestDescriptionsExtraFocusRingVisible 锁定 R21-01 修复：extra 槽四边为 MyGo
+// 焦点环预留 t.FocusRingOffset+t.FocusRingWidth 的透明环槽，槽边仍停在内容区
+// 末端，因而不裁剪任何正常 fit 的 Button / ButtonLink / Link 的四边焦点环。
+// ButtonLink「编辑」与 ant.Link「文档」在标准/紧凑、亮/暗、LTR/RTL 构建与运行期
+// 外扩 6 DIP 的像素差异、四边计数与 Focus 色计数均与独立参照完全一致；默认
+// Button「刷新」因小数像素相位差与独立参照总差异在 ±15% 内且四边均有环颜色。
+// 320/560 × 有标题/仅 extra 的几何仍守住“内容缘 − 环槽宽”，R20-02 宽内容回归
+// TestDescriptionsExtraWideContentStaysInHeader 同时继续通过（长 Button 仍在
+// 内容区边缘/Access 被裁，无内容区外像素）。
+func TestDescriptionsExtraFocusRingVisible(t *testing.T) {
+	titleText := "订单详情"
+	items := dlLegacyItems()[:3]
+	tokens := []struct {
+		name  string
+		token *ant.AntToken
+		light bool
+	}{
+		{"light-standard", ant.Light(), true},
+		{"light-compact", ant.Light(ant.WithDensity(ant.Compact)), true},
+		{"dark-standard", ant.Dark(), false},
+		{"dark-compact", ant.Dark(ant.WithDensity(ant.Compact)), false},
+	}
+	refs := map[string]exFocusStats{}
+	for _, tk := range tokens {
+		for _, kind := range []string{"buttonlink", "button", "link"} {
+			refs[tk.name+"/"+kind] = exFocusReference(t, tk.token, kind)
+		}
+	}
+
+	t.Run("buttonlink-exact", func(t *testing.T) {
+		for _, tk := range tokens {
+			for _, width := range []float32{320, 560} {
+				for _, withTitle := range []bool{true, false} {
+					what := fmt.Sprintf("%s/%s/w=%v/title=%v", "buttonlink", tk.name, width, withTitle)
+					t.Run(what, func(t *testing.T) {
+						ref := refs[tk.name+"/buttonlink"]
+						exMustFocusSides(t, what+" 参照", ref)
+						build := func(thOut **ui.Theme) func() {
+							return func() {
+								*thOut = ui.Current().Theme()
+								opts := []ant.DescriptionsOption{ant.DescriptionsColumns(2)}
+								if withTitle {
+									opts = append(opts, ant.DescriptionsTitle(titleText))
+								}
+								opts = append(opts, ant.DescriptionsExtra(func() { ant.Button("编辑", ant.ButtonLink()) }))
+								ant.Descriptions(items, opts...)
+							}
+						}
+
+						// LTR 构建期
+						var th *ui.Theme
+						ttL, _ := dlShot(t, tk.token, width, 260, build(&th))
+						stL := exFocusStatsOf(t, ttL, ui.RoleButton, "编辑", th.Focus, true)
+						exMustFocusSides(t, what+" LTR", stL)
+						exMustMatchFocusRef(t, what+" LTR", stL, ref)
+						ring := exRingGutter(th)
+						dlInside(t, stL.Rect, width, 260, what+" LTR 按钮")
+						dlMustNear(t, what+" LTR 按钮位于内容右缘−环槽", stL.Rect.X+stL.Rect.W, width-dlPad-ring, 0.9)
+						if withTitle {
+							title := dlRect(t, ttL, titleText)
+							dlMustNear(t, what+" LTR title X", title.X, dlPad, 0.8)
+						}
+						lab := dlRect(t, ttL, "用户名:")
+						dlMustNear(t, what+" LTR 首标签 Y 不因环槽改变", lab.Y, dlPad+stL.Rect.Y+stL.Rect.H-dlPad+th.Space(5.5), 1.0)
+						ttL.Close()
+
+						// RTL 构建期
+						var thR *ui.Theme
+						ttR, _ := dlShotDir(t, tk.token, ui.RightToLeft, width, 260, build(&thR))
+						stR := exFocusStatsOf(t, ttR, ui.RoleButton, "编辑", thR.Focus, true)
+						exMustFocusSides(t, what+" RTL", stR)
+						exMustMatchFocusRef(t, what+" RTL", stR, ref)
+						dlInside(t, stR.Rect, width, 260, what+" RTL 按钮")
+						dlMustNear(t, what+" RTL 按钮位于内容左缘+环槽", stR.Rect.X, dlPad+exRingGutter(thR), 0.9)
+						if withTitle {
+							titleR := dlRect(t, ttR, titleText)
+							dlMustNear(t, what+" RTL title 贴右缘", titleR.X+titleR.W, width-dlPad, 0.9)
+						}
+						ttR.Close()
+
+						// 运行期 LTR→RTL 聚焦、切回 LTR 与再切 RTL 时环仍在。
+						var thRun *ui.Theme
+						ttRun, _ := dlShot(t, tk.token, width, 260, build(&thRun))
+						ttRun.SetDirection(ui.RightToLeft)
+						ttRun.Frame()
+						ttRun.Frame()
+						ttRun.Frame()
+						stRun := exFocusStatsOf(t, ttRun, ui.RoleButton, "编辑", thRun.Focus, true)
+						exMustFocusSides(t, what+" 运行期RTL聚焦", stRun)
+						exMustMatchFocusRef(t, what+" 运行期RTL聚焦", stRun, ref)
+						dlMustNear(t, what+" 运行期RTL 按钮位于内容左缘+环槽", stRun.Rect.X, dlPad+exRingGutter(thRun), 0.9)
+						ttRun.SetDirection(ui.LeftToRight)
+						ttRun.Frame()
+						ttRun.Frame()
+						ttRun.Frame()
+						stBack := exFocusStatsOf(t, ttRun, ui.RoleButton, "编辑", thRun.Focus, false)
+						if stBack.ColorSides != ref.ColorSides {
+							t.Errorf("%s 运行期切回LTR后焦点环 Focus 色四边=%v，期望参照 %v", what, stBack.ColorSides, ref.ColorSides)
+						}
+						dlMustNear(t, what+" 运行期切回LTR 按钮位于内容右缘−环槽", stBack.Rect.X+stBack.Rect.W, width-dlPad-exRingGutter(thRun), 0.9)
+						exMustFocusSides(t, what+" 运行期切回LTR", exFocusStats{Rect: stBack.Rect, Outside: 1, Sides: stBack.ColorSides, ColorSides: stBack.ColorSides})
+						ttRun.SetDirection(ui.RightToLeft)
+						ttRun.Frame()
+						ttRun.Frame()
+						ttRun.Frame()
+						stAgain := exFocusStatsOf(t, ttRun, ui.RoleButton, "编辑", thRun.Focus, false)
+						if stAgain.ColorSides != ref.ColorSides {
+							t.Errorf("%s 运行期再切RTL后焦点环 Focus 色四边=%v，期望参照 %v", what, stAgain.ColorSides, ref.ColorSides)
+						}
+						dlMustNear(t, what+" 运行期再切RTL 按钮位于内容左缘+环槽", stAgain.Rect.X, dlPad+exRingGutter(thRun), 0.9)
+						ttRun.Close()
+					})
+				}
+			}
+		}
+	})
+
+	t.Run("link-exact", func(t *testing.T) {
+		for _, tk := range tokens {
+			for _, width := range []float32{320, 560} {
+				what := fmt.Sprintf("%s/%s/w=%v", "link", tk.name, width)
+				t.Run(what, func(t *testing.T) {
+					ref := refs[tk.name+"/link"]
+					exMustFocusSides(t, what+" 参照", ref)
+					build := func(thOut **ui.Theme) func() {
+						return func() {
+							*thOut = ui.Current().Theme()
+							opts := []ant.DescriptionsOption{ant.DescriptionsColumns(2), ant.DescriptionsTitle(titleText),
+								ant.DescriptionsExtra(func() { ant.Link("文档", "https://example.com") })}
+							ant.Descriptions(items, opts...)
+						}
+					}
+					var th *ui.Theme
+					ttL, _ := dlShot(t, tk.token, width, 260, build(&th))
+					stL := exFocusStatsOf(t, ttL, ui.RoleLink, "文档", th.Focus, true)
+					exMustFocusSides(t, what+" LTR", stL)
+					exMustMatchFocusRef(t, what+" LTR", stL, ref)
+					dlInside(t, stL.Rect, width, 260, what+" LTR Link")
+					dlMustNear(t, what+" LTR Link 位于内容右缘−环槽", stL.Rect.X+stL.Rect.W, width-dlPad-exRingGutter(th), 0.9)
+					ttL.Close()
+
+					var thR *ui.Theme
+					ttR, _ := dlShotDir(t, tk.token, ui.RightToLeft, width, 260, build(&thR))
+					stR := exFocusStatsOf(t, ttR, ui.RoleLink, "文档", thR.Focus, true)
+					exMustFocusSides(t, what+" RTL", stR)
+					exMustMatchFocusRef(t, what+" RTL", stR, ref)
+					dlInside(t, stR.Rect, width, 260, what+" RTL Link")
+					dlMustNear(t, what+" RTL Link 位于内容左缘+环槽", stR.Rect.X, dlPad+exRingGutter(thR), 0.9)
+					ttR.Close()
+
+					var thRun *ui.Theme
+					ttRun, _ := dlShot(t, tk.token, width, 260, build(&thRun))
+					ttRun.SetDirection(ui.RightToLeft)
+					ttRun.Frame()
+					ttRun.Frame()
+					ttRun.Frame()
+					stRun := exFocusStatsOf(t, ttRun, ui.RoleLink, "文档", thRun.Focus, true)
+					exMustFocusSides(t, what+" 运行期RTL聚焦", stRun)
+					exMustMatchFocusRef(t, what+" 运行期RTL聚焦", stRun, ref)
+					ttRun.SetDirection(ui.LeftToRight)
+					ttRun.Frame()
+					ttRun.Frame()
+					ttRun.Frame()
+					stBack := exFocusStatsOf(t, ttRun, ui.RoleLink, "文档", thRun.Focus, false)
+					if stBack.ColorSides != ref.ColorSides {
+						t.Errorf("%s 运行期切回LTR后 Link Focus 色四边=%v，期望参照 %v", what, stBack.ColorSides, ref.ColorSides)
+					}
+					ttRun.Close()
+				})
+			}
+		}
+	})
+
+	t.Run("default-button-comparable", func(t *testing.T) {
+		for _, tk := range tokens[:2] {
+			for _, width := range []float32{320, 560} {
+				what := fmt.Sprintf("%s/%s/w=%v", "button", tk.name, width)
+				t.Run(what, func(t *testing.T) {
+					ref := refs[tk.name+"/button"]
+					exMustFocusSides(t, what+" 参照", ref)
+					build := func(thOut **ui.Theme) func() {
+						return func() {
+							*thOut = ui.Current().Theme()
+							opts := []ant.DescriptionsOption{ant.DescriptionsColumns(2), ant.DescriptionsTitle(titleText),
+								ant.DescriptionsExtra(func() { ant.Button("刷新") })}
+							ant.Descriptions(items, opts...)
+						}
+					}
+					var th *ui.Theme
+					ttL, _ := dlShot(t, tk.token, width, 260, build(&th))
+					stL := exFocusStatsOf(t, ttL, ui.RoleButton, "刷新", th.Focus, true)
+					exMustFocusSides(t, what+" LTR", stL)
+					if stL.Outside < ref.Outside*85/100 || stL.Outside > ref.Outside*115/100 {
+						t.Errorf("%s LTR 默认 Button 焦点环 total outside=%d 与独立参照=%d 相差超过15%%", what, stL.Outside, ref.Outside)
+					}
+					dlInside(t, stL.Rect, width, 260, what+" LTR 按钮")
+					dlMustNear(t, what+" LTR 默认 Button 位于内容右缘−环槽", stL.Rect.X+stL.Rect.W, width-dlPad-exRingGutter(th), 0.9)
+					ttL.Close()
+
+					var thR *ui.Theme
+					ttR, _ := dlShotDir(t, tk.token, ui.RightToLeft, width, 260, build(&thR))
+					stR := exFocusStatsOf(t, ttR, ui.RoleButton, "刷新", thR.Focus, true)
+					exMustFocusSides(t, what+" RTL", stR)
+					if stR.Outside < ref.Outside*85/100 || stR.Outside > ref.Outside*115/100 {
+						t.Errorf("%s RTL 默认 Button 焦点环 total outside=%d 与独立参照=%d 相差超过15%%", what, stR.Outside, ref.Outside)
+					}
+					dlInside(t, stR.Rect, width, 260, what+" RTL 按钮")
+					dlMustNear(t, what+" RTL 默认 Button 位于内容左缘+环槽", stR.Rect.X, dlPad+exRingGutter(thR), 0.9)
+					ttR.Close()
+				})
+			}
+		}
+	})
+	_ = titleText
 }

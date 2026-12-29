@@ -465,6 +465,11 @@ func DescriptionsTitle(s string) DescriptionsOption {
 // （LTR 靠右、RTL 镜像），多个子项并排并以主题间距分隔且保持固有宽度、不拉伸。
 // 槽宽不足时多个或超宽子项在 extra 槽内按主题间距折行，保持自身宽度；单个
 // 不可拆的超宽子项（例如长 Button）在 extra 槽边界裁剪，不越出内容区。
+// 槽四边预留主题焦点环槽（t.FocusRingOffset + t.FocusRingWidth，负值按 0；
+// 标准/紧凑 4 DIP）并以负纵向 / 逻辑起始 margin 抵消布局占位：header 高度、
+// 标题下距与标题↔extra 逻辑间距不变，extra 实际内容在内容末端内缩一个环槽宽
+// （标准 4 DIP），键盘聚焦 Button / Link 时完整的四边焦点环（外侧 3px + 1px
+// 间隔）绘制在环槽内不被槽边界裁剪；宽内容仍在内容区右/左缘与槽边界裁剪。
 // 仅传 extra 不传标题时仍生成 header，extra 末端对齐；header 下方承接原标题的
 // 底部间距。多次调用以最后一次为准；传 nil 清除额外区并回到旧标题路径（旧
 // title-only 逐字节不变）。空闭包（非 nil 但不构建节点）仍走 extra header 路径，
@@ -713,8 +718,27 @@ func Descriptions(items []DescriptionItem, opts ...DescriptionsOption) ui.Elemen
 				} else {
 					ui.Box().Style(style.Grow(1), style.MarginEnd(t.Space(2))).Children(func() {})
 				}
-				// extra 槽不向调用方节点注入样式；节点保持固有宽度。
-				extra := ui.Row().Style(style.MinWidth(style.Px(0)), style.Align(style.Center), style.Gap(t.Space(2)), style.Wrap(true), style.MaxWidth(style.Percent(100)), style.Overflow(style.Clip))
+				// extra 槽不向调用方节点注入样式；节点保持固有宽度。四边透明 padding
+				// 为焦点环留出 t.FocusRingOffset+t.FocusRingWidth 的环槽，负纵向 /
+				// 逻辑起始 margin 抵消占位；末端 margin 0 使裁剪边界仍停在内容区
+				// 末端（环槽填在内容区末端内缩处），header 高度与标题↔extra 间距不变。
+				ring := t.FocusRingOffset + t.FocusRingWidth
+				if ring < 0 {
+					ring = 0
+				}
+				extra := ui.Row().Style(
+					style.MinWidth(style.Px(0)),
+					style.Align(style.Center),
+					style.Gap(t.Space(2)),
+					style.Wrap(true),
+					style.MaxWidth(style.Percent(100)),
+					style.Padding(ring),
+					style.MarginTop(-ring),
+					style.MarginBottom(-ring),
+					style.MarginStart(-ring),
+					style.MarginEnd(0),
+					style.Overflow(style.Clip),
+				)
 				extra.Children(cfg.extra)
 			})
 		} else if cfg.title != "" {

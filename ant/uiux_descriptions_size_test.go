@@ -313,7 +313,7 @@ func TestDescriptionsSizeTypographyColorsAndMinWidthUnchanged(t *testing.T) {
 				}
 				// title 与 extra 间距为 Space(2)，extra 贴内容右缘；标题颜色/字号不变。
 				dlMustNear(t, sc.name+" title↔extra Space(2)", btn.Bounds.X-(title.X+title.W), th.Space(2), 0.9)
-				dlMustNear(t, sc.name+" extra 贴右缘", btn.Bounds.X+btn.Bounds.W, 560-dlPad, 0.8)
+				dlMustNear(t, sc.name+" extra 贴右缘（留出焦点环槽）", btn.Bounds.X+btn.Bounds.W, 560-dlPad-exRingGutter(th), 0.8)
 				if !vcRectHasColor(tt, title, th.Text, 100) {
 					t.Errorf("%s %s 标题颜色未保持主题正文色: %+v", lc.name, sc.name, title)
 				}
@@ -412,7 +412,7 @@ func TestDescriptionsSizeWithExtraValueContentColonVertical(t *testing.T) {
 					dlMustNear(t, sc.name+" Extra 按钮 H", btn.Bounds.H, baseBtn.H, 0.2)
 				}
 				dlMustNear(t, sc.name+" title↔extra Space(2)", btn.Bounds.X-(title.X+title.W), th.Space(2), 0.9)
-				dlMustNear(t, sc.name+" extra 贴右缘", btn.Bounds.X+btn.Bounds.W, 560-dlPad, 0.8)
+				dlMustNear(t, sc.name+" extra 贴右缘（留出焦点环槽）", btn.Bounds.X+btn.Bounds.W, 560-dlPad-exRingGutter(th), 0.8)
 
 				if !tt.HasExactText("自定义甲") {
 					t.Errorf("%s %s 自定义值节点文本缺失: texts=%v", lc.name, sc.name, tt.Texts())
@@ -1292,7 +1292,7 @@ func TestDescriptionsSizeHeaderAndTitleMetricsUnaffected(t *testing.T) {
 					dlMustNear(t, sc.name+" 仅 extra 按钮 W 不变", btn.Bounds.W, baseBtn.W, 0.6)
 					dlMustNear(t, sc.name+" 仅 extra 按钮 H 不变", btn.Bounds.H, baseBtn.H, 0.2)
 				}
-				dlMustNear(t, sc.name+" 仅 extra 按钮贴右缘", btn.Bounds.X+btn.Bounds.W, 560-dlPad, 0.8)
+				dlMustNear(t, sc.name+" 仅 extra 按钮贴右缘（留出焦点环槽）", btn.Bounds.X+btn.Bounds.W, 560-dlPad-exRingGutter(th), 0.8)
 				lab := dszLabel(t, tt, "字段甲")
 				padV, padH := th.Space(sc.vUnit), th.Space(sc.hUnit)
 				if lc.bordered {
