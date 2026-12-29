@@ -1770,6 +1770,16 @@ func TestUIUXTreeSelectSearchCollapseSelectedClick(t *testing.T) {
 			t.Fatalf("指针在浮层内折叠隐藏 fe 后应保持空高亮，got %q", got)
 		}
 	}
+	// focusInputKeepingPointer 在指针一直留在浮层内（点过 switcher 后焦点在树）
+	// 时用 Shift+Tab 把焦点移回输入框，不移动指针：随后按 Enter 走输入框
+	// OnTextKey 的 KeyEnter 分支，覆盖 R17-01 的“指针在浮层内按 Enter”。
+	focusInputKeepingPointer := func(t *testing.T, tt *ui.Tester) {
+		t.Helper()
+		tt.Key(ui.Shift, ui.KeyTab)
+		if c := tssCombo(t, tt); !c.Focused {
+			t.Fatalf("Shift+Tab 后输入框未聚焦：combo.Focused=%v", c.Focused)
+		}
+	}
 
 	t.Run("before-timer-click-selected", func(t *testing.T) {
 		sel, fired, tt := setup(t)
@@ -1943,6 +1953,205 @@ func TestUIUXTreeSelectSearchCollapseSelectedClick(t *testing.T) {
 		}
 		if sel.Peek() != "rd" || *fired != 0 || !tssPopupOpen(tt) {
 			t.Errorf("超过原 100ms 窗口后状态异常：sel=%q fired=%d open=%v", sel.Peek(), *fired, tssPopupOpen(tt))
+		}
+	})
+
+	t.Run("pointer-inside-enter-before-timer", func(t *testing.T) {
+		sel, fired, tt := setup(t)
+		defer tt.Close()
+		collapse(t, tt) // 指针在浮层内、高亮清空、relocatePending 挂起
+		focusInputKeepingPointer(t, tt)
+		if !tssPopupOpen(tt) || tssSelectedName(tt) != "" {
+			t.Fatalf("Enter 前状态异常：open=%v selected=%q", tssPopupOpen(tt), tssSelectedName(tt))
+		}
+		// 指针仍在浮层内、无可见高亮、100ms 未到：已选 pm 仍可见，Enter 提交
+		// 该已选值并关闭；值本来就 pm，不重复 OnChange。
+		tt.Key(0, ui.KeyEnter)
+		uiuxSelSettle(tt)
+		if sel.Peek() != "pm" || *fired != 0 {
+			t.Errorf("指针在浮层内 Enter（timer 前）：sel=%q fired=%d，want pm/0", sel.Peek(), *fired)
+		}
+		if tssPopupOpen(tt) {
+			t.Error("指针在浮层内 Enter（timer 前）未关闭浮层")
+		}
+		if got := tssInputValue(t, tt); got != "产品组" {
+			t.Errorf("Enter 关闭后输入 Value=%q，want 产品组", got)
+		}
+	})
+
+	t.Run("pointer-inside-enter-after-100ms", func(t *testing.T) {
+		sel, fired, tt := setup(t)
+		defer tt.Close()
+		collapse(t, tt)
+		// 指针始终留在浮层内：超过 100ms 仍保持空高亮、无定时器重设 treeSel。
+		tt.Advance(450 * time.Millisecond)
+		tt.Frame()
+		tt.Frame()
+		if got := tssSelectedName(tt); got != "" {
+			t.Fatalf("指针在浮层内超过 100ms 不应重设已选高亮，got %q", got)
+		}
+		focusInputKeepingPointer(t, tt)
+		tt.Key(0, ui.KeyEnter)
+		uiuxSelSettle(tt)
+		if sel.Peek() != "pm" || *fired != 0 {
+			t.Errorf("指针在浮层内 Enter（timer 后）：sel=%q fired=%d，want pm/0", sel.Peek(), *fired)
+		}
+		if tssPopupOpen(tt) {
+			t.Error("指针在浮层内 Enter（timer 后）未关闭浮层")
+		}
+	})
+
+	t.Run("pointer-enter-then-leave-enter", func(t *testing.T) {
+		sel, fired, tt := setup(t)
+		defer tt.Close()
+		collapse(t, tt)
+		focusInputKeepingPointer(t, tt)
+		combo := tssCombo(t, tt)
+		// 离开浮层：100ms 后回退到已选可见 pm（不依赖 Enter 回退）。
+		tt.MoveTo(combo.Bounds.Center())
+		tt.Advance(450 * time.Millisecond)
+		tt.Frame()
+		tt.Frame()
+		if got := tssSelectedName(tt); got != "产品组" {
+			t.Fatalf("离开浮层后高亮=%q，want 已选可见产品组", got)
+		}
+		// 重新移入浮层：hover 清空高亮以保点击提交；焦点仍在输入框。此时 Enter
+		// 仍应提交已选且可见的 pm 并关闭（不因高亮为空失效）。
+		row := tcbRow(t, tt, "产品组")
+		tt.MoveTo(row.Center())
+		tt.Frame()
+		if got := tssSelectedName(tt); got != "" {
+			t.Fatalf("重新移入浮层应清空高亮，got %q", got)
+		}
+		if c := tssCombo(t, tt); !c.Focused {
+			t.Fatalf("移动指针不应改变输入框焦点：Focused=%v", c.Focused)
+		}
+		tt.Key(0, ui.KeyEnter)
+		uiuxSelSettle(tt)
+		if sel.Peek() != "pm" || *fired != 0 {
+			t.Errorf("移出再移入浮层后 Enter：sel=%q fired=%d，want pm/0", sel.Peek(), *fired)
+		}
+		if tssPopupOpen(tt) {
+			t.Error("移出再移入浮层后 Enter 未关闭浮层")
+		}
+	})
+
+	t.Run("pointer-inside-switch-then-escape", func(t *testing.T) {
+		sel, fired, tt := setup(t)
+		defer tt.Close()
+		collapse(t, tt)
+		focusInputKeepingPointer(t, tt)
+		// 指针仍在浮层内按 Esc：关闭、不改值、不回调；open watcher 取消 pending
+		// 状态，之后超过原 100ms 窗口也不得残留重定位/重开误高亮。
+		tt.Key(0, ui.KeyEscape)
+		uiuxSelSettle(tt)
+		if tssPopupOpen(tt) {
+			t.Error("指针在浮层内按 Esc 未关闭浮层")
+		}
+		if sel.Peek() != "pm" || *fired != 0 {
+			t.Errorf("Esc 改了值/回调：sel=%q fired=%d", sel.Peek(), *fired)
+		}
+		tt.Advance(450 * time.Millisecond)
+		tt.Frame()
+		tt.Frame()
+		tssOpen(t, tt)
+		if got := tssSelectedName(tt); got != "产品组" {
+			t.Errorf("Esc 后重开高亮=%q，want 已选可见产品组（无残留）", got)
+		}
+		if sel.Peek() != "pm" || *fired != 0 || !tssPopupOpen(tt) {
+			t.Errorf("Esc 后重开状态异常：sel=%q fired=%d open=%v", sel.Peek(), *fired, tssPopupOpen(tt))
+		}
+	})
+
+	t.Run("pointer-inside-enter-hidden-selected-noop", func(t *testing.T) {
+		// 已选 pm 在当前查询“组”中不可见（产品部不命中“组”）：折叠 rd 后即使
+		// 有可见根 rd 也不得提交隐藏已选/祖先/首行；无可见高亮 Enter 保持 no-op。
+		sel := ui.NewSignal("pm")
+		fired := 0
+		tt := tssTester(t, sel, tcbNodes(), ant.OnChange(func() { fired++ }))
+		defer tt.Close()
+		tssOpen(t, tt)
+		tt.Type("组")
+		tcbReplay(tt)
+		if tscHasRow(tt, "产品部") {
+			t.Fatal("查询“组”不应显示已选 pm（产品部）")
+		}
+		rd := tcbRow(t, tt, "研发中心")
+		tt.ClickAt(ui.Point{X: rd.X + 12, Y: rd.Y + rd.H/2})
+		if tscHasRow(tt, "前端组") || !tscHasRow(tt, "研发中心") {
+			t.Fatalf("折叠 rd 后可见行异常：%+v", tt.AccessAll())
+		}
+		if got := tssSelectedName(tt); got != "" {
+			t.Fatalf("折叠后应无可见高亮，got %q", got)
+		}
+		focusInputKeepingPointer(t, tt)
+		tt.Key(0, ui.KeyEnter)
+		uiuxSelSettle(tt)
+		if sel.Peek() != "pm" || fired != 0 {
+			t.Errorf("已选不可见时 Enter 改值/回调：sel=%q fired=%d", sel.Peek(), fired)
+		}
+		if !tssPopupOpen(tt) {
+			t.Error("已选不可见且无高亮时 Enter 不应关闭浮层")
+		}
+		if got := tssSelectedName(tt); got != "" {
+			t.Errorf("已选不可见时 Enter 不应提交根/祖先或设置高亮，got %q", got)
+		}
+		if got := tssInputValue(t, tt); got != "组" {
+			t.Errorf("已选不可见时 Enter 不应写回输入，Value=%q want 组", got)
+		}
+	})
+
+	t.Run("pointer-inside-highlight-visible-enter", func(t *testing.T) {
+		sel, fired, tt := setup(t)
+		defer tt.Close()
+		collapse(t, tt)
+		focusInputKeepingPointer(t, tt)
+		// 指针仍在浮层内，但用 ↓ 显式高亮了当前唯一可见根 rd（Selected 可见）：
+		// Enter 仍按原逻辑提交该高亮可见键 rd，而不是已选回退 pm。
+		// 先越过 Tree 既有 switcherPick 的 80ms 还原窗口（否则刚点完 switcher
+		// 的键盘高亮也会被 Tree 当作箭头点击还原）；指针在浮层内无重定位定时器。
+		tt.Advance(70 * time.Millisecond)
+		tt.Frame()
+		tt.Key(0, ui.KeyDown)
+		tcbReplay(tt)
+		if got := tssSelectedName(tt); got != "研发中心" {
+			t.Fatalf("折叠后 ↓ 高亮=%q，want 当前可见根 研发中心", got)
+		}
+		tt.Key(0, ui.KeyEnter)
+		uiuxSelSettle(tt)
+		if sel.Peek() != "rd" || *fired != 1 {
+			t.Errorf("有可见高亮时 Enter：sel=%q fired=%d，want rd/1（按高亮提交，不走已选回退）", sel.Peek(), *fired)
+		}
+		if tssPopupOpen(tt) {
+			t.Error("有可见高亮时 Enter 提交后浮层未关闭")
+		}
+	})
+
+	t.Run("pointer-inside-enter-no-selection-noop", func(t *testing.T) {
+		sel := ui.NewSignal("")
+		fired := 0
+		tt := tssTester(t, sel, nodes(), ant.OnChange(func() { fired++ }))
+		defer tt.Close()
+		tssOpen(t, tt)
+		tt.Type("组")
+		tcbReplay(tt)
+		// 未选任何值：查询“组”高亮首命中 fe，折叠 rd 使高亮隐藏。
+		collapse(t, tt)
+		focusInputKeepingPointer(t, tt)
+		if sel.Peek() != "" || fired != 0 || tssSelectedName(tt) != "" {
+			t.Fatalf("无选中前置状态异常：sel=%q fired=%d selected=%q", sel.Peek(), fired, tssSelectedName(tt))
+		}
+		// 无可见高亮、无 selected：Enter 不得提交可见首行 rd/祖先，不关闭/不回调。
+		tt.Key(0, ui.KeyEnter)
+		uiuxSelSettle(tt)
+		if sel.Peek() != "" || fired != 0 {
+			t.Errorf("无选中无高亮 Enter 提交了值/回调：sel=%q fired=%d", sel.Peek(), fired)
+		}
+		if !tssPopupOpen(tt) {
+			t.Error("无选中无高亮 Enter 不应关闭浮层")
+		}
+		if got := tssSelectedName(tt); got != "" {
+			t.Errorf("无选中无高亮 Enter 不应选首行/祖先，got %q", got)
 		}
 	})
 }

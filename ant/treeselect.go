@@ -404,7 +404,8 @@ func TreeSelectTreeTitleRender(fn func(n TreeNode) ui.Element) ControlOption {
 //     高亮被折叠隐藏，先立即清空高亮。若指针仍在浮层内（刚点过 switcher），
 //     保持空高亮、抑制已选回退重定位——这样点击任意行（含已选/已高亮行）都会
 //     改变 List 选择并正常提交/关闭；待指针离开浮层（或回到输入框）后，才回退
-//     到已选且仍可见的节点（否则保持空高亮）。不会自动挑一个祖先/首行提交。
+//     到已选且仍可见的节点（否则保持空高亮）。不会自动挑一个祖先/首行提交；
+//     指针留在浮层内期间按 Enter 仍可提交“已选且仍可见”的节点（见下）。
 //     过滤无命中时浮层显示 Locale.NoMatches「无匹配项」，不静默空白；输入查询
 //     后自动高亮树前序第一个命中节点，无命中时无高亮。
 //   - 清空查询文本（退格/删除）只恢复完整树与可导航高亮，不改变 selected；关闭
@@ -418,10 +419,13 @@ func TreeSelectTreeTitleRender(fn func(n TreeNode) ui.Element) ControlOption {
 //     移动高亮（↑↓ 到端不环绕；无命中时无操作）；高亮被手工折叠清空后按 ↓/Home
 //     落到首个可见行、↑/End 落到末个可见行，再次展开后导航照常。关闭态按
 //     ↓/↑/Home/End 会打开浮层并定位首/末可见行；关闭态
-//     Enter 打开浮层浏览，打开态 Enter 只提交当前高亮命中并关闭——无命中/无
-//     可见高亮不提交、不关闭、不把输入文本写回（用户折叠把当前高亮隐藏时，
-//     不按 Enter 提交隐藏节点）。Enter/点击提交的 key 已选时只关闭、
-//     不回调；不同则写 selected 并恰一次 OnChange。点击行提交并关闭（包括点击
+//     Enter 打开浮层浏览；打开态 Enter 提交当前可见高亮并关闭。若当前没有
+//     可见高亮（例如鼠标折叠分支后指针仍停在浮层内、保持空高亮），但已选值
+//     仍在当前可见键（过滤结果 + 当前 expanded）内，Enter 只提交这个仍可见的
+//     已选值并关闭，不重设高亮、不提交隐藏节点/祖先/首行；无可见高亮且已选
+//     不可见/未选/无选中时不提交、不关闭、不把输入文本写回。Enter/点击提交
+//     的 key 已选时只关闭、不回调；不同则写 selected 并恰一次 OnChange。
+//     点击行提交并关闭（包括点击
 //     已高亮/已选行）；点击 switcher 只展开折叠、不提交；Esc、点击外部、再次点
 //     击触发器/输入框都关闭并恢复真值，不改值不回调（从树内点回输入框时该次
 //     点击只归还焦点以继续输入并保持浮层打开，输入已聚焦后再点一次才关闭）。
@@ -1508,8 +1512,20 @@ func treeSelectSearch(selected *ui.Signal[string], nodes []TreeNode, cfg *contro
 							return true
 						}
 						keys := currentVisibleKeys()
-						if cur := treeSel.Peek(); cur != "" && treeSelectKeysContain(keys, cur) {
-							commit(cur)
+						if cur := treeSel.Peek(); cur != "" {
+							if treeSelectKeysContain(keys, cur) {
+								commit(cur)
+							}
+							return true
+						}
+						// 指针一直停在浮层内时，为保持点击任意行都能改变 List 选择并
+						// 提交/关闭，折叠隐藏高亮后会保持空高亮且不做已选回退重定位
+						// （R16-01）。Enter 不能因此无限期失效：没有可见高亮时，若
+						// 已选仍在当前可见键内，只提交这个仍可见的已选值并关闭；
+						// 不重设 treeSel、不提交隐藏节点/祖先/首行。已选不可见、未选
+						// 或无选中时保持原 no-op（不关闭、不回调）。
+						if s := selected.Peek(); s != "" && treeSelectKeysContain(keys, s) {
+							commit(s)
 						}
 						return true
 					case ui.KeyEscape:
