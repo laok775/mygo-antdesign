@@ -1552,3 +1552,189 @@ func TestDescriptionsValueContentAccessibilityContract(t *testing.T) {
 		_ = th
 	})
 }
+
+func vcTextCount(tt *ui.Tester, want string) int {
+	n := 0
+	for _, text := range tt.Texts() {
+		if text == want {
+			n++
+		}
+	}
+	return n
+}
+
+// TestDescriptionsValueContentOwnershipBoundary 锁定 R19-02 的 ValueContent 节点
+// 所有权契约（MyGo 无公开 parent 查询，无法在不使用反射/unsafe 的前提下区分
+// “本次新建”与“已挂载/共享”节点；行为按 ui.Element.ReparentTo 语义明确文档化）：
+//   - 两项返回同一个已挂载共享节点：同边界可搬时节点从原父移入最后一个值槽，
+//     只有最后一项保有它；先前值槽为空且不回退旧 Value；原容器文本消失；
+//   - 单项返回预挂在兄弟 Row 的节点：节点被搬入值槽，原位置文本消失；
+//   - 返回 managed/For 行节点：ReparentTo 失败，节点留在原位、临时槽移除并回落旧 Value；
+//   - Dynamic 重建后返回上一次已失效节点：Valid=false，回落当前（新）Value；
+//   - 每次调用新建节点的常规用法不受影响。
+func TestDescriptionsValueContentOwnershipBoundary(t *testing.T) {
+	t.Run("shared-node-two-items", func(t *testing.T) {
+		var shared ui.Element
+		tt := ui.NewTester(func() {
+			ant.Apply(ant.Light())
+			ui.Column().Style(s.Padding(16), s.Width(s.Fill)).Children(func() {
+				ui.Row().Children(func() { shared = ui.Text("共享节点") })
+				ant.Descriptions([]ant.DescriptionItem{
+					{Label: "甲", Value: "旧甲", ValueContent: func() ui.Element { return shared }},
+					{Label: "乙", Value: "旧乙", ValueContent: func() ui.Element { return shared }},
+				}, ant.DescriptionsColumns(2))
+			})
+		}, 560, 240)
+		tt.SetLocale("zh-Hans")
+		tt.Frame()
+		tt.Frame()
+		defer tt.Close()
+		if got := tt.Texts(); !reflect.DeepEqual(got, []string{"甲:", "乙:", "共享节点"}) {
+			t.Errorf("共享节点两项最终 Texts=%v，want [甲: 乙: 共享节点]（原 Row 应失去节点）", got)
+		}
+		if n := vcTextCount(tt, "共享节点"); n != 1 {
+			t.Errorf("共享节点应只出现一次（最后一项），实际 %d 次: %v", n, tt.Texts())
+		}
+		if tt.HasText("旧甲") || tt.HasText("旧乙") {
+			t.Errorf("共享节点被接受后先前值槽不回退旧 Value: texts=%v", tt.Texts())
+		}
+		r := dlRect(t, tt, "共享节点")
+		lab1, lab2 := dlRect(t, tt, "甲:"), dlRect(t, tt, "乙:")
+		// 第二项值槽起点 = 第二列标签 X + 标签宽 + 8；第一项值槽为空。
+		dlMustNear(t, "共享节点只留在第二项值槽 X", r.X, lab2.X+lab2.W+8, 1.0)
+		if r.X <= lab1.X+lab1.W+8 {
+			t.Errorf("共享节点应已从第一项值槽搬到第二项: shared=%+v firstLabel=%+v", r, lab1)
+		}
+		dlInside(t, r, 560, 240, "共享节点第二项值槽")
+	})
+
+	t.Run("premounted-node-moves-from-sibling", func(t *testing.T) {
+		var pre ui.Element
+		tt := ui.NewTester(func() {
+			ant.Apply(ant.Light())
+			ui.Column().Style(s.Padding(16), s.Width(s.Fill)).Children(func() {
+				ui.Row().Children(func() { pre = ui.Text("原位置文本") })
+				ant.Descriptions([]ant.DescriptionItem{
+					{Label: "甲", Value: "旧甲", ValueContent: func() ui.Element { return pre }},
+				}, ant.DescriptionsColumns(2))
+			})
+		}, 560, 240)
+		tt.SetLocale("zh-Hans")
+		tt.Frame()
+		tt.Frame()
+		defer tt.Close()
+		if got := tt.Texts(); !reflect.DeepEqual(got, []string{"甲:", "原位置文本"}) {
+			t.Errorf("预挂节点单项 Texts=%v，want [甲: 原位置文本]（原 Row 应失去节点）", got)
+		}
+		if tt.HasText("旧甲") {
+			t.Error("预挂节点被搬入值槽后不应再回退旧 Value")
+		}
+		if n := vcTextCount(tt, "原位置文本"); n != 1 {
+			t.Errorf("预挂节点应只出现一次（值槽），实际 %d 次", n)
+		}
+		r := dlRect(t, tt, "原位置文本")
+		lab := dlRect(t, tt, "甲:")
+		dlMustNear(t, "被搬节点位于第一项值槽 X", r.X, lab.X+lab.W+8, 1.0)
+	})
+
+	t.Run("managed-for-node-falls-back-in-place", func(t *testing.T) {
+		var managed ui.Element
+		tt := ui.NewTester(func() {
+			ant.Apply(ant.Light())
+			ui.Column().Style(s.Padding(16), s.Width(s.Fill)).Children(func() {
+				ui.For([]string{"a", "b"}, func(key string) string { return key }, func(key string) {
+					if key == "a" {
+						managed = ui.Text("受管文本")
+					}
+				})
+				ant.Descriptions([]ant.DescriptionItem{
+					{Label: "甲", Value: "旧甲", ValueContent: func() ui.Element { return managed }},
+				}, ant.DescriptionsColumns(1))
+			})
+		}, 560, 300)
+		tt.SetLocale("zh-Hans")
+		tt.Frame()
+		tt.Frame()
+		defer tt.Close()
+		if !managed.Valid() {
+			t.Fatal("managed/For 节点不应被搬走/失效")
+		}
+		if got := tt.Texts(); !reflect.DeepEqual(got, []string{"受管文本", "甲:", "旧甲"}) {
+			t.Errorf("managed/For 节点应回落旧 Value 且原位保留: texts=%v", got)
+		}
+		if !tt.HasExactText("受管文本") || !tt.HasExactText("旧甲") || !tt.HasExactText("甲:") {
+			t.Errorf("managed 回落文案缺失: texts=%v", tt.Texts())
+		}
+		rManaged := dlRect(t, tt, "受管文本")
+		lab := dlRect(t, tt, "甲:")
+		oldVal := dlRect(t, tt, "旧甲")
+		dlMustNear(t, "managed 回落旧 Value 位于标签后的值槽 X", oldVal.X, lab.X+lab.W+8, 1.0)
+		if lab.Y < rManaged.Y+rManaged.H-0.5 {
+			t.Errorf("原 managed 行应保留在原位（旧 Value 在其下方）: managed=%+v label=%+v", rManaged, lab)
+		}
+	})
+
+	t.Run("dynamic-reused-stale-node-falls-back", func(t *testing.T) {
+		rev := ui.NewSignal(0)
+		var prev ui.Element
+		tt := ui.NewTester(func() {
+			ant.Apply(ant.Light())
+			ui.Column().Style(s.Padding(16), s.Width(s.Fill)).Children(func() {
+				ui.Dynamic(func() {
+					_ = rev.Get()
+					value := "旧甲"
+					if rev.Get() == 1 {
+						value = "旧乙"
+					}
+					items := []ant.DescriptionItem{{Label: "甲", Value: value, ValueContent: func() ui.Element {
+						if rev.Get() == 0 {
+							prev = ui.Text("首次节点")
+							return prev
+						}
+						return prev // 复用上一次已失效节点
+					}}}
+					ant.Descriptions(items, ant.DescriptionsColumns(1))
+				})
+			})
+		}, 560, 240)
+		tt.SetLocale("zh-Hans")
+		tt.Frame()
+		tt.Frame()
+		defer tt.Close()
+		if got := tt.Texts(); !reflect.DeepEqual(got, []string{"甲:", "首次节点"}) {
+			t.Fatalf("Dynamic 初始 Texts=%v，want [甲: 首次节点]", got)
+		}
+		if !prev.Valid() {
+			t.Fatal("Dynamic 初始节点应有效")
+		}
+		rev.Set(1)
+		tt.Frame()
+		tt.Frame()
+		if prev.Valid() {
+			t.Error("Dynamic 重建后旧节点应失效")
+		}
+		if got := tt.Texts(); !reflect.DeepEqual(got, []string{"甲:", "旧乙"}) {
+			t.Errorf("Dynamic 复用旧失效节点应回落当前 Value 旧乙: texts=%v", got)
+		}
+		if tt.HasText("旧甲") || tt.HasText("首次节点") {
+			t.Errorf("复用旧节点不应显示旧 Value/旧节点文本: texts=%v", tt.Texts())
+		}
+	})
+
+	t.Run("fresh-node-still-works", func(t *testing.T) {
+		items := []ant.DescriptionItem{
+			{Label: "甲", Value: "旧甲", ValueContent: func() ui.Element { return ui.Text("新甲") }},
+			{Label: "乙", Value: "旧乙", ValueContent: func() ui.Element { return ui.Text("新乙") }},
+		}
+		tt, _ := dlShot(t, ant.Light(), 560, 240, func() {
+			ant.Descriptions(items, ant.DescriptionsColumns(2))
+		})
+		defer tt.Close()
+		if got := tt.Texts(); !reflect.DeepEqual(got, []string{"甲:", "新甲", "乙:", "新乙"}) {
+			t.Errorf("每次新建节点的常规用法 Texts=%v", got)
+		}
+		if tt.HasText("旧甲") || tt.HasText("旧乙") {
+			t.Error("常规新建节点不应显示旧 Value")
+		}
+	})
+}

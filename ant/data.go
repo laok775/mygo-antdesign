@@ -424,6 +424,14 @@ type DescriptionItem struct {
 	// Description / LabelledBy / Role；读屏名、焦点停靠与交互由节点自身及调用方
 	// 负责（节点文本与角色按 MyGo 自然进入可达树），值槽包装只约束宽度防窄窗
 	// 溢出。闭包在每次构建时重新调用，不缓存节点身份。
+	//
+	// 所有权：每次调用必须新建并返回本次值槽专用的节点，不得返回已缓存、已挂载
+	// 到其它父容器或多项共享的节点。若返回同一生命周期边界内已挂载在别处的
+	// 节点，值槽会按 ui.Element.ReparentTo 语义把它从原父容器移入当前值槽（原
+	// 位置内容随之消失）；多个条目返回同一共享节点时，只有最后一项保留该节点，
+	// 先前值槽为空且不会回落 Value。返回 managed / For 行或跨生命周期边界等
+	// ReparentTo 失败的已挂节点时，节点留在原位、临时槽移除并回落旧 Value；
+	// 返回失效或零值 Element 同样回落旧 Value。
 	ValueContent func() ui.Element
 }
 
@@ -436,6 +444,7 @@ type descriptionsConfig struct {
 	bordered bool
 	vertical bool
 	colon    bool
+	extra    func()
 }
 
 // DescriptionsColumns 每行列数（默认 3）。
@@ -446,6 +455,24 @@ func DescriptionsColumns(n int) DescriptionsOption {
 // DescriptionsTitle 列表标题。
 func DescriptionsTitle(s string) DescriptionsOption {
 	return func(c *descriptionsConfig) { c.title = s }
+}
+
+// DescriptionsExtra 标题栏末端额外区（antd Descriptions extra，可放 Button、Tag、
+// Link、Text 等任意节点）：fn 为子构建闭包，与 CardExtra / ResultExtra 一致，内容
+// 的读屏名、焦点与固有宽度由调用方负责。header 与标题同一行、垂直居中；标题保持
+// 旧字号/粗细/颜色并单行省略（Grow(1) + SingleLine(true)），extra 槽在末端
+// （LTR 靠右、RTL 镜像）、NoShrink(true)，多个子项并排并以主题间距分隔且不拉伸。
+// 槽宽不足时多个或超宽子项在 extra 槽内按主题间距折行，保持自身宽度、不横向溢出。
+// 仅传 extra 不传标题时仍生成 header，extra 末端对齐；header 下方承接原标题的
+// 底部间距。多次调用以最后一次为准；传 nil 清除额外区并回到旧标题路径（旧
+// title-only 逐字节不变）。空闭包（非 nil 但不构建节点）仍走 extra header 路径，
+// 标题单行规则随之生效，但不渲染额外内容；如需旧 title-only 逐字节请传 nil。
+// extra 不进入标签/值槽、行点击或 Description/LabelledBy，也不自动添加 Role。
+//
+//	ant.Descriptions(items, ant.DescriptionsTitle("账号信息"),
+//	    ant.DescriptionsExtra(func() { ant.Button("编辑", ant.ButtonLink()) }))
+func DescriptionsExtra(fn func()) DescriptionsOption {
+	return func(c *descriptionsConfig) { c.extra = fn }
 }
 
 // DescriptionsBordered 带边框（antd bordered）：外框 + 单元格网格线 +
@@ -567,9 +594,10 @@ func descriptionsVerticalGrid(items []DescriptionItem, cfg *descriptionsConfig, 
 }
 
 // Descriptions 描述列表（antd Descriptions）：标签 / 值成对布局，支持列数、标题、
-// 边框、纵向布局与冒号控制。默认水平布局、非边框、标签带冒号（旧行为）；纵向布局
-// 用 DescriptionsVertical() 开启，非边框水平布局可用 DescriptionsColon(false) 隐藏
-// 标签冒号；bordered 与 vertical 始终无冒号。
+// 标题栏额外区（DescriptionsExtra）、边框、纵向布局与冒号控制。默认水平布局、
+// 非边框、标签带冒号（旧行为）；纵向布局用 DescriptionsVertical() 开启，非边框
+// 水平布局可用 DescriptionsColon(false) 隐藏标签冒号；bordered 与 vertical 始终
+// 无冒号。
 //
 //	ant.Descriptions([]ant.DescriptionItem{
 //	    {Label: "用户名", Value: "张三"},
@@ -598,7 +626,26 @@ func Descriptions(items []DescriptionItem, opts ...DescriptionsOption) ui.Elemen
 	// 个 8px Gap（此前标题下距与行距都只有 antd 的一半左右）。
 	el := ui.Column().Style(style.Width(style.Fill))
 	el.Children(func() {
-		if cfg.title != "" {
+		if cfg.extra != nil {
+			// antd Descriptions header：title 与 extra 为兄弟，flex 垂直居中，
+			// header 的 marginBottom 承接旧 titleMarginBottom（22px）。extra 槽在
+			// 末端（LTR 右 / RTL 左，由 Row 方向镜像），NoShrink 保持调用方节点
+			// 固有宽度，内部多个子项按主题间距并排。仅 extra 时前导 Grow(1) 空槽
+			// 把 extra 推到末端。
+			header := ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space(2)), style.Margin(0, 0, t.Space(5.5), 0))
+			header.Children(func() {
+				if cfg.title != "" {
+					ui.Text(cfg.title).Style(style.FontSize(internal.Rem(t, 1.14)), style.FontWeight(600), style.TextColor(style.Palette.Text), style.Grow(1), style.MinWidth(style.Px(0)), style.SingleLine(true))
+				} else {
+					ui.Box().Style(style.Grow(1)).Children(func() {})
+				}
+				// extra 槽 NoShrink 保持调用方节点固有宽度；Wrap + MaxWidth(100%) 让
+				// 多个/超宽子项在窄窗折行而不是横向溢出（单行标题仍让出剩余宽度）。
+				extra := ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space(2)), style.Wrap(true), style.MaxWidth(style.Percent(100)))
+				extra.Children(cfg.extra)
+			})
+		} else if cfg.title != "" {
+			// extra == nil：完全保留旧 title-only 路径（节点/边距/像素不变）。
 			ui.Text(cfg.title).Style(style.FontSize(internal.Rem(t, 1.14)), style.FontWeight(600), style.TextColor(style.Palette.Text), style.Margin(0, 0, t.Space(5.5), 0))
 		}
 		if cfg.vertical {
